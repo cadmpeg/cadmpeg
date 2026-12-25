@@ -534,7 +534,6 @@ fn quantities(
             if switches.iter().any(|switch| switch.governs(&tokens)) {
                 continue;
             }
-            // A boolean enable switch states a mode. It is not a limit value.
             if value.is_boolean() && Switch::new(&name).is_some() {
                 continue;
             }

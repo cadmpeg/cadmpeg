@@ -148,8 +148,6 @@ pub(crate) fn move_seam(
             Some([start?, end?])
         })
         .collect::<Option<Vec<_>>>()?;
-    // A start above its end runs through the seam. A start or an end on the
-    // seam reads as the domain end that the other one gives it.
     let on_seam = |parameter: f64| parameter == low || parameter == high;
     if !arcs
         .iter()

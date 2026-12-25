@@ -336,7 +336,6 @@ impl Selections {
                 },
             );
         }
-        // Two records that state one name name no face.
         let mut seen = BTreeSet::new();
         let mut repeated = BTreeSet::new();
         for entry in named.values() {
@@ -651,8 +650,6 @@ mod tests {
                 mint("sketch-entity", 11_u32).unwrap()
             ))
         );
-        // A point sweeps no wall, a number the block does not state at its
-        // position names no curve, and two numbers name no one curve.
         for numbers in [vec![1], vec![3], vec![65537], vec![2, 1], Vec::new()] {
             assert_eq!(generator(&record(numbers), &extrude, &history), None);
         }

@@ -630,8 +630,6 @@ impl<'ir> FaceCut<'ir> {
             }
         }
         let volume = if reads.volume && complete && open.is_empty() {
-            // Keep small batches together instead of splitting off a
-            // second pass to check for natural edges.
             let mut positions = crate::fast_map();
             let mut available = Vec::new();
             if faces.len() >= MIN_PARALLEL_ITEMS {
@@ -762,7 +760,6 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
     mut measure: impl FnMut(&[(&'ir str, &'ir Face)]) -> Result<Vec<FaceResult<'ir>>, ResourceLimit>,
 ) -> Result<(), ResourceLimit> {
     let mut seen: BTreeSet<&'ir str> = witnessed.iter().copied().collect();
-    // The shells whose openness the faces measured settle, once checked.
     let mut checked: BTreeSet<&'ir str> = BTreeSet::new();
     let mut frontier: Vec<&'ir str> = witnessed.to_vec();
     while !frontier.is_empty() {
@@ -773,8 +770,6 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
                 continue;
             };
             let shell = face.shell.as_str();
-            // A shell sign needs every member's flux. A missing flux
-            // leaves only edge-neighbour votes for this shell.
             if checked.insert(shell)
                 && !owners.stated_shell_faces(&face.shell).iter().any(|member| {
                     faces
@@ -946,7 +941,6 @@ mod tests {
 
         let items: Vec<usize> = (0..320).collect();
 
-        // 1. Normal completion: 4 workers vs 1 worker must match bit-for-bit.
         let run_normal = |workers: usize| {
             let ctx = service_context();
             let pass = PassAllowance::new(1 << 30);
@@ -970,7 +964,6 @@ mod tests {
         assert_eq!(parallel_out, serial_out);
         assert_eq!(parallel_used, serial_used);
 
-        // 2. Per-edge work exhaustion: passes small edge_limit and verifies bit-identical exhaustion flags.
         let run_exhausted = |workers: usize| {
             let ctx = service_context();
             let pass = PassAllowance::with_limits(1 << 30, 1 << 26, 5);
@@ -994,7 +987,6 @@ mod tests {
         assert_eq!(parallel_ex, serial_ex);
         assert_eq!(parallel_ex_used, serial_ex_used);
 
-        // 3. ResourceLimit mid-batch refusal (at item 300 inside chunk [288..320]).
         let run_refusal = |workers: usize| {
             let arena = DecodeArena::new();
             let mut policy = DecodePolicy::service();
@@ -1029,8 +1021,6 @@ mod tests {
     fn guaranteed_safe_wave_lpt_never_executes_past_tight_allowance() {
         use super::{measured_until_weighted, Every};
 
-        // 1. Tight allowance: 200 total with face_limit=100 -> cutoff after item 1.
-        // Tail item 9 carries a huge LPT weight and must never run with remaining > 0.
         let items: Vec<(usize, u64)> = (0..10)
             .map(|i| (i, if i == 9 { 1_000_000 } else { 1 }))
             .collect();
@@ -1069,8 +1059,6 @@ mod tests {
         assert_eq!(tight_par, tight_ser);
         assert_eq!(tight_par_used, tight_ser_used);
 
-        // 2. Generous allowance: wave LPT runs heavy tail items first in worker pool
-        // while committing identical outputs, order, exhaustion flags, and work.
         let generous_items: Vec<(usize, u64)> = (0..24)
             .map(|i| {
                 let idx = u64::try_from(i).unwrap();
@@ -1109,7 +1097,6 @@ mod tests {
     fn safe_frontier_lpt_matches_serial_under_worker_counts_and_tight_allowance() {
         use super::{measured_until_weighted, Every};
 
-        // 1. Dynamically expanding frontier with uneven weights & actual work >= MIN_PARALLEL_ITEMS.
         let items: Vec<(usize, u64)> = (0..64)
             .map(|i| {
                 let idx = u64::try_from(i).unwrap();
@@ -1147,7 +1134,6 @@ mod tests {
             assert_eq!(par_used, ser_used, "used mismatch at workers={workers}");
         }
 
-        // 2. Tight allowance where frontier seeds >= MIN_PARALLEL_ITEMS, then tightens mid-run.
         let (tight_ser, tight_ser_used) = run_frontier(1, 1800);
         for workers in [2, 4, 16] {
             let (tight_par, tight_par_used) = run_frontier(workers, 1800);
@@ -1158,7 +1144,6 @@ mod tests {
             );
         }
 
-        // 3. Suffix fallthrough when initial spare / face_limit < MIN_PARALLEL_ITEMS.
         let (suffix_ser, suffix_ser_used) = run_frontier(1, 500);
         for workers in [2, 4, 16] {
             let (suffix_par, suffix_par_used) = run_frontier(workers, 500);
@@ -1203,9 +1188,6 @@ mod tests {
             (out, pass.used(), started.load(Ordering::Relaxed))
         };
 
-        // allowance = 280, face_limit = 100 -> tail_spare = 180.
-        // Frontier cannot seed MIN_PARALLEL_ITEMS (180 / 100 = 1), so execution
-        // enters the bounded tail-wave loop directly.
         let (ser_out, ser_used, ser_started) = run(1, 280);
         for workers in [2, 4, 16] {
             let (par_out, par_used, par_started) = run(workers, 280);
@@ -1217,7 +1199,6 @@ mod tests {
                 par_used, ser_used,
                 "tail used mismatch at workers={workers}"
             );
-            // Bounded wave discards at most `workers` speculative executions beyond serial.
             assert!(
                 par_started <= ser_started + workers,
                 "unbounded speculative fan-out at workers={workers}: started={par_started}, ser={ser_started}"

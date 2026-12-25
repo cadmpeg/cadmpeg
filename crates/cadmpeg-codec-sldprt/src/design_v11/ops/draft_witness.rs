@@ -124,7 +124,6 @@ fn lean(geometry: &SurfaceGeometry, travel: Vector3) -> Option<f64> {
         SolvedSurfaceGeometry::Plane(plane) => {
             Some(plane.frame().axis().as_raw().dot(travel) / length)
         }
-        // The normal leans against the axis along which the radius grows.
         SolvedSurfaceGeometry::Cone(cone) => {
             let axis = cone.frame().axis().as_raw().dot(travel) / length;
             ((axis.abs() - 1.0).abs() <= EPS_LEAN).then(|| -axis * cone.half_angle().get().sin())
@@ -180,7 +179,6 @@ mod tests {
             drafts(&[0.1, 0.1], &[-0.1], both),
             Some([Some(true), Some(false)])
         );
-        // The side without a draft can hold no face, and its faces do not lean.
         let second = [None, Some(sine)];
         assert_eq!(drafts(&[], &[0.1], second), Some([None, Some(true)]));
         assert_eq!(drafts(&[0.0], &[0.1], second), Some([None, Some(true)]));

@@ -344,8 +344,6 @@ impl StateViews<'_, '_> {
         ctx: &DecodeContext<'_>,
         ordinal: Option<u32>,
     ) -> Result<Rc<StateModel>, CodecError> {
-        // Bind the state and the header first: a source that no state lists
-        // never builds the archive.
         let (Some(ordinal), Ok(header)) = (ordinal, self.carrier.header.as_ref()) else {
             return Ok(Rc::new(StateModel::Unavailable));
         };

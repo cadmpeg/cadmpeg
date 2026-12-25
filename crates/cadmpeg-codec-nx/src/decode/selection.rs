@@ -215,9 +215,6 @@ pub(super) fn select_terminal_feature_bodies(
     for body in &ir.geometry.bodies {
         emitted.insert(body.id.clone());
     }
-    // A complete terminal mapping resolves composition even when every emitted
-    // body is terminal. The absence of pruning is a valid result: it means the
-    // retained body images are all final, not that lineage was unresolved.
     let Some(selected) =
         crate::native::model::terminal_feature_body_ids(&emitted, bindings, statuses)
     else {

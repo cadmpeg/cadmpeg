@@ -54,7 +54,6 @@ impl Patcher<'_> {
                 tokens,
                 unplaced,
             } => {
-                // A text that is one reference states it as unplaced.
                 if let ([ExpressionToken::Text(name)], [reference]) =
                     (tokens.as_slice(), unplaced.as_slice())
                 {

@@ -147,11 +147,9 @@ fn the_unfolded_wall_measures_its_k_factor_from_the_inside_face() {
             .map(|point| axis(point.position().get()))
             .fold(f64::NEG_INFINITY, f64::max)
     };
-    // The bend of radius 1 ends 1 above the top of the plate, at z = 2.
     let straight = highest("1.1.4-S02a", |point| point.z) - 3.0;
     let flat = highest("1.1.4-S11a", |point| point.y);
     assert!((straight - 17.0).abs() < EPS_VERTEX_MM, "{straight}");
-    // The bend starts at y = 57 and turns through a right angle.
     let zone = flat - 57.0 - straight;
     assert!(
         (zone - FRAC_PI_2 * (1.0 + 0.44 * 2.0)).abs() < EPS_VERTEX_MM,

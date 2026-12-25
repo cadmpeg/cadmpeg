@@ -240,8 +240,6 @@ fn a_blend_cache_within_the_vertex_floor_is_kept_with_its_miss() {
 
 #[test]
 fn a_blend_cache_covers_a_vertex_inside_a_quarter_of_the_radius() {
-    // A 1 mm miss on a 100 mm ball is the same branch; the face's edges
-    // state no tolerance, so the kept cache is reported as approximate.
     let blend = blend_cache(&blend_on_swept_wall_body(true, 0.001));
     let fit_tolerance = blend
         .fit_tolerance

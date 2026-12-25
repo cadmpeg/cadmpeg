@@ -86,8 +86,6 @@ impl IntcurveSupportSide {
                 }
             }
         }
-        // Evaluate the affine numerator before division. A tiny fraction can
-        // underflow even when the final mapped parameter is representable.
         let mut numerator = ExactSignedSum::default();
         numerator.add_product(pcurve_range[0], solved_parameter_range[1]);
         numerator.add_product(-pcurve_range[0], parameter);

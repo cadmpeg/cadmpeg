@@ -129,8 +129,6 @@ impl Sha256Stream {
             buf.reserve_exact(bytes.len() - buf.capacity());
         }
         buf.extend_from_slice(bytes);
-        // A send fails only where the thread panicked, and `finalize`
-        // resumes the panic.
         drop(worker.batches.send(Batch::Owned(buf)));
     }
 
@@ -178,8 +176,6 @@ impl Sha256Stream {
             .unwrap_or_default();
         let full = std::mem::replace(&mut self.batch, next);
         if let Some(worker) = &self.worker {
-            // A send fails only where the thread panicked, and `finalize`
-            // resumes the panic.
             drop(worker.batches.send(Batch::Owned(full)));
         }
     }
@@ -194,8 +190,6 @@ impl Sha256Stream {
                 sha
             }
             Some(worker) => {
-                // A send fails only where the thread panicked, and the join
-                // resumes the panic.
                 drop(
                     worker
                         .batches

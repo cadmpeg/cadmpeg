@@ -678,7 +678,6 @@ macro_rules! empty {
     };
 }
 
-// The record that holds a pick outside a selection takes that pick.
 empty!(bool, u32, CodecName, DefinitionOverride, Picked);
 
 macro_rules! references {

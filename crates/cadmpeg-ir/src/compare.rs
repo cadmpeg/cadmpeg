@@ -685,8 +685,6 @@ mod tests {
 
     #[test]
     fn an_integer_never_gets_a_tolerance() {
-        // An integer one apart is well inside the relative tolerance at this
-        // magnitude, and must still be reported.
         let count = 1_000_000_000_000_000_i64;
         assert!(
             (1.0_f64)

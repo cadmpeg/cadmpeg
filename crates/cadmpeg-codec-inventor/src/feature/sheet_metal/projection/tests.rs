@@ -354,7 +354,6 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
                 .expect("pair"),
             1
         );
-        // Only a plate carries a refusal; a refused bend is counted by its own loss.
         let notes = plate_notes(&refusals, &nodes(&items), &operations);
         assert_eq!(notes.len(), missing);
         if missing == 1 {
@@ -411,7 +410,6 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let mut item = item(&plate, 100, true);
-    // A projected plate has no note; the same plate retained natively has one.
     assert!(plate_notes(&refusals, &[item.node.clone()], &operations).is_empty());
     retain_native(&ctx, &mut item, &mut operations, &source_index(&inventory)).expect("native");
     let notes = plate_notes(&refusals, &[item.node.clone(), node(&other)], &operations);
@@ -486,7 +484,6 @@ fn the_result_slot_follows_the_plate_form() {
             Some(source(&fixture, bend_result_property).as_str())
         );
     }
-    // A form reads only its own result slot.
     let body = Fixture::body();
     let index = crate::feature::tests::test_projection_index(
         &body.properties,
@@ -626,7 +623,6 @@ fn named_edge() -> GeneratedEdge {
 
 #[test]
 fn the_attachment_names_a_missing_list_before_a_missing_edge_name() {
-    // Property 11, the plate's slot-12 selection list, is absent.
     let fixture = Fixture::new();
     let index = crate::feature::tests::test_projection_index(
         &fixture.properties,
@@ -646,7 +642,6 @@ fn the_attachment_names_a_missing_list_before_a_missing_edge_name() {
         )),
         Err(PlateRefusal::SelectionList)
     );
-    // The list resolves, but the edge source has no generated name.
     let fixture = selecting_fixture();
     let mut index = crate::feature::tests::test_projection_index(
         &fixture.properties,
@@ -666,7 +661,6 @@ fn the_attachment_names_a_missing_list_before_a_missing_edge_name() {
         )),
         Err(PlateRefusal::EdgeName)
     );
-    // The source has an unnamed entry.
     index.edge_names.insert(("fixture".to_owned(), 61), None);
     assert_eq!(
         refusal(attachment(
@@ -695,7 +689,6 @@ fn the_attachment_requires_wrappers_over_edge_collections() {
     use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
     use crate::test_support::sheet_metal::{list, property};
     for (slot, replacement) in [
-        // The wrapper is not an edge selection.
         (
             51,
             Kind::Boolean {
@@ -704,7 +697,6 @@ fn the_attachment_requires_wrappers_over_edge_collections() {
                 value: true,
             },
         ),
-        // The wrapper names a face collection.
         (
             52,
             Kind::References {
@@ -712,7 +704,6 @@ fn the_attachment_requires_wrappers_over_edge_collections() {
                 items: list(&[53]),
             },
         ),
-        // The list is another reference family.
         (
             11,
             Kind::References {
@@ -948,13 +939,11 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         refusal(attachment(&fixture.plate, &index, &inventory)),
         Err(PlateRefusal::EdgeName)
     );
-    // Edge item 53 has record ordinal 52 and names selector source 61.
     let key = ("fixture".to_owned(), 61);
     inventory
         .edge_inputs
         .historical_generators
         .insert(key.clone(), vec![5]);
-    // A revision selected through another edge item does not select this item.
     inventory
         .edge_inputs
         .historical
@@ -967,7 +956,6 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         .edge_inputs
         .historical
         .insert(key.clone(), straight_edge(52, 2.0));
-    // A revision without its selector generators has no producer.
     inventory.edge_inputs.historical_generators.remove(&key);
     assert_eq!(
         refusal(attachment(&fixture.plate, &index, &inventory)),
@@ -991,7 +979,6 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         }]
     );
     assert_eq!(native, "inventor:pmdc:feature-property#fixture-10");
-    // A generated name, when present, proves the edge first.
     let mut index = index;
     index
         .edge_names
@@ -1055,7 +1042,6 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    // The generating feature is a preceding neutral producer.
     let mut accepted = items(true);
     let mut refusals = Refusals::default();
     assert_eq!(
@@ -1070,7 +1056,6 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         0
     );
     assert!(accepted[1].neutral);
-    // A native generator leaves the plate native.
     let mut rejected = items(false);
     assert_eq!(
         reject_unresolved_inputs(
@@ -1109,7 +1094,6 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     ))
     .expect("notes");
     assert!(wire.contains("input-producer"));
-    // A generator that names no feature record of the segment leaves it native.
     inventory
         .edge_inputs
         .historical_generators
@@ -1195,8 +1179,6 @@ fn a_pattern_feature_generates_a_historical_attachment_edge() {
             crate::feature::history_feature_id(&pattern.identity).expect("id")
         ])
     );
-    // A source index shared by a feature record and a pattern feature record
-    // names no unique generator.
     inventory.edge_inputs.historical_generators.insert(
         ("fixture".to_owned(), 61),
         vec![feature.header.source_index],
@@ -1257,7 +1239,6 @@ fn a_seventeen_property_plate_selects_its_joined_edge_through_slot_five() {
         }]
     );
     assert_eq!(native.as_str(), "inventor:pmdc:feature-property#fixture-51");
-    // A stored input revision selects the same edge without a generated name.
     let index = crate::feature::tests::test_projection_index(
         &fixture.properties,
         &[],
@@ -1358,7 +1339,6 @@ fn the_joined_edge_collection_supplies_the_selection_sources() {
         operands::selection_sources(&listed.plate, |r| find(&listed, r)),
         Some(vec![61])
     );
-    // A 15-property plate has no slot-5 form.
     let mut body = Fixture::body();
     body.plate = crate::test_support::sheet_metal::feature(
         100,
@@ -1399,7 +1379,6 @@ fn a_fifteen_property_plate_stores_no_attachment_selection() {
         )),
         Err(PlateRefusal::AttachmentNotStored)
     );
-    // The loss names the missing selection, not a refused check.
     let mut native = attached(&fixture);
     native.operation = None;
     let mut refusals = Refusals::default();

@@ -89,8 +89,6 @@ fn analytic_cone_side_faces_close_joined_and_unjoined_solid_lofts() {
         _ => Vec::new(),
     };
 
-    // Schema-44 unjoined cone loft with two plane caps passes `loft_result`
-    // and fails if one cap is missing or section points do not fit the cone.
     let unjoined = schema44_cone_loft(false);
     assert!(loft_result(&unjoined, 17, [19, 23], legacy_curves, cone_points).is_some());
     assert!(loft_result(&unjoined, 17, [19, 23], legacy_curves, no_points).is_none());
@@ -118,7 +116,6 @@ fn analytic_cone_side_faces_close_joined_and_unjoined_solid_lofts() {
     )
     .is_none());
 
-    // Schema-44 joined cone loft with one cap on the sketch section and a foreign face.
     let joined = schema44_cone_loft(true);
     assert!(loft_result(&joined, 17, [19, 23], legacy_curves, cone_points).is_none());
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -140,7 +137,6 @@ fn analytic_cone_side_faces_close_joined_and_unjoined_solid_lofts() {
         Err(Unproved::Result)
     ));
 
-    // Legacy joined cone loft with one cap and foreign face.
     let legacy_cone = legacy_cone_joined_loft();
     let legacy_states = PairStates {
         after: (legacy_cone, held),

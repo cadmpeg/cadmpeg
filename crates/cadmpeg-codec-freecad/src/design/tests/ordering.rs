@@ -397,8 +397,6 @@ fn a_reader_of_a_cycle_follows_it_and_is_not_in_it() {
 
 #[test]
 fn design_object_ordering_is_linear_in_a_reverse_dependency_chain() {
-    // Each object declares the next, so the pairwise selection rescans every
-    // remaining object per step: about 2^27 readiness checks.
     const OBJECTS: usize = 1 << 14;
     let objects = (0..OBJECTS)
         .map(|index| {

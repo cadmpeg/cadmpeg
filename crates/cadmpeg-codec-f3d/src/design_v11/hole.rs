@@ -70,7 +70,6 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     });
     let direction = match control {
         Some(_) => direction.and_then(UnitVector3::normalized),
-        // The carrier normal without its control states an axis with no side.
         None => {
             if let Some(axis) = direction.and_then(FiniteVector3::new) {
                 native_options.insert(

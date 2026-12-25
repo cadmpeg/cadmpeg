@@ -121,7 +121,6 @@ pub(crate) fn document_with_root(
         }
     }
 
-    // Sector plan: directory, mini FAT, mini stream, regular streams, FAT.
     let directory_sectors = chunks(nodes.len(), 4);
     let mut mini = Vec::new();
     let mut mini_start = vec![END_OF_CHAIN; nodes.len()];
@@ -198,8 +197,6 @@ pub(crate) fn document_with_root(
         }
     }
 
-    // Directory entries; every sibling run is a sorted right-linked chain of
-    // black nodes.
     let mut directory = vec![0_u8; directory_sectors * SECTOR];
     for entry in directory.chunks_exact_mut(128) {
         entry[68..80].fill(0xff);

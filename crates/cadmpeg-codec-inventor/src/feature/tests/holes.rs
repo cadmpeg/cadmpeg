@@ -476,7 +476,6 @@ fn invalid_recess_dimensions_and_unresolved_boolean_stay_native() {
         );
         assert!(fixture.project(&[]).is_none());
     }
-    // Preserve the invalid pair as read; design admission decides whether it can be expressed.
     let mut fixture = HoleFixture::new(3, 11, 5);
     cache(
         &mut fixture.values[2],
@@ -488,7 +487,6 @@ fn invalid_recess_dimensions_and_unresolved_boolean_stay_native() {
     assert!(
         matches!(hole.head, HoleHead::Counterbore { diameter, .. } if diameter.get() == hole.diameter.get())
     );
-    // A slot-17 reference that resolves to no Boolean property stays native.
     let fixture = HoleFixture::new(0, 11, 5);
     assert!(fixture.project(&[(17, 999)]).is_none());
 }

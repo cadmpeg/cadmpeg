@@ -89,7 +89,6 @@ fn surfaces() -> Vec<SolvedSurfaceGeometry> {
 fn an_isocurve_has_the_points_of_its_surface() {
     for surface in surfaces() {
         for fixed in [SurfaceParameterAxis::U, SurfaceParameterAxis::V] {
-            // Past the apex of the cones the radius is negative.
             for at in [-7.5, -0.4, 0.0, 1.1, 2.9] {
                 let isoline = Isoline::of(&surface, fixed, at);
                 let curve =
@@ -130,7 +129,6 @@ fn a_line_starts_at_the_stated_parameter() {
         };
         assert_eq!(line.origin().get(), isoline.point(2.5));
         assert_eq!(curve.parameter(2.5), 0.0);
-        // The parameter of a line is its length.
         let length = isoline.point(4.5).distance(isoline.point(2.5));
         assert!((curve.parameter(4.5) - length).abs() < 1.0e-12);
     }
@@ -151,7 +149,6 @@ fn a_section_of_an_elliptic_cone_is_an_ellipse_and_one_of_radius_zero_is_no_curv
         let radii = [ellipse.major_radius().get(), ellipse.minor_radius().get()];
         assert_eq!(radii, [1.5 * ratio.max(1.0), 1.5 * ratio.min(1.0)]);
     }
-    // A torus that touches its axis has a section of radius zero there.
     let horn = SolvedSurfaceGeometry::Torus(torus(1.0, 1.0));
     assert!(section(&horn, std::f64::consts::PI).is_none());
     assert!(Isoline::of(

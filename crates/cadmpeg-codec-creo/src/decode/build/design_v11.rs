@@ -477,7 +477,6 @@ fn project_feature(
     let mut projected = operations::operation(record, stated)?;
     let settings = options::source_settings(record)?;
     if !settings.is_empty() {
-        // The sketch owns its settings; sketches::project writes them there.
         if let Some(destination) = projected.operation.source_settings_mut() {
             destination.extend(settings);
         } else if !matches!(projected.operation, FeatureOperation::Sketch(_)) {

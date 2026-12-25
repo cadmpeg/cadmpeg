@@ -85,7 +85,6 @@ fn single_hem_states_its_edge_and_stored_lengths() {
         option(options, "hem_form_code"),
         Some(NativeOption::Integer(Dimension::Literal(208)))
     ));
-    // The side slot is absent; the second note states the native form.
     assert_eq!(codes(&result), ["sheet-metal.hem-field-unread"; 2]);
 }
 
@@ -113,7 +112,6 @@ fn an_unreadable_edge_is_unread_and_the_hem_is_still_stated() {
     let result = decode(&Operand::BlankEdge, &[(96, Slot::Double(208.0))]);
     let (hem, _) = hem(&result);
     assert!(matches!(hem.edges.picks, Picks::Unread));
-    // The edge, radius, straight length, side and native form.
     assert_eq!(
         codes(&result)
             .iter()

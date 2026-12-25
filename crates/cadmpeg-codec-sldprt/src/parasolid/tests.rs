@@ -132,8 +132,6 @@ fn zlib_probe_payload(stream: &[u8], junk: usize) -> Vec<u8> {
 
 #[test]
 fn zlib_probe_work_cap_ends_the_probe_without_fusing_the_session() {
-    // Trailing zeros make deflate emit a compressed block, so the stream
-    // bytes do not appear literally in the payload.
     let mut stream = parasolid_payload("partition body", "SCH_SW_33103_11000");
     stream.extend([0; 512]);
     let within = zlib_probe_payload(&stream, 4);
@@ -394,7 +392,6 @@ fn a_malformed_chained_continuation_keeps_the_frames_before_it() {
         panic!("one stream: {:?}", extracted.streams.len());
     };
     assert_eq!(read.payload, stream);
-    // The bytes from the cut to the section end are reported for a give-up.
     let cut = payload.len() - 3..payload.len();
     assert_eq!(extracted.unread, [cut]);
 }
@@ -664,7 +661,6 @@ fn mesh_file_stream_pairs_with_preceding_body_stream() {
     );
     assert!(next_mesh_at > next_at && mesh_at > 0);
 
-    // Stopping at the next body stream prevents pairing past a stream without its own mesh file.
     let no_mesh_slice = [&streams[0], &streams[2], &streams[3]]
         .into_iter()
         .cloned()

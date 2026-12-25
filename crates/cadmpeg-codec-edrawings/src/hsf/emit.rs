@@ -823,9 +823,6 @@ fn emit_design(
         }
     }
 
-    // Attach active display arrangements to the active configuration when one
-    // exists so they are never forced into inactive configurations in the same
-    // scope.
     let scope_active_arrangements = if let Some(active_id) = active_config_id.as_ref() {
         if let Some(config) = ir
             .design
@@ -944,8 +941,6 @@ pub(super) fn emit(
     let single = instances.len() == 1 && structure.nodes.len() == 1;
     let sets = body_sets(structure, &instances);
 
-    // The library bodies in order of first use, each built for the first set
-    // that lists it; every later set that lists it gets a copy of its own.
     let mut order: Vec<usize> = Vec::new();
     let mut position: HashMap<usize, usize> = HashMap::new();
     let mut builds: Vec<(usize, String)> = Vec::new();
@@ -979,7 +974,6 @@ pub(super) fn emit(
         .then(|| sets.of_instance.keys().next().copied())
         .flatten();
 
-    // Bodies.
     let matcher = NodeMatcher::new(structure);
     let mut appearance =
         AppearanceContext::new(ctx, tree, structure, &matcher, materials_xml, ir, losses)?;
@@ -1393,7 +1387,6 @@ pub(super) fn emit(
     }
     structure_losses(structure, losses);
 
-    // Definitions: one part per body set with at least one built body.
     let mut part_definition: HashMap<usize, usize> = HashMap::new();
     let mut root_def_id: Option<ProductDefinitionId> = None;
     for (set_index, set) in sets.sets.iter().enumerate() {
@@ -1469,7 +1462,6 @@ pub(super) fn emit(
         return finish(ctx, ir, &mut admitted);
     }
 
-    // The assembly root and sub-assemblies.
     let root_definition = ir.model.product_definitions.len();
     let root_id = crate::ids::definition(root_definition);
     let document = structure
@@ -1925,7 +1917,6 @@ mod tests {
         s.include("/include library/shared/body0");
         s.close().close();
         s.close();
-        // Top-level unique node sharing the leaf name "assempart0".
         s.open("assempart0").open("part");
         s.include("/include library/shared/body0");
         s.close().close();

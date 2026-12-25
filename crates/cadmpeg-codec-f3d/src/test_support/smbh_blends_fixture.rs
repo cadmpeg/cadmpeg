@@ -426,8 +426,6 @@ fn synthetic_variable_blend_smbh_inner(
             surface.push(0x0a);
             t_dbl(surface, value);
         }
-        // Second interval `(T lo, F)`: a lower bound with an unbounded-above
-        // marker, or both bounds absent when `v_range` is `[None, None]`.
         for bound in v_range {
             match bound {
                 Some(value) => {

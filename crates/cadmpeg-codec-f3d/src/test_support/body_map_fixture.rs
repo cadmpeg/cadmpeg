@@ -218,7 +218,6 @@ fn empty_model_maps_archive(
     ];
     let mut records = vec![(10, 0), (20, snapshot_offset)];
     if parameters {
-        // Type-table rows 4 to 7 give the class tags 260 to 263.
         let scope_record = 1_100_u32;
         super::streams_fixture::append_parameter_scope(
             &mut bulk,

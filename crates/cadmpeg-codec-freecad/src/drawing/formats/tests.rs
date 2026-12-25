@@ -152,7 +152,6 @@ fn a_cosmetic_vertex_is_options_of_its_view_and_a_loss() {
             "fcstd:CosmeticVertexes.Tag": list(&[literal("text", tag)])
         })
     );
-    // A point that is not finite keeps its stored text.
     let broken = VERTEX.replace(r#"<Point X="2""#, r#"<Point X="nan""#);
     let (_, options, _) = decoded(&document("CosmeticVertexes", "CosmeticVertex", &broken, 1));
     assert_eq!(

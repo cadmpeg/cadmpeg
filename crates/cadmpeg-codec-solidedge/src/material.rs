@@ -91,7 +91,6 @@ fn variable(bytes: &[u8], name: &str, unit: u32) -> Option<f64> {
         .enumerate()
         .filter(|(_, window)| *window == pattern)
         .filter_map(|(at, _)| {
-            // The record is a zero word, an identifier, then the pattern.
             let zero = View::u32_le_at(bytes, at.checked_sub(8)?)?;
             (zero == 0).then(|| View::f64_le_at(bytes, at + pattern.len()))?
         });

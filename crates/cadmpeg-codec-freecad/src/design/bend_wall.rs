@@ -551,8 +551,6 @@ fn section(wall: &ReadWall, thickness: f64) -> Option<Section> {
     };
     let (sin, cos) = wall.angle.get().sin_cos();
     let run = (0.5 * wall.angle.get()).tan();
-    // `across` points from the outer face of the wall to its inner face, and
-    // `up` from the bend to the free end.
     let (across, up) = ([-sin, cos], [cos, sin]);
     let add = |[x, y]: [f64; 2], [u, v]: [f64; 2], scale: f64| [x + u * scale, y + v * scale];
     let inner_start = [-setback, 0.0];
@@ -807,8 +805,6 @@ impl<'a> StoredShapes<'a> {
             wall.corner = None;
         }
 
-        // The wall turns towards the face the edge lies on that is not the side
-        // of the plate. The shape tells which of the two that is.
         let matches = |wall: &ReadWall| {
             let mut explained = plate_vertices.to_vec();
             let each = edges.iter().zip(&shared).all(|(sides, shared)| {
@@ -990,8 +986,6 @@ impl<'a> StoredShapes<'a> {
         let [first, second] = normals.as_slice() else {
             return None;
         };
-        // Two planes that meet at an angle meet in a line, so the edge is
-        // straight.
         if [first.dot(*second), first.dot(along), second.dot(along)]
             .iter()
             .any(|cosine| cosine.abs() > EPS_PERPENDICULAR)

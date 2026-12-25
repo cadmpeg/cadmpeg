@@ -238,7 +238,6 @@ fn lift<'a>(
             })
         })
     };
-    // The graft of a path with no array index is its member's graft.
     let in_element = path.is_empty() || path.iter().any(|step| matches!(step, Step::Index(_)));
     let element = in_element
         .then(|| grafted_document(ir, empty, path))
@@ -273,9 +272,6 @@ fn accepts_key(
 ) -> Result<bool, serde_json::Error> {
     let mut document = document.clone();
     let key = probe_key(object_at_mut(&mut document, path)?);
-    // Keep every value probe independent by replacing the one key this
-    // sweep added. The callback only borrows the document, so no other
-    // field can carry state from the preceding value.
     for value in probe_values() {
         object_at_mut(&mut document, path)?.insert(key.clone(), value);
         if accepts(&document) {

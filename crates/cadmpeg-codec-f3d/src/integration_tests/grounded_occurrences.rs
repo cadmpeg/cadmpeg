@@ -148,8 +148,6 @@ fn names(step: Option<&StepRef>, record: u32) -> bool {
 #[test]
 fn a_pin_grounds_the_occurrence_it_names() {
     const FIRST: &[&str] = &["00000000-0000-4000-8001-000000000404"];
-    // The first key picks the placement. A path that starts at the nested
-    // occurrence states none.
     const IN_401: &[&str] = &[
         "00000000-0000-4000-8001-000000000401",
         "00000000-0000-4000-8001-000000000403",
@@ -159,8 +157,6 @@ fn a_pin_grounds_the_occurrence_it_names() {
         "00000000-0000-4000-8001-000000000403",
     ];
     const NESTED: &[&str] = &["00000000-0000-4000-8001-000000000403"];
-    // An occurrence below another one is grounded in another frame than that
-    // of its parent, unless it is grounded to its parent too.
     for (keys, record, steps, to_parent, frame_losses) in [
         (FIRST, 404, &[404][..], &[401][..], 0),
         (IN_401, 403, &[401, 403], &[401], 1),

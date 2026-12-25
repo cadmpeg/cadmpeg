@@ -58,7 +58,6 @@ fn tied_source_loops_with_one_id_per_bounded_face_select_the_sketch() {
 fn tied_source_loops_with_an_arc_select_the_sketch() {
     let bytes = filtered_region_bytes(|value| {
         tied_strip(value, 4, false, |entities| {
-            // The half circle over the frame top line.
             entities.push(
                 json!({"btType":"BTMSketchCurveSegment-155","entityId":"cap",
                 "startParam":0.0,"endParam":std::f64::consts::PI,"geometry":{

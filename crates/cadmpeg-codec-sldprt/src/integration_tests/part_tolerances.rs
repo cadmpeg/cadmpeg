@@ -141,7 +141,6 @@ fn a_written_part_keeps_the_resolution_its_bodies_store() {
     let mut ir = decoded.into_parts().0;
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert!((ir.tolerances.linear.get() - 1.0e-4).abs() <= COMPARISON_SLACK);
-    // The writer refuses a body or face name without a material.
     for body in &mut ir.geometry.bodies {
         body.name = None;
     }

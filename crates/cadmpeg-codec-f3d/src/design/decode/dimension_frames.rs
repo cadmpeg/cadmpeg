@@ -416,8 +416,6 @@ fn decode_standard_recipe_references(
     if View::u32_le_at(prefix, 22).is_none_or(|value| value == 0) {
         return Vec::new();
     }
-    // A recipe operand may carry several persistent names; each keeps the
-    // operand's offset so the names share the program's operand ordinal.
     let operand_starts = counted_operand_starts(prefix);
     let mut references = Vec::new();
     let mut at = 22usize;
@@ -546,11 +544,6 @@ fn decode_grouped_recipe_references(
 
     let mut references = Vec::new();
     let mut at = grouped_recipe::LEN;
-    // `group_count` is parsed, so both refusals below are reachable: a prefix
-    // shorter than the grouped-recipe header states no group at all, and a
-    // group count whose packed groups do not fit the prefix states no group
-    // this decoder can read. The multiplication states the same bound the
-    // division stated, without a divisor whose zero case no input reaches.
     let Some(available) = prefix.len().checked_sub(at) else {
         return Vec::new();
     };
@@ -736,8 +729,6 @@ fn scan_recipe_reference_operand<'a>(
 ) -> Option<ScannedRecipeReferenceOperand<'a>> {
     let selector = View::u32_le_at(prefix, at).filter(|value| *value != 0)?;
     let token_encoding_at = at.checked_add(4)?;
-    // A standard length-prefixed name closes with its discriminator, and every
-    // other name with zero or with its last reference.
     let finish = |token: &'a str, token_at: usize, integer_at: usize, standard: bool| {
         let token_integer = View::u32_le_at(prefix, integer_at)?;
         let count_at = integer_at.checked_add(4)?;

@@ -186,9 +186,6 @@ impl Parser<'_, '_, '_> {
                     cause,
                     super::LiteralAdmission::Required,
                 )?;
-                // The first statement of a name stands. A defective first
-                // statement gives the name up with it, so no later statement
-                // of the name is chosen in its place.
                 if let Some(id) = source_id {
                     if records.state_given_up(id) {
                         self.given_up_names.insert(id, part);
@@ -203,7 +200,6 @@ impl Parser<'_, '_, '_> {
                 "repeated instance name #{id}: the first statement stands; the copy at bytes {}..{} is not stated; exact source retained",
                 span.start, span.end
             );
-            // A copy equal to the statement that stands drops nothing.
             if records
                 .get(id)
                 .is_some_and(|first| first.partials == record.partials)
@@ -379,8 +375,6 @@ impl Parser<'_, '_, '_> {
         listing: &mut BTreeSet<u64>,
         omitted: &mut Vec<Range<usize>>,
     ) -> Result<(), ParseError> {
-        // Each edge is indexed once; each removed node unlocks its direct
-        // users.
         let mut reverse = BTreeMap::<u64, Vec<(u64, bool)>>::new();
 
         for (id, record) in records.iter() {

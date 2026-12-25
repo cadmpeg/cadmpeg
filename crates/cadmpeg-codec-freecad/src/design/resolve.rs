@@ -233,7 +233,6 @@ impl Resolver<'_> {
             }
             let shape = self.shapes.get(object)?;
             for subelement in link.subelements() {
-                // A mapped name ends with its indexed name after the last `.`.
                 let indexed = subelement.rsplit('.').next()?;
                 let index = indexed.strip_prefix(indexed_name)?.parse::<usize>().ok()?;
                 ids.push(self.entity(shape, indexed_name, index, entities)?);

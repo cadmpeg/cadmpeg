@@ -536,7 +536,6 @@ impl<'a, P> StoredSides<'a, P> {
     ) -> Self {
         use DesignExtrudeExtent as Form;
         let stored = prologue.direction_reversed();
-        // A signed distance gives the side that the prologue gives to the others.
         let signed = numbers.along.as_ref().filter(|_| !numbers.unsigned);
         let by_distance = match signed {
             Some(_) if stored => None,
@@ -775,7 +774,6 @@ pub(crate) fn read<'a>(
         } => match sides {
             Sides::Symmetric => TravelSides::Symmetric(travel_end(far)),
             Sides::One => TravelSides::One(travel_end(far)),
-            // A distance of 0 is no side.
             Sides::Two | Sides::Second if near.distance() == Some(0.0) => {
                 TravelSides::One(travel_end(far))
             }

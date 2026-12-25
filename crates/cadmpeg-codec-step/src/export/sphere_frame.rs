@@ -27,7 +27,6 @@ use super::{FastMap, FastSet};
 /// it has one face, it supports no construction, and no loop of the face
 /// states a parameter-space curve.
 pub(super) fn turned_spheres<'a>(tables: &ModelTables<'a>) -> FastMap<&'a str, SphereSurface> {
-    // `None` marks a surface that more than one face uses.
     let mut faces: FastMap<&'a str, Option<&'a Face>> = FastMap::default();
     for face in &tables.ir.geometry.faces {
         faces
@@ -70,7 +69,6 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     else {
         return None;
     };
-    // A negative radius is normalized through the written chart of the sphere.
     if sphere.radius().get() < 0.0 {
         return None;
     }

@@ -216,7 +216,6 @@ impl TryFrom<FeatureSwp104LeadingBranchWire> for FeatureSwp104LeadingBranch {
 
 #[cfg(test)]
 mod tests {
-    // Source frames are explicit; wire assertions exercise derived positions.
     use super::FeatureSwp104LeadingBranch;
     use cadmpeg_core::serde_erase::json;
 
@@ -298,5 +297,4 @@ mod tests {
     }
 }
 
-// The optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_witnessed_count, u8, "witnessed_count");

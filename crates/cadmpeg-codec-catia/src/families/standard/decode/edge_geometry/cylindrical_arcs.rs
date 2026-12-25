@@ -114,12 +114,6 @@ pub(in crate::families::standard::decode) fn ranges(
         }
     };
 
-    // Pre-pass: invalidate pre-assigned circular arc ranges that contradict
-    // topology so the fixed-point solver below can re-assign consistent arcs:
-    //  1) Two-edge circular loops where both edges chose the SAME overlapping
-    //     arc instead of complementary arcs (degenerate zero-area loop).
-    //  2) Coaxial circular edges on a revolution-surface loop that strictly
-    //     contain another vertex of a co-circular edge on the same circle.
     let mut invalidated = BTreeSet::<usize>::new();
     for face_topology in topology.faces() {
         for boundary in face_topology.boundaries() {
@@ -250,9 +244,6 @@ pub(in crate::families::standard::decode) fn ranges(
     };
 
     loop {
-        // Pass 1: Coaxial cylinder/cone/torus boundary loop witnesses
-        // (covers both 4-edge generator-checked cylinder strips and multi-edge
-        // curved faces, for circles and oblique cylinder-plane ellipses).
         let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
         for (face, face_topology) in topology.faces().iter().enumerate() {
             let Some(surface) = bindings
@@ -263,7 +254,6 @@ pub(in crate::families::standard::decode) fn ranges(
             else {
                 continue;
             };
-            // A sphere states no axis, so azimuth on it is not a boundary relation.
             let SurfaceGeometry::Solved(solved) = surface else {
                 continue;
             };
@@ -409,8 +399,6 @@ pub(in crate::families::standard::decode) fn ranges(
             continue;
         }
 
-        // Pass 2: Complementary 2-edge circular loops where one edge is ranged
-        // and the other shares the same circle and endpoints.
         let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
         for face_topology in topology.faces() {
             for boundary in face_topology.boundaries() {
@@ -460,9 +448,6 @@ pub(in crate::families::standard::decode) fn ranges(
             continue;
         }
 
-        // Pass 3: Unambiguous face-box disambiguation for unranged circular and
-        // elliptic edges where tessellation box shortfall prevented exact-zero
-        // fitting.
         let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
         for (row, incident_faces) in edge_incident_faces.iter().enumerate() {
             if active_ranges.contains_key(&row) || conflicted.contains(&row) {
@@ -493,11 +478,6 @@ pub(in crate::families::standard::decode) fn ranges(
             continue;
         }
 
-        // Pass 4: Complementary 2-edge circular loop pair breaking where both
-        // edges remain unranged (antipodal semicircles or non-antipodal
-        // complementary arcs invalidated by overlap). Resolves one pair at a
-        // time and re-enters Pass 1 so cylinder/cone walls propagate the
-        // choice consistently to the opposite rim.
         let mut broke_pair = false;
         'pair_search: for (face_idx, face_topology) in topology.faces().iter().enumerate() {
             for boundary in face_topology.boundaries() {
@@ -797,8 +777,6 @@ fn repair_revolution_single_wire_winding<'a>(
         }
     }
 
-    // Keep any 2-edge complementary circle loop partner synchronized if one edge
-    // was flipped above.
     if !flipped_edges.is_empty() {
         for face_topology in topology.faces() {
             for boundary in face_topology.boundaries() {
@@ -1121,8 +1099,6 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
         }
     }
 
-    // Keep any 2-edge complementary circle cap partner synchronized when a
-    // revolution-face edge flips after attachment.
     synchronize_ir_complementary_cap_arcs(
         ir,
         &IrTopologyLookup {
@@ -2232,8 +2208,6 @@ mod tests {
         let reference = Vector3::new(1.0, 0.0, 0.0);
         let circle = CircleCurve::try_new(center, axis, reference, 10.0).expect("circle");
         let ends = [Point3::new(10.0, 0.0, 0.0), Point3::new(-10.0, 0.0, 0.0)];
-        // Pos semicircle [0, PI] has +Y extreme at y=10.0. Set box Y to [-0.5, 9.9]
-        // so pos_gap = 0.10 mm (> STANDARD_FACE_BOUNDS_TOLERANCE, <= 0.5 mm) and neg_gap = 9.5 mm.
         let bounds = StandardFaceBounds {
             aabb_center: [
                 cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
@@ -2345,8 +2319,6 @@ mod tests {
         )
         .expect("ellipse");
         let ends = [Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 5.0, 0.0)];
-        // Box falls short of Y=5.0 by 0.1 mm (> STANDARD_FACE_BOUNDS_TOLERANCE): must return None
-        // so the deferred path charges GeometryConicBranchBoundsInferred.
         let excess_center = [
             FiniteReal::new(5.0).expect("finite"),
             FiniteReal::new(2.45).expect("finite"),
@@ -2364,8 +2336,6 @@ mod tests {
         };
         assert!(unambiguous_box_ellipse_range(&ellipse, ends, &[excess_box]).is_none());
 
-        // Two boxes covering the whole ellipse (so pos_raw == neg_raw == 0 in box_tie) and one box
-        // favoring pos: per-box strict inequality rejects because pos_raw < neg_raw fails in box_tie.
         let box_pos = StandardFaceBounds {
             aabb_center: [
                 FiniteReal::new(5.0).expect("finite"),
@@ -2507,7 +2477,6 @@ mod tests {
             source_object: None,
         });
 
-        // Vertices: v0=(10,0,0), v1=(-10,0,0), v2=(-10,0,5), v3=(10,0,5)
         let coords = [
             Point3::new(r, 0.0, 0.0),
             Point3::new(-r, 0.0, 0.0),
@@ -2532,12 +2501,11 @@ mod tests {
             })
             .collect();
 
-        // Curves: 0,1 = bottom/top horizontal circles (r=10), 2,3 = vertical seams, 4 = complementary cap half-circle
-        let c0 = add_circle(&mut ir, 0, 0.0, r); // flipped edge: stored wrong complementary arc [PI, TAU] (wraps long way on cylinder)
+        let c0 = add_circle(&mut ir, 0, 0.0, r);
         let c1 = add_circle(&mut ir, 1, 5.0, r);
         let c2 = add_line(&mut ir, 2, coords[1], Vector3::new(0.0, 0.0, 1.0));
         let c3 = add_line(&mut ir, 3, coords[3], Vector3::new(0.0, 0.0, -1.0));
-        let c4 = add_circle(&mut ir, 4, 0.0, r); // partner cap arc currently [0, PI] -> overlaps [0, PI] once e0 flips!
+        let c4 = add_circle(&mut ir, 4, 0.0, r);
 
         let eids: Vec<_> = (0..5)
             .map(|i| EdgeId::mint(format!("catia:test:edge#{i}")).expect("eid"))
@@ -2563,7 +2531,6 @@ mod tests {
             });
         }
 
-        // Pcurve on cylinder coedge for e0 (will be dropped + charged) and on plane cap coedge for e0 (will be rebuilt!).
         let pc_cyl = PcurveId::mint("catia:test:pc#cyl").expect("pc_cyl");
         let pc_cap = PcurveId::mint("catia:test:pc#cap").expect("pc_cap");
         let dummy_line =
@@ -2589,14 +2556,6 @@ mod tests {
             .map(|i| CoedgeId::mint(format!("catia:test:co#{i}")).expect("co"))
             .collect();
 
-        // Cylinder wire loop (4 edges): e0(v0->v1, wrong PI..TAU!), e2(v1->v2), e1(v1->v0 rev -> v0..v3? Wait: e1 is v1->v0 so Forward walks u=PI->0 -> du=-PI; e2 is v1->v2 (du=0), e3 is v3->v0 (du=0)):
-        // Wait: make e0 v0->v1 with Forward sense + [PI, TAU] -> u=0..PI? Wait: e0 has [PI, TAU] so its circle arc goes (-10,0)->(0,-10)->(10,0) = PI..2PI (`du = -PI` if Forward v0->v1!). e1 has [0, PI] from v1->v0 (Reverse along u = PI..0 -> du = -PI!).
-        // Wait: e0 goes u=0 -> -PI (du=-PI) AND e1 goes u=PI -> 0 (du=-PI)? That gives net du = -TAU! Flipping e0 to [0, PI] makes e0 go 0 -> +PI (+PI) and e1 go PI -> 0 (-PI) -> net du = 0!
-        // Look at exact orientations on cylinder:
-        // co0: e0 Forward, v0(u=0,z=0) -> v1(u=PI,z=0) (range PI..TAU goes 2PI -> PI, du=-PI!)
-        // co1: e2 Forward, v1(u=PI,z=0) -> v2(u=PI,z=5), du=0
-        // co2: e1 Forward, v1..v0? No, v2(u=PI,z=5) -> v3(u=0,z=5): e1 ends=(1,0) so Forward is v2->v3, range [0, PI] goes from u=PI -> 0, du=-PI!
-        // co3: e3 Forward, v3(u=0,z=5) -> v0(u=0,z=0), du=0
         let push_co = |ir: &mut CadIr,
                        idx: usize,
                        owner_loop: &LoopId,
@@ -2657,7 +2616,6 @@ mod tests {
             Sense::Forward,
             None,
         );
-        // 2-edge planar cap on e0 + partner e4 (originally [0, PI], which overlaps flipped e0 = [0, PI]!)
         push_co(
             &mut ir,
             4,
@@ -2748,14 +2706,12 @@ mod tests {
             ir.geometry.edges[4].param_range().map(FiniteVector::get),
             Some([PI, TAU])
         );
-        // Non-planar cylinder pcurve must be dropped with dedicated loss code.
         assert!(ir.geometry.coedges[0].pcurves.is_empty());
         assert!(!ir.geometry.pcurves.iter().any(|p| p.id == pc_cyl));
         assert!(refusal.take_notes().iter().any(|n| n.code
             == crate::loss::CatiaLossCode::GeometryRevolutionWindingPcurvesDropped
                 .note("")
                 .code));
-        // Coplanar planar cap pcurve must be rebuilt cleanly rather than dropped.
         assert_eq!(ir.geometry.coedges[4].pcurves.len(), 1);
         assert_eq!(
             crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges(

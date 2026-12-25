@@ -281,8 +281,6 @@ pub(crate) fn resolve_sketch_derivation_sources(
         matches.next().is_none().then_some(index)
     };
 
-    // The history and the state that a scope commits: the one that the scope
-    // binds, else the one that stores the state id alone.
     let state_of = |scope_id: &str, state_id: i64| -> Option<(usize, usize)> {
         let bound = inputs
             .scope_histories
@@ -302,8 +300,6 @@ pub(crate) fn resolve_sketch_derivation_sources(
         })
     };
 
-    // Whether a scope can commit the state to the history: the history stores
-    // the state id, and the scope binds no other history.
     let can_commit_to = |history_index: usize, scope_id: &str, state_id: i64| -> bool {
         let bound = inputs
             .scope_histories
@@ -315,10 +311,6 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 .iter()
                 .any(|state| state.state_id == state_id)
     };
-    // Whether the source of a recipe is a match outside the state of the body
-    // that its selection names, or the selection sets its flag byte and the
-    // stored results are not the projection of the match. A single history
-    // leaves no choice.
     let history_assumed =
         |job: &PreparedJob<'_>, history_index: usize, state_id: i64, projected: bool| -> bool {
             let named = job.body_state.is_some_and(|(body_history, body_state)| {
@@ -1194,7 +1186,6 @@ fn parse_direct_selection_targets(
         return None;
     }
     cursor = after_context;
-    // Two GUIDs, serialization form 0, count 1.
     let tag_two = View::u32_le_at(bytes, cursor)?;
     let form = View::u32_le_at(bytes, cursor.checked_add(4)?)?;
     let one = View::u32_le_at(bytes, cursor.checked_add(8)?)?;
@@ -1359,9 +1350,6 @@ fn may_precede(
 ) -> bool {
     match ctx.source_ordinals.get(&(ctx.stream, owner)) {
         Some(&owner_ordinal) => owner_ordinal < sketch_ordinal,
-        // Sketch entity owners use the sketch record index, which can differ
-        // from the owning `DesignParameterScope` index; `state_picks` enforces
-        // strict `FeatureOrder` against the projected ordered container tree.
         None => owner != sketch_reference,
     }
 }
@@ -2470,8 +2458,6 @@ mod tests {
     }
 
     fn box_corner_topology() -> AsmHistoricalTopology {
-        // Faces 10, 20, 30 meet uniquely at vertex 1000.
-        // Faces 10 and 20 share only edge 100.
         let relation = |owner_ref, member_refs| AsmHistoricalRelation {
             owner_ref,
             member_refs,
@@ -2593,50 +2579,42 @@ mod tests {
         let topology = box_corner_topology();
         let mut caches = SketchDerivationCaches::default();
 
-        // Direct unique edge tag.
         let mut refs = vec![recipe_ref("7", 700, 10)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             Some(100)
         );
 
-        // Ambiguous direct edge tag without narrowing face intersection -> None.
         let mut refs = vec![recipe_ref("8", 700, 10)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             None
         );
 
-        // Intersection of two edge tag sets narrows to 100.
         let mut refs = vec![recipe_ref("8", 700, 10), recipe_ref("7", 700, 20)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             Some(100)
         );
 
-        // Two distinct uniquely named faces (10, 20) share only edge 100.
         let mut refs = vec![recipe_ref("1", 500, 10), recipe_ref("2", 500, 20)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             Some(100)
         );
 
-        // One face alone cannot uniquely prove an edge.
         let mut refs = vec![recipe_ref("1", 500, 10)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             None
         );
 
-        // Ambiguous face tag resolves to no edge.
         let mut refs = vec![recipe_ref("9", 600, 10), recipe_ref("2", 500, 20)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             None
         );
 
-        // Primary-side face pair resolves edge 100 even when a third fan face
-        // (30) is also present in the recipe references.
         let primary_side_program = [
             -1, -1, 2, 0, -1, 1, -1, 2, -1, 3, 1, -1, 0, -1, 2, -1, 0, 0, -1, 3, 0, -1, 0, -1, 0,
             -1, 0, 0, -1,
@@ -2686,7 +2664,6 @@ mod tests {
             .unwrap()
         };
 
-        // Faces 10, 20, 30 meet uniquely at vertex 1000.
         let mut recipe = make_recipe(vec![
             recipe_ref("1", 500, 10),
             recipe_ref("2", 500, 20),
@@ -2697,35 +2674,25 @@ mod tests {
             Some(1000)
         );
 
-        // Faces 10 and 20 share vertices 1000 and 1001 -> ambiguous -> None.
         let mut recipe = make_recipe(vec![recipe_ref("1", 500, 10), recipe_ref("2", 500, 20)]);
         assert_eq!(
             resolve_vertex_source(&mut recipe, &topology, &mut caches).unwrap(),
             None
         );
 
-        // Ambiguous face tag -> None.
         let mut recipe = make_recipe(vec![
             recipe_ref("9", 600, 10),
             recipe_ref("2", 500, 20),
             recipe_ref("3", 500, 30),
         ]);
-        // Faces {10, 20} share boundary vertices {1000, 1001, 1002, 1003};
-        // intersecting with face 20 ({1000, 1001, 1003}) and face 30
-        // ({1000, 1002, 1003}) still leaves {1000, 1003} -> ambiguous -> None.
         assert_eq!(
             resolve_vertex_source(&mut recipe, &topology, &mut caches).unwrap(),
             None
         );
 
-        // Multi-candidate face tag ("9" -> faces 10 and 20) narrowed with face 30
-        // uniquely resolves to vertex 1000 even when the vertex has no carrier
-        // point position.
         let mut topology_no_pos = topology.clone();
         topology_no_pos.vertex_points.clear();
         topology_no_pos.point_positions.clear();
-        // Remove vertex 1003 from face 20's extra edge so face 30 and {10,20}
-        // share only vertex 1000.
         let mut topology_unique = topology_no_pos;
         topology_unique.persistent_subentity_tags.push(tag(
             AsmHistoricalEntityKind::Face,
@@ -2739,10 +2706,6 @@ mod tests {
             "10",
             610,
         ));
-        // Face 10 boundary: edges 100(1000,1001), 101(1000,1002) -> {1000,1001,1002}
-        // Face 20 boundary: edges 100(1000,1001), 102(1000,1003) -> {1000,1001,1003}
-        // Union of {10, 20}: {1000,1001,1002,1003}; replace edge 103 endpoints so
-        // face 30 only shares vertex 1000 with face 10:
         topology_unique.vertices.push(1004);
         topology_unique.vertices.push(1005);
         topology_unique.edge_vertices = vec![
@@ -2768,9 +2731,6 @@ mod tests {
             },
         ]
         .into();
-        // Face 30 boundary: edges 101(1000,1002), 103(1002,1005) -> {1000,1002,1005}
-        // Face 20 boundary: edges 100(1000,1001), 102(1000,1004) -> {1000,1001,1004}
-        // Intersection of {10, 20}, 20, and 30 leaves only vertex 1000.
         let mut recipe = make_recipe(vec![
             recipe_ref("10", 610, 10),
             recipe_ref("2", 500, 20),
@@ -2782,7 +2742,6 @@ mod tests {
             Some(1000)
         );
 
-        // Disjoint/missing vertex tag -> None.
         let mut recipe = make_recipe(vec![recipe_ref("99", 500, 10)]);
         assert_eq!(
             resolve_vertex_source(&mut recipe, &topology_unique, &mut caches_unique).unwrap(),
@@ -2864,7 +2823,6 @@ mod tests {
                 scope_id: "s4",
                 state_id: 2,
             },
-            // Forward-ordered scope after sketch ordinal 5 must be excluded.
             HistoryScopeEntry {
                 ordinal: 6,
                 scope_id: "s5",
@@ -2879,8 +2837,6 @@ mod tests {
             &histories_by_id,
             &histories,
         );
-        // Only h_b's latest preceding state (20) is eligible; h_a is primary
-        // and h_c is forward-ordered after ordinal 5.
         let summary: Vec<(&str, i64)> = siblings
             .iter()
             .map(|&(h_idx, s_idx)| {
@@ -2893,7 +2849,6 @@ mod tests {
         assert_eq!(summary, vec![("h_b", 20)]);
         assert!(known);
 
-        // History h_b does not hold the state of this scope.
         let absent = [HistoryScopeEntry {
             ordinal: 3,
             scope_id: "s3",
@@ -3002,7 +2957,6 @@ mod tests {
         }
         let mut recipe = vec![0; 10];
         words(&mut recipe, &[1, 3, 1]);
-        // One operand: selector, token, token integer, one reference, zero.
         words(&mut recipe, &[1]);
         lp_ascii(&mut recipe, "7");
         words(&mut recipe, &[7, 1, 700, 0]);
@@ -3183,13 +3137,11 @@ mod tests {
         let all = [BODY_SCOPE, COPY_SCOPE, SKETCH];
         let histories = [body.clone(), copy.clone()];
         assert_eq!(projected_edge_source(0, &all, &histories), on_body(false));
-        // The body is the last changed one.
         let body_last = [COPY_SCOPE, BODY_SCOPE, SKETCH];
         assert_eq!(
             projected_edge_source(0, &body_last, &histories),
             on_body(false)
         );
-        // The flag byte keeps the source and marks it as assumed.
         assert_eq!(projected_edge_source(1, &all, &histories), on_body(true));
         assert_eq!(
             projected_edge_source(1, &body_last, &histories),
@@ -3199,14 +3151,12 @@ mod tests {
             projected_edge_source(1, &[BODY_SCOPE, SKETCH], &histories[..1]),
             on_body(false)
         );
-        // The history of the body holds no match.
         let histories = [unmatched, copy.clone()];
         assert_eq!(projected_edge_source(0, &all, &histories), on_copy(true));
         assert_eq!(
             projected_edge_source(0, &body_last, &histories),
             on_copy(true)
         );
-        // No scope creates the body, with two histories and with one.
         let without_creator = [COPY_SCOPE, SKETCH];
         let histories = [body, copy.clone()];
         assert_eq!(
@@ -3224,7 +3174,6 @@ mod tests {
         use crate::history_records::{
             AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
         };
-        // The edge 100 runs from (1, 0, 5) to (4, 0, 5) + `shift`.
         let with_edge = |mut history: AsmHistory, shift: f64| {
             crate::test_support::history::edit(&mut history, 0, |topology, _| {
                 topology.points = vec![50, 51].into();
@@ -3279,12 +3228,10 @@ mod tests {
             projected_edge_source_with(1, &all, &histories, line(4.0).as_ref()),
             on_body(false)
         );
-        // The line starts at an end of the edge and ends elsewhere.
         assert_eq!(
             projected_edge_source_with(1, &all, &histories, line(6.0).as_ref()),
             on_body(true)
         );
-        // The line is the projection of the edge of the copy.
         let histories = [with_edge(body, 2.0), with_edge(copy, 0.0)];
         assert_eq!(
             projected_edge_source_with(1, &all, &histories, line(4.0).as_ref()),
@@ -3333,8 +3280,6 @@ mod tests {
                 state_id: 10,
             },
         ];
-        // When primary is absent, both preceding sibling histories are returned
-        // (most recent first), so uniqueness check rejects ambiguous hits.
         let (siblings, _) = preceding_sibling_history_state_indices(
             Some(&entries),
             3,
@@ -3371,14 +3316,14 @@ mod tests {
 
     fn synth_meta_types() -> Vec<(String, u32)> {
         vec![
-            (DIRECT_SELECTION_GUID.to_owned(), 1), // tag 256
-            (CARRIER_POINT_GUID.to_owned(), 0),    // tag 257
-            (CARRIER_LINE_GUID.to_owned(), 0),     // tag 258
-            (CARRIER_ARC_GUID.to_owned(), 0),      // tag 259
-            (TRACKING_WRAPPER_GUID.to_owned(), 2), // tag 260
-            (POINT_IDENTITY_GUID.to_owned(), 0),   // tag 261
-            (CURVE_IDENTITY_GUID.to_owned(), 0),   // tag 262
-            (CARRIER_SPLINE_GUID.to_owned(), 2),   // tag 263
+            (DIRECT_SELECTION_GUID.to_owned(), 1),
+            (CARRIER_POINT_GUID.to_owned(), 0),
+            (CARRIER_LINE_GUID.to_owned(), 0),
+            (CARRIER_ARC_GUID.to_owned(), 0),
+            (TRACKING_WRAPPER_GUID.to_owned(), 2),
+            (POINT_IDENTITY_GUID.to_owned(), 0),
+            (CURVE_IDENTITY_GUID.to_owned(), 0),
+            (CARRIER_SPLINE_GUID.to_owned(), 2),
         ]
     }
 
@@ -3549,24 +3494,20 @@ mod tests {
             resolve_body_slot_in_state(Some("h_a"), 5, &history, &live_topology),
             Some(1)
         );
-        // Bound to another history -> rejected.
         assert_eq!(
             resolve_body_slot_in_state(Some("h_b"), 5, &history, &live_topology),
             None
         );
-        // Body no longer live in entering state -> rejected.
         let mut dead_topology = box_corner_topology();
         dead_topology.bodies = vec![2].into();
         assert_eq!(
             resolve_body_slot_in_state(Some("h_a"), 5, &history, &dead_topology),
             None
         );
-        // Missing creator state -> rejected.
         assert_eq!(
             resolve_body_slot_in_state(Some("h_a"), 99, &history, &live_topology),
             None
         );
-        // Multiple inserted bodies -> rejected.
         let multi = body_state_with_inserted("h_a", 5, vec![1, 2]);
         assert_eq!(
             resolve_body_slot_in_state(Some("h_a"), 5, &multi, &live_topology),
@@ -3587,7 +3528,6 @@ mod tests {
         ordinals.insert((stream, 100), 1u64);
         ordinals.insert((stream, 200), 2u64);
 
-        // Wrapped (+174 -> CB4F4CC2 -> D95DBAC0).
         let mut bytes = Vec::new();
         let header = write_direct_member(&mut bytes, 447, 454);
         let c_start = write_header(&mut bytes, "257", 454);
@@ -3610,13 +3550,11 @@ mod tests {
             resolve_direct_selection_member(&member_ctx, &header, 200, 2),
             Some((SketchDerivationSketchEntityKind::Point, pt.id.clone(), 100))
         );
-        // Forward-ordered (owner ordinal 1 >= sketch ordinal 1) -> rejected.
         assert_eq!(
             resolve_direct_selection_member(&member_ctx, &header, 200, 1),
             None
         );
 
-        // Direct (+170..176 == [0, 1, 0, 0, 0, 0], ref at +176 -> D95DBAC0).
         let mut bytes2 = Vec::new();
         let header2 = write_direct_member(&mut bytes2, 447, 454);
         let c2 = write_header(&mut bytes2, "257", 454);
@@ -3638,7 +3576,6 @@ mod tests {
             ),
             Some((SketchDerivationSketchEntityKind::Point, pt.id.clone(), 100))
         );
-        // Duplicate/ambiguous point entry -> rejected.
         let mut ambiguous = HashMap::new();
         ambiguous.insert((stream, 100, 131), None);
         assert_eq!(
@@ -3678,7 +3615,7 @@ mod tests {
         let c_start = write_header(&mut bytes, "258", 1427);
         bytes.resize(c_start + 69, 0);
         write_local_ref(&mut bytes, 1430);
-        bytes.push(0); // +80
+        bytes.push(0);
         write_local_ref(&mut bytes, 1432);
         write_wrapper(&mut bytes, 1430, 1431, false);
         write_point_id(&mut bytes, 1431, 100, 120);
@@ -3705,7 +3642,6 @@ mod tests {
             ))
         );
 
-        // Two shared incident curves -> ambiguous, rejected.
         let p2_amb = synth_sketch_point(stream, 556, 100, 121, vec![600, 601]);
         let mut amb_points = HashMap::new();
         amb_points.insert((stream, 100, 120), Some(&p1));
@@ -3740,7 +3676,7 @@ mod tests {
         let header = write_direct_member(&mut bytes, 3577, 3801);
         let c_start = write_header(&mut bytes, "259", 3801);
         bytes.resize(c_start + 121, 0);
-        write_local_ref(&mut bytes, 3802); // ends at c_start + 132
+        write_local_ref(&mut bytes, 3802);
         write_wrapper(&mut bytes, 3802, 3803, true);
         write_curve_id(&mut bytes, 3803, 100, 165, 113);
         let offsets = IndexedRecordOffsets::build(&bytes);
@@ -3763,7 +3699,6 @@ mod tests {
                 100
             ))
         );
-        // Self-reference (owner == sketch_reference) -> rejected.
         assert_eq!(
             resolve_direct_selection_member(
                 &DirectSelectionContext {
@@ -3819,8 +3754,6 @@ mod tests {
         assert_eq!(par, ser);
         assert_eq!(par.len(), 3);
 
-        // With a tight nesting limit that forces refusal on fork commit, the helper
-        // falls back serially and returns the exact same results.
         let mut tight = cadmpeg_core::decode::DecodePolicy::service();
         tight.limits.max_recursion_depth = 0;
         let (ctx_tight, _) = DecodeContext::from_root_bytes(&[], &arena, &tight).unwrap();
@@ -3872,7 +3805,6 @@ mod tests {
             resolve_direct_selection_member(&member_ctx, &header, 200, 2),
             Some((SketchDerivationSketchEntityKind::Point, pt.id.clone(), 100))
         );
-        // Forward-ordered sketch -> rejected.
         assert_eq!(
             resolve_direct_selection_member(&member_ctx, &header, 200, 1),
             None
@@ -4078,7 +4010,6 @@ mod tests {
             100,
         ));
 
-        // The arc carrier, and a carrier class that names no sketch entity.
         for carrier_tag in ["259", "256"] {
             assert_eq!(
                 resolve_by_nested_identity(
@@ -4091,7 +4022,6 @@ mod tests {
                 on_curve
             );
         }
-        // The 49-byte form of the curve identity.
         let marked = |count: u32| {
             move |bytes: &mut Vec<u8>, record: u32| {
                 write_header(bytes, "262", record);
@@ -4107,7 +4037,6 @@ mod tests {
             resolve_by_nested_identity("259", marked(0), &points, &curves, &ordinals),
             on_curve
         );
-        // A property count without its properties.
         assert_eq!(
             resolve_by_nested_identity("259", marked(1), &points, &curves, &ordinals),
             None
@@ -4150,15 +4079,10 @@ mod tests {
             )
         };
         assert!(resolve(100, 165, &earlier).is_some());
-        // The owner follows the sketch.
         assert_eq!(resolve(100, 165, &later), None);
-        // The owner is the sketch.
         assert_eq!(resolve(200, 165, &earlier), None);
-        // Two curves have the identity.
         assert_eq!(resolve(100, 166, &earlier), None);
-        // No curve has the identity.
         assert_eq!(resolve(100, 167, &earlier), None);
-        // The nested record has another class.
         assert_eq!(
             resolve_by_nested_identity(
                 "259",
@@ -4204,25 +4128,21 @@ mod tests {
                 Some(999)
             );
         }
-        // 190-byte transform locator -> rejected.
         let (bytes, offsets) = build(190, 0, 200, 777, 0);
         assert_eq!(
             is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
             None
         );
-        // Wrong scope ref -> rejected.
         let (bytes, offsets) = build(62, 1, 201, 777, 0);
         assert_eq!(
             is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
             None
         );
-        // Zero nested ref -> rejected.
         let (bytes, offsets) = build(62, 1, 200, 0, 0);
         assert_eq!(
             is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
             None
         );
-        // Nonzero trailing byte -> rejected.
         let (bytes, offsets) = build(62, 1, 200, 777, 1);
         assert_eq!(
             is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),

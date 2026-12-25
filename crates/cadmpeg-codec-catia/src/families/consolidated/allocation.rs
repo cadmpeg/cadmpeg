@@ -251,7 +251,6 @@ fn bridge_allocation_gap(
         return None;
     }
     let gap_len = end - start;
-    // Copy only the bounded logical gap bytes (handles extent-spanning gaps too).
     let mut logical = 0usize;
     let mut gap = Vec::new();
     let mut borrowed: Option<&[u8]> = None;

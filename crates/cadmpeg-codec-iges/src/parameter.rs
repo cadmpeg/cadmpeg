@@ -83,7 +83,6 @@ pub(crate) struct Token {
 
 impl Serialize for Token {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
             end: usize,
@@ -647,10 +646,6 @@ fn analyze_trailing_pointer_groups_from_end(
     directory: &impl DirectoryMap,
     primary_end: Option<usize>,
 ) -> TrailingPointerAnalysis {
-    // IGES defines the group order and pointer classes, but the entity table
-    // supplies NV when it defines the primary layout. Use that table boundary
-    // before applying the generic CADIR recovery for an entity without a
-    // registered layout.
     let mut candidates = match primary_end {
         Some(start) => {
             let prefix = non_integer_prefix(record);
@@ -1358,8 +1353,6 @@ fn entity_primary_end_for_global_table_in(
 }
 
 #[cfg(test)]
-// Keep the legacy test fixture adapter global_table-explicit so it cannot be used
-// by production assembly when a file's resolved global_table is available.
 fn entity_primary_end(
     record: &ParameterRecord,
     directory: &BTreeMap<u32, &DirectoryEntry>,
@@ -1926,10 +1919,6 @@ fn pointer_group_candidate_with_prefix(
     let property_count = record
         .raw_integer(property_count_index)
         .and_then(|value| usize::try_from(value).ok())?;
-    // A table-defined primary boundary is exact, so an explicitly encoded
-    // `0,0` suffix is a valid empty pair of groups. Generic recovery has no
-    // evidence for such a boundary and must not infer one from arbitrary
-    // zeros inside an entity's primary data.
     if !allow_empty && association_count == 0 && property_count == 0 {
         return None;
     }
@@ -2847,8 +2836,6 @@ fn declared_range(entry: &DirectoryEntry, census: &Range<u32>) -> DeclaredRange 
     let (Some(start), Some(count)) = (start, count) else {
         return DeclaredRange::Unusable;
     };
-    // `Range<u32>` states its own length as an index; an empty or inverted
-    // census states zero cards.
     let cards = census.len();
     if bounded_len(u64::from(count), 1, cards).is_none() {
         return DeclaredRange::CardMissing;
@@ -3072,8 +3059,6 @@ fn resolve_ownership<'a>(
         }
     }
     let census = lines.census()?;
-    // The back-pointer runs serve only entries without a usable declared
-    // range, so the census is grouped by owner on first use.
     let named_by = std::cell::OnceCell::<BTreeMap<u32, Vec<u32>>>::new();
     let named_by = || {
         named_by.get_or_init(|| {
@@ -3100,8 +3085,6 @@ fn resolve_ownership<'a>(
         }
     }
     let mut conflicted = overlapping_ranges(&declared);
-    // Every usable declared range lies inside the census, so each claimed
-    // card has a slot.
     let mut claimed = vec![None::<u32>; lines.lines.len()];
     for (sequence, range) in &declared {
         if conflicted.contains(sequence) {
@@ -3310,9 +3293,6 @@ pub(crate) fn assemble(
     );
     let mut recoveries = FramingRecoveries::default();
     let ownership = resolve_ownership(directory, &lines, &mut recoveries)?;
-    // Each entity reads only its own cards, so chunks of entities tokenize
-    // on worker threads; the results join in entity order, and the first
-    // error in that order is the one a serial pass returns.
     let assembled = Schedule::default().map_chunks(&ownership, TOKENIZE_CHUNK, |owned| {
         assemble_owned(owned, &lines, global)
     });

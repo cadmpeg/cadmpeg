@@ -133,7 +133,6 @@ pub(crate) struct DesignRecipeReference {
     pub(crate) operand_offset: Option<u64>,
 }
 
-// The optional key names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_operand_offset, u64, "operand_offset");
 
 /// Byte width of the u32 selector field of a recipe reference.
@@ -909,7 +908,6 @@ impl DesignDimensionAnnotationFrame {
                 return Err("return_member_offsets disagree with frame layout".into());
             }
         }
-        // The return members must be the operands' geometry indices as a multiset.
         let operand_members = draft
             .operands
             .iter()
@@ -1651,7 +1649,6 @@ impl TryFrom<DesignDimensionLocusGroupWire> for DesignDimensionLocusGroup {
 
 #[cfg(test)]
 impl From<DesignDimensionLocusGroup> for DesignDimensionLocusGroupWire {
-    // Output cardinalities are bounded by already-materialized input vectors.
     #[allow(clippy::disallowed_methods)]
     fn from(value: DesignDimensionLocusGroup) -> Self {
         let constraint_kinds = constraint_kinds_from_state(u64::from(value.state)).0;

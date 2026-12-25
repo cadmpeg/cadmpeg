@@ -121,7 +121,6 @@ fn a_cavity_belongs_to_the_smallest_shell_around_it() {
     ];
     let (solids, assumed) = stated_roles(&region_of(&nested)).expect("separated shells");
     assert_eq!(solids, vec![vec![1, 2], vec![3, 0]]);
-    // The first cavity also lies in the box of the outer solid.
     let assumed = assumed.expect("two boxes hold the first cavity");
     assert!(assumed.contains("in the boxes of 2 shells"), "{assumed}");
 }

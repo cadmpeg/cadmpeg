@@ -349,8 +349,6 @@ fn map_two_chart_endpoint_sets(
     let missing_surface_paths = usize::from(!mapped[0]) + usize::from(!mapped[1]);
     let mut unevaluable_paths = 0;
     let mut mismatch = false;
-    // A sample that leaves the finite range is a mapped sample; it agrees
-    // with no sample on the other chart.
     for sample in &pcurve.samples {
         let mut points: [Option<Result<FinitePoint3, Point3>>; 2] = [None, None];
         for face_index in 0..2 {
@@ -1000,8 +998,6 @@ fn map_pcurve_paths(
             result.missing_surfaces += 1;
             continue;
         };
-        // A non-finite endpoint is a mapped endpoint; the path comparisons
-        // read it as a mismatch.
         let [first, second] = endpoints.map(|uv| -> Result<_, cadmpeg_core::CodecError> {
             let point = match cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(
@@ -1037,8 +1033,6 @@ fn pcurve_endpoint_evidence_from_mapped_with_tolerance(
     tolerance: f64,
 ) -> Option<PcurveEndpointEvidence> {
     let first = mapped.first()?.endpoints;
-    // An endpoint outside the finite range agrees with no endpoint, so a
-    // path that reaches one forms no evidence.
     let admitted = first.map(finite_model_point);
     mapped
         .iter()
@@ -1411,7 +1405,6 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         let Some(first) = candidates.first().copied() else {
             continue;
         };
-        // An endpoint outside the finite range agrees with no endpoint.
         let admitted = first.points.map(finite_model_point);
         if candidates.iter().all(|candidate| {
             admitted
@@ -1508,8 +1501,6 @@ fn sampled_planar_circle_carrier(
     if radius <= EPS_NEAR_ZERO || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT {
         return None;
     }
-    // curve_contains_points scales its circle tolerance with the radius, so
-    // gate every sample on the absolute on-curve residual here.
     if points.iter().any(|point| {
         ((point[0] - center_u).hypot(point[1] - center_v) - radius).abs()
             > EPS_SAMPLED_PLANAR_CIRCLE
@@ -1578,8 +1569,6 @@ pub(in crate::decode) fn linear_pcurve_carrier(
     } else {
         return None;
     };
-    // The first stored value as it is: a mean with a second one that differs by
-    // rounding tilts a circle that the file states exactly.
     let isoline = Isoline::of(surface, fixed, start[coordinate])?;
     let curve = isoline.curve(start[1 - coordinate])?;
     Some(CurveGeometry::Solved(curve.geometry))
@@ -1736,8 +1725,6 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 return Ok(false);
             };
             let geometry = source_carriers.surface_geometry(surface);
-            // A path whose endpoint evaluates to a non-finite point is
-            // evaluable; only an endpoint with no value is not.
             let mut evaluable = true;
             for uv in endpoints {
                 match cadmpeg_ir::eval::decode::outer_refusal(
@@ -2154,7 +2141,6 @@ pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
     incident_curves: &BTreeMap<u32, Vec<&CurveGeometry>>,
     authoritative_points: &BTreeMap<u32, [f64; 3]>,
 ) -> BTreeMap<u32, [f64; 3]> {
-    // A point outside the finite range agrees with no point.
     let agree = |first: [f64; 3], second: [f64; 3]| {
         finite_model_point(first)
             .zip(finite_model_point(second))
@@ -2312,8 +2298,6 @@ pub(super) fn native_pcurve_midpoint(
     endpoints: [[f64; 2]; 2],
     edge_points: [[f64; 3]; 2],
 ) -> Result<Option<[f64; 3]>, cadmpeg_core::CodecError> {
-    // A point outside the finite range, mapped or on the edge, aligns with
-    // no point.
     let [first, second] = endpoints.map(|uv| {
         cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
             ctx, surface, uv[0], uv[1],
@@ -2332,8 +2316,6 @@ pub(super) fn native_pcurve_midpoint(
         .into_iter()
         .any(|matches| matches)
         .then_some(()));
-    // A midpoint outside the finite range is returned as the evaluation
-    // reached it.
     let point =
         match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
             ctx,
@@ -2588,8 +2570,6 @@ fn oriented_native_pcurve_endpoints(
     endpoints: [[f64; 2]; 2],
     traversal: [[f64; 3]; 2],
 ) -> Result<Option<[[f64; 2]; 2]>, cadmpeg_core::CodecError> {
-    // A point outside the finite range, mapped or traversed, aligns with no
-    // point.
     let [first, second] = endpoints.map(|uv| {
         cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
             ctx, surface, uv[0], uv[1],

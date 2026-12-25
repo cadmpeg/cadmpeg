@@ -107,7 +107,6 @@ fn a_name_follows_the_version_after_a_context_component() {
         found
     };
     assert_eq!(name(versioned_name(6000, 10)), Some(30));
-    // No version, and a name that does not follow at once.
     assert_eq!(name(versioned_name(1, 10)), None);
     assert_eq!(name(versioned_name(6000, 12)), None);
 }

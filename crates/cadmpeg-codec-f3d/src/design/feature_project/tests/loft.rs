@@ -104,7 +104,6 @@ fn loft_groups_reject_lists_that_do_not_partition_the_groups() {
         assign(DesignExtrudeOperation::Cut, vec![701, 703], vec![705]),
         Ok((2, 1))
     );
-    // A join with a state that has no body names no existing-body group.
     assert_eq!(
         assign_of(
             &groups[1..],

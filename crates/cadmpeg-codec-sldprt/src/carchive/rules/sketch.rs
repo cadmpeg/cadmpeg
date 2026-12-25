@@ -253,7 +253,6 @@ fn settings_block_length(reader: &Reader<'_>) -> usize {
                 })
                 .map(|other| lead + other)
         }) {
-            // Zero bytes before the settings block.
             length = found;
         }
     }
@@ -2150,13 +2149,11 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
                 }
                 reader.ptr(None)?;
                 while isclass(reader, reader.p, &["moConstSurfRef_w"])? {
-                    // The surface body that holds the face.
                     reader.ptr(None)?;
                 }
                 read = true;
             }
             while isclass(reader, reader.p, &["bentRefArr"])? {
-                // The bend references of a sheet-metal sketch before its settings.
                 reader.ptr(None)?;
                 bent = true;
                 read = true;
@@ -2452,7 +2449,6 @@ pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
                 reader.ptr(Some(&["sgSlot_c"]))?;
             }
         } else if cnt == 0 && 0 < nxt && nxt < 4096 {
-            // An empty slot map ends after its next free key and its count.
             reader.p = at + 8;
         }
     }
@@ -2512,11 +2508,9 @@ pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
     let at_marker = (reader.eq(reader.p, &[3, 0, 0, 0]) || reader.eq(reader.p, &[7, 0, 0, 0]))
         && reader.byte(reader.p + 4)? <= 1;
     if blk && !at_marker && objat(reader, reader.p) {
-        // The block list ends the tail: the next object follows it.
         return Ok(V::map([("plane", V::None)]));
     }
     if blk && !at_marker {
-        // After a block list the references follow with no marker.
         tail_references(reader)?;
         reader.expect_zeros(4, "sketch tail u32 0 c")?;
     } else {
@@ -3398,7 +3392,6 @@ fn cseh_transforms(r: &mut Reader<'_>) -> Res<V> {
         if r.tagged_class_at(r.p)
             .is_some_and(|class| &**class == "moTempAxisRef_w")
         {
-            // The slot's axis.
             n.set("axis", V::from(r.ptr(None)?));
         }
         n.set("words", V::List(words));
@@ -3971,7 +3964,6 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             super::feature::component_transform::component_transform_pair_end(reader, reader.p)
                 .is_some_and(|end| handle_tail_at(reader, end));
         if handle_tail {
-            // The entry's component transforms with a handle's tail, backed-up geometry and name.
             let mut n = cseh_transforms(reader)?;
             n.set("entry", V::from(entry));
             return Ok(n);
@@ -3997,7 +3989,6 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             n.set("flag", V::from(flag));
             return Ok(n);
         }
-        // The entry's component transforms and face geometry.
         let mut n = super::feature::component_transform::component_transforms(reader)?;
         n.set("entry", V::from(entry));
         return Ok(n);
@@ -4090,7 +4081,6 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                         ("direction", direction),
                     ]));
                 }
-                // A sketch entity's line can have another tail; its other forms follow.
                 Err(_) => reader.p = from,
             }
         }
@@ -4152,7 +4142,6 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             {
                 reader.p = q;
                 let Ok(member) = reader.ptr(None) else {
-                    // Not a member: the group's other forms apply.
                     break;
                 };
                 members.push(V::from(member));
@@ -4534,7 +4523,6 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         let pt = f64s(reader, 3)?;
         let fr = reader.f64()?;
         if !(0.0..=1.0).contains(&fr) {
-            // The fraction along the edge lies in [0, 1].
             return Err(bad("end point fraction"));
         }
         reader.expect_bytes(&[0, 0], "end point u16 0")?;
@@ -5013,7 +5001,6 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         && objat(reader, reader.p + 24)
         && (0..3).all(|i| reader.pf64(reader.p + 8 * i).is_ok_and(f64::is_finite))
     {
-        // The point's coordinates in place of its backed-up point object.
         let point = f64s(reader, 3)?;
         return Ok(V::map([("entry", V::from(entry)), ("point", point)]));
     }
@@ -5489,7 +5476,6 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         } else if r.zeros(point_end, 4) && objat(r, point_end + 4) {
             Some(4)
         } else if !(r.st.end_target && r.zeros(q + 16, 8)) && framed_values_after_point(r, q + 16) {
-            // In a framed feature's block, the feature's own values up to its next object.
             Some(0)
         } else {
             r.len()
@@ -6141,7 +6127,6 @@ fn handles_before_short_tail(r: &Reader<'_>) -> Option<(usize, usize)> {
             let (length, nested) = handle_body_length(r, at + head, &class, &classes)?;
             body = length;
             if nested {
-                // A further slot handle written in place takes the next index.
                 objects.push((counter, "sgSlotHandle".to_owned()));
                 counter = counter.checked_add(1)?;
             }
@@ -6177,8 +6162,6 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
         && class.as_deref() == Some("sgCircleDim")
         && (isdim(r, r.p)? || (r.st.sk.dimlast() && okat(r, r.p)?))
     {
-        // The next dimension, or after a group's last dimension the next group's count, follows
-        // the parameter.
         return Ok(V::from(p));
     }
     if ver_or(r, FIRST_BLOCK_CONTAINER_VERSION) < FIRST_BLOCK_CONTAINER_VERSION {
@@ -6234,8 +6217,6 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
                 && r.pu16(r.p + l1).is_ok_and(|n| n != 0 && n < 4096)
                 && r.zeros(r.p + l1 - DIM_COUNT_LEAD_ZEROS, DIM_COUNT_LEAD_ZEROS)
         });
-        // The next dimension follows the tail, or the next relation group's count and that
-        // group's first dimension.
         skip_tail_handle(r, count_at.unwrap_or(l2))?;
         return Ok(V::from(p));
     }
@@ -6946,7 +6927,6 @@ fn plane_flag_value_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
         .find(|&z| r.zeros(from, z) && objat(r, from + z))
         .map(|z| from + z)
         .or_else(|| {
-            // A u32 `1` among the zero bytes.
             (0..=PLANE_TAIL_ZEROS).find_map(|z| {
                 let word = from + z;
                 (r.zeros(from, z) && r.eq(word, &[1, 0, 0, 0]))
@@ -7628,7 +7608,6 @@ fn temp_axis_halves_at(r: &Reader<'_>, values_end: usize) -> Option<usize> {
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let e = r.ptr(None)?;
     if let Some(start) = mate_selection_start(r, r.p).filter(|_| r.st.mate) {
-        // In a mate, the axis is a selection after its entry.
         r.p = start + 2;
         return super::ctx::mateselection(r, "moTempAxisRef_w", e);
     }
@@ -7651,7 +7630,6 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
         }
         let z = if ver_or(r, 99999) < 15000 { 7 } else { 59 };
         if !r.eq(r.p + 8 * 7 + z, &FFFEFF) {
-            // No name after the axis: the owner reads the axis.
             return Ok(V::from(e));
         }
         let ax = f64s(r, TEMP_AXIS_VALUES)?;
@@ -8152,7 +8130,6 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
         r.u16()?;
         r.ptr(Some(&["suObArray"]))?;
         while isclass(r, r.p, &["suObArray"])? {
-            // A further array of chains.
             r.ptr(Some(&["suObArray"]))?;
         }
         skip_chooser_tail_word(r);
@@ -8732,7 +8709,6 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
                         .is_ok_and(|n| (1..=COMP_PROFILE_LOFT_CONTACTS).contains(&n))
                     && isclass(r, q, &["moWireContact_c"]).unwrap_or(false)
             }) {
-                // Words up to the loft's contact count.
                 r.p = next - 2;
             }
         }
@@ -8820,7 +8796,6 @@ pub(crate) fn dimentityhelp(r: &mut Reader<'_>) -> Res<V> {
         && r.pf64(r.p).is_ok_and(|v| v.is_finite() && v != 0.0)
         && r.zeros(r.p + 8, 4)
     {
-        // A surface operand's second parameter.
         let s = r.f64()?;
         r.skip(4);
         return Ok(V::List(vec![V::from(t), V::from(s)]));
@@ -9323,7 +9298,6 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
         r.known.insert(r.counter, class.clone());
         r.bump_counter()?;
     } else {
-        // The tag of the class that an earlier block declared.
         let tag = r.pu16(r.p)?;
         let known = r.known.get(&u32::from(tag & 0x7fff));
         if tag & 0x8000 == 0 || known.is_none_or(|name| **name != *class) {
@@ -9469,7 +9443,6 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
     let fid = r.u32()?;
     r.u32()?;
     if r.st.mate && mate_selection_start(r, r.p) == Some(r.p) {
-        // The owner's selection follows the time stamp.
         return Ok(V::map([
             ("component", V::from(component)),
             ("fid", V::from(fid)),

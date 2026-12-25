@@ -171,8 +171,6 @@ pub(super) fn project(
     if !placement.model_history {
         return None;
     }
-    // The record's control byte states no field layout, and a pattern whose
-    // lead list holds operands states no fields of this form.
     if source.control != 0 || !source.properties.references().is_empty() {
         return None;
     }
@@ -218,8 +216,6 @@ pub(super) fn project(
                     }
                 }
                 PmDcFeaturePropertyKind::CircularPatternMode { .. } => modes += 1,
-                // Any flag whose meaning is not established may change the
-                // construction, so the pattern stays native.
                 PmDcFeaturePropertyKind::Boolean { value: false, .. } => {}
                 _ => return None,
             }
@@ -231,7 +227,6 @@ pub(super) fn project(
             }
             continue;
         }
-        // A tail reference of a kind this decoder does not read.
         return None;
     }
     if modes > 1 {

@@ -31,7 +31,6 @@ fn capped_spatial_profile_search_reports_a_loss() {
         paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
             .unwrap(),
     };
-    // The search charges one unit for each of the segments.
     let curves = (0..8_u32)
         .map(|index| {
             let x = f64::from(index) * 10.0;

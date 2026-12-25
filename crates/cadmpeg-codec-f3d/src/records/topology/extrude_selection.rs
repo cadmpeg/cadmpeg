@@ -296,9 +296,6 @@ impl DesignExtrudeSelectionGroup {
         if count == 0 {
             return Err("members must not be empty".into());
         }
-        // The tail runs from the opaque index to the paired header: u32 +
-        // f64 + u32, three references, and the separator bytes between them
-        // (four with the variant byte, three without it).
         let (count_at, stride) = if typed {
             (
                 typed_group::MEMBER_COUNT,
@@ -427,7 +424,6 @@ impl DesignOperandRole {
     /// Pattern seed carried by occurrence paths instead of members.
     pub(crate) const PATH_SEED: Self = Self(0x0000_0100_0000_0000);
 
-    // These codes have scope-dependent meanings and no single semantic name.
     /// Scope-dependent role code 0x5.
     pub(crate) const ROLE_0X5: Self = Self(0x0000_0005_0000_0000);
     /// Scope-dependent role code 0x7.

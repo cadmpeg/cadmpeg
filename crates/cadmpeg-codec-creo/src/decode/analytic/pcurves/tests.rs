@@ -1321,10 +1321,6 @@ fn a_zero_half_angle_apex_cone_is_not_a_support_apex_cone() {
 
 #[test]
 fn an_apex_cone_mirrors_on_every_frame_the_ir_admits() {
-    // `OrthonormalFrame3` admits a unit length and an orthogonality within 1e-9. This axis
-    // is 5e-10 long of unit and this reference is 5e-10 out of square with it, so both sit
-    // inside that admission and outside the 1e-10 the module applies to native record
-    // directions.
     let slack = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
             Point3::new(1.0, 0.0, 0.0),

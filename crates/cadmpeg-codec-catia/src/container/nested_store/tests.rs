@@ -158,7 +158,6 @@ fn an_embedded_document_is_not_the_store() {
 
 #[test]
 fn an_unadmitted_face_run_leaves_the_e5_route() {
-    // The preamble starts at the byte count of the directory.
     let mut records = vec![0; 512];
     for id in 0..10 {
         append_e5_record(&mut records, 0xfe, id, &[]);

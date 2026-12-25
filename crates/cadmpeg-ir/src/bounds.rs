@@ -832,8 +832,6 @@ impl<S: Sink> Measure<S> {
     /// Takes a write that is large, or that a note precedes.
     #[inline(never)]
     fn take(&mut self, buf: &[u8]) {
-        // Each pending byte was written before the expression was noted, so
-        // it is read without the note, as a read of each write read it.
         let noted = expression_noted();
         if noted && self.held > 0 {
             take_expression_past();
@@ -882,7 +880,6 @@ impl<S: Sink> Measure<S> {
     fn hold(&mut self, buf: &[u8]) {
         let end = self.held + buf.len();
         let held = &mut self.pending[self.held..end];
-        // A call to `memcpy` costs more than copying a separator.
         if buf.len() <= 8 {
             for (held, &byte) in held.iter_mut().zip(buf) {
                 *held = byte;

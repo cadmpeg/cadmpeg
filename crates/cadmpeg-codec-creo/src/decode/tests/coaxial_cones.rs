@@ -217,7 +217,6 @@ fn a_section_of_cones_that_are_wider_across_the_reference_is_an_ellipse() {
             .expect("valid test cone"),
         )
     };
-    // The radii along the reference are 1 + z and 4 + z / 2.
     let candidates = coaxial_cones_section_candidates(cone(1.0, 1.0), cone(4.0, 0.5));
     let Some((CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)), _)) =
         select_unique_curve_candidate(candidates, [[7.0, 0.0, 6.0], [0.0, 14.0, 6.0]])

@@ -1157,11 +1157,6 @@ impl<'a> Read<'a> {
     /// The pick of the operand of `scope` at `record`.
     pub(super) fn pick(&self, scope: &'a DesignParameterScope, record: u32) -> Picked {
         let target = self.target(scope, record);
-        // The numbers of a selection that names a design object belong to the
-        // Design stream. The history numbers its entities on its own, so an
-        // edge with one of these numbers has no relation to the object. One
-        // number of an identity record of no known type that names a sketch
-        // curve can be meant as that of an edge.
         let witness = match &target {
             None => self.witness(scope, record),
             Some(PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_))
@@ -2552,7 +2547,6 @@ impl<'a> Read<'a> {
             None => self.group(scope, DesignOperandRole::PROFILE),
         };
         let carrier = group.map(|group| &group.frame);
-        // The matrix relates the components that the two auxiliary records name.
         let placed = carrier
             .filter(|frame| frame.auxiliary_records.len() == 2)
             .and_then(|frame| frame.trailing_transforms().first());
@@ -3229,7 +3223,6 @@ mod tests {
             let scope = &document.records.design_parameter_scopes[0];
             read.members(scope, &group)[0].target.clone()
         };
-        // Consumer before creator: omit `within`.
         assert_eq!(
             pick_within(vec![
                 Member::Feature(consumer_id.clone()),
@@ -3237,7 +3230,6 @@ mod tests {
             ]),
             PickTarget::Native { within: None }
         );
-        // Creator before consumer: keep `within`.
         assert_eq!(
             pick_within(vec![
                 Member::Feature(creator_id.clone()),
@@ -3295,11 +3287,8 @@ mod tests {
         assert!(!order.precedes(&b, &a));
         assert!(!order.precedes(&a, &a));
         assert!(order.precedes(&a, &d));
-        // `c` sits at or after `child`'s rollback position.
         assert!(!order.precedes(&c, &d));
-        // Siblings inside an unordered container do not precede each other.
         assert!(!order.precedes(&u1, &u2));
-        // Features in an earlier ordered container precede members of a later unordered one.
         assert!(order.precedes(&a, &u1));
         assert!(order.precedes(&u1, &d));
     }

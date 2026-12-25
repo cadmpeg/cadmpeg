@@ -462,7 +462,6 @@ fn cone_conic(
     if leaving.dot(arriving) <= LARGEST_TURN_COSINE {
         return None;
     }
-    // The end tangents meet at the middle pole.
     let turn = leaving.cross(arriving).dot(normal);
     if turn.abs() <= PARALLEL_SINE {
         return None;

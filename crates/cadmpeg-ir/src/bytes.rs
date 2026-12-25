@@ -42,7 +42,6 @@ impl fmt::Display for Base64Text<'_> {
 }
 
 fn encode_parallel(bytes: &[u8], workers: usize, out: &mut dyn fmt::Write) -> fmt::Result {
-    // Only the last chunk may need padding. Eight full chunks encode to 32 MiB.
     let size = 3 * bytes.len().div_ceil(12).min(1 << 20);
     let mut written = Ok(());
     cadmpeg_core::parallelism::stream(

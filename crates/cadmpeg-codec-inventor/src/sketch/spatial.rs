@@ -387,9 +387,6 @@ pub(crate) fn inventory(
                 }
             }
         }
-        // The members a spatial sketch lists: arcs, splines, route lines, ellipse
-        // arcs, copied curves, and plain relations are read here; points and
-        // lines are read with the work geometry.
         let mut seen = HashSet::new();
         for sketch in inventory.records.iter().filter(|record| {
             record.identity.segment_token.as_str() == token.as_str()

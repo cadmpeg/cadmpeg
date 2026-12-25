@@ -176,8 +176,6 @@ fn unreadable_assets_preserve_the_complete_model_and_exact_archive() {
                 .iter()
                 .find(|stub| losses[0].message.contains(&format!("record={}", stub.id)))
                 .expect("the loss names the stub");
-            // No product definition stands for this document, so no record
-            // contains the entry.
             assert!(cadmpeg_ir::products::stated_definitions(
                 &decoded.ir().model.product_definitions
             )
@@ -190,7 +188,6 @@ fn unreadable_assets_preserve_the_complete_model_and_exact_archive() {
                 .expect("the entry's stored bytes are named");
             let start = usize::try_from(retained.offset()).unwrap();
             let end = usize::try_from(retained.end_offset()).unwrap();
-            // The source image holds the bytes once; the part keeps their digest.
             assert_eq!(retained.data(), None);
             assert_eq!(
                 retained.sha256(),
@@ -373,8 +370,6 @@ fn a_brep_payload_that_does_not_open_is_given_up_alone() {
         (changed, cause)
     })
     .to_vec();
-    // An archive cut inside its last member keeps no central directory, and
-    // the member's local payload runs past the end of the file.
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, root) = DecodeContext::from_root_bytes(&original, &arena, &policy).unwrap();

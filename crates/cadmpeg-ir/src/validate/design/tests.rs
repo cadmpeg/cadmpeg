@@ -721,7 +721,6 @@ fn grouped_beside_a_current_state() -> CadIr {
 
 #[test]
 fn a_group_member_attached_to_a_stateless_member_orders_it_before_its_picks() {
-    // Datum b is attached to datum a; no current state depends on either.
     assert_clean(&grouped_beside_a_current_state());
 
     let mut cycle = grouped_beside_a_current_state();
@@ -1245,9 +1244,6 @@ fn nested_plane(depth: usize) -> Value {
 
 #[test]
 fn the_walk_of_the_deepest_construction_runs_on_the_smallest_default_stack() {
-    // A nested construction is four levels of JSON: inputs, input, reference
-    // and construction. The deepest nesting a document holds is the last
-    // whose document is within the document bound.
     let (depth, ir) = (1..)
         .map(|depth| timeline(vec![feature("a", plane_datum(nested_plane(depth)))]))
         .map_while(|ir| {

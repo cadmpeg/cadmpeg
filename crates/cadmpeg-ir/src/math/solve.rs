@@ -101,7 +101,6 @@ pub fn least_squares_step(
         if !u_denominator.is_normal() || !v_denominator.is_normal() {
             return None;
         }
-        // A quotient is kept when it is normal, or zero from a zero numerator.
         let admitted = |value: f64, numerator: f64| {
             FiniteReal::normal_or_zero(value).filter(|value| value.get() != 0.0 || numerator == 0.0)
         };

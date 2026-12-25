@@ -34,8 +34,6 @@ impl Display for JoinedLabels<'_> {
     }
 }
 
-// Keep the independent report facts explicit at the decode/report boundary.
-
 pub(super) struct GeometryReportFacts<'inputs> {
     pub(super) stats: &'inputs XtStats,
     pub(super) has_topology: bool,

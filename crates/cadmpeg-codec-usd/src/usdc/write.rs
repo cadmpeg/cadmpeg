@@ -720,8 +720,6 @@ impl Crate {
         if first.custom {
             fields.push(("custom".to_owned(), rep(ty::BOOL, 1, false, true)));
         }
-        // A relationship spec states its variability: a reader takes an
-        // absent one as varying.
         fields.push((
             "variability".to_owned(),
             rep(ty::VARIABILITY, u64::from(!first.varying), false, true),
@@ -742,8 +740,6 @@ impl Crate {
                     };
                     targets.push((statement.list_op, paths));
                 }
-                // The reader takes a `.default` target as the target path
-                // it names, as it takes the bracket form.
                 RelationshipField::BracketTarget(target)
                 | RelationshipField::DefaultTarget(target) => {
                     targets.push((statement.list_op, vec![resolve_relative(prim, target)]));

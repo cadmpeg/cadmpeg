@@ -456,8 +456,6 @@ fn unequal_two_distance_chamfer_names_its_support_face() {
             second: Some(Dimension::Literal(positive(4.0))),
         })
     );
-    // The first distance lies on the support face, which the reference names;
-    // with a named reference no side swap is stated.
     let reference = value.sets[0].reference.as_ref().expect("reference");
     let Picks::Named(picks) = &reference.picks else {
         panic!("named face");
@@ -1106,7 +1104,6 @@ fn cosmetic_thread_keeps_standard_size_and_pitch() {
         value.spec.standard.expect("standard").size,
         Some(Dimension::Literal(cadmpeg_core::nonblank_literal!("M4")))
     );
-    // A designation has no field of its own, so it is lost without a standard.
     let (FeatureOperation::Thread(value), Some(reason)) = marked(&thread(None)) else {
         panic!("thread");
     };

@@ -63,7 +63,6 @@ pub(super) fn check_references(
     Ok(())
 }
 
-// The optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");
 
 #[cfg(test)]

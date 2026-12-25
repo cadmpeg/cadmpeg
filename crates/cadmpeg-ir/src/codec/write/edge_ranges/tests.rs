@@ -179,7 +179,6 @@ fn a_closed_circle_edge_states_the_turn_from_its_vertex() {
         let range = stated_range(unit_circle(), &[on_circle(angle)], true);
         assert_range(range, [angle, angle + TAU], false);
     }
-    // The interval of the circle starts at its bottom point.
     let mut ir = unranged(unit_circle(), &[on_circle(-FRAC_PI_2)]);
     let interval = [-FRAC_PI_2, 1.5 * PI];
     ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new(interval);
@@ -201,7 +200,6 @@ fn a_closed_edge_states_the_whole_of_a_curve_that_closes_at_its_vertex() {
         assert_eq!(stated_range(path(&square, periodic), &middle, true), None);
     }
     assert_eq!(stated_range(path(&square[..3], false), &corner, true), None);
-    // A whole turn trimmed from the top of the circle.
     let turn = [FRAC_PI_2, FRAC_PI_2 + TAU];
     let top = unranged_on_trim(unit_circle(), turn, true, &[on_circle(FRAC_PI_2)]);
     assert_range(planned_range(top, true), [0.0, TAU], false);
@@ -225,7 +223,6 @@ fn an_edge_over_a_trimmed_circle_spans_the_trim() {
             let whole = [0.0, sweep];
             assert_range(planned_range(trimmed(true, &ends), true), whole, false);
             assert_range(planned_range(trimmed(false, &back), true), whole, false);
-            // An edge that runs against the trimmed curve.
             assert_range(planned_range(trimmed(true, &back), false), whole, true);
             assert_range(planned_range(trimmed(false, &ends), false), whole, true);
             assert_eq!(planned_range(trimmed(true, &back), true), None);
@@ -239,7 +236,6 @@ fn an_edge_within_a_trimmed_circle_stays_in_the_trim() {
     let ends = [on_circle(1.5), on_circle(5.0)];
     let forward = unranged_on_trim(unit_circle(), trim, true, &ends);
     assert_range(planned_range(forward, true), [0.5, 4.0], false);
-    // The trimmed curve holds no arc from the angle 5 on to the angle 1.5.
     let back = [ends[1], ends[0]];
     let against = unranged_on_trim(unit_circle(), trim, true, &back);
     assert_range(planned_range(against, false), [0.5, 4.0], true);
@@ -291,7 +287,6 @@ fn an_edge_with_a_vertex_off_its_conic_runs_to_the_foot_of_the_vertex() {
         assert_eq!(off_curve(&trimmed).len(), 1);
         assert_range(planned_range(trimmed, true), [0.0, sweep], false);
     }
-    // The foot of the second vertex lies past the end of the trim.
     let past = [on_circle(0.0), on_circle(FRAC_PI_2 + 0.2)];
     let trimmed = unranged_on_trim(unit_circle(), [0.0, FRAC_PI_2], true, &past);
     assert_eq!(off_curve(&trimmed).len(), 1);
@@ -309,7 +304,6 @@ fn a_parabola_edge_runs_between_its_vertices_in_each_direction() {
         )
         .expect("parabola"),
     );
-    // The point at the parameter `t` is `(t² / 2, t)`.
     let at = |t: f64| Point3::new(0.5 * t * t, t, 0.0);
     let ends = [at(1.0), at(3.0)];
     let back = [ends[1], ends[0]];

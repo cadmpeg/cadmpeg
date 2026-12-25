@@ -613,7 +613,6 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     records.design_parameter_scopes.push(move_scope.clone());
     let bound = BTreeSet::from([move_id.clone()]);
 
-    // Without scope_histories disambiguation, two blobs match slot 15 -> stays None.
     let mut ambiguous = ir_template.clone();
     resolve(
         &mut ambiguous,
@@ -636,7 +635,6 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     };
     assert!(picks.as_slice()[0].resolved.is_none());
 
-    // With scope_histories pointing at a.smbh, slot 15 resolves uniquely.
     let mut disambiguated = ir_template.clone();
     let histories = HashMap::from([(
         move_scope.id.clone(),
@@ -671,7 +669,6 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         )
     );
 
-    // Without any stored entering state, resolved stays None.
     let mut unstored = ir_template;
     unstored.design.evaluations.clear();
     resolve(

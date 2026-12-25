@@ -65,8 +65,6 @@ fn native_features_state_the_class_of_a_classified_step() {
     };
     let mut effects = BTreeMap::new();
     effects.insert(native_ref(keys[0]), StepEffect::ChangesSolid);
-    // keys[1] and keys[2] have no entry: the reader did not classify their
-    // steps.
 
     project(&ctx, &mut ir, &effects).expect("step effects");
 

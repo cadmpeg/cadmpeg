@@ -907,10 +907,6 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         return Err(malformed(name, "unsupported header"));
     }
 
-    // Every topology token occupies a slot in its own record order, and a bare
-    // token is a deleted slot that occupies its index without defining an
-    // element. Indices inside the program address slots, so slots are retained
-    // through validation and compacted only when the IR cage is built.
     let mut face_roots: Vec<Option<usize>> = Vec::new();
     let mut edge_roots: Vec<Option<usize>> = Vec::new();
     let mut edge_knot_intervals: Vec<Option<PositiveReal>> = Vec::new();
@@ -1521,7 +1517,6 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         }
     }
 
-    // Slot indices address the program; IR indices address only populated slots.
     let vertex_ir = compact(vertex_live.iter().copied())?;
     let edge_ir = compact(edge_roots.iter().map(Option::is_some))?;
     let face_ir = compact(face_roots.iter().map(Option::is_some))?;

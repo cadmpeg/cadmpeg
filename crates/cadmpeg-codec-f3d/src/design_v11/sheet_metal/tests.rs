@@ -768,7 +768,6 @@ fn an_unnamed_bend_position_is_a_native_option() {
 
 #[test]
 fn a_flange_or_hem_scalar_that_is_not_the_rule_thickness_is_charged() {
-    // The scopes store 2.5 mm.
     for (thickness, differs) in [(0.25, false), (0.2, true)] {
         for mut document in [
             flange_document(flange_scope(flange_operation("full_edge", 1, &[]))),
@@ -796,7 +795,6 @@ fn a_flange_or_hem_scalar_that_is_not_the_rule_thickness_is_charged() {
 #[test]
 fn a_flange_keeps_the_scalar_that_neither_its_radius_nor_its_rule_states() {
     let name = cadmpeg_ir::codec_name!("f3d:flange_scope_scalar");
-    // The scope stores 2.5 mm.
     for (thickness, bend_radius, own_radius, stated) in [
         (Some(0.2), true, false, true),
         (Some(0.25), true, false, false),
@@ -1927,7 +1925,6 @@ fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
     let interior =
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0))
             .unwrap();
-    // The line is on a planar sketch, on a spatial sketch, or not read.
     for (curve, spatial) in [(100, false), (100, true), (999, false)] {
         let mut bend = scope(DesignFeatureKind::Bend);
         bend.try_edit(|draft| {

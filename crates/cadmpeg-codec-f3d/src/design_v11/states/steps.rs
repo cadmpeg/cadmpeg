@@ -485,8 +485,6 @@ impl Sink for Stepper<'_, '_> {
                     .any(|target| target == want)
         };
         let mut compactable = HashSet::new();
-        // The walk position at which the steps reach the target before `t`;
-        // none where `walk_wants` and `taken` lack a target up to it.
         let mut reached = Some(0_usize);
         for t in (self.changes.len() + 1)..self.targets.len() {
             let Some(curr) = &self.targets[t] else {
@@ -805,7 +803,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
                     let revisions_of =
                         |want: &Option<Want>| self.revisions.get(&want.as_ref()?.state);
                     let after = revisions_of(&target);
-                    // The decode of a state pays for the first comparison of its table.
                     let work = match after {
                         Some(after) if self.repeated[self.changes.len() + 1] => after.len(),
                         _ => 0,

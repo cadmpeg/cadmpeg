@@ -77,8 +77,6 @@ pub(crate) fn complete(
         };
     let initial = caches(ctx, ir, &points, None)?;
     store(ir, initial)?;
-    // Propagate in dependency waves so each offset is tried at most once after
-    // its support receives a solved NURBS surface.
     let constructions = first_by_id(
         ir.geometry
             .procedural_surfaces
@@ -563,8 +561,6 @@ fn largest_distance(
     let rolling = matches!(definition, ProceduralSurfaceDefinition::RollingBallJet(_));
     let variable_radius = is_variable_radius(definition);
     for u in stations(cache.u_knots()) {
-        // The section of a jet reads every station, and one section gives all
-        // points of its U value.
         let section = rolling
             .then(|| finite_or_refusal(rolling_ball_jet_section(definition, u, variable_radius)))
             .transpose()?;
@@ -572,8 +568,6 @@ fn largest_distance(
             let stated = match &section {
                 Some(None) => None,
                 Some(Some(section)) => finite_or_refusal(section.point(v))?,
-                // The partials form the normal that an offset takes from its
-                // support.
                 None => finite_or_refusal(evaluator.partials(ctx.into(), u, v))?
                     .map(|partials| partials.point),
             };

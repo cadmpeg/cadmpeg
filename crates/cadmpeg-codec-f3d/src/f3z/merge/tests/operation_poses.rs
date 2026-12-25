@@ -209,8 +209,6 @@ fn count(losses: &[cadmpeg_ir::report::loss::LossNote], code: F3dLossCode) -> us
 #[test]
 fn the_frame_loss_follows_the_parents_final_pose() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    // The second projection puts the child at its stored placement (identity) below the
-    // holder at 20 mm, or 30 mm away from it.
     for (world_cm, charged) in [(2.0, 0), (5.0, 1)] {
         let mut ir = holder_with(1);
         let mut losses = Vec::new();
@@ -240,8 +238,6 @@ fn the_frame_loss_follows_the_parents_final_pose() {
 #[test]
 fn a_pose_that_the_second_projection_refuses_keeps_its_frame_loss() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    // The first projection puts both instances 15 mm from the holder (world 20 mm). Then
-    // component paths place `replaced` of them at 50 mm.
     for (replaced, charged) in [(1, 1), (2, 0)] {
         let mut ir = holder_with(2);
         let mut losses = Vec::new();

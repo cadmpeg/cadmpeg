@@ -104,8 +104,6 @@ pub(crate) fn used(
     name: &str,
 ) -> Result<Option<ConfigurationRef>, String> {
     let Some(component) = component else {
-        // Every document has the default name at first, and an external
-        // component states no other to compare with.
         return Ok((name != DEFAULT_CONFIGURATION)
             .then(|| NonBlankString::new(name).map(ConfigurationRef::Named))
             .flatten());
@@ -157,7 +155,6 @@ pub(crate) fn unmapped(record: &Instance) -> Vec<usize> {
         let holds = value.as_int().is_some_and(|value| usual.contains(&value));
         (!holds).then_some(index)
     });
-    // Attributes 8, 9 and 27 are the lists that the reader maps.
     let filled = (10..record.args.len()).filter(|index| {
         *index != 27
             && record.arg(*index).is_some_and(|value| match value {
@@ -241,7 +238,6 @@ mod tests {
             used(Some(&assembly), "sub", "Alt"),
             Ok(Some(ConfigurationRef::Local(alt)))
         );
-        // The configurations of a part are no design configurations.
         let part = Component {
             local: Vec::new(),
             ..assembly
@@ -250,7 +246,6 @@ mod tests {
         assert!(reason.contains("decodes in its active"), "{reason}");
         let reason = used(Some(&part), "part", "Other").unwrap_err();
         assert!(reason.contains("does not hold"), "{reason}");
-        // The default name is no exception where another one is active.
         let turned = Component {
             stated: Some(Configurations {
                 names: vec!["Config<1>".to_owned(), "Alt".to_owned()],
@@ -259,7 +254,6 @@ mod tests {
             local: Vec::new(),
         };
         assert!(used(Some(&turned), "part", "Config<1>").is_err());
-        // An external component keeps the name.
         assert_eq!(used(None, "gone", "Config<1>"), Ok(None));
         assert_eq!(
             used(None, "gone", "Alt"),

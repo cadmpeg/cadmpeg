@@ -298,7 +298,6 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
     };
 
     let cases = [
-        // Normal non-cancelling derivative subtraction (hits fast path).
         (
             make_h([12.5, -3.25, 7.0], 2.0),
             make_h([4.0, 2.0, -1.0], 1.5),
@@ -307,7 +306,6 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
                 [real(2.0), real(-1.0), real(3.0)],
             )],
         ),
-        // Exact cancellation (falls back to ExactSignedSum).
         (
             make_h([6.0, -4.0, 10.0], 2.0),
             make_h([1.0, 1.0, 1.0], 2.0),
@@ -316,7 +314,6 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
                 [real(3.0), real(-2.0), real(5.0)],
             )],
         ),
-        // Near-cancellation within 1e-12 (falls back to ExactSignedSum).
         (
             make_h([1.0 + 1e-12, 2.0, 0.0], 1.0),
             make_h([1.0, 1.0, 1.0], 1.0),
@@ -325,7 +322,6 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
                 [real(1.0), real(2.0), real(0.0)],
             )],
         ),
-        // Extreme scale outside normal product range (falls back to ExactSignedSum).
         (
             make_h([1e200, 1e-200, 0.0], 1e200),
             make_h([1.0, 1.0, 1.0], 1e200),

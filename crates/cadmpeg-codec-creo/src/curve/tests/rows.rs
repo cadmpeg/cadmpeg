@@ -392,7 +392,6 @@ fn counted_two_chart_reads_a4_and_constant_replacements() {
         f64::from_be_bytes([0xbf, 0xc0, 0x7c, 0x10, 0xda, 0xb5, 0x27, 0x64]).to_bits()
     );
 
-    // `02 <selector> <3 bytes>` replaces the low three bytes of pi.
     let row = [0x02, 0x11, 0xbd, 0xe6, 0x08, 0x18, 0x18, 0x18];
     let record = counted_two_chart_record(2, &row);
     assert_eq!(
@@ -400,7 +399,6 @@ fn counted_two_chart_reads_a4_and_constant_replacements() {
         f64::from_be_bytes([0x40, 0x09, 0x21, 0xfb, 0x54, 0xbd, 0xe6, 0x08]).to_bits()
     );
 
-    // Head `00` also reads the expanded angular selector and replaces one byte.
     let row = [0x00, 0x15, 0x19, 0x18, 0x18, 0x18];
     let record = counted_two_chart_record(2, &row);
     assert_eq!(
@@ -1789,8 +1787,6 @@ fn fc05_reads_the_banded_positive_dict_heads() {
 #[test]
 fn complete_curve_row_linkage_accepts_extended_compact_links() {
     use super::super::complete_curve_row_linkage;
-    // Saved Creo rows close with linkage links in the packed c0..df tier or
-    // the extended ea (3 bytes) and eb (4 bytes) forms after the row close.
     assert!(complete_curve_row_linkage(&[
         0x91, 0xc1, 0xeb, 0x6a, 0x8d, 0x69, 0x74
     ]));
@@ -1799,15 +1795,12 @@ fn complete_curve_row_linkage_accepts_extended_compact_links() {
     assert!(complete_curve_row_linkage(&[
         0xf7, 0x15, 0xeb, 0x6a, 0x8d, 0x69, 0x8c
     ]));
-    // Truncated extended links and control bytes are still rejected.
     assert!(!complete_curve_row_linkage(&[0xeb, 0x6a, 0x8d, 0x69]));
     assert!(!complete_curve_row_linkage(&[0xea, 0x83, 0x8e]));
     assert!(!complete_curve_row_linkage(&[0xff]));
-    // The counted list keeps a standard compact count and takes extended links.
     assert!(complete_curve_row_linkage(&[
         0xf8, 0x02, 0xeb, 0x6a, 0x8d, 0x69, 0x74, 0xea, 0x83, 0x8e, 0xce
     ]));
-    // An extended count is not a standard compact integer.
     assert!(!complete_curve_row_linkage(&[
         0xf8, 0xea, 0x01, 0x00, 0x00, 0x15
     ]));

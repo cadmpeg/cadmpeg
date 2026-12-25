@@ -498,7 +498,6 @@ fn type_scalars_from_archive(
                  is not kept, so its scalars keep no class from the walk{TOKEN_CLASSES}"
             )));
         }
-        // The lane keeps no class map, so its tokens take assumed classes.
         return Ok((
             Vec::new(),
             None,

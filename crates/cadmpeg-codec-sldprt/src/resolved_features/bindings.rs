@@ -413,8 +413,6 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         .filter_map(|feature| Some((feature.source_value()?, feature)))
         .collect::<Vec<_>>();
     owners.sort_unstable_by_key(|(left, _)| *left);
-    // A sketch alias `<base><n>` of a sketch in its own history repeats that
-    // sketch, and owns no run where the runs and the other owners pair.
     let drawn = owners
         .iter()
         .filter(|(_, feature)| !repeats_a_sketch(histories, feature))
@@ -425,8 +423,6 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         owners.clone_from(&drawn);
     }
     if starts.len() != owners.len() {
-        // The runs after the first dimension handle are sketch objects too
-        // where, with them, the runs and the owners pair.
         let all = lane
             .sketch_entities
             .iter()

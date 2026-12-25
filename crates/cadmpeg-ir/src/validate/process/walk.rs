@@ -158,8 +158,6 @@ pub(super) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> 
 pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Found {
     let reader = RefCell::new(Reader::default());
     let structs: &dyn Structs = &reader;
-    // The reader has no failing path; a type whose own `Serialize` fails is
-    // reported by the document's serialization.
     match write_serde_json(
         CanonicalAdmission::unlimited(),
         Some(structs),

@@ -152,12 +152,6 @@ fn rigid_group_propagates_non_identity_locator_poses_for_unplaced_and_nested_mem
     );
     ir.model.product_definitions = vec![root_pd, sub_pd, part_pd, doc_pd];
 
-    // Group frame G = rotate_z_90_at(10, 20, 30) set by root anchor ([]).
-    // Member a is at identity and has L_a = rotate_z_90_at(1, 2, 3) -> solved W_a = G * L_a^-1.
-    // Member nested sits under parent (parent at translate(5, 0, 0)), has L_nested = translate(-2, 4, 1)
-    // -> solved W_nested = G * L_nested^-1, local = parent^-1 * W_nested.
-    // Member xref-0 is an inserted external document stuck at identity with L_xref = translate(0, 0, -5)
-    // -> solved W_xref = G * L_xref^-1, and releases joint-placed-occurrence-unsolved loss.
     let group_frame = rotate_z_90_at(10.0, 20.0, 30.0);
     let loc_a = rotate_z_90_at(1.0, 2.0, 3.0);
     let loc_nested = translate(-2.0, 4.0, 1.0);
@@ -591,12 +585,9 @@ fn stated(by: Stated) -> (XrefReference, BTreeMap<String, OperationPose>) {
 
 #[test]
 fn an_own_path_keeps_its_world_pose_when_a_rigid_group_places_its_owner() {
-    // Owner 9 holds owner 10, which holds placement 500. The group places
-    // owner 9.
     for (by, kept) in [
         (Stated::Chain(&[9, 10, 500]), true),
         (Stated::Listed(&[10, 9]), true),
-        // The path omits the owner that the group places.
         (Stated::Listed(&[10]), false),
         (Stated::Table(&[9, 10, 500], true), true),
         (Stated::Table(&[9, 10, 500], false), false),
@@ -625,7 +616,6 @@ fn an_own_path_keeps_its_world_pose_when_a_rigid_group_places_its_owner() {
                 "{case}: {actual:?}"
             );
             assert_transform_close(actual, pose);
-            // A placement without a stated pose follows its owner.
             assert_transform_close(local(3), translate(30.0, 0.0, 0.0));
         }
     }
@@ -816,8 +806,6 @@ fn recorded(unit: f64) -> Transform {
 
 #[test]
 fn a_later_move_of_an_owner_carries_an_external_occurrence_that_no_own_path_places() {
-    // `outer` moved after the captured position. The world pose of an own path
-    // that lists its present owners includes that move.
     let world = translate(60.0, 0.0, 0.0);
     let carried = translate(50.0, 0.0, 0.0);
     let (without, _) = stated(Stated::Table(&[9, 10, 500], false));
@@ -1366,7 +1354,6 @@ fn an_origin_of_a_component_placed_twice_that_holds_no_member_is_a_charged_loss(
     );
     assert!(losses[0].message.contains(joints[0].scope.as_str()));
 
-    // A group that does not connect the origin needs no placement of it.
     joints[0].connectors[0] = member("sub-0", translate(5.0, 0.0, 0.0));
     losses.clear();
     state(&mut ir, &joints, &mut losses);

@@ -362,8 +362,6 @@ impl IntersectionIncidenceIndex {
                         .any(|side| side.surface.as_ref() == Some(surface))
                 };
                 let candidates = incident.iter().filter(unnamed).copied().collect::<Vec<_>>();
-                // Several unnamed incident surfaces leave the support to the
-                // one surface that every edge of the curve lies on.
                 let surface_idx = match candidates.as_slice() {
                     [] => continue,
                     [surface_idx] => *surface_idx,
@@ -945,9 +943,6 @@ fn orient_tolerant_intersection_pcurve_with_index_and_budget(
             let Some(reversed) = reversed_over_range(pcurve, range) else {
                 return Ok(None);
             };
-            // The two reflections agree on the endpoints, so the tangent of
-            // the owning curve selects between them. A missing tangent, a
-            // missing surface chart or a tie states no selection.
             let selected_forward = (|| -> Result<Option<bool>, cadmpeg_core::CodecError> {
                 let Some(curve) = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)
                 else {
@@ -1378,8 +1373,6 @@ pub(crate) fn complete_intersection_pcurves_from_opposite_charts_with_budget_and
             .then_with(|| first.1.as_str().cmp(second.1.as_str()))
             .then_with(|| first.2.cmp(&second.2))
     });
-    // The phase holds one whole slice for each candidate, so the candidates
-    // that run do not depend on the stream order or on other phases.
     let phase_budget = candidates
         .len()
         .checked_mul(MAX_TRANSFER_LANE_GEOMETRY_WORK)
@@ -1648,8 +1641,6 @@ fn complete_transfer_task<'a>(
         &mut lane_grids,
     )?;
     grids.extend(lane_grids.into_parts().0);
-    // The candidate's completed replacement is admitted only when its
-    // work fits the shared geometry slice; otherwise it stays incomplete.
     let consumed = geometry_budget
         .consume_child(&candidate_geometry_budget)
         .is_ok();
@@ -2039,10 +2030,6 @@ fn opposite_chart_transfer_priority<'a>(
         {
             1
         }
-        // A complete blend definition has a bounded spine and boundary
-        // parameterization fallback even when its serialized contact chart is
-        // absent. Try those targets before generic procedural carriers that
-        // can consume a chart-transfer slice without producing a pcurve.
         None if blend_boundary_transfer_available(index, source_surface, target_surface)? => 2,
         None => 3,
         Some(SolvedSurfaceGeometry::Polygonal(_) | SolvedSurfaceGeometry::Unknown { .. }) => 4,
@@ -3152,7 +3139,6 @@ fn exact_analytic_isocurve_pcurve(
     let PcurveGeometry::Line(line) = &image.pcurve else {
         return None;
     };
-    // The chart of a sphere ends at the poles.
     if matches!(surface, SolvedSurfaceGeometry::Sphere(_)) {
         let reach = std::f64::consts::FRAC_PI_2
             + (tolerance / extent).max(EPS_PCURVES_EXACT_ANALYTIC_ISOCURVE_PCURVE_E10);
@@ -3757,11 +3743,6 @@ fn transfer_intersection_pcurve_with_budget(
     blend_parameter_grids: &mut LaneGrids<'_>,
 ) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
     const GENERAL_CONTINUATION_STEPS: usize = 16;
-    // A complete blend boundary is one continuous image even when its
-    // serialized contact chart is absent. Its endpoints and one midpoint
-    // seed the same adaptive segment certifier used below; any non-linear
-    // portion must still pass the midpoint and quarter-point fit checks
-    // before it can be emitted.
     const BLEND_BOUNDARY_CONTINUATION_STEPS: usize = 1;
     let &TransferCarriers {
         source_geometry,
@@ -4210,10 +4191,6 @@ pub(super) fn blend_boundary_parameter_from_support_spine_with_index_and_budget(
     else {
         return Ok(None);
     };
-    // The boundary invariants certify a support without a contact pcurve
-    // before the nested blend frame evaluates, which may recurse through
-    // several NURBS supports. A contact pcurve places the boundary point, so
-    // the evaluated point certifies a support with a contact pcurve.
     if !contact_pcurve_available
         && blend_boundary_spine_geometry_matches_with_index_and_budget(
             index,
@@ -4489,10 +4466,6 @@ fn append_transferred_pcurve_segment_with_budget(
                 first.1.v + fraction * (last.1.v - first.1.v),
             );
             let source_point = if fraction == 0.5 {
-                // `midpoint` was already forward-evaluated while constructing the
-                // adaptive witness. Reuse that exact source point; the check below
-                // still evaluates the interpolated target chart at the midpoint,
-                // which is the independent chord-fit condition.
                 midpoint.2
             } else {
                 let Some(source_uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
@@ -4709,9 +4682,6 @@ fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
                 return Ok(Some(parameters));
             }
             let offset = match seed {
-                // Continuation samples start with the previous branch-local
-                // parameter. Retain the established global admission fallback
-                // when that seed cannot be certified locally.
                 Some(seed) => {
                     let local = refine_offset_surface_parameters_with_index_and_budget(
                         index,
@@ -4830,7 +4800,6 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
     geometry_budget: &GeometryWorkBudget<'_>,
     profiles: XtProfiles<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 

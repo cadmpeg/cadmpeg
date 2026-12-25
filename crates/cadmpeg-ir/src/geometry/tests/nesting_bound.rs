@@ -94,7 +94,6 @@ fn a_curve_placement_chain_one_past_the_bound_is_refused() {
 #[test]
 fn a_pcurve_nesting_chain_one_past_the_bound_is_refused() {
     assert!(nested_pcurve(MAX_GEOMETRY_NESTING).is_ok());
-    // 256 carriers cycle Transformed, Trimmed, Offset, so the 257th is a trim.
     assert_eq!(
         nested_pcurve(MAX_GEOMETRY_NESTING + 1),
         Err("TrimmedPcurve.basis nests past the admitted inline basis depth")

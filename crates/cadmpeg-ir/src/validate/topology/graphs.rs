@@ -1018,7 +1018,6 @@ pub(in crate::validate) fn check_shell_connectivity(
             }
         }
     }
-    // Build CSR of incidences per dense face index.
     let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, face_count + 1).collect();
     for &(f_idx, _) in &pairs {
         offsets[index_from_u32(f_idx) + 1] += 1;

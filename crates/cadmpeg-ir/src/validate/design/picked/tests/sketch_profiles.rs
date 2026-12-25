@@ -349,8 +349,6 @@ fn a_profile_chain_reads_the_pieces_of_a_spatial_sketch() {
         carrier,
         range: Some(IncreasingParameterInterval::new(range).unwrap()),
     };
-    // The half circle of radius 5 about (10, 5, 1), from (10, 0, 1) through
-    // (15, 5, 1), closed by three lines of the plane z = 1.
     let half = CircleCurve::try_new(
         Point3::new(10.0, 5.0, 1.0),
         Vector3::new(0.0, 0.0, 1.0),

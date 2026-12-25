@@ -926,7 +926,6 @@ fn edited_design_parameters_replace_the_native_records() {
     ir.design.parameters[0].definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
     ir.design.parameters[0].value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
     let record = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#0";
-    // The design parameter restates the native record.
     ir.design.parameters[0].id = crate::ids::neutral_parameter_id_of(record, 700);
     f3d_native_mut(&mut ir).design_parameters.push(
         crate::records::parameters::DesignParameter::try_from(
@@ -1165,8 +1164,6 @@ fn the_scope_is_the_result_body_form_with_its_item_tail() {
     let (_, _, bytes) = write_bytes(&scoped_cube());
     let stream = DesignStream::read(&bytes);
     let (scope, frame) = stream.frame("D7015B81-AB4D-4C89-BED7-AA4411E1964A");
-    // One body: the kind at 169 + 52, the 78-byte tail, the paired header and
-    // the 30-byte paired scope record.
     assert_eq!(frame.len(), 271 + 52 + 30);
     assert_eq!(u32_at(frame, 20), 2);
     assert_eq!(u32_at(frame, 161 + 52), 3);

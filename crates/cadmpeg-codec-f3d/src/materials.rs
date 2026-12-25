@@ -828,8 +828,6 @@ fn decode_protein_entry<'a>(
                 .ok_or_else(|| {
                     CodecError::malformed("Protein rejected record names no record frame")
                 })?;
-            // The fixed source-less layouts read some records the schema
-            // path rejects; those records stay in the document.
             if decode_fixed_record(frame.bytes())?.is_some() {
                 continue;
             }
@@ -1226,8 +1224,6 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     let mut record_binding = |over: &BodyAppearance| {
         let selection = index.token(&appearances, &over.visual_guid);
-        // An assignment with the same visual token gives the body the
-        // appearance of its preset.
         if selection == Selection::Absent
             && !selections
                 .assigned
@@ -1238,10 +1234,6 @@ pub(crate) fn bind_with_body_bindings<'a>(
         let Some(appearance) = selections.select(&over.body, selection) else {
             return Ok::<_, CodecError>(None);
         };
-        // The override is assumed to take precedence over the body's material
-        // assignment, so it replaces that binding. The override record stores
-        // only the body's entity suffix, not the component-qualified entity ID
-        // that names an ACT entity, so the binding has no source entity.
         Ok(Some(AppearanceBinding {
             id: crate::ids::body_appearance_binding_id(
                 over.entity_suffix,
@@ -1262,8 +1254,6 @@ pub(crate) fn bind_with_body_bindings<'a>(
             native_ref: None,
         }))
     };
-    // A body without a material assignment takes the appearance of its
-    // material from its record.
     let assigned = bindings
         .iter()
         .map(|binding| binding.target.entity.clone())
@@ -2147,7 +2137,6 @@ impl StoredAppearance {
                 is_entry: entry(visual).is_some(),
             });
         }
-        // The entry of an appearance of another library.
         let (visual, named) = (0..strings.len())
             .rev()
             .filter(|&index| names_guid(&strings[index].1))
@@ -2240,7 +2229,6 @@ fn stores_unread_token(
         Some(library) => strings[library + 2..]
             .iter()
             .any(|(_, value)| is_token(value)),
-        // The GUIDs of the faces of a record are lower-case.
         None => strings
             .iter()
             .any(|(_, value)| is_token(value) && !is_lowercase_guid(value)),
@@ -3037,8 +3025,6 @@ fn resolve_body_physical_materials(
                 u64_from_index(map_pair.entity_suffix_offset()),
             )?;
             let Some(body) = binding.and_then(|binding| binding.body.clone()) else {
-                // The owner is a body outside the current model, which
-                // `HistoryOnlyBodyOmitted` reports with its presentation.
                 if binding.is_some_and(|binding| binding.history_only) {
                     continue;
                 }

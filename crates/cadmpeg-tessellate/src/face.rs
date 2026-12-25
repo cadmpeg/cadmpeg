@@ -121,8 +121,6 @@ fn ring(traced: &TracedLoop<'_>, left: bool) -> Ring {
         let samples = coedge.uv.len();
         for (at, (uv, point)) in coedge.uv.iter().zip(&coedge.points).enumerate() {
             let last = at + 1 == samples;
-            // A junction kept on both branches of a pole joins them along
-            // the pole line.
             let jump = last
                 && (position + 1 < count || traced.closes_at_pole)
                 && next.is_some_and(|next| {
@@ -210,8 +208,6 @@ pub(crate) fn tessellate_within(
         chord: options.chord,
         angle: options.angle,
     };
-    // Loops that bound no domain in the orientation of the face sense, and
-    // bound one in the opposite orientation, orient the face.
     let (traced_loops, regions) =
         match layout(&sampler, scope.edges, &carrier, face, orientation > 0.0) {
             Err(refusal) if refusal.misoriented => {
@@ -300,8 +296,6 @@ pub(crate) fn tessellate_within(
         mesh.flip()?;
         refinement_exhausted = mesh.refine(&carrier, &limits, grid.as_ref())?;
     }
-    // Refinement reads a surface point that the spent budget withholds as
-    // one with no error; a mesh it left folded misses its surface.
     if (work.exhausted() || work.remaining() == 0) && mesh.folded_share() > FOLDED_SHARE {
         return Err(Refusal::new(
             "the face's evaluation work ran out and left its mesh folded",
@@ -477,10 +471,6 @@ fn layout<'ir>(
     }
     let frame = Frame {
         periods: carrier.periods,
-        // A spindle torus has two sheets meeting at pole circles. Its
-        // whole parameter rectangle crosses both poles, so it cannot be
-        // the outer boundary of a trimmed face on one sheet. A clockwise
-        // ring with no enclosing ring needs the opposite orientation.
         domain: carrier
             .domain
             .filter(|_| carrier.pole_circles.is_empty() || traced_loops.is_empty()),

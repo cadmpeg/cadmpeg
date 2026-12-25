@@ -697,8 +697,6 @@ fn synthesize(
             );
         }
     }
-    // IGES holds no cage, so a cage body is not written either (§5.6); the
-    // `subds` coverage charges the cage.
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
     let ir = cageless.as_ref().unwrap_or(ir);
     let (complete, partial_losses) = match cadmpeg_ir::codec::write::without_partial_topology(
@@ -845,9 +843,6 @@ fn synthesize(
             &mut losses,
         )?
     } else {
-        // This branch writes edges, curves, surfaces and points only. A body
-        // other than the decoder's free-geometry wrapper has nothing here that
-        // carries it.
         if let Some(body) = ir
             .geometry
             .bodies
@@ -2341,9 +2336,6 @@ fn brep_entities(
             Ok(())
         })?;
     }
-    // A stored pcurve entity is written only when a use references it; a
-    // physically dependent entity without a parent is standalone geometry to
-    // an importer.
     let mut stored_pcurves = written_pcurves
         .values()
         .flat_map(stored_pcurve_ids)
@@ -3311,8 +3303,6 @@ fn topology_entities(
     let mut faces = ir.geometry.faces.iter().collect::<Vec<_>>();
     faces.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
     let mut boundaries = Vec::new();
-    // The faces whose classified loops are written as Type 141 boundaries of
-    // a Type 143 face.
     let mut unclassified = BTreeSet::new();
     let model = std::cell::OnceCell::new();
     for face in &faces {
@@ -3373,9 +3363,6 @@ fn topology_entities(
             Ok(())
         })?;
     }
-    // A stored carrier entity is written only when a boundary references it;
-    // a physically dependent entity without a parent is standalone geometry
-    // to an importer.
     let mut stored_edges = BTreeMap::<&str, StoredEdgeForm>::new();
     let mut stored_pcurves = BTreeSet::new();
     for (_, boundary) in &boundaries {
@@ -4273,10 +4260,6 @@ fn written_boundary<'ir>(
                 Ok((carrier, chain))
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
-        // Type 142 and Type 144 give a boundary no direction, so the boundary
-        // is written in the direction that takes fewer reversed copies of its
-        // curves. A reader keeps the written direction of a boundary that has
-        // no parameter curves, so that boundary keeps the loop direction.
         let copies = |direction: Sense| {
             chained
                 .iter()
@@ -4417,8 +4400,6 @@ fn curve_on_surface_entity(
     let composes = boundary.composes_model_curve();
     let mut model_children = Vec::new();
     let mut pcurve_children = Vec::new();
-    // A boundary that starts inside its first coedge writes that coedge in
-    // two parts: the part after the cut first, the part before it last.
     let mut parts = boundary
         .coedges
         .iter()
@@ -5411,8 +5392,6 @@ impl<'a> PcurveOrientationContext<'a, '_> {
                     self.owner, pcurve.id
                 )));
             }
-            // A non-finite pcurve point is evaluated on the support as a finite
-            // one is.
             let pcurve_point = |parameter, position| match cadmpeg_ir::eval::decode::pcurve_uv(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
                 &pcurve.geometry,
@@ -5442,8 +5421,6 @@ impl<'a> PcurveOrientationContext<'a, '_> {
                 end_uv.u,
                 end_uv.v,
             );
-            // Both ends are refused outside the support before either is
-            // refused as non-finite.
             for (point, position) in [(&start, "start"), (&end, "end")] {
                 if matches!(point, Err(EvaluationFailure::NoValue)) {
                     return Err(CodecError::malformed(format_args!(
@@ -6150,8 +6127,6 @@ fn extrusion_surface_entities(
         } else {
             [start_parameter, terminate_parameter]
         };
-        // A directrix end outside the finite range is refused as the composite
-        // directrix's non-finite end is.
         let directrix_end = |parameter, label: &str| match cadmpeg_ir::eval::decode::curve_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
             &geometry,
@@ -6692,8 +6667,6 @@ fn encode_nurbs_surface(
         })?;
         return encode_nurbs_surface(ctx, &cropped, None);
     }
-    // The admitted rectangular pole grid already contains this many resident
-    // elements, so its dimensions cannot overflow the host address space.
     let pole_count = u_count * v_count;
     let weights = match nurbs.pole_weights() {
         Some(values) => {
@@ -7625,7 +7598,6 @@ fn mark_curve_descendants(
     consumed: &mut BTreeSet<String>,
 ) -> Result<(), CodecError> {
     let mut active = BTreeSet::new();
-    // A curve to enter, or to leave once the curves above it are done.
     let mut pending = vec![(curve_id, true)];
     while let Some((curve_id, enters)) = pending.pop() {
         if !enters {
@@ -7842,7 +7814,6 @@ fn default_range(geometry: &SolvedCurveGeometry) -> Result<FiniteVector<2>, Code
     }
 }
 
-// A common power-of-two factor leaves the conic equation unchanged.
 fn conic_coefficients(major: f64, minor: f64) -> Result<[FiniteReal; 3], CodecError> {
     let nonzero = |value: Option<FiniteReal>| value.filter(|value| value.get() != 0.0);
     let ordinary = [1.0 / (major * major), 1.0 / (minor * minor), -1.0]
@@ -7873,12 +7844,6 @@ fn conic_coefficients(major: f64, minor: f64) -> Result<[FiniteReal; 3], CodecEr
             "IGES conic coefficient range is not representable".into(),
         ));
     }
-    // Center the coefficient exponents so subnormal rounding cannot discard
-    // the radius significand merely because zero was the preferred shift.
-    // `lower..=upper` states every shift that keeps all three coefficients
-    // inside the `f64` exponent range, and the refusal above states that it is
-    // not empty. A centered shift outside that interval is not an error: the
-    // nearest admitted shift is then the one that leaves the most significand.
     let shift = (-(minimum + maximum) / 2).clamp(lower, upper);
     let scale = cadmpeg_ir::math::scale_power_of_two;
     let coefficients = [
@@ -8864,8 +8829,6 @@ fn generated_global(
 }
 
 fn generated_maximum_coordinate(entities: &[Entity]) -> f64 {
-    // A partial maximum cannot bound the full file. Use the Global field's
-    // default zero when any entity has no bound.
     entities
         .iter()
         .try_fold(0.0_f64, |bound, entity| {

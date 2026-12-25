@@ -282,7 +282,6 @@ fn edge_data(count: u16, word: bool) -> Vec<u8> {
 fn edge_data_after(count: u16, word: bool, objects: u16) -> Vec<u8> {
     let mut bytes = vec![0; 18];
     bytes.extend(count.to_le_bytes());
-    // The first edge declares its class and its geometry's class, which take the next map indices.
     bytes.extend(declaration("moMultiEdgeFlangeDataPerEdge_c"));
     bytes.extend(edge_body(&geometry(true, 0), word));
     for _ in 1..count {
@@ -316,7 +315,6 @@ fn an_edge_object_holds_a_zero_word_only_from_version_18000() {
         let mut without = edge_data(count, false);
         let short_end = without.len();
         without.extend(flange_display());
-        // From 18000 an edge object can also end without its zero word.
         for (bytes, version, read) in [
             (&with_word, WORD_VERSION, Some(end)),
             (&without, WORDLESS_VERSION, Some(short_end)),
@@ -341,7 +339,6 @@ fn edge_data_is_left_unread_where_no_display_object_follows() {
         with_reader(&bytes, |r| (flange_edge_data(r), r.p)),
         (Ok(false), 0)
     );
-    // A null pointer where the geometry stands leaves the bytes after the edge object open.
     let mut null_geometry = edge_data(1, false);
     let end = null_geometry.len() - geometry(true, 0).len();
     null_geometry.truncate(end);
@@ -405,7 +402,6 @@ fn flange_with_table() -> (Vec<u8>, usize) {
     bytes.extend(flange_display());
     bytes.extend(values_part(24, &values_tail()));
     bytes.extend(flange_display());
-    // Before the edge data the reader has read four display objects and the component object with its unit component.
     bytes.extend(edge_data_after(2, false, 6));
     bytes.extend(flange_display());
     bytes.extend([0x22; 90]);
@@ -457,7 +453,6 @@ fn counter_after_flange_block(lookalike: &[u8], at: usize) -> u32 {
 
 #[test]
 fn a_class_tag_lookalike_in_the_identifiers_of_the_block_tail_takes_no_map_index() {
-    // The display class tag and a small word, as the identifier bytes of the block's tail can read.
     let lookalike = [0x06, 0x80, 0x22, 0x00];
     for at in [46, 48, 50] {
         assert_eq!(

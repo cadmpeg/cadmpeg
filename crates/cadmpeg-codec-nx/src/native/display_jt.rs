@@ -64,7 +64,6 @@ fn jt_tessellation_id(
         .map_err(|error| CodecError::malformed(format_args!("display-jt tessellation: {error}")))
 }
 
-// Scoped to a single immutable container; overlapping segments can differ in length.
 pub(super) type DisplayJtInflations = BTreeMap<(u64, usize), DisplayJtInflation>;
 
 pub(super) struct DisplayJtInflation {
@@ -95,7 +94,6 @@ fn inflate_display_jt<'a>(
         {
             return Ok(Some(hit.into_mut()));
         }
-        // Replay is transactional. Run the original operation for its exact refusal.
         entry => entry,
     };
     let (result, charges) = ctx.record_trace(|| {
@@ -813,7 +811,6 @@ impl Serialize for PolygonAttributeRow<'_> {
 
 impl Serialize for DisplayJtPolygonMesh {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // The group and flag columns stream below so no column buffer is built.
         use serde::ser::SerializeStruct;
         let mut wire = serializer.serialize_struct("DisplayJtPolygonMeshWire", 8)?;
         wire.serialize_field("id", &self.id)?;
@@ -3484,8 +3481,6 @@ pub(super) fn display_jt_topology_packet_sequences(
                 TopologyPacketRole::SplitFaceSymbols,
                 TopologyPacketRole::SplitFacePositions,
             ]);
-        // The first packet holds the initial face degrees, whose residuals are
-        // the symbols themselves.
         let mut first_packet = initial_degrees.get(element.id.as_str()).map(|initial| {
             (
                 initial.degrees.clone(),
@@ -3497,7 +3492,6 @@ pub(super) fn display_jt_topology_packet_sequences(
             let Some(remaining) = representation.get(cursor..) else {
                 return Ok(DisplayJtTopologyArrays::default());
             };
-            // Unsupported symbols can still have a valid packet boundary.
             let decoded = match first_packet.take() {
                 Some(decoded) => Some(decoded),
                 None => crate::jt::decode_int32_cdp2(ctx, work_bound, remaining)?,
@@ -5255,7 +5249,6 @@ fn resolve_display_jt_node_paths(
     let mut results = Vec::new();
     for mut path in parent_states {
         for attribute_id in &base.attribute_object_ids {
-            // An attribute id names at most one transform or one material.
             let (transform, material) = match (
                 lookup.transforms.get(attribute_id),
                 lookup.materials.get(attribute_id),
@@ -5346,7 +5339,6 @@ pub(super) fn display_jt_tessellations(
     });
     let elements = first_by_key(compressed_elements, |element| element.id.as_str());
     let base_nodes = first_by_key(base_nodes, |base| base.id.as_str());
-    // A shape node binds the scene segment of its base node's element.
     let shape_nodes = unique_by_key(
         shape_nodes.iter().filter_map(|node| {
             let base = base_nodes.get(node.base_node.as_str())?;
@@ -5490,8 +5482,6 @@ pub(super) fn display_jt_tessellations(
             let (vertices, triangles, normal_vectors, channels) = if has_vertex_attributes {
                 let mut vertices = Vec::new();
                 let mut triangles = Vec::new();
-                // An unshaded mesh is stated by absence: no normal record, no
-                // normal lane.
                 let mut normal_vectors = normal_array.is_some().then(Vec::new);
                 let mut color_data = Vec::new();
                 let mut texture_component_counts = Vec::new();
@@ -5603,7 +5593,6 @@ pub(super) fn display_jt_tessellations(
                 shape_element.object_id,
                 (path.node_path.len() != 1).then_some(node_path.as_str()),
             )?;
-            // Each node path emits its own copy of the mesh lanes.
             let lane_bytes = vertices.len() * std::mem::size_of::<FinitePoint3>()
                 + triangles.len() * std::mem::size_of::<[u32; 3]>()
                 + normal_vectors.as_ref().map_or(0, |normals| {
@@ -5665,5 +5654,4 @@ fn dropped_display_jt_mesh(losses: &mut Vec<LossNote>, mesh: &DisplayJtPolygonMe
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_reflectivity, f32, "reflectivity");

@@ -264,9 +264,7 @@ fn a_typed_body_based_on_faces_names_its_body() {
 fn a_typed_body_based_on_faces_refuses_other_values() {
     let scope = scope();
     let read = |bytes: &[u8]| exact_base_feature_construction(bytes, &scope).unwrap();
-    // The repeated reference names neither run.
     assert!(read(&tagged_frame([301, 101], 302)).is_none());
-    // The entry count, the value, the count marker and the count.
     for at in [1, 53, 55, 56] {
         let mut bytes = tagged_frame([301, 101], 301);
         bytes[PROPERTY + at] = 2;

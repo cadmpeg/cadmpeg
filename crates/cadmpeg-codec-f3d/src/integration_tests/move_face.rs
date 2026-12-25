@@ -248,7 +248,6 @@ fn typed_move_face_prologue_requires_registered_reference_types() {
     });
     assert!(result.scope.move_operation().is_none());
     assert!(!matches!(result.operation, FeatureOperation::MoveFaces(_)));
-    // A group reference of another type marks no face group.
     let result = project(&MoveFaceFixture {
         typed: Some((TRANSFORM_GUID, OTHER_GUID)),
         ..Default::default()

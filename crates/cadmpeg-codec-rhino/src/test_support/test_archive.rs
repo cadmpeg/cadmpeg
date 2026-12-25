@@ -370,18 +370,12 @@ pub(crate) fn solid_flagged_brep_payload(is_solid: i32) -> Vec<u8> {
 
 fn brep_payload_with_topology(singular_seam: bool, malformed: bool, is_solid: i32) -> Vec<u8> {
     let mut payload = vec![0x33];
-    // The triangle's trim curves in plane parameter space, one per side; the
-    // seam fixture reuses one side four times.
     let triangle = [
         ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
         ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
         ([0.0, 1.0, 0.0], [0.0, 0.0, 0.0]),
     ];
     let c2_lines: Vec<([u8; 16], Vec<u8>)> = if singular_seam {
-        // Trim order: singular at u=0, seam side, singular at u=1, seam side.
-        // Singular trims hug their vertex's parameter point; the C2 reader
-        // rejects zero-length lines, so they span less than the coincidence
-        // tolerance instead of collapsing exactly.
         [
             ([0.0, 0.0, 0.0], [0.005, 0.0, 0.0]),
             ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),

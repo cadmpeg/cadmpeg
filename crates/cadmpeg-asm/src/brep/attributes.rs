@@ -175,9 +175,6 @@ pub(super) fn source_attribute(
     id_cache: &mut super::dense::IdCache,
     format: IdFormat,
 ) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
-    // Chunks, not raw tokens: the serialized value list is defined over the
-    // value tokens, and a payload identifier names an embedded construction
-    // rather than carrying an attribute value.
     let mut values = Vec::with_capacity(record.tokens.len());
     for token in record.chunks() {
         let value = attribute_value(token, id_cache).ok_or_else(|| {
@@ -508,8 +505,6 @@ pub fn unknown_record_id(
     rec: &Record,
     format: IdFormat,
 ) -> Result<UnknownId, cadmpeg_core::CodecError> {
-    // The record-table index remains its identity when the source name has
-    // no leading component. Keep the source spelling in the retained bytes.
     let head = if rec.head().is_empty() {
         UNNAMED_RECORD
     } else {

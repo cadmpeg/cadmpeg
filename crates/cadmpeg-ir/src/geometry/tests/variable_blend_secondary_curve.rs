@@ -49,7 +49,6 @@ fn secondary_bounds_without_a_curve_have_no_encoding() {
     assert!(error.contains("curve"), "{error}");
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_secondary_curve,
     RollingBallSupportCurve,

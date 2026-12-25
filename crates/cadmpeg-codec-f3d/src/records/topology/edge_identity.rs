@@ -1120,7 +1120,6 @@ impl EdgeResolvedAxisWire {
     }
 }
 
-// The wire adapter receives the optional field by reference, including its absence.
 #[cfg(test)]
 #[allow(clippy::ref_option)]
 fn serialize_edge_resolved_axis<S: serde::Serializer>(

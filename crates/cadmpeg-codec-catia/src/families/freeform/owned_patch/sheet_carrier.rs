@@ -1375,7 +1375,6 @@ mod tests {
 
     #[test]
     fn uncompressed_plane_and_cylinder_tail7_and_bridge_and_nurbs_decode() {
-        // Uncompressed bounded plane: origin=(1,2,3), mask=0x40 (bounded), U=(1,0,0), V=(0,1,0), bounds.
         let mut plane_bytes = Vec::new();
         for f in [1.0_f64, 2.0, 3.0] {
             plane_bytes.extend(f.to_le_bytes());
@@ -1391,7 +1390,6 @@ mod tests {
             Some(Point3::new(3.0, 5.0, 3.0))
         );
 
-        // Cylinder with tail tag 7 (no shift scalar).
         let mut cyl = Vec::new();
         for f in [0.0_f64, 0.0, 0.0] {
             cyl.extend(f.to_le_bytes());
@@ -1404,7 +1402,6 @@ mod tests {
         let cylinder = SpatialCylinder::read(&cyl).expect("tail-7 cylinder");
         assert!(cylinder.matches_radius(2.0));
 
-        // 28-byte uncompressed analytic bridge (cylinder, torus, sphere).
         for (kind, expected_class) in [(1_u16, 0x28_u8), (2, 0x2b), (3, 0x2a)] {
             let mut bridge = vec![0x85, 0x05, 0x05, 0x05, 0x05, 0x05];
             bridge.extend(kind.to_le_bytes());
@@ -1420,7 +1417,6 @@ mod tests {
             assert!((radius - 4.5).abs() < 1e-12);
         }
 
-        // Uncompressed A 0x34 bilinear NURBS surface (polynomial and rational).
         for rational in [false, true] {
             let mut nurbs = Vec::new();
             for _ in 0..2 {

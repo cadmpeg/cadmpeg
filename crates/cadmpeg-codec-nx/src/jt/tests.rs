@@ -162,7 +162,6 @@ fn coordinate_array(packet: &[u8]) -> Vec<u8> {
 fn jt_int32_cdp2_decodes_empty_and_bitlength_packets() {
     assert_eq!(decode_int32_cdp2(&[0, 0, 0, 0]), Some((vec![], 4)));
 
-    // Fixed-width mode: range [-1, 1], followed by codes for 1 and -1.
     let mut bits = vec![0];
     push_field(&mut bits, 2, 6);
     push_field(&mut bits, 2, 6);
@@ -176,7 +175,6 @@ fn jt_int32_cdp2_decodes_empty_and_bitlength_packets() {
         Some((vec![1, -1], packet.len()))
     );
 
-    // Variable-width mode: mean 10, one two-bit run containing +1 and -1.
     let mut bits = vec![1];
     push_field(&mut bits, 10, 32);
     push_field(&mut bits, 3, 3);

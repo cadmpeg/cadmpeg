@@ -121,7 +121,6 @@ pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoNam
             markers.push((index, feature, side));
         }
         markers.sort_by_key(|(index, _, _)| *index);
-        // The earliest split wraps the base face. The latest split is outermost.
         for (_, feature, side) in markers {
             parsed = TopoName::Split {
                 feature: Some(make::feature_id(&feature.to_string())),
@@ -311,8 +310,6 @@ mod tests {
             for symmetric in flags {
                 for start_offset in flags {
                     for two_sided in flags {
-                        // A symmetric extrude is written with direction
-                        // `symmetric`, so its reversed flag is clear.
                         if symmetric && reversed && !start_offset {
                             continue;
                         }
@@ -347,7 +344,6 @@ mod tests {
         faces.insert(2, face((false, false, false, false)));
         let order = timeline(&[2, 4, 6]);
         let catalog = face_catalog(&faces, &order);
-        // One bracket is lexical. F4 was applied before F6, so F6 is outermost.
         let name = parse_face("F2:top#[F4:split:+,F6:split:-]#2", catalog).unwrap();
         let TopoName::Split {
             feature,
@@ -392,7 +388,6 @@ mod tests {
             panic!("nested inner");
         };
         assert_eq!(side, Some(SplitSide::Positive));
-        // F10 sorts before F4 in the bracket, and F4 is still the earlier split.
         let later = timeline(&[4, 10]);
         let lexical = parse_face(
             "F2:top#[F10:split:-,F4:split:+]",

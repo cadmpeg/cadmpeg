@@ -40,7 +40,6 @@ fn the_last_edge_before_each_line_block_gives_its_direction() {
 #[test]
 fn an_edge_far_from_the_line_block_gives_no_direction() {
     assert_eq!(kept(&[100], &[600]), Vec::<usize>::new());
-    // The second direction has no edge of its own.
     assert_eq!(kept(&[200], &[250, 500]), [200]);
 }
 

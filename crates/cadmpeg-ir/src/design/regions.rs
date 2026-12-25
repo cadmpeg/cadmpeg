@@ -335,11 +335,9 @@ impl Curve {
                 low: Point2::new(start.u.min(end.u), start.v.min(end.v)),
                 high: Point2::new(start.u.max(end.u), start.v.max(end.v)),
             },
-            // The box of the whole circle holds every arc of it.
             Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
                 Bounds::about(center, radius, radius)
             }
-            // The box of the whole ellipse holds every bounded part of it.
             Self::EllipticalArc {
                 center,
                 major: [cos, sin],
@@ -471,8 +469,6 @@ impl Curve {
                 on_circle(point, center, radius, near)?;
                 let slack = near.cut / radius;
                 let offset = angle_about(point, center, start);
-                // A point a hair below the start angle wraps to just under a
-                // full turn.
                 let offset = if offset > TAU - slack { 0.0 } else { offset };
                 (offset <= sweep + slack).then(|| start + offset.min(sweep))
             }
@@ -826,8 +822,6 @@ fn line_ellipse(
         if norm == 0.0 {
             return [Some(at_line(foot)), None];
         }
-        // Project the parallel-tangent point on the ellipse onto the line in
-        // sketch millimetres so both curves keep the same contact tolerance.
         let px = major_r * (fx / norm);
         let py = minor_r * (fy / norm);
         let tangent_point = Point2::new(
@@ -1140,8 +1134,6 @@ impl Arrangement {
                 cuts.push(parameter);
             }
         }
-        // A closed curve cut at its parameter 0 may also hold a parameter just
-        // below one turn.
         if curve.closed()
             && cuts.len() > 1
             && curve.arc_gap(cuts[cuts.len() - 1], cuts[0] + TAU) <= end
@@ -1413,7 +1405,6 @@ fn cover_closed(
     if count < 2 {
         return Err(unmatched);
     }
-    // Millimetres along the curve between two angles, the short way round.
     let around = |left: f64, right: f64| {
         let gap = (left - right).rem_euclid(TAU);
         let gap = gap.min(TAU - gap);
@@ -1443,8 +1434,6 @@ fn cover_closed(
     if pieces == 0 {
         return Err(unmatched);
     }
-    // The pieces run at most once past the last cut, so `at` is below twice
-    // the cut count.
     let unrolled = |at: usize| cuts[at % count] + if at >= count { TAU } else { 0.0 };
     let covered_span = unrolled(first + pieces) - unrolled(first);
     let span_ok = match curve {

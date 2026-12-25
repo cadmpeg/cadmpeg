@@ -206,7 +206,6 @@ fn frame_with_bodies(bodies: &[u32], owner: u64) -> Vec<u8> {
         frame.extend_from_slice(&[0; 4]);
     }
     frame.extend_from_slice(&[1, 0, 0, 0, 0]);
-    // Two zero bytes end each reference.
     for zeroes in [2 + 200, 2 + 1] {
         frame.push(1);
         frame.extend_from_slice(&owner.to_le_bytes());
@@ -239,8 +238,6 @@ fn a_derived_base_frame_names_its_owner_after_the_references_of_every_body() {
 #[test]
 fn a_derived_base_frame_with_a_malformed_body_run_names_no_owner() {
     let good = frame_with_bodies(&[31, 32, 41, 42], 8269);
-    // The marker and the count of the run, the marker, the record and the
-    // zeroes of its last reference, and the marker and the zeroes after it.
     for at in [19, 20, 69, 70, 78, 84, 85] {
         let mut bytes = good.clone();
         bytes[at] = if at == 70 { 0 } else { bytes[at] ^ 3 };

@@ -189,7 +189,6 @@ fn the_unfold_is_derived_and_has_the_stored_flat_shape() {
         let [message] = messages(&result, DERIVED)[..] else {
             panic!("{file}: {:?}", messages(&result, DERIVED))
         };
-        // 90 degrees about 1 + 0.44 * 2 mm.
         assert!(message.contains("2.95309709437"), "{message}");
 
         let SheetMetalKind::Unfold {

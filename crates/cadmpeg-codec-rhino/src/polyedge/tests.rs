@@ -108,8 +108,6 @@ fn accepts_empty_edge_and_trim_domains_for_a_source_curve_segment() {
 
 #[test]
 fn truncating_the_segment_child_is_rejected_at_the_record_boundary() {
-    // Drop the trailing bytes of the child segment record so the
-    // count-framed segment loop runs past the body's proven window.
     let mut payload = polyedge_payload();
     payload.truncate(payload.len() - 16);
     assert!(crate::decode::with_expand_bytes(&payload, |expand| decode(

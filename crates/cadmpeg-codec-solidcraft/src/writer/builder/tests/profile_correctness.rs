@@ -1255,7 +1255,6 @@ fn parameterized_non_identity_axis_angle_is_refused() {
 
 #[test]
 fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
-    // Point at half-radius: center distance == inside edge gap (5.0 == 10.0 - 5.0).
     let mut half_radius = design::cube();
     design::push_sketch(
         &mut half_radius,
@@ -1285,7 +1284,6 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
         Err(CodecError::NotImplemented(_))
     ));
 
-    // Tangent point on circle: gap == 0 flips inside/outside on float noise.
     let mut tangent = design::cube();
     design::push_sketch(
         &mut tangent,
@@ -1315,7 +1313,6 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
         Err(CodecError::NotImplemented(_))
     ));
 
-    // Self-circle distance (a == b).
     let mut self_circle = design::cube();
     design::push_sketch(
         &mut self_circle,

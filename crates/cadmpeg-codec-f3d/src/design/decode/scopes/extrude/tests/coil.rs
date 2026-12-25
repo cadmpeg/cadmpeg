@@ -1200,9 +1200,6 @@ fn legacy_class_415_symmetric_distance_scope_decodes_both_frame_lengths() {
     assert!(parse(&invalid_marker, "415").extrude_prologue().is_none());
 
     let mut invalid_class = valid.clone();
-    // The current reference-aware form admits dual-lane symmetric extents
-    // under any stream-local class tag; only the legacy class-415 layout
-    // keys on its tags.
     assert_eq!(
         parse(&invalid_class, "414")
             .extrude_prologue()

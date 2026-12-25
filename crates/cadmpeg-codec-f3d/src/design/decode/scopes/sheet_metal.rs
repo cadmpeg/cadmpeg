@@ -138,9 +138,6 @@ pub(super) fn exact_edge_flange_operation(
     paired_class_tag: &str,
     references: &[u32],
 ) -> Option<DesignEdgeFlangeOperation> {
-    // The legacy form is keyed by both class tags. The current form recovers
-    // its optional header shift by agreement, so a frame that reads under more
-    // than one candidate is refused as ambiguous.
     let mut resolved = None;
     let classed_candidates = match (class_tag, paired_class_tag) {
         ("325", "258") | ("334", "257") => [
@@ -478,7 +475,6 @@ fn legacy_edge_flange_operation_at(
     {
         return None;
     }
-    // Each static layout lists at most five result references.
     let mut result_record_indices = [None; 5];
     for (ordinal, expected_trailer) in layout.result_trailers.iter().enumerate() {
         let result_offset = layout
@@ -670,13 +666,9 @@ fn edge_flange_operation_at(
         return None;
     }
     let common = start.checked_add(85)?.checked_add(header_shift)?;
-    // Every reference the fixed section names is removed from this pool, so the
-    // entries that remain at the end are exactly the unclaimed ones.
     let mut unclaimed = Unclaimed(references.to_vec());
     let slots = SingleEdgeSlots::read(bytes, common, &mut unclaimed)?;
     let result_count = usize::try_from(slots.result_count).ok()?;
-    // The aggregate-group and role-`0x08` group slots close the section after the
-    // result-record run, so they also confirm the recovered result count.
     let aggregate_slot = slots
         .thickness_copy_offset
         .checked_add(22)?

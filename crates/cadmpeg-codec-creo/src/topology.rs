@@ -380,7 +380,6 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
             if sizes[left] < sizes[right] {
                 std::mem::swap(&mut left, &mut right);
             }
-            // Disjoint component sizes sum to at most the admitted edge count.
             parents[right] = left;
             sizes[left] += sizes[right];
         }
@@ -813,8 +812,6 @@ pub(crate) fn extend_component_curves(
 pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loop>), CodecError> {
     let mut rows = crate::identity::uniquely_identified_rows(rows, |row| row.id);
     rows.sort_unstable_by_key(|row| row.id);
-    // Identifiers are unique and sorted, so the half-edge at `2 * row + side`
-    // is also at that position in half-edge identifier order.
     let half_edge_id = |index: usize| HalfEdgeId {
         curve_id: rows[index / 2].id,
         side: if index.is_multiple_of(2) {
@@ -855,12 +852,8 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
     }
     let mut consumed: Vec<_> = edges.iter().map(|_| false).collect();
     let mut open: Vec<_> = edges.iter().map(|_| false).collect();
-    // A walk that reaches a `cyclic` member, a `consumed` member, or a `tail`
-    // member from outside that cycle ends in a cycle without its start, so it
-    // forms no loop and marks nothing open.
     let mut cyclic: Vec<_> = edges.iter().map(|_| false).collect();
     let mut tail: Vec<_> = edges.iter().map(|_| false).collect();
-    // The start of the walk that last visited each half-edge.
     let mut visited_by: Vec<_> = edges.iter().map(|_| usize::MAX).collect();
     let mut loops = Vec::new();
     for (start, edge) in edges.iter().enumerate() {

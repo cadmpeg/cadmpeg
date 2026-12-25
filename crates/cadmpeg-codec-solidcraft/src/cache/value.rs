@@ -80,8 +80,6 @@ impl Reader<'_> {
         let length = self.view.u32_le().ok_or_else(truncated)?;
         let length = usize::try_from(length)
             .map_err(|_| CodecError::malformed(format_args!("body slice {what} length")))?;
-        // Every entry takes at least one byte, so a count past the bytes left
-        // is refused before anything is allocated for it.
         if length > limit || length > self.view.remaining() {
             return Err(CodecError::malformed(format_args!(
                 "body slice {what} of {length} entries exceeds its limit or the slice"

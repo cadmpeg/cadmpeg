@@ -106,8 +106,6 @@ macro_rules! rewrite_native_wire {
     }};
 }
 
-// These wire records retain string storage for their native identity, but only
-// that field is an identity. Other strings (names and source tokens) stay text.
 macro_rules! rewrite_native_identity_record {
     ($type:ty; $($field:ident),* $(,)?) => {
         impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for $type {

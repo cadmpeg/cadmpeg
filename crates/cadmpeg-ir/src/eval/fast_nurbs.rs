@@ -1528,8 +1528,6 @@ impl<const S: usize> Partials<S> {
         let unit = !RATIONAL && weight == 1.0 && sums[1..].iter().all(|lanes| lanes.sum[3] == 0.0);
         let mut values = [[0.0; 3]; S];
         let mut scales = [[0.0; 3]; S];
-        // A partial is its numerator over the weight; its bound adds the
-        // weight's bound times the partial.
         let mut quotient = |sum: usize, axis: usize, numerator: f64, scale: f64| {
             let value = if unit { numerator } else { numerator / weight };
             values[sum][axis] = value;

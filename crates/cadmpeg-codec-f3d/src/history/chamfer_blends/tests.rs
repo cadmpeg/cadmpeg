@@ -115,7 +115,6 @@ fn bevels(output: &AsmHistoricalTopology, deleted: &[i64]) -> Option<Vec<Bevel>>
 
 #[test]
 fn a_bevel_replaces_the_deleted_edge_along_its_plane() {
-    // The plane y + z = 0.5 cuts each face 0.5 from edge 17.
     assert_eq!(
         bevels(&output(0.5, 0.5), &[17, 18, 19]),
         Some(vec![Bevel {
@@ -127,8 +126,6 @@ fn a_bevel_replaces_the_deleted_edge_along_its_plane() {
 
 #[test]
 fn the_setbacks_follow_the_plane_across_each_support() {
-    // The plane y + 2z = 1 cuts face 10 (y = 0) 0.5 from the edge along z and
-    // face 11 (z = 0) 1 from it along y.
     let found = bevels(&output(0.5, 1.0), &[17, 18, 19]).expect("a bevel");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].edge, 17);

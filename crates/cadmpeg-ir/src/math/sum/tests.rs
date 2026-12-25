@@ -26,8 +26,6 @@ fn a_zero_value_or_denominator_makes_every_ratio_product_zero() {
 #[test]
 fn a_ratio_that_rounds_up_to_the_least_normal_keeps_its_products_exact() {
     let real = |value| FiniteReal::new(value).expect("finite test value");
-    // The exact quotient is `2^-1022 - 2^-1075`: its double is representable,
-    // and the quotient itself is a tie that rounds to the even `2^-1022`.
     assert_eq!(
         super::scaled_ratio_products(
             real(4.556_951_262_222_748e-305),
@@ -74,16 +72,12 @@ fn exact_dot_rounds_subnormal_ties_using_the_full_product_sum() {
 
 #[test]
 fn every_exponent_the_scaled_value_constructors_produce_stays_inside_the_stated_range() {
-    // The two ends `scaled_finite` reaches: the smallest positive subnormal and
-    // the largest finite magnitude.
     let smallest_subnormal = f64::from_bits(1);
     let low = scaled_finite(smallest_subnormal).expect("finite value");
     let high = scaled_finite(f64::MAX).expect("finite value");
     assert_eq!(low.exponent.0, MIN_SIGNIFICAND_EXPONENT + 1);
     assert_eq!(high.exponent.0, 1024);
 
-    // The two ends `ExactSignedSum::finish` reaches: three products of the
-    // largest finite magnitude, and one product of two smallest subnormals.
     let mut largest = ExactSignedSum::default();
     for _ in 0..3 {
         largest.add_product(f64::MAX, f64::MAX);
@@ -102,8 +96,6 @@ fn every_exponent_the_scaled_value_constructors_produce_stays_inside_the_stated_
         );
     }
 
-    // The difference of any two of them is a plain subtraction inside the
-    // span the range states, at both signs.
     let span = MAX_SCALED_EXPONENT - MIN_SCALED_EXPONENT;
     for left in [low, high, largest, smallest] {
         for right in [low, high, largest, smallest] {
@@ -115,9 +107,6 @@ fn every_exponent_the_scaled_value_constructors_produce_stays_inside_the_stated_
         }
     }
 
-    // `apply_normal` scales every value by the maximum exponent of the set, so
-    // the difference the subtraction states is never positive and the power of
-    // two it feeds `powi` is in `(0.0, 1.0]`.
     let scale_exponent = [low, high, largest, smallest]
         .iter()
         .map(|value| value.exponent)
@@ -152,7 +141,6 @@ fn an_overflowing_quotient_value_or_dot_product_carries_the_value_it_reached() {
         sum.finish().expect("nonzero sum").finite(),
         Err(f64::NEG_INFINITY)
     );
-    // The plain left-to-right sum of the products.
     assert_eq!(
         super::finite_dot([1.0, 1.0], [f64::MAX, f64::MAX]),
         Err(f64::INFINITY)
@@ -166,8 +154,6 @@ fn an_overflowing_quotient_value_or_dot_product_carries_the_value_it_reached() {
 
 #[test]
 fn a_nonzero_value_has_a_scaled_form_that_states_it_exactly() {
-    // Normal and subnormal magnitudes of both signs, the two ends of the
-    // finite range among them.
     for value in [
         1.0,
         -3.5,
@@ -505,10 +491,6 @@ fn window_holds_every_nonzero_word(sum: &ExactSignedSum) -> bool {
 
 #[test]
 fn a_carry_out_of_a_full_word_rounds_as_the_full_scan_rounds() {
-    // `2^64 - 1` is the product of the subnormal significand 3855 and a normal
-    // significand. A normal exponent field of 29 modulo 64 places the product
-    // on a word boundary, so it fills one word and writes none above it; a
-    // unit at the right place then carries into a word nothing has written.
     const SUBNORMAL_SIGNIFICAND: u64 = 3855;
     assert_eq!(u64::MAX % SUBNORMAL_SIGNIFICAND, 0);
     let normal_fraction = u64::MAX / SUBNORMAL_SIGNIFICAND - (1 << 52);
@@ -621,9 +603,6 @@ proptest! {
             lanes.add_finite(*shared, *lane_factors);
         }
         for (lane, settled) in lanes.finish().into_iter().enumerate() {
-            // The f64 pass of `product_sum`: a product of the factors read so
-            // far outside the normal range, a sum outside the finite range,
-            // or a sum that cancels below one unit of its largest term.
             let mut sum = 0.0_f64;
             let mut largest = 0.0_f64;
             let mut replays = false;
@@ -662,8 +641,6 @@ proptest! {
             0..8,
         ),
     ) {
-        // The lanes of a homogeneous sum are pole coordinates and a unit
-        // weight factor, all finite.
         let terms: Vec<_> = terms
             .into_iter()
             .map(|(shared, [x, y, z])| {
@@ -815,8 +792,6 @@ proptest! {
         units in [-3_i64..=3, -3_i64..=3],
         swapped in proptest::bool::ANY,
     ) {
-        // `a * b - b' * a'` with `a'` and `b'` near `a` and `b`, as a cross
-        // product component forms it, and the same pair beside a third term.
         let (left, right) = if swapped { (b, a) } else { (a, b) };
         let coefficients = [a, -nudged(right, units[0])];
         let components = [b, nudged(left, units[1])];
@@ -881,8 +856,6 @@ proptest! {
 
 #[test]
 fn a_separable_sum_rounds_a_cancelling_derivative_blend() {
-    // The derivative blends of a cubic span sum to zero in exact arithmetic
-    // only up to their rounding; the separable sum keeps that remainder.
     let derivative = [
         -2.999_999_999_999_999_6,
         1.000_000_000_000_000_2,
@@ -903,8 +876,6 @@ fn a_separable_sum_rounds_a_cancelling_derivative_blend() {
 
 #[test]
 fn a_separable_sum_replays_where_the_error_of_a_partial_sum_overflows() {
-    // The sum of the right side is finite, but the step that recovers its
-    // rounding error passes the largest finite value.
     let left = [1.197_557_621_403_716_4e-7];
     let right = [f64::MAX, -4.756_206_341_884_759e307];
     assert!((right[0] + right[1]).is_finite());

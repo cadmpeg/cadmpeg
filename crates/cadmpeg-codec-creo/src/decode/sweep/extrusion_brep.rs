@@ -256,8 +256,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         let mut cap_refusal = crate::lane_refusal::LaneRefusals::new();
         let mut missing_cap = None;
         let mut unprojectable = false;
-        // Both caps of this body use each entity with the same orientation and
-        // endpoints, so one cap pcurve per entity, in profile order, serves both.
         let mut cap_pcurves = Vec::new();
         let mut entity_index = 0;
         'probe: for profile in &profiles {
@@ -308,9 +306,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         }
         let records = refusal.take_records();
         if !records.is_empty() {
-            // The probe states every side before the first record of this body
-            // reaches the model, so a refused lane leaves no partial body and
-            // the model carries the absence of this one extrusion.
             push_rejected_extrusion(
                 diagnostics,
                 copy_id!(body_id),
@@ -326,8 +321,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         }
         let cap_records = cap_refusal.take_records();
         if !cap_records.is_empty() {
-            // The probe states every cap before the first record of this body
-            // reaches the model, so a refused cap leaves no partial body.
             push_rejected_extrusion(
                 diagnostics,
                 copy_id!(body_id),
@@ -769,8 +762,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 );
                 let records = refusal.take_records();
                 if !records.is_empty() {
-                    // The shell of this body already declares this side face,
-                    // so the model cannot omit the surface.
                     return Err(cadmpeg_core::CodecError::malformed(refused_lane_message(
                         &record, &records,
                     )));

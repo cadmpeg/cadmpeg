@@ -287,7 +287,6 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         let components = r.u16()?;
         for _ in 0..components {
             if !objat(r, r.p) {
-                // The icon names follow the last component.
                 break;
             }
             values.push(V::from(r.ptr(None)?));
@@ -356,7 +355,6 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut objects = Vec::new();
     if !maps.is_empty() {
-        // The part's bodies, dimensions and reference planes before its icon names.
         loop {
             let mut z = 0;
             while z < MACRO_ICON_GAP && r.zeros(r.p + z, 1) {

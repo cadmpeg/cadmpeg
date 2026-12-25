@@ -401,7 +401,6 @@ fn a_lane_whose_file_states_no_swversion_charges_a_loss() {
 fn a_walk_whose_last_object_moves_past_the_end_of_the_stream_stops() {
     let mut stream = resolved_features_stream();
     stream.extend(declaration("gcCurvatureObject_c"));
-    // Five f64 and four of the eight bytes after them.
     stream.extend_from_slice(&[0; 44]);
     let (lanes, losses) = lanes_of(&sldprt_with_version(&stream, Some(17000)));
     assert!(lanes[0]
@@ -430,7 +429,6 @@ fn a_stopped_walk_keeps_the_mark_records_of_the_objects_it_finished() {
         Vec::new(),
         vec![mark(110, Some(100)), mark(310, Some(300)), mark(410, None)],
     );
-    // The walk stopped inside the object at 300, which the object at 200 holds.
     walk.open_at_stop = vec![200, 300];
     keep_settled_marks(&mut walk);
     let kept: Vec<usize> = walk.marks.iter().map(|mark| mark.at).collect();
@@ -441,8 +439,6 @@ fn a_stopped_walk_keeps_the_mark_records_of_the_objects_it_finished() {
 #[test]
 fn a_chamfer_the_walk_stopped_in_does_not_bound_its_edge_references() {
     let marks = vec![mark(110, Some(100)), mark(310, Some(300)), mark(410, None)];
-    // The chamfer at 300 is the object the walk stopped in. Its record does not bound edges.
-    // The finished object's record and a record with no holder still do. No stop keeps all three.
     assert_eq!(
         edge_mark_spans(&marks, Some(300)),
         vec![(110, 160), (410, 460)]

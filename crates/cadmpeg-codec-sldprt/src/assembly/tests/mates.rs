@@ -100,7 +100,6 @@ fn the_mates_of_a_list_that_is_not_walked_are_joint_features_that_name_their_com
 #[test]
 fn a_read_dimension_flip_names_its_assumption() {
     let mut list = mate_list();
-    // The same record as a distance mate, with its flip word and close.
     let class = b"moMateDistanceDim_c";
     list.splice(10..28, [19, 0].into_iter().chain(*class));
     list.extend([1, 0, 1, 0, 3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);

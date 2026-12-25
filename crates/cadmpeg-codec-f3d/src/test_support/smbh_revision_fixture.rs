@@ -27,11 +27,9 @@ pub(crate) fn push_revision_surface_tail(surface: &mut Vec<u8>) {
 pub(crate) fn push_parameterized_revision_surface_tail(surface: &mut Vec<u8>) {
     surface.push(0x15);
     surface.extend_from_slice(&2i64.to_le_bytes());
-    // U interval: present lower bound, absent upper bound.
     surface.push(0x0a);
     t_dbl(surface, 0.25);
     surface.push(0x0b);
-    // V interval: both bounds present.
     for value in [-1.5, 3.5] {
         surface.push(0x0a);
         t_dbl(surface, value);

@@ -35,7 +35,6 @@ const TRANSLATION_HALF: [[f64; 4]; 4] = [
 fn a_current_stream_reads_a_two_element_path_closed_without_the_tagged_run() {
     let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
     let carrier = local_component_path_carrier(11, 159, 10, TRANSLATION_HALF);
-    // Remove the tagged run: tag byte, u32 count, one u32 value, one reference.
     let closing = local_reference(3).len() + local_reference(6).len();
     let tagged_len = 1 + 4 + 4 + local_reference(8).len();
     let end = carrier.len() - closing;
@@ -77,7 +76,6 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
         (11, 159, 10)
     );
     assert_eq!(pose.transform, Some(translation(0.5)));
-    // Neither parser admits the other's path.
     assert!(crate::xref::component_path_pose(&carrier, magic).is_none());
     let mut external = carrier.clone();
     let document = cross_document_reference(100, "aaaabbbb-cccc-dddd-eeee-ffff00001111");
@@ -111,8 +109,6 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
         })
         .unwrap()
     };
-    // The carrier that names the occurrence's component and record binds; one
-    // naming another record does not, and two leave the occurrence unposed.
     let mut occurrences = [occurrence(10), occurrence(20)];
     let other = crate::xref::local_component_path_pose(
         &local_component_path_carrier(12, 159, 30, translation(1.0)),
@@ -161,8 +157,6 @@ fn a_local_component_path_with_typed_references_is_reported_unadmitted() {
     assert!(!crate::xref::local_component_path_unadmitted(
         &carrier, magic
     ));
-    // The 51-byte local reference stores u32 36 and the ASCII type GUID
-    // between the target and the two flag bytes.
     let mut typed = vec![1];
     typed.extend_from_slice(&159_u64.to_le_bytes());
     typed.extend_from_slice(&36_u32.to_le_bytes());
@@ -238,8 +232,6 @@ fn a_two_element_path_reads_with_the_types_of_the_records_it_names() {
             Some(crate::records::component_path::DesignComponentPathElementKind::Occurrence),
         ]
     );
-    // A type that names the other kind is no current pose of that pair, and
-    // a type outside both kinds reads in no form.
     let swapped = with_typed_reference(&plain, 159, OCCURRENCE_TYPE);
     assert!(crate::xref::local_component_path_pose(&swapped, magic).is_none());
     let foreign = with_typed_reference(&plain, 159, "2ad641b3-9ea3-4e5f-a4da-926c3faeccae");
@@ -271,7 +263,6 @@ fn a_typed_element_with_a_zero_instance_discriminator_reads_in_no_pose_form() {
     assert!(crate::xref::local_component_path_pose(&zeroed, magic).is_none());
     assert!(crate::xref::component_path_carrier(&zeroed, magic).is_none());
     assert!(crate::xref::local_component_path_unadmitted(&zeroed, magic));
-    // The untyped form states no such condition.
     let mut untyped = plain.clone();
     let at = untyped
         .windows(local_reference(10).len())

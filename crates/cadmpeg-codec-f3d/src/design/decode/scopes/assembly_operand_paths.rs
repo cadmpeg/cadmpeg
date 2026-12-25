@@ -530,8 +530,6 @@ fn exact_assembly_operand_path_envelope(
         let (wrapper_record_index, wrapper_reference_offset) =
             local_record_reference(bytes, locator_at.checked_add(wrapper_reference)?, typed)?;
         let path_record_index = locator_record_index.checked_add(1)?;
-        // A variable-reference or wide locator's path can continue over
-        // further path records before its wrapper.
         let counted_wrapper = variable_reference || wide || group_layout.is_some();
         let discriminator = View::u32_le_at(bytes, locator_at.checked_add(constant_two)?)?;
         let earlier_identity = matches!(

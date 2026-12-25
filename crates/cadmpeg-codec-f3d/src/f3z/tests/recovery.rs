@@ -383,8 +383,6 @@ fn a_model_root_part_keeps_its_bytes_when_the_root_source_image_is_replaced() {
 
 #[test]
 fn failed_member_placed_by_two_parents_is_given_up_once() {
-    // An invalid text BREP stream passes the archive scan and fails inside
-    // member decode.
     let component = f3d_with_text_brep_stream(
         &["FusionAssetName[Active]/Breps.BlobParts/BREP0.sat"],
         b"invalid SAT stream",
@@ -488,11 +486,8 @@ fn a_document_with_an_unresolved_reference_keeps_its_external_components() {
     let part = ("part.f3d", None);
     let middle = ("middle.f3d", Some("part.f3d"));
     for (root, members, document) in [
-        // The root places a member that is absent beside one that is merged.
         (&["part.f3d", "gone.f3d"][..], &[part][..], ROOT),
-        // The merged member places a member that is absent.
         (&["middle.f3d"], &[middle], MEMBER),
-        // The merged member places the root.
         (&["middle.f3d"], &[("middle.f3d", Some("root.f3d"))], MEMBER),
     ] {
         let losses = external_components(root, members);

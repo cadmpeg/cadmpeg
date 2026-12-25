@@ -62,9 +62,6 @@ fn a_document_match_names_its_row_and_records_the_version_the_parse_read() {
 
 #[test]
 fn a_version_only_drift_lands_on_the_recovery_row_and_charges_the_loss() {
-    // The parse ran the `3-2-0-0` layout and it fitted. The declaration names
-    // no row this codec knows, so the reading is recorded verbatim, the row is
-    // the recovery row, and the admission names the strategy applied.
     let matched = classify_document("3-3-0-0");
 
     assert_eq!(
@@ -119,8 +116,6 @@ fn an_f3z_match_names_its_row_and_records_the_root_members() {
 
 #[test]
 fn the_identity_rows_are_admitted_and_charge_nothing() {
-    // A row parsed with the strategy it declares carries no recovery. The loss
-    // and the admission are read from one value, so this pins both halves.
     for matched in [classify_document("3-2-0-0"), classify_f3z(&["Part.f3d"])] {
         assert_eq!(matched.admission(), &Admission::Admitted);
         assert!(dialect_loss(&matched).is_none());

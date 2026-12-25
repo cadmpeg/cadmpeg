@@ -55,8 +55,6 @@ pub(in crate::reader) fn carry_context_uncertainties(
             raise(&mut body_bounds, body.clone(), *largest);
         }
     }
-    // A value is carried only when some body keeps it: a body under several
-    // contexts keeps the largest, and the smaller values reach none of it.
     if !body_bounds.is_empty() {
         apply_body_bounds(ir, &body_bounds);
     }
@@ -133,7 +131,6 @@ fn apply_body_bounds(ir: &mut CadIr, body_bounds: &Bounds<BodyId>) {
             raise(&mut vertices, vertex, bound);
         }
     }
-    // The bounds in arena order, so the mutable pass below reads no identity.
     let faces = geometry
         .faces
         .iter()

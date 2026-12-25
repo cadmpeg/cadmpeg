@@ -531,8 +531,6 @@ fn precompute_touch_cache<'h>(
                     {
                         continue;
                     }
-                    // The closures only move forward, so the state that loses
-                    // entities comes before the state that gains them.
                     for (deleted, index, topology, changed) in [
                         (true, before_index, &left_topo, &lost),
                         (false, state_index, &right_topo, &gained),
@@ -707,9 +705,6 @@ fn eval_job<'h>(
         ));
     }
     if current == head.state_id {
-        // A final state that a feature places proves nothing about the
-        // states before it: another body's feature can change this body
-        // between two of its own features.
         if let Some(slot) = super::body_closures::stable_ref(body.as_str()) {
             if let Some((start, end, previous)) = interior_gap(
                 changes,
@@ -899,7 +894,6 @@ fn changed_after_with_store<'h>(
     {
         return true;
     }
-    // The tail needs only the validated interval, not transient output bodies.
     let nodes = &revisions
         .get_or_insert_with(|| Revisions::new(history))
         .nodes;
@@ -929,7 +923,6 @@ fn changed_after_with_store<'h>(
     if !matches!(states.get(&previous), Some(Some(_))) {
         return true;
     }
-    // Walk oldest first: each state then materializes from the one before.
     for state in chain.into_iter().rev() {
         let Some(transition) = state.transition.as_ref() else {
             return true;

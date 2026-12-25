@@ -330,7 +330,6 @@ pub(crate) fn document_subtype(part: &Part21) -> Option<i64> {
 fn solid_output_shape(operation: &Instance, part: &Part21) -> bool {
     let (arity, settings): (usize, Vec<(usize, Value)>) = match operation.name.as_str() {
         "EXTRUDESKETCHOPERATION" => {
-            // 0 adds material and 1 removes it. Both make a full solid.
             if !matches!(operation.arg(1), Some(Value::Int(0 | 1))) {
                 return false;
             }
@@ -989,9 +988,6 @@ impl<'a> Reader<'a> {
             .part
             .get(geometry)
             .ok_or_else(|| bad("a BLOCKPRIMITIVE names no geometry record"))?;
-        // The dependents of a complex arc state the roles of its points:
-        // index 0 is the centre, and 2 and 3 are the first and last control
-        // points of the stored direction.
         let mut arc_reversed = false;
         let curve = match geometry.name.as_str() {
             "" if geometry.is_complex() => match self.arc(geometry) {
@@ -1311,9 +1307,6 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
     for (at, id) in states.iter().enumerate() {
         match reader.state(*id) {
             Ok((state, operation, feature)) => {
-                // The index is 0 for the states of the principal datums and
-                // sketches, and the 1-based position among the other states
-                // for the rest.
                 let expected = if reader.carries_index(operation) {
                     indexed += 1;
                     indexed
@@ -1348,8 +1341,6 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
                 reader.history.features.push(feature);
             }
             Err(CodecError::Malformed(reason)) => {
-                // An unreadable state holds no index to check, and takes no
-                // position among the indexed states it may have held.
                 unread.push(format!("record #{id} at position {at}: {reason}"));
                 reader
                     .history
@@ -1620,9 +1611,6 @@ impl<'a> Reader<'a> {
                 }
             }
             "FILLETOPERATION" => {
-                // A constant fillet stores one radius in field 2. A variable
-                // fillet leaves field 2 empty and stores a list of one start
-                // radius in field 3 and a list of one end radius in field 4.
                 let list = |index: usize| {
                     operation
                         .arg(index)
@@ -2194,8 +2182,6 @@ mod tests {
 
     #[test]
     fn a_curve_that_is_no_single_span_circular_arc_is_refused() {
-        // Another form, a weight that states no circle, two spans, and
-        // control points on a line.
         assert!(arc_of(["3.,0.", "4.,0.", "4.,1."], QUARTER, "UNSPECIFIED", "3,3").is_err());
         assert!(arc_of(
             ["3.,0.", "4.,0.", "4.,1."],
@@ -2305,7 +2291,6 @@ mod tests {
 
     #[test]
     fn an_index_that_disagrees_with_the_position_is_charged_and_the_list_orders() {
-        // Principal datums hold 0; the index 5 is no position among the states.
         let history = read_states(&[("A", 0), ("B", 5), ("C", 0)], None);
         let names: Vec<_> = history.features.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["A", "B", "C"]);

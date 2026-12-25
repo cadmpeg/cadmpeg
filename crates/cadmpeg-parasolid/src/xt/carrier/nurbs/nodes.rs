@@ -27,8 +27,6 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
             .or_insert(Some(node));
     }
     let node = |kind: u16, index: u32| by_index.get(&(kind, index)).copied().flatten();
-    // The typed accessors admit a field only when its effective schema
-    // declares a transmitted variable field of the lane's type.
     let reals = |node: &Node<'_>, name: &str| {
         let raw = bytes.get(node.numeric_lane_range(name, DataType::Real)?)?;
         finite_f64_bytes(raw)?;

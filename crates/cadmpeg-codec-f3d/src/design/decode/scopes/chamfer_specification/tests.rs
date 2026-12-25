@@ -143,7 +143,6 @@ fn a_named_record_outside_the_scope_refuses_the_specification() {
     const OUTSIDE: u32 = 700;
     let two = |second| stream(2, [Some(FIRST), Some(second), None], &[GROUP], false);
     let (bytes, scope) = two(SECOND);
-    // A member of the reference table without an owner record.
     assert!(chamfer_specification(&bytes, &scope, &[owner(FIRST)]).is_some());
     let foreign = owner_in(STREAM, SCOPE + 1, SECOND);
     assert!(chamfer_specification(&bytes, &scope, &[owner(FIRST), foreign]).is_none());

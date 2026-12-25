@@ -226,7 +226,6 @@ fn a_point_table_across_an_extent_boundary_closes_the_body() {
 fn a_circle_edge_without_an_arc_witness_charges_the_unresolved_branch() {
     let (mut main, surf) = tetrahedron_topology_streams();
     main.extend(tetrahedron_point_table(0.0));
-    // The first edge lies on the spheres of faces 0 and 1.
     let line = [0x60, 1, 0, 0, 0x00, 0x02, 0x00, 0x33, 0x36, 0, 1];
     let at = main
         .windows(line.len())

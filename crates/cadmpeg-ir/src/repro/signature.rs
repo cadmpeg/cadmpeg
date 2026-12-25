@@ -94,7 +94,6 @@ impl Signature {
         for id in ids {
             message = message.replace(id, "{entity}");
         }
-        // Quoted identities can name additional entities beyond the related list.
         let words: Vec<String> = message
             .split(|c: char| c.is_whitespace() || matches!(c, '`' | '\'' | '"' | ',' | '(' | ')'))
             .filter(|word| crate::ids::is_valid_identity(word))

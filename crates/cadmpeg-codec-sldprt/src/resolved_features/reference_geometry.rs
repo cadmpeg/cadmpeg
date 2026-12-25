@@ -1576,7 +1576,6 @@ pub(crate) fn enrich_history_sketch_block_references(
             },
         ));
         let mut candidates = HashMap::<usize, Vec<u32>>::new();
-        // Definitions that only a definition index names, for instances with no other candidate.
         let mut indexed = HashMap::<usize, Vec<u32>>::new();
         let mut placement_candidates = HashMap::<usize, Vec<Option<Point3>>>::new();
         for lane in lanes {
@@ -2315,9 +2314,6 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
         if aligned < 1.0 - UNIT_TOLERANCE {
             return None;
         }
-        // The two parameters are the line coordinates of the two end points along the stored
-        // direction, so the end-point separation equals their difference. A window that
-        // starts on a neighbouring scalar of a frame reads shifted values and fails this.
         let parametrized = ((aligned * delta_length) - (second_parameter - first_parameter)).abs()
             <= PARAMETER_TOLERANCE;
         let projection = first.x * direction.x + first.y * direction.y + first.z * direction.z;
@@ -2348,8 +2344,6 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
         .windows(88)
         .filter_map(candidate)
         .collect::<Vec<_>>();
-    // Overlapping windows over the zeros of an axis along a coordinate direction can read a
-    // second, shifted frame. Prefer the frames whose parameters agree with their end points.
     let preferred = candidates.iter().any(|(_, parametrized)| *parametrized);
     let mut unique = None;
     for (frame, parametrized) in candidates {
@@ -2902,7 +2896,6 @@ fn constraint_reference_plane_frame(
             .or_else(|| {
                 minimal_reference_plane_frame(payload.get(body..body + minimal_plane::LEN)?)
             }),
-        // A valid matrix frame owns the fixed frame's bytes.
         "moFacePtRefPlnData_c" => payload
             .get(body..body + matrix_plane::LEN)
             .and_then(matrix_reference_plane_frame)
@@ -3245,7 +3238,6 @@ fn angled_reference_plane_frame_candidates(
 ) -> impl Iterator<Item = (usize, (Point3, Vector3, Vector3))> + '_ {
     raw_angled_reference_plane_frame_candidates(payload).filter(|(offset, _)| {
         let start = offset.checked_sub(fixed_plane::LEN - 1).unwrap_or(0);
-        // Every angled window ends within the payload.
         let end = offset + ANGLED_REFERENCE_PLANE_FRAME_LEN;
         !(start..end).any(|fixed_offset| {
             payload
@@ -3481,7 +3473,6 @@ fn ranges_overlap(
     right_offset: usize,
     right_len: usize,
 ) -> bool {
-    // A range end past `usize::MAX` lies beyond every offset.
     right_offset
         .checked_add(right_len)
         .is_none_or(|right_end| left_offset < right_end)

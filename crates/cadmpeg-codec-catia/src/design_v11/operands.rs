@@ -1320,7 +1320,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         declaration: &NamedRecord<'a>,
         sketch: &SketchRecord,
     ) -> Option<SketchPick> {
-        // An axis record without a direction selects no axis.
         let target = match axis.filter(|axis| !lacks(axis, &["Direction"])) {
             None => return self.center_line(declaration, sketch),
             Some(axis) => {
@@ -1705,7 +1704,6 @@ impl<'r, 'a> Reader<'r, 'a> {
                     };
                     stations.push(station);
                 }
-                // The law between the points has no reading.
                 Ok(StoredSize::Stored {
                     size: (stations.len() > 1).then_some(BallRadius::Variable(stations)),
                     complete: false,

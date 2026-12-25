@@ -759,8 +759,6 @@ fn validate_loaded(
                     .collect::<BTreeSet<_>>();
             let face_operand_records =
                 validate_face_operands(ctx, findings, &expected_face_operands)?;
-            // A one-member termination group whose member is not a face operand is
-            // resolved by the construction operand identity that the group owns.
             let identity_group_members = native
                 .design_construction_operand_groups
                 .iter()

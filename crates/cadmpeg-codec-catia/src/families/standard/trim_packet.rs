@@ -210,7 +210,6 @@ pub(super) fn trim_record_layout(
     position += 1;
     let handle_count = usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
     position += 4;
-    // A packet without a triangle, strip, or fan block displays nothing.
     if (handle_count == 0) != (mask & DISPLAY_BLOCKS == 0) {
         return None;
     }
@@ -268,9 +267,6 @@ pub(super) fn trim_record_layout(
     };
     let end = handle_offset.checked_add(byte_count)?;
     bytes.get(handle_offset..end)?;
-    // Marker candidates become packet layouts only after both the partition
-    // and the complete handle lane close. Reject false headers without
-    // allocating their declared primitive count.
     let lane = if packed_two_strip_lengths {
         TrimLengthLane::PackedTwoStrip
     } else {

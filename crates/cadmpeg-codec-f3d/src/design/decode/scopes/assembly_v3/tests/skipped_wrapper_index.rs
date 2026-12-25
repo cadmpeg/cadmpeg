@@ -40,7 +40,6 @@ fn append_path(
     for key in keys.iter().chain(&[OTHER_GUID; 2]) {
         bytes.extend(crate::bytes::lp_utf16_bytes(key).unwrap());
     }
-    // The word after the first identity pair is 1.
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend(1_u32.to_le_bytes());
     for _ in 0..2 {

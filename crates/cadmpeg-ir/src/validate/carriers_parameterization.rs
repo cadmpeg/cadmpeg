@@ -104,9 +104,6 @@ pub(super) fn check_carrier_reachability(
         let reached = curve.source_object.is_some();
         carriers.add(curve.id.as_str(), Some(curve), reached);
     }
-    // A native link reaches a surface or a curve. NativeLinks reports
-    // malformed link fields; each source link is read here, so one malformed
-    // record cannot erase the reach of the others.
     view.for_each(|_, arena, records| {
         if arena == "unknowns" {
             for record in records.records() {
@@ -241,8 +238,6 @@ pub(super) fn check_parameter_domains(
                          [0, {span}] of its subset curve"
                     ),
                 );
-                // One finding per range: the subset's local domain is the one
-                // its construction states, so its cache is not tested again.
                 continue;
             }
         }
@@ -257,11 +252,6 @@ pub(super) fn check_parameter_domains(
                 CurveGeometry::Solved(
                     SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_),
                 ) => {
-                    // Canonical periodic domain: the start angle wrapped into
-                    // one turn, the sweep at most a full turn. An arc crossing
-                    // the seam ends past `τ`. A full-period edge retains
-                    // its serialized phase, which may use any equivalent
-                    // angular branch.
                     let sweep = end - start;
                     let full_period = crate::eval::edge_range::is_full_turn(sweep);
                     valid &= sweep

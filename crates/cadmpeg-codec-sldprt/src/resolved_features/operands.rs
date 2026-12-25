@@ -229,10 +229,6 @@ fn resolve_operand_marker_excluding<'a>(
             NativeOperandTag::TAG_80AC | NativeOperandTag::TAG_80D5 | NativeOperandTag::TAG_8138
         )
     ) {
-        // These class-scoped relation cells use the same address precedence
-        // as point references, but may also name a relation handle whose
-        // links resolve to a point locus. A line or arc sharing the address
-        // is not a candidate for this operand family.
         let indexed = entities
             .iter()
             .copied()

@@ -230,8 +230,6 @@ fn pattern(
         || stored.body_sources.is_some()
         || stored.axis_reference.is_some()
             && !(stored.plane_source && stored.axis_entity == Some(WalkedEntity::Datum(8)));
-    // A stored face the pattern's object names by its native local identity
-    // is one more pick named natively.
     assert_eq!(
         super::dressup::named_natively(feature, &typed),
         usize::from(native) + usize::from(face)

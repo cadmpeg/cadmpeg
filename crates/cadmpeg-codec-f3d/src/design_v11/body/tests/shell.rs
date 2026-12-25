@@ -335,7 +335,6 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
     assert!(document
         .stated()
         .noted(F3dLossCode::FeatureShellGroupRolesAssumed));
-    // The source does not store which of the faces of a chain are its seeds.
     chained(&mut document);
     let Picks::Rule {
         terms,

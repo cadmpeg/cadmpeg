@@ -199,7 +199,6 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
     if reader.eq(reader.p, &UPTOFACE_SHORT_LEAD)
         && objat(reader, reader.p + UPTOFACE_SHORT_LEAD.len())
     {
-        // No tail: a further up-to-face block follows with the short lead.
         return uptoface(reader);
     }
     let t = reader.slice(reader.p, UPTOFACE_TAIL);
@@ -576,7 +575,6 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
                 return up_to_body(r);
             }
             if !objat(r, r.p) {
-                // A plane reference reads its own geometry; the next object follows it.
                 sketch::support(r, 1)?;
             }
         }

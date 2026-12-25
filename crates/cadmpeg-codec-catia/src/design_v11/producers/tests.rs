@@ -98,7 +98,6 @@ fn shared_members_have_a_common_bound() {
     assert_eq!(found, [Some(41)]);
     assert_eq!(work, u64::from(TAGS));
 
-    // No result has the tag past the last one.
     let more = [(1..=TAGS + 1).collect::<HashSet<_>>()];
     let (found, work) = work_charged(|| results(&[shared(1 << 12, 1)], &more));
     assert_eq!(found, [None]);

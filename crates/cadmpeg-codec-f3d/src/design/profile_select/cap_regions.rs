@@ -803,8 +803,6 @@ pub(super) fn cap_profile_selection(
         return Ok(None);
     }
     selected.sort_unstable();
-    // A far face over material the plane already held is what a cut left, not
-    // what the transition selected.
     let Some(before) = step.before() else {
         return Ok(None);
     };
@@ -1426,8 +1424,6 @@ fn removed_regions(
             }
         }
         if removed == kept {
-            // A region over no material on any changed plane is no evidence
-            // either way; the beyond-profile reading leaves it unselected.
             if beyond_profile && !removed {
                 continue;
             }
@@ -1673,7 +1669,6 @@ fn outlines_agree_indexed(
             Agreement::No
         });
     }
-    // The curve meets the rest of the outline where the cap does.
     let on_cap = |point: Option<&Point2>| {
         point.is_some_and(|point| {
             cap.pieces
@@ -1687,8 +1682,6 @@ fn outlines_agree_indexed(
     {
         return Ok(Agreement::No);
     }
-    // A cap edge the lines and arcs leave uncovered runs along a curve: its
-    // measured points, or its proven piece's points, lie on the samples.
     let along_curve = |point: &Point2| {
         curves
             .iter()
@@ -2178,8 +2171,6 @@ fn oriented_steps(
     ends: &[&AsmHistoricalEdge],
     position: impl Fn(i64) -> Option<Point3>,
 ) -> Option<Vec<(i64, Point3, Point3)>> {
-    // Orient every edge, the first one by the edge after it, before drawing
-    // any of them.
     let mut steps: Vec<(i64, i64, i64)> = Vec::with_capacity(ends.len());
     for (index, edge) in ends.iter().enumerate() {
         let (from, to) = (edge.start_vertex, edge.end_vertex);
@@ -2330,7 +2321,6 @@ fn sampled_piece(
     let Some(middle) =
         interior.filter(|point| point_chord_distance(*point, (start, end)) > tolerance)
     else {
-        // An axis that ran along the chord would have proven the line.
         return axis.is_none().then_some(Piece::Line(start, end));
     };
     if axis.is_some_and(|axis| {
@@ -2573,7 +2563,6 @@ fn sample_points(
     }
     let mut out = Vec::new();
     for (index, region) in regions.iter().enumerate() {
-        // Only the outermost nested regions take area away from this one.
         let nested: Vec<usize> = contained[index]
             .iter()
             .copied()

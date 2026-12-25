@@ -190,8 +190,6 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
     let mut clipped = 0;
     for case in 0..400_u32 {
         let mut points = Vec::new();
-        // Coarse grids repeat and align vertices; fine ones keep the ring
-        // simple.
         let step = [1e-9, 0.05, 0.25][usize::try_from(case % 3).unwrap()];
         let count = 4 + case % 60;
         let outer = star(
@@ -212,7 +210,6 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
             })
             .collect();
         let rings = if case % 5 == 4 {
-            // A ring through arbitrary vertices crosses itself.
             vec![(0..count)
                 .map(|_| {
                     points.push([(8.0 * random()).round(), (8.0 * random()).round()]);

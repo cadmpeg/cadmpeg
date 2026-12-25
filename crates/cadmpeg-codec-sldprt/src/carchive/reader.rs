@@ -1761,8 +1761,6 @@ impl<'b> Reader<'b> {
         else {
             return;
         };
-        // A temporary axis whose values the walk read as the pattern's axis
-        // is the pattern's own axis.
         let axis_read = list.axis.is_some();
         let other_sources = self.objs.iter().any(|(index, class)| {
             *index >= opened
@@ -1937,7 +1935,6 @@ impl<'b> Reader<'b> {
                 let index = View::u32_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
                 if index & LONG_CLASS_TAG_BIT == 0 {
                     if (1..self.counter).contains(&index) {
-                        // A long back-reference: its index opens no object.
                         at += LONG_TAG_LEN;
                         continue;
                     }
@@ -2902,8 +2899,6 @@ impl<'b> Reader<'b> {
         self.trace.last().map(|trace| trace.class.clone())
     }
 
-    // --- Peeking at absolute offsets, with slice semantics. ---
-
     /// Whether the eight bytes that end a stream start at `at` and are the stream's last bytes.
     fn at_stream_trailer(&self, at: usize) -> bool {
         at.checked_add(stream_end_trailer::LEN) == Some(self.b.len())
@@ -2923,7 +2918,6 @@ impl<'b> Reader<'b> {
 
     /// Whether the `n` bytes at `at` are zero.
     pub(crate) fn zeros(&self, at: usize, n: usize) -> bool {
-        // Zero bytes are zero wherever they start.
         n == 0
             || at
                 .checked_add(n)

@@ -240,7 +240,6 @@ fn a_turned_slider_moves_along_the_axis_of_its_first_frame() {
         first.agrees_with(second, 1e-4, 1e-5),
         "{first:?} {second:?}"
     );
-    // A written slider moves along z.
     for (found, expected) in along(first, 2).into_iter().zip(along(axis, 0)) {
         assert!(close(found, expected), "{first:?}");
     }

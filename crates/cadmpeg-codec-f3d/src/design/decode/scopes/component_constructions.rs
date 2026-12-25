@@ -427,9 +427,6 @@ fn component_insert_construction_as(
             if transform_at.is_none() && carrier_placement.is_some() {
                 return None;
             }
-            // The carrier states the current placement of the occurrence and
-            // the scope its insertion frame. A carrier that stores another
-            // matrix keeps it; only an equal matrix is the repeated location.
             let carrier_transform_offset = carrier_placement
                 .filter(|(_, matrix)| *matrix == <[[f64; 4]; 4]>::from(transform))
                 .map(|(offset, _)| offset);
@@ -476,9 +473,6 @@ fn component_insert_construction_as(
                     } else if frame_length == 400
                         && carrier_transform.is_some()
                         && transform_at.is_some_and(|at| {
-                            // The carrier also stores the insertion matrix ahead of
-                            // its own: the scope's matrix is where the occurrence was
-                            // inserted, the carrier's is where it stands now.
                             bytes.get(at..at + 128).is_some_and(|insertion| {
                                 carrier.transform_offset.is_some_and(|tail| {
                                     bytes.get(carrier_at..tail).is_some_and(|leading| {
@@ -488,9 +482,6 @@ fn component_insert_construction_as(
                             })
                         })
                     {
-                        // The relation names this carrier and the scope both ways; the
-                        // carrier keeps a different matrix: the occurrence moved after
-                        // its insertion, and the carrier's matrix is the current one.
                         placements.push((carrier.role, carrier.role_offset, None));
                     } else {
                         return None;

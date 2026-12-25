@@ -728,7 +728,6 @@ fn certified_composition(
     else {
         return Composition::Unbounded;
     };
-    // A straight segment on a NURBS surface has a tighter residual hull bound.
     let segment = match (candidate.geometry, surface) {
         (PcurveGeometry::Line(line), SolvedSurfaceGeometry::Nurbs(nurbs)) => Some((line, nurbs)),
         _ => None,

@@ -8,7 +8,6 @@ use crate::validate::validate_neutral;
 #[test]
 fn dangling_reference_is_flagged() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Point a coedge's edge at something that does not exist.
     ir.geometry.coedges[0].edge =
         EdgeId::mint("test:model:entity#does-not-exist").expect("valid identity");
     let report = validate_neutral(&ir).expect("validate the neutral model");
@@ -41,8 +40,6 @@ fn coedge_use_curve_requires_a_resolved_carrier() {
 #[test]
 fn mismatched_partner_edge_is_flagged() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Force a coedge's partner to reference a coedge on a different edge by
-    // repointing the partner's edge. Find coedge[0]'s partner and change it.
     let partner_id: CoedgeId = ir.geometry.coedges[0].radial_next.clone();
     let other_edge = ir
         .geometry

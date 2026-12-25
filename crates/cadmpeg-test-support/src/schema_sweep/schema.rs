@@ -68,8 +68,6 @@ impl<'a> Schema<'a> {
             inhabited: BTreeMap::new(),
         };
         schema.inhabited = schema.definitions().map(|name| (name, false)).collect();
-        // A recursive definition is inhabited when a finite value reaches it,
-        // so inhabitation is the least fixed point from "none".
         loop {
             let found = schema
                 .inhabited

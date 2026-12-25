@@ -334,8 +334,6 @@ impl MergeSession<'_, '_> {
             &posed,
             &mut parent_report.losses,
         );
-        // A document that a member definition now stands for at every
-        // placement was read.
         let placed = self::placed_documents(&parent_ir.model);
         parent_ir.model.product_definitions.retain(|definition| {
             !placed_documents.contains(&definition.id) || placed.contains(&definition.id)
@@ -435,7 +433,6 @@ impl MergeSession<'_, '_> {
                 );
                 self.poses
                     .merge(component_poses, message_label, &occurrence)?;
-                // A CAM record keeps the id that its archive member gave it.
                 crate::cam::project::merge_native(
                     self.session.token,
                     &mut parent_ir.native,
@@ -465,9 +462,6 @@ impl MergeSession<'_, '_> {
             )?;
             self.joints.extend(joints);
             let child_placements = member_placements(&instance, &member.table, Some(&occurrence));
-            // Each instance's occurrences sit in the definitions that hold
-            // the first instance's, the member definition holding its top
-            // level, which the placing occurrence places.
             let first = format!("f3d:{}@", member.scope);
             let this = format!("f3d:{occurrence}@");
             let mut counterparts = Vec::with_capacity(instance.occurrences.len());
@@ -591,8 +585,6 @@ impl MergeSession<'_, '_> {
             &names,
             scope,
         )?;
-        // No occurrence places a derive source, so its definitions list no
-        // occurrence of the member.
         let unplaced = member
             .occurrences
             .iter()
@@ -779,7 +771,6 @@ impl MergeSession<'_, '_> {
                 true,
             );
         }
-        // A part that a record of the member contains keeps that link.
         for (_, stub) in targets
             .iter()
             .filter(|(id, stub)| id.contains(":source:part#") && member_parts.contains(stub))
@@ -1472,8 +1463,6 @@ fn place_contained_poses_in_members_cached(
     });
     let children = &pose_index.children;
     let local_root = |id: &str| crate::ids::member_key(id).is_none();
-    // Whether every owner of an instance below the root occurrence or the
-    // boundary has a record.
     let lists_every_owner = |instance: usize, listed: usize| {
         let mut at = parent_of(instance);
         for _ in 0..listed {
@@ -1556,7 +1545,6 @@ fn place_contained_poses_in_members_cached(
                     })
                     .collect()
             });
-            // The only chain can place its occurrence at the document root.
             let removed = reference.owned_poses.len() - current.owned_poses.len();
             superseded += match removed {
                 0 => 0,
@@ -1633,7 +1621,6 @@ fn place_contained_poses_in_members_cached(
             } else {
                 None
             };
-            // The merged occurrences inside this instance, by their record.
             let mut inside = BTreeMap::<u64, Vec<(usize, Transform)>>::new();
             let mut stack = vec![(instance, Transform::identity())];
             while let Some((position, below)) = stack.pop() {
@@ -1648,8 +1635,6 @@ fn place_contained_poses_in_members_cached(
                                 "F3Z contained occurrence transform is not finite",
                             )
                         })?;
-                    // Only the referenced design's own records: a member nested
-                    // inside it has its own record indices.
                     let own = occurrence
                         .native_ref
                         .as_ref()
@@ -1683,8 +1668,6 @@ fn place_contained_poses_in_members_cached(
                 .unwrap_or(0);
             let mut target_poses = BTreeMap::<usize, Vec<(usize, Transform, bool)>>::new();
             for (ordinal, pose) in reference.contained_poses.iter().enumerate() {
-                // A carrier lists the instance's owners from the innermost out, as
-                // far as it goes.
                 if !pass.reads(reference, pose)
                     || !owners.starts_with(&pose.owner_record_indices)
                     || (independent
@@ -1799,9 +1782,6 @@ fn place_contained_poses_in_members_cached(
                     ));
                 }
             }
-            // A carrier that lists fewer owners can keep the pose from before an owner
-            // it leaves out moved: the carriers that list the most owners give the
-            // pose, and must agree.
             for (target, poses) in target_poses {
                 let own_pose = poses.iter().all(|(_, _, own)| *own);
                 let Some(reach) = poses.iter().map(|(reach, _, _)| *reach).max() else {
@@ -2004,8 +1984,6 @@ impl MemberDefinition {
                 cadmpeg_ir::schema::rewrite::identities(ctx, occurrence.clone(), rewrite)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        // A member's joints are records of its file, so only the placement
-        // the member is read at states them.
         let joints = if scope == self.scope {
             self.joints.as_slice()
         } else {
@@ -2044,9 +2022,6 @@ fn define_member(
 ) -> Result<cadmpeg_ir::ids::ProductDefinitionId, CodecError> {
     use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
-    // A member without occurrences has no placement for a Design stream's
-    // stored-frame group, so its bodies belong to the member definition that
-    // the inserting occurrence instances.
     if ir.model.occurrences.is_empty() {
         ir.model.product_definitions.retain(|definition| {
             !definition
@@ -2143,9 +2118,6 @@ fn rescope_stream(stream: &str, occurrence: &str) -> String {
 
 fn occurrence_key(reference: &XrefReference) -> String {
     let role = EscapedOccurrenceComponent(&reference.neutron_role);
-    // `occurrence_ordinal` restarts for each Redirections reference. Keep the
-    // source reference ordinal in the scope so two admitted rows carrying the
-    // same role cannot merge their model or fidelity identities.
     format!(
         "role-{role}/reference-{}/occurrence-{}",
         reference.ordinal, reference.occurrence_ordinal
@@ -2385,7 +2357,6 @@ fn scalar_arena_spec(arena: &str) -> Option<ScalarArenaSpec> {
             fields: &[],
             has_attribute_target: true,
         }),
-        // Complex / nested / array arenas walk their typed & nested fields via DOM.
         "design_body_recipe_operands"
         | "design_dimension_recipe_records"
         | "design_edge_operands"
@@ -3390,9 +3361,6 @@ fn rescope_native_reference_fields(
         }
     }
 
-    // These records carry history-qualified selection proofs as nested
-    // structs. Their `history_id` is a native record identity; the adjacent
-    // historical slots are numeric source facts and remain unchanged.
     if matches!(
         arena,
         "design_entity_selection_operands"
@@ -3402,10 +3370,6 @@ fn rescope_native_reference_fields(
         scope_named_fields(ctx, fields, &["history_id"], scope)?;
     }
 
-    // WorkPoint, mesh and edge-operand records contain native identities as ordinary strings
-    // inside their nested envelopes. Their surrounding payloads also carry
-    // source text, so the walker is restricted to the field names owned by the
-    // corresponding native relations.
     match arena {
         "design_edge_operands" => {
             scope_named_fields(
@@ -3457,8 +3421,6 @@ fn scope_identity_value(value: &mut Value, scope: &dyn Fn(&str) -> Option<String
                 }
             }
         }
-        // `AttributeTarget` is the only selected object field. Its `id` is a
-        // typed identity and all other members are its discriminator/value.
         Value::Object(fields) => {
             if let Some(Value::String(text)) = fields.get_mut("id") {
                 if let Some(rescoped) = scope(text) {
@@ -3541,7 +3503,6 @@ mod tests {
             ProductDefinitionId::mint("f3d:test:component#owner").unwrap(),
             Storage::Embedded,
         );
-        // Source order differs from identity order.
         owner.occurrences = vec![
             occurrence("d"),
             occurrence("b"),

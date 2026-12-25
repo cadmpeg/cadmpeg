@@ -148,7 +148,6 @@ fn setbacks(result: &DecodeResult) -> (f64, f64) {
 
 #[test]
 fn offset_from_the_start_leaves_the_rest_of_the_edge_at_the_end() {
-    // Edge 40 mm, offset 5 mm, width 12 mm: 23 mm remain at the end.
     let result = decode(&[FlangeSpec {
         extent: 138.0,
         offset: 0.005,
@@ -532,7 +531,6 @@ fn bound_bend_method_follows_the_rule() {
 
 #[test]
 fn own_neutral_factor_is_stated_with_a_loss() {
-    // The method object is unrelated, or only its value object is.
     for bend_method_bound in [false, true] {
         let result = decode_with_rule(FlangeSpec {
             neutral_factor: 0.41,

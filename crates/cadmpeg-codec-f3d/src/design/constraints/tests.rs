@@ -377,8 +377,6 @@ fn rectangular_pattern_instances_advance_direction_one_first() {
 
 #[test]
 fn rectangular_pattern_rows_group_a_non_square_grid_by_direction_one_index() {
-    // Grid position (i, j) sits 15 mm along direction one per step of i and
-    // 10 mm along direction two per step of j.
     let entity = |i: u32, j: u32| {
         grid_point_entity(
             &format!("generated:test:point#{i}-{j}"),
@@ -652,8 +650,6 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
     assert_eq!(&pattern.center, center.id());
     assert_eq!(pattern.angle.get(), std::f64::consts::PI);
     assert_eq!((pattern.instances.len() + 1), 3);
-    // The seed is not an instance, so the instance list carries only the
-    // rotations after it.
     assert_eq!(pattern.seed, std::slice::from_ref(seed.id()));
     assert_eq!(
         pattern
@@ -690,7 +686,6 @@ fn circular_pattern_resolves_independently_of_relation_ordinals() {
         "generated:test:circle#last",
         2.0 * std::f64::consts::TAU / 3.0,
     );
-    // Ordinals are all zero; geometry must still partition the members.
     let relation = circular_relation(std::f64::consts::TAU);
     let members = [&center, &seed, &middle, &last];
     let returned = [&seed, &middle, &last, &center];

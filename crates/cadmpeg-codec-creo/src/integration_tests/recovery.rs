@@ -23,7 +23,6 @@ fn compressed_part(name: &str, expanded: usize) -> (Vec<u8>, usize, Vec<u8>) {
     bytes.extend_from_slice(format!("{:<80}\n", "#UGC_TOC 2 2 81 17").as_bytes());
     let mut damaged = format!("#{name}\n").into_bytes();
     damaged.extend_from_slice(&[0x1f, 0x9d, 0x10, 0x41, 0x58, 0x02]);
-    // A rejected compressed body must not become a raw PSB input.
     damaged.extend_from_slice(b"srf_array\0\xf8\x05");
     let mut readable = b"#SolidPersistTable\n".to_vec();
     readable.extend_from_slice(&[0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01]);

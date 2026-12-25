@@ -250,8 +250,6 @@ pub fn analytic_surface_parameters_solved(
             if local_radius == 0.0 {
                 return None;
             }
-            // A section radius whose product with the ratio underflows to
-            // zero leaves 0 / 0 at y = 0.
             let angle =
                 FiniteReal::new((y / (local_radius * ratio)).portable_atan2(x / local_radius))?;
             Some(FinitePoint2::from_coordinates(angle, v))
@@ -262,8 +260,6 @@ pub fn analytic_surface_parameters_solved(
             let ref_direction = sphere_surface.frame().reference().as_raw();
             let (x, y, z) = components(center, *axis, *ref_direction);
             let (mut x, mut y, mut z) = (x?, y?, z?);
-            // A negative radius has at `(u, v)` the point opposite to the one
-            // that the positive radius has there.
             if sphere_surface.radius().get() < 0.0 {
                 let opposite = |value: FiniteReal| FiniteReal::new(0.0 - value.get());
                 (x, y, z) = (opposite(x)?, opposite(y)?, opposite(z)?);
@@ -288,9 +284,6 @@ pub fn analytic_surface_parameters_solved(
                     radial.minus(major_radius.into()).over(minor_radius),
                 )
             };
-            // The inner sheet of a self-intersecting torus lies across the
-            // axis from its tube center, in the half-plane at `u + π`; the
-            // point takes the tube circle it is nearer.
             let major = major_radius.get();
             let minor = minor_radius.get().abs();
             let mut angle = FiniteReal::atan2(y, x);
@@ -305,8 +298,6 @@ pub fn analytic_surface_parameters_solved(
                 }
             }
             if torus_surface.parameter_frame_reversed() {
-                // A reversed parameter frame turns the azimuth by `π` and
-                // reflects the latitude.
                 return Some(FinitePoint2::from_coordinates(
                     FiniteReal::new(angle.get() + std::f64::consts::PI)?,
                     FiniteReal::new(std::f64::consts::PI - v.get())?,
@@ -364,8 +355,6 @@ impl PartialOrd for SurfacePatchQueueEntry {
 
 impl Ord for SurfacePatchQueueEntry {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // The queue is a max-heap. Reverse the lower-bound order so the patch
-        // with the strongest minimum-distance promise is examined first.
         other
             .lower_bound
             .total_cmp(&self.lower_bound)
@@ -416,7 +405,6 @@ fn rational_surface_patches_of_poles(
         }
     }
     let homogeneous_controls = positive_controls(&points, weights.as_deref())?;
-    // Every row and column has the same active knot intervals.
     let u_domains = surface
         .u_knots()
         .active_spans(u_poles.start + u_degree, u_poles.end)?;
@@ -651,7 +639,6 @@ pub fn nurbs_surface_parameter_segment_chord_bound_with_budget(
                 }
             }
         }
-        // Equal finite split parameters are indistinguishable before deduplication.
         splits.sort_unstable_by(f64::total_cmp);
 
         splits.dedup();
@@ -702,7 +689,6 @@ pub fn nurbs_surface_parameter_segment_chord_bound_with_budget(
         Ok(Some(bound))
     })();
 
-    // An exhausted caller budget leaves the chord uncertified.
     if budget.exhausted() {
         return Ok(None);
     }
@@ -914,8 +900,6 @@ fn complete_nurbs_surface_starts(
         }
     }
     let distance_tolerance = requested_tolerance.max(256.0 * f64::EPSILON * coordinate_scale);
-    // A patch whose control hull lies beyond the tolerance has no fitting
-    // parameter. The allowance covers the rounding of the residual controls.
     let reach = fit_tolerance.map_or(f64::INFINITY, |tolerance| {
         let magnitude = [point.x, point.y, point.z]
             .into_iter()
@@ -1035,8 +1019,6 @@ fn complete_nurbs_surface_starts(
     if !best_distance.is_finite() {
         return Ok(None);
     }
-    // A tolerance-bounded inverse needs a constructive fitting parameter, not
-    // a proof of the global minimum. Every upper candidate is surface-evaluated.
     if fit_tolerance.is_some_and(|tolerance| best_distance <= tolerance) {
         return Ok((!best_upper_parameters.is_empty()).then_some(best_upper_parameters));
     }
@@ -1267,7 +1249,6 @@ fn solve_nurbs_surface_parameter(
             }
         }
     }
-    // The block above has settled the seed of a fit.
     let start = seed.filter(|_| fit_tolerance.is_none());
     let Some(starts) =
         complete_nurbs_surface_starts(ctx, surface, point, start, fit_tolerance, budget)?
@@ -1297,8 +1278,6 @@ fn solve_nurbs_surface_parameter(
         if !distance.is_finite() {
             continue;
         }
-        // Quartering before subtraction keeps the tie metric finite even when
-        // parameters span the full finite range. Its common scale preserves order.
         let seed_distance = seed.map_or(
             parameters.u.abs() * 0.25 + parameters.v.abs() * 0.25,
             |seed| {
@@ -1662,8 +1641,6 @@ fn nurbs_curve_point_unsettled(
         ))
         .flatten()
         .ok_or(no_value)?;
-    // At a finite parameter over finite knots, the basis is absent or not
-    // finite only where one of its terms left the finite range.
     let basis = basis::bspline_basis(scratch, knots, degree, span, t).ok_or(unreached)?;
     nurbs_curve_point_from_basis(scratch, &basis, span, pole, weight)
 }
@@ -1936,9 +1913,6 @@ fn nurbs_curve_witness(
             return Ok(None);
         }
         let seed = domain.project(ExtendedReal::from_finite(seed));
-        // An already matching polynomial seed needs no global speed bound,
-        // control copy, or knot-interval search. Rational search still admits
-        // its positive weights before accepting any witness.
         if matches!(
             curve.pole_rows(),
             crate::geometry::nurbs::NurbsPoles3::Polynomial { .. }
@@ -2262,8 +2236,6 @@ pub fn bounded_nearest_intervals(
         }
     }
     let mut result = Vec::new();
-    // Popping the max-heap emits the same descending total order used by the
-    // interval stack, which visits its final entry first.
     while let Some(interval) = nearest.pop() {
         result.push(interval.bounds);
     }
@@ -2599,8 +2571,6 @@ fn nurbs_pcurve_base(
         ))
         .flatten()
         .ok_or(EvaluationFailure::NoValue)?;
-    // At a finite parameter over finite knots, the basis is absent or not
-    // finite only where one of its terms left the finite range.
     let basis = basis::bspline_basis(scratch, knots, degree, span, t).ok_or(unreached)?;
     if !basis::all_finite(scratch, &basis).ok_or_else(|| scratch.failure(unreached))? {
         return Err(unreached);
@@ -2656,8 +2626,6 @@ fn nurbs_pcurve_differential_unsettled(
         tangent: Err(tangent),
         acceleration: None,
     };
-    // The derivative basis is absent only where a term of the lower basis
-    // left the finite range.
     let Some(mut first_basis) = basis::bspline_basis_derivative(scratch, knots, degree, span, t)
     else {
         return Ok(point_only(unreached));
@@ -2675,8 +2643,6 @@ fn nurbs_pcurve_differential_unsettled(
     } else {
         let width = knots[span + 1] - knots[span];
         let Some(scale) = PositiveReal::new(width) else {
-            // A span of zero width has no derivative; the derivative over a
-            // width outside the finite range is not reached.
             return Ok(point_only(if width.is_finite() {
                 EvaluationFailure::NoValue
             } else {
@@ -2706,8 +2672,6 @@ fn nurbs_pcurve_differential_unsettled(
                     second,
                 )
             };
-            // The quotient form divides by the span itself, so each lane is
-            // the derivative's coordinate or the signed infinity it reached.
             let lane = |lane: Result<FiniteReal, f64>| lane.map_err(EvaluationFailure::NonFinite);
             return Ok(PcurveDifferential {
                 point: uv(point),
@@ -2760,9 +2724,6 @@ fn nurbs_pcurve_differential_unsettled(
             ))
         }
     };
-    // A derivative lane over the span is the coordinate over the scale, or
-    // the signed infinity its quotient reached; the positive scale leaves an
-    // infinity unchanged.
     let tangent_lane = |lane: Result<FiniteReal, f64>| match lane {
         Ok(value) if scale.get() == 1.0 => Ok(value),
         Ok(value) => difference_quotient(value, FiniteReal::ZERO, scale.into(), FiniteReal::ZERO),
@@ -2777,8 +2738,6 @@ fn nurbs_pcurve_differential_unsettled(
     };
     Ok(PcurveDifferential {
         point: uv(point),
-        // A derivative sum or projection is absent only where the derivative
-        // basis left the finite range.
         tangent: first_lanes.map_or(Err(unreached), |[x, y, _]| {
             planar_value(tangent_lane(x), tangent_lane(y))
         }),
@@ -2835,8 +2794,6 @@ pub fn nurbs_pcurve_contains_point(
         max.u = max.u.max(pole.u);
         max.v = max.v.max(pole.v);
     }
-    // Positive weights keep the curve inside its control polygon. Leave
-    // room for rounding at the scale of the largest coordinate.
     let scale = min
         .u
         .abs()
@@ -2879,8 +2836,6 @@ pub fn nurbs_pcurve_contains_point(
             return None;
         }
         let middle = start.midpoint(end);
-        // Standard admission has no session or work slice. The midpoint
-        // evaluation does not nest, so it cannot incur a refusal.
         let scratch = decode::Scratch::new(admission::EvaluationAdmission::Standard);
         let curve_uv = FiniteReal::new(middle)
             .ok_or(EvaluationFailure::NoValue)
@@ -3701,8 +3656,6 @@ fn curve_derivative_unsettled(
             let axis = parabola_curve.frame().axis().as_raw();
             let major_direction = parabola_curve.frame().reference().as_raw();
             let focal_distance = parabola_curve.focal_distance().get();
-            // The products of finite factors are absent only where they
-            // overflow.
             let product = |value: Option<FiniteReal>| {
                 value
                     .map(FiniteReal::get)
@@ -3726,8 +3679,6 @@ fn curve_derivative_unsettled(
             let major_direction = hyperbola_curve.frame().reference().as_raw();
             let major_radius = hyperbola_curve.major_radius().magnitude();
             let minor_radius = Length::from(hyperbola_curve.minor_radius()).magnitude();
-            // A product the derivative reads outside the finite range leaves
-            // the derivative there.
             let [major_sinh, major_cosh] =
                 sinh_cosh_lanes(scaled_sinh_cosh(major_radius, parameter));
             let [minor_sinh, minor_cosh] =
@@ -3978,8 +3929,6 @@ fn nurbs_curve_poles_derivative_unsettled(
         }
         scale
     };
-    // A sum is absent only where one of its derivative basis terms is not
-    // finite.
     let sum = |values: &[f64]| {
         homogeneous_curve_sum(
             scratch,
@@ -4014,8 +3963,6 @@ fn nurbs_curve_poles_derivative_unsettled(
     } else {
         (first, 1)
     };
-    // Each derivative lane over the span divides by the positive scale once
-    // per order; a quotient that overflows leaves the derivative there.
     let unscale = |value: FiniteReal| {
         if scale.get() == 1.0 {
             return Ok(value);
@@ -4524,8 +4471,6 @@ fn construction_curve_parameter(
     let non_finite = EvaluationFailure::NonFinite(());
     let overflow = |value: f64| FiniteReal::new(value).ok_or(non_finite);
     let parameter = FiniteReal::new(parameter).ok_or(no_value)?;
-    // The surface width is admitted positive where it is formed, and only
-    // the arms that hold a surface interval form it.
     let positive_width = |start: FiniteReal, end: FiniteReal| {
         let width = overflow(end.get() - start.get())?;
         if width.get() > 0.0 {
@@ -4606,7 +4551,6 @@ fn construction_curve_parameter(
     };
     let [curve_start, curve_end] = line_interval;
     let curve_width = positive_width(curve_start, curve_end)?;
-    // An absent product is one that no finite value holds.
     let derivative = scaled_ratio_products(curve_width, surface_width, [surface_derivative])
         .map(|[derivative]| {
             if reversed {
@@ -4668,9 +4612,6 @@ fn model_native_extrusion_point(
     admit_point(offset(point.get(), &[(v, direction)]))
 }
 
-// The native and carrier parameter intervals are independent serialized semantics;
-// The revision reversal affects the derivative mapping. Recursive evaluation
-// shares the selected admission policy.
 fn model_native_extrusion_jet(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -4696,15 +4637,11 @@ fn model_native_extrusion_jet(
         extrusion_directrix_reversed(construction.revision_form()),
     )
     .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
-    // A directrix point that leaves the finite range leaves the surface
-    // there, at the point its extrusion reaches.
     let differential =
         model_curve_differential_by_id_inner(admission, index, directrix, carrier.parameter.get())
             .map_err(|failure| failure.map(|point| offset(point, &[(v, direction)])))?;
     let point = admit_point(offset(differential.point.get(), &[(v, direction)]))?;
     let derivative = carrier.derivative;
-    // A product outside the finite range reaches its signed infinity; a
-    // component that is not finite reaches no product.
     let squared_derivative_component =
         |derivative: FiniteReal, component| match crate::math::sum::product_sum(std::iter::once(
             Some([derivative.get(), derivative.get(), component]),
@@ -5133,8 +5070,6 @@ fn model_curve_point_by_id_inner(
                 return Err(EvaluationFailure::NoValue);
             }
             let evaluate_side = |side: usize| {
-                // A non-finite offset-pcurve point is evaluated on its support
-                // as a finite one is.
                 let uv = match crate::eval::decode::pcurve_uv(
                     admission,
                     &parameterization.pcurves[side],
@@ -5157,11 +5092,6 @@ fn model_curve_point_by_id_inner(
                 return Err(refusal.into());
             }
             let points = [first, evaluate_side(1)];
-            // A side with no value leaves no point. A side outside the finite
-            // range leaves the evaluation there, carrying the first side's
-            // point as far as it was reached. Two finite points farther apart
-            // than the tolerance, including a separation that overflows, have
-            // no intersection point.
             let reached = |side: Result<FinitePoint3, EvaluationFailure<Point3>>| match side {
                 Ok(point) => Ok(Some(point.get())),
                 Err(failure) => failure.non_finite(),
@@ -5317,8 +5247,6 @@ fn model_curve_parameter_near_point_with_tolerance(
         return Ok(None);
     };
     let supports = intersection.supports();
-    // The intersection tolerance bounds model-space distances, so it is a
-    // length.
     let admitted_tolerance = NonNegativeLength::from_assigned_real(intersection.tolerance());
     let tolerance = admitted_tolerance.get();
 
@@ -5413,8 +5341,6 @@ fn model_curve_parameter_near_point_with_tolerance(
             }
             _ => continue,
         };
-        // A parameter that is not finite lies outside the finite range, so
-        // it has no candidate.
         let Some(mut parameter) = parameter.and_then(FiniteReal::new) else {
             continue;
         };
@@ -5470,7 +5396,6 @@ fn helix_parameter_near_point(
     let [start, end] = helix_payload.angle_range().finite_components();
     let tolerance = tolerance.get();
 
-    // A reversed angle range holds no seed.
     let Some(angles) = ParameterInterval::ordered(start, end) else {
         return Ok(None);
     };
@@ -5798,8 +5723,6 @@ fn polyline_parameter_near_point(
         if !length.is_finite() {
             continue;
         }
-        // A width or length that overflows leaves a NaN fraction, which has no
-        // candidate.
         let fraction = if length == 0.0 {
             if offset.x.portable_hypot(offset.y).portable_hypot(offset.z) > tolerance {
                 continue;
@@ -5907,8 +5830,6 @@ fn curve_point_evaluation(
             let axis = parabola_curve.frame().axis().as_raw();
             let major_direction = parabola_curve.frame().reference().as_raw();
             let focal_distance = parabola_curve.focal_distance().get();
-            // The products of finite factors are absent only where they
-            // overflow.
             let (Some(axial), Some(transverse)) = (
                 product_quotient([focal_distance, t, t], []),
                 product_quotient([2.0, focal_distance, t], []),
@@ -5930,8 +5851,6 @@ fn curve_point_evaluation(
             let major_direction = hyperbola_curve.frame().reference().as_raw();
             let major_radius = hyperbola_curve.major_radius().magnitude();
             let minor_radius = Length::from(hyperbola_curve.minor_radius()).magnitude();
-            // The point reads the major cosine and the minor sine products
-            // only; one outside the finite range carries its plain value.
             let [_, major_cosh] = sinh_cosh_lanes(scaled_sinh_cosh(major_radius, parameter));
             let [minor_sinh, _] = sinh_cosh_lanes(scaled_sinh_cosh(minor_radius, parameter));
             match (major_cosh, minor_sinh) {
@@ -7815,9 +7734,6 @@ fn either_cross_section<T, R>(
         Err(EvaluationFailure::ResourceLimit(limit)) => {
             Err(EvaluationFailure::ResourceLimit(limit))
         }
-        // The routes need different cross sections, so at most one reaches
-        // past its structure: its failure outside the finite range is the
-        // evaluation's.
         Err(ruled) => circular().map_err(|circular| match ruled {
             EvaluationFailure::NonFinite(_) => ruled,
             EvaluationFailure::NoValue => circular,
@@ -8740,8 +8656,6 @@ fn pcurve_uv_unsettled(
             let x = parabola.x_axis();
             let y = parabola.y_axis();
             let focal = parabola.focal_distance();
-            // `t * t` and `4 * focal` are not negative, so an axial quotient
-            // that overflows reaches positive infinity.
             let axial =
                 product_quotient([t, t], [4.0, focal.get()]).map_or(f64::INFINITY, FiniteReal::get);
             let derivative = |axis| {
@@ -8783,7 +8697,6 @@ fn pcurve_uv_unsettled(
             let [cosine_u, cosine_v] = hyperbolic.cosine().coordinates();
             let [sine_u, sine_v] = hyperbolic.sine().coordinates();
             let [center_u, center_v] = hyperbolic.center().coordinates();
-            // Each coordinate and its two derivatives read their own lanes.
             let coordinate = |center: FiniteReal, cosine: FiniteReal, sine: FiniteReal| {
                 let cosine = scaled_sinh_cosh(cosine, parameter);
                 let sine = scaled_sinh_cosh(sine, parameter);
@@ -8838,8 +8751,6 @@ fn pcurve_uv_unsettled(
             let axial = axial_origin + axial_cos * cosine + axial_sin * sine;
             let axial_derivative = -axial_cos * sine + axial_sin * cosine;
             let Some(radial) = FinitePoint2::new(Point2::new(x, y)) else {
-                // The angle of a radial point outside the finite range is
-                // not reached.
                 return Some(PcurveEvaluation::left_finite_range(
                     Point2::new(f64::NAN, axial),
                     Point2::new(f64::NAN, axial_derivative),
@@ -8960,9 +8871,6 @@ fn pcurve_uv_unsettled(
                 (Err(EvaluationFailure::NoValue), _) | (_, Err(EvaluationFailure::NoValue)) => {
                     return None;
                 }
-                // The angle of a radial point outside the finite range is
-                // not reached, and the derivatives of a spline point outside
-                // it are not formed.
                 (radial, axial) => {
                     let axial = match axial {
                         Ok(axial) => axial.point.get().u,
@@ -8977,7 +8885,6 @@ fn pcurve_uv_unsettled(
                             return Some(PcurveEvaluation::refused(limit))
                         }
                     };
-                    // A radial point at the origin has no angle.
                     let angle = match radial {
                         Ok(radial) => {
                             match polar_angle_differential(radial.point, radial.tangent, None) {
@@ -9036,8 +8943,6 @@ fn pcurve_uv_unsettled(
             let plane_slope = spherical_great_circle_pcurve.plane_slope().get();
             let raw_azimuth = azimuth_origin + azimuth_rate * t;
             let Some(azimuth) = FiniteReal::new(raw_azimuth) else {
-                // The latitude of an azimuth outside the finite range is not
-                // reached.
                 return Some(PcurveEvaluation::left_finite_range(
                     Point2::new(raw_azimuth, f64::NAN),
                     Point2::new(azimuth_rate, f64::NAN),
@@ -9048,8 +8953,6 @@ fn pcurve_uv_unsettled(
             let sine = phase.portable_sin();
             let scale = plane_slope.abs().max(1.0);
             let slope = plane_slope / scale;
-            // The chart and its derivatives are finite exactly when the phase
-            // is: a phase outside the finite range reaches no latitude.
             let Some([chart_u, chart_v, tangent_v, acceleration_v]) =
                 FiniteReal::array([1.0 / scale, slope * cosine, -slope * sine, -slope * cosine])
             else {
@@ -9179,8 +9082,6 @@ fn pcurve_uv_unsettled(
             };
             return match evaluated {
                 Ok(differential) => Some(PcurveEvaluation::from(differential)),
-                // The quotient rule forms the derivatives from the finite
-                // point, so a point outside the finite range reaches none.
                 Err(EvaluationFailure::NonFinite(point)) => Some(
                     PcurveEvaluation::left_finite_range(point, Point2::new(f64::NAN, f64::NAN)),
                 ),

@@ -114,7 +114,6 @@ fn a_patch_refuses_other_slots_and_a_label_without_one_sketch() {
         (6, &[(0, 0)][..]),
         (6, &[(4, 2)][..]),
         (6, &[(0, 0), (1, 1), (4, 2)][..]),
-        // The result slot holds a collection.
         (6, &[(0, 0), (4, 0)][..]),
     ] {
         assert!(

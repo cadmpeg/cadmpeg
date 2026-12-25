@@ -751,7 +751,6 @@ fn face_ref_lane(
     use crate::carchive::WalkStop;
 
     let mut builder = EdgeLane::new();
-    // The sketch object's head, and the object that holds the reference.
     builder.append_bytes(&[0; 100]);
     builder.append_words(&[1, 0, 2]);
     builder.append_bytes(&[0; 24]);

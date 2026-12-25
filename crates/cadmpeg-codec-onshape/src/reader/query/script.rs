@@ -193,7 +193,6 @@ impl Parser {
         match token {
             Token::Text(text) => Ok(Value::String(text)),
             Token::Number(number) => {
-                // A whole number stays an integer, so that a side `1.0` reads as `1`.
                 let whole = number.strip_suffix(".0").unwrap_or(&number);
                 if let Ok(integer) = whole.parse::<i64>() {
                     return Ok(Value::from(integer));

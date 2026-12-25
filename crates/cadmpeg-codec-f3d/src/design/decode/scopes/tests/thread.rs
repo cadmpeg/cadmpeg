@@ -265,7 +265,6 @@ fn thread_scope_decodes_the_legacy_standard_tail_under_any_class_pair() {
         &expected,
     );
 
-    // The trailer without the zero block states the same groups.
     let mut unblocked = bytes[..138].to_vec();
     unblocked.extend(counted_trailer(3, false, &[988]));
     assert_thread_construction(
@@ -355,7 +354,6 @@ fn thread_scope_decodes_standard_prefix_compact_marker_form() {
         assert_thread_construction(Some(decoded), &expected(38));
     }
 
-    // The scope-level entry point admits the owner-marked prefix with the same payload.
     let mut owner_marked = standard_compact_thread_bytes(3, 612);
     owner_marked.splice(20..20, [1, 0, 0, 0]);
     let mut scope = DesignParameterScope::empty(
@@ -380,10 +378,8 @@ fn thread_scope_refuses_standard_prefix_compact_marker_trailer_deviations() {
         parse_thread_payload(bytes, 38, &ThreadPrefix::Standard("6g".into()), vec![612])
     };
     assert!(admit(&standard_compact_thread_bytes(2, 612)).is_some());
-    // The zero run is two or three bytes.
     assert_eq!(admit(&standard_compact_thread_bytes(1, 612)), None);
     assert_eq!(admit(&standard_compact_thread_bytes(4, 612)), None);
-    // The marked reference names the first scope reference.
     assert_eq!(admit(&standard_compact_thread_bytes(2, 613)), None);
     let base = standard_compact_thread_bytes(2, 612);
     let flag_at = base.len() - (1 + 4 + 1 + 4 + 4);
@@ -395,13 +391,10 @@ fn thread_scope_refuses_standard_prefix_compact_marker_trailer_deviations() {
         bytes[at] = value;
         assert_eq!(admit(&bytes), None, "byte {at} set to {value}");
     }
-    // The reference padding is four zero bytes.
     let mut bytes = base.clone();
     *bytes.last_mut().unwrap() = 1;
     assert_eq!(admit(&bytes), None);
-    // A truncated trailer is refused.
     assert_eq!(admit(&base[..base.len() - 8]), None);
-    // The compact prefix does not admit the marker with the standard trailer.
     assert_eq!(
         parse_thread_payload(&base, 38, &ThreadPrefix::Compact("6H".into()), vec![612]),
         None
@@ -636,8 +629,6 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
         ),
         &referenced_expected,
     );
-    // Without the extended prefix, the owner trailer admits only the
-    // right-handed flag.
     let owners_trailer = |flag: u8| {
         let mut owned = bytes[..after_profile + 38].to_vec();
         owned[after_profile] = 0;

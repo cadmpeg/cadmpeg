@@ -272,7 +272,6 @@ fn form_a_ends_eight_zero_bytes_after_its_ff_run_at_11000_and_sixteen_at_12000()
     for (version, tail) in [(11000, 8), (12000, 16)] {
         let mut bytes = form_a_context(tail);
         let end = bytes.len();
-        // The owner's zero byte and a class declaration.
         bytes.extend_from_slice(&[0, 0xff, 0xff]);
         assert_eq!(
             read_context(&bytes, version).map(|(_, end)| end),
@@ -487,7 +486,6 @@ fn context_component(chain: &[u8], own: bool) -> Vec<u8> {
     let mut bytes = declaration("moContextChainComponent_c");
     bytes.extend([2, 0]);
     bytes.extend(chain);
-    // The component is a back-reference; u16 0 and the kind 4 follow it.
     bytes.extend([1, 0, 0, 0, 4, 0]);
     for word in [1, 0, 157] {
         put_u32(&mut bytes, word);
@@ -514,7 +512,6 @@ fn a_context_component_gives_the_place_of_its_entity_or_of_the_part() {
     let mut document = declaration("moCStringHandle_c");
     put_cstring(&mut document, "C:\\work\\Rig.SLDASM");
     let mut bytes = context_component(&reference_chain(&document, "Plate-2", "Default"), false);
-    // The five declarations before the document's object take two indices each.
     let shared = 9_u16;
     bytes.extend(context_component(
         &reference_chain(&shared.to_le_bytes(), "Belt-1", ""),
@@ -552,7 +549,6 @@ fn a_component_path_takes_a_level_that_an_earlier_path_wrote() {
     let mut document = declaration("moCStringHandle_c");
     put_cstring(&mut document, "C:\\work\\Rig.SLDASM");
     let mut bytes = context_component(&reference_chain(&document, "Frame-1", "Default"), true);
-    // The external feature is the object of the fourth declaration, the document of the fifth.
     let (upper, shared) = (7_u16, 9_u16);
     let mut chain = reference_chain(&shared.to_le_bytes(), "Plate-2", "Default");
     let count =

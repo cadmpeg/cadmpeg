@@ -133,7 +133,6 @@ impl FaceEntry {
             owner: EntryOwner::Unknown,
         };
         if settled {
-            // Form 0 stores that the entry has no colour of its own.
             let assumed_default = selector == Selector::Family
                 && assignment.color.is_none()
                 && version

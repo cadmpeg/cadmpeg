@@ -820,8 +820,6 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
             rhs.push(equation.rhs);
         }
         for &(first, second, coordinate, magnitude) in &component_distances {
-            // Use the equation constructor so coincident endpoints retain its
-            // coefficient-combination semantics.
             let equation = SectionCoordinateEquation::point_difference_with_operation(
                 first, second, coordinate, magnitude,
             );
@@ -1005,14 +1003,6 @@ pub(super) fn section_equal_length_coordinate_values(
         let first_v = square(first_v_coefficient, first_v_value);
         let second_u = square(second_u_coefficient, second_u_value);
         let second_v = square(second_v_coefficient, second_v_value);
-        // The squared coefficients are exactly 0.0 or 1.0 and the linear terms
-        // are exactly zero except on the one axis that carries the missing
-        // coordinate, so the first two sums are exact. The constant sum is the
-        // difference of two squared lengths: it cancels against the four
-        // squares, so it carries their magnitudes and the root solver reads the
-        // discriminant against the error those magnitudes admit. Without that,
-        // the residue of the cancellation turns a tangency into two roots or
-        // into none.
         let roots = quadratic_roots(
             Coefficient::single(second_u.0 + second_v.0 - first_u.0 - first_v.0),
             Coefficient::single(second_u.1 + second_v.1 - first_u.1 - first_v.1),

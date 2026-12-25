@@ -162,8 +162,6 @@ mod tests {
             ("[{513,0,0[#0][#12]}]", Element::Edge),
             ("[{512,3,2,0,7,F[{513,0,0[#0][#2]}]}]", Element::FilletFace),
             ("[{512,0,2,0,1[#7]}]", Element::Piece),
-            // A fillet record of another kind, an edge between one face, and
-            // the reference of a part to its own signature records.
             ("[{512,0,1,0,3,F[{513,0,0[#0][#2]}]}]", Element::Unread),
             ("[{513,0,0[#0]}]", Element::Unread),
             ("#4", Element::Unread),

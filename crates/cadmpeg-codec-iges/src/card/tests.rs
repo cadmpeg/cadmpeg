@@ -123,9 +123,6 @@ fn decode_rejects_extended_physical_records_before_terminate() {
     let mut inserted = b"short record\n".to_vec();
     inserted.extend(std::iter::repeat_n(b'x', CARD_COLUMNS + 1));
     inserted.push(b'\n');
-    // The over-long record goes in at the last Global card so it precedes
-    // the Directory section — the same offset this test used as a bare
-    // literal before this derivation replaced it.
     let last_global = bytes
         .chunks_exact(CARD_LINE_BYTES)
         .rposition(|line| line[CARD_DATA_COLUMNS] == b'G')

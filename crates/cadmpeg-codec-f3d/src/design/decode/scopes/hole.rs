@@ -264,7 +264,6 @@ fn reconstructed_plane(
         match stream_types.get(u64::from(record_index)) {
             Some((HOLE_FACE_SELECTION_TYPE_GUID, _)) => break,
             Some((RECONSTRUCTED_PLANE_TYPE_GUID, 0)) => {
-                // The record has one indexed header and no paired header.
                 if let &[start] = records.offsets(record_index) {
                     if let Some(plane) =
                         reconstructed_plane_at(bytes, start, selection, record_index)
@@ -291,7 +290,6 @@ fn reconstructed_plane_at(
     if View::u32_le_at(bytes, after_tag) != Some(record_index) {
         return None;
     }
-    // The record name is empty.
     let name_at = after_tag.checked_add(8)?;
     if View::u32_le_at(bytes, name_at)? != 0 {
         return None;

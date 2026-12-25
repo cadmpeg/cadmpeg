@@ -422,7 +422,6 @@ pub(super) fn classify_members<'a>(
                 let why = format!(
                     "xref {member_path}: member could not be scanned as an F3D document ({message})"
                 );
-                // The scan gave up an entry that it did not open.
                 let mut given = !scan.has_entry(member_path);
                 if opened {
                     let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
@@ -438,7 +437,6 @@ pub(super) fn classify_members<'a>(
                     )? {
                         given = true;
                         let held = |kept: &GivenUpPart| kept.id() == part.id();
-                        // Two directory entries can name one stored span.
                         if !given_up.iter().any(held) && !scan.given_up.iter().any(held) {
                             losses.push(part.loss());
                             given_up.push(part);

@@ -116,9 +116,6 @@ pub(super) fn bind_with_views(
         .as_ref()
         .and_then(|header| header.entity_count)
         .and_then(|count| i64::try_from(count).ok());
-    // Each step can decode at most one record table and one container
-    // subset. When even that upper bound fits, a serial walk needs no
-    // separate planning pass to predict budget exhaustion.
     let parallel = workers > 1 && states.len() >= 8 && bytes.len() >= 512 << 10;
     let upper = states
         .len()
@@ -138,8 +135,6 @@ pub(super) fn bind_with_views(
             started,
         };
         let bound = match plan_steps(views, &env) {
-            // The serial walk would charge at least the planned work and
-            // drop every transition once the charge is refused.
             Planned::OverBudget => {
                 work.exhaust();
                 Some(std::mem::take(&mut stats))
@@ -1417,8 +1412,6 @@ fn face_unit(
     {
         return split_face_unit(live, interner, face, record, scratch);
     }
-    // keep_faces_and_carriers reads the surface and tests the shell reference.
-    // Keeping a superset also tracks children of currently omitted faces.
     if let Some(surface) = record.ref_at(7).and_then(|s| interner.get(s)) {
         scratch.carriers.push(surface);
     }
@@ -1432,13 +1425,11 @@ fn face_unit(
         let Some(lp) = live.table_get(slot) else {
             break;
         };
-        // loop_chain follows next even after a wrong-kind loop. Track that tail.
         loops = lp.ref_at(3).and_then(|s| interner.get(s));
         if lp.head() != "loop" {
             walking = false;
             continue;
         }
-        // emit_loops reads its owner face's kept status.
         if let Some(owner) = lp.ref_at(5).and_then(|s| interner.get(s)) {
             scratch.unit.insert(owner);
         }
@@ -1672,14 +1663,12 @@ fn ring_unit(
         if !matches!(ce.head(), "coedge" | "tcoedge") {
             break;
         }
-        // emit_coedges tests next, previous, partner, edge and owner loop.
         for field in [3, 4, 5, 6, 8] {
             if let Some(id) = ce.ref_at(field).and_then(|s| interner.get(s)) {
                 unit.insert(id);
             }
         }
         coedges = ce.ref_at(3).and_then(|s| interner.get(s));
-        // History pcurves are placeholders, but retain their carrier refs too.
         let pcurve_field = if matches!(ce.chunk(9), Some(Token::Long(_))) {
             10
         } else {
@@ -1697,7 +1686,6 @@ fn ring_unit(
                 if walking {
                     reached_edges.insert(ei);
                 }
-                // emit_edges and emit_vertices read both endpoints and points.
                 for field in [3, 5] {
                     if let Some(vi) = edge.ref_at(field).and_then(|s| interner.get(s)) {
                         unit.insert(vi);
@@ -1776,8 +1764,6 @@ fn close_attributes(
     attributes: &mut MarkSet<SlotId>,
     pending: &mut Vec<SlotId>,
 ) {
-    // Every seed is already in the unit and is visited once. Only the
-    // subsequent attribute walk needs a cycle guard.
     pending.clear();
     for &id in unit.items() {
         if let Some(attr) = live
@@ -1835,7 +1821,6 @@ fn is_topology(record: &Record) -> bool {
     )
 }
 
-// The container walk reads the next face, owner and surface, skipping loops and attributes.
 fn face_container_links(face: &Record) -> [Option<i64>; 3] {
     [3, 5, 7].map(|field| face.ref_at(field))
 }
@@ -1973,8 +1958,6 @@ fn container_unit(
                 }
             }
         } else {
-            // Includes region/shell chains, subshell ancestors, wires, their
-            // coedge rings, endpoints, carriers, transforms and attribute chains.
             for r in record_refs(record) {
                 if let Some(child_id) = interner.get(r) {
                     pending.push(child_id);
@@ -2458,7 +2441,6 @@ fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a
     while let Some(ordinal) = walker.next_step() {
         let versions = walker.versions();
         stats.full_records += versions.len();
-        // What the plans so far leave of the work.
         let left = work_left - total_work;
         let cost = if let Some(index) = newer_index {
             let changed: Slots = states[index]
@@ -2802,9 +2784,6 @@ fn try_bind_parallel(
         Some(Some(output))
     };
 
-    // Split plans into waves ending at each ReplaceFull (or once decoded
-    // records hit WAVE_RECORD_BUDGET) so at most 1-2 Full topologies are live
-    // simultaneously while keeping all fork traces for the atomic commit check.
     let total_plans = plans.len();
     let mut fold = Fold {
         states,
@@ -2836,9 +2815,6 @@ fn try_bind_parallel(
         let wave = std::mem::replace(&mut remaining_plans, rest);
         let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepFork>) =
             if wave.len() == 1 {
-                // Run single-plan waves through `fork_each_with` so they draw
-                // from the outer fork pool like multi-plan waves and commit via
-                // `commit_fork` without a second pool draw.
                 let pair = [Some(&wave[0]), None];
                 let mut wave_steps = ctx.fork_each_with(
                     cadmpeg_core::decode::ForkOptions {
@@ -2915,8 +2891,6 @@ fn try_bind_parallel(
         )?;
         transitions.push((ordinal, transition));
     }
-    // Check all steps before committing any. A fallback must start with
-    // the same counters and binding allowance as a serial walk.
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let trial = ctx.checkpoint().resume(&arena);
     if !traces.iter().all(|step| trial.commit_fork(step)) || !work.charge_by(total_work) {
@@ -3437,8 +3411,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         })
     }
 
-    // A byte-equivalent restamp only changes the revision. Its incoming
-    // links, subtype positions and attribute ownership are unchanged.
     fn restamp_ids<V: SlotVersions>(&mut self, restamped: &[SlotId], versions: &V) -> Option<()> {
         for &id in restamped {
             let slot = self.interner.slot(id);
@@ -3739,8 +3711,6 @@ impl<'a, 'w> Binder<'a, 'w> {
                 users.entry(owner).or_default().insert(slot);
             }
         }
-        // A definition can itself refer to a changed definition. Propagate
-        // through its owning record before choosing face and container units.
         let mut pending: Vec<_> = out.iter().copied().collect();
         while let Some(owner) = pending.pop() {
             for &slot in users.get(&owner).into_iter().flatten() {
@@ -3972,8 +3942,6 @@ impl<'a, 'w> Binder<'a, 'w> {
                 .get(id.idx())
                 .is_none_or(SmallList::is_empty)
             {
-                // Only a new root or an incoming owner link can add an outside
-                // record without a change to a link inside the closure.
                 return next.is_none_or(|record| {
                     !matches!(
                         record.head(),
@@ -5402,7 +5370,6 @@ impl<'a, 'w> Binder<'a, 'w> {
             if owners.is_empty() {
                 return false;
             }
-            // Shared attributes must retain the global record-order winner.
             if record.is_attribute() {
                 return owners.iter().any(|owner| !input.contains(owner));
             }
@@ -5415,7 +5382,6 @@ impl<'a, 'w> Binder<'a, 'w> {
                     return false;
                 };
                 match candidate.head() {
-                    // classify_edge_curve_senses also sees saved and wire-only edges.
                     "edge" | "tedge"
                         if self.units.edge_users_empty(owner)
                             && edge_refers_to(candidate, slot) =>

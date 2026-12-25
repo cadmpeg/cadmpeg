@@ -214,8 +214,6 @@ fn evaluation_state(
     let document_bodies = loaded.ir.geometry.bodies.len();
     let poses = resolved.poses().clone();
     install_only(&mut loaded.ir, &scope, resolved);
-    // The rollback states which occurrences exist in the current state, not in
-    // the installed one.
     for container in &mut loaded.ir.design.containers {
         if let Container::Ordered { rollback, .. } = container {
             *rollback = None;

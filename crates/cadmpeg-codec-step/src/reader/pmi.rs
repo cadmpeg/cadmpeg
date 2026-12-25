@@ -356,7 +356,6 @@ pub(super) fn decode(
         else {
             continue;
         };
-        // The entity of an angular kind is that kind's own name.
         let replaceable = !matches!(
             kind,
             PmiDimensionKind::AngularSize
@@ -891,7 +890,6 @@ pub(super) fn decode(
     typed.extend(claims);
     losses.extend(aspect_losses);
     mark_characteristic_representations(exchange, &annotations, &mut typed, ctx)?;
-    // Two passes can read one string.
     let mut strings = BTreeSet::new();
     losses.retain(|loss| {
         loss.code != StepLossCode::MetadataStringInvalid.kind()

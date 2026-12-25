@@ -170,10 +170,6 @@ fn extract_streams_with_offsets_mode(
         return Ok(ExtractedStreams::complete(out));
     }
     if !out.is_empty() || wrapped_prefix {
-        // A payload with the section prefix is a malformed chained wrapper,
-        // not a reason to retain its first frame as a complete stream. This
-        // prevents a bad continuation from silently recreating the historical
-        // one-megabyte truncation.
         out.sort_by_key(|stream| stream.offset);
         return Ok(ExtractedStreams {
             streams: out,
@@ -239,8 +235,6 @@ fn extract_streams_with_offsets_mode(
             }
         }
     }
-    // A probe stream that starts inside an uninflated frame reads that frame's
-    // member, so the frame is not unread.
     unread.retain(|span| !out.iter().any(|stream| span.contains(&stream.offset)));
     Ok(ExtractedStreams {
         streams: out,
@@ -358,9 +352,6 @@ fn chained_wrapped_stream(
     let Some(mut frame_at) = magic_at.checked_add(WRAPPED_MAGIC_PREFIX.len()) else {
         return Ok(Wrapped::None);
     };
-    // A frame that runs past the section, a member that does not inflate, or
-    // bytes after the frames that are neither a frame nor zero padding cut
-    // the section at that frame: the frames before it read, the rest does not.
     let mut frame_outputs = Vec::new();
     let mut first_frame = None;
     let cut = loop {
@@ -399,7 +390,6 @@ fn chained_wrapped_stream(
             break Some(start);
         };
         frame_at = member_end;
-        // A frame with no bytes on either side holds an empty stream.
         if uncompressed_size == 0 || member_size == 0 {
             continue;
         }

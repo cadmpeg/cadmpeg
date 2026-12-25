@@ -236,7 +236,6 @@ impl<'a> BitReader<'a> {
             return FiniteReal::new(if negative { -0.0 } else { 0.0 })
                 .ok_or_else(|| malformed("a Binary real is not finite"));
         }
-        // The range checks prove this conversion and keep the power finite.
         let exponent = i32::try_from(exponent)
             .map_err(|_| malformed("a Binary real exponent is out of range"))?;
         let fraction = cadmpeg_core::convert::f64_from_u64(fraction)
@@ -1059,7 +1058,6 @@ mod tests {
                 }
             );
         }
-        // Integer exponent subtraction also preserves low bits with a wide field.
         let mut writer = BitWriter::default();
         writer.push_bits(0, 1);
         writer.push_bits((1_u64 << 62) + 1, 63);

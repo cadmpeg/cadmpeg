@@ -254,12 +254,10 @@ pub(crate) fn runs_against_plane(
     if direction.dot(normal).abs() > angular_tolerance {
         return None;
     }
-    // In-plane and perpendicular to the axis: its sign names the profile side.
     let across = normal.cross(direction);
     let mut positive_side = None;
     for point in points {
         let offset = point.vector_from(axis_origin).dot(across);
-        // A profile can touch its axis; only points off the axis name a side.
         if offset.abs() <= linear_tolerance {
             continue;
         }

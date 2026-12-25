@@ -97,7 +97,6 @@ fn record_closure_streams_repeated_roots_and_a_reference_cycle() {
         crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
             .expect("bounded cycle");
     let policy = cadmpeg_core::decode::DecodePolicy::service();
-    // Sixteen allocated membership blocks and one reusable pending slot.
     crate::test_support::with_policy_context(source.as_bytes(), &policy, |_, ctx| {
         let closure = crate::reader::record_closure(1..=1000, &exchange, ctx)
             .expect("each source record is queued once");
@@ -116,7 +115,6 @@ fn record_closure_keeps_nested_references_and_reuses_admitted_pending_slots() {
         crate::test_support::with_service_context(source, crate::parse::parse_inner)
             .expect("nested reference graph");
     let policy = cadmpeg_core::decode::DecodePolicy::service();
-    // One membership block and four maximum-live pending slots.
     crate::test_support::with_policy_context(source, &policy, |_, ctx| {
         let closure = crate::reader::record_closure([1, 1, 5], &exchange, ctx)
             .expect("nested graph closes with reused storage");

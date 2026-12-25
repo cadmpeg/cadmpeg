@@ -118,7 +118,6 @@ fn option(extrude: &Value, name: &str) -> Option<i64> {
 
 #[test]
 fn a_one_sided_cut_keeps_its_control_word_and_charges_the_shape_target_assumption() {
-    // The body group is scope reference 5 with a taper and 4 without one.
     for (control, taper, charged) in [(0, false, false), (2, true, false), (2, false, true)] {
         let (extrude, assumptions) = extrude_and_assumptions(one_sided(control, taper));
         assert_ends(&extrude, "at_origin", "through_all");

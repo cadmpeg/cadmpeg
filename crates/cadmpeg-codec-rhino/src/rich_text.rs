@@ -148,7 +148,6 @@ impl<'a> Reader<'a> {
         if !self.groups.is_empty() || self.high_surrogate.is_some() {
             return None;
         }
-        // The paragraph mark that ends the text starts no line.
         if self.plain.ends_with('\n') {
             self.plain.pop();
         }
@@ -241,7 +240,6 @@ impl<'a> Reader<'a> {
     }
 
     fn unicode(&mut self, number: i32) -> Option<()> {
-        // The number is a signed 16-bit code unit.
         let unit = u16::try_from(number)
             .or_else(|_| i16::try_from(number).map(i16::cast_unsigned))
             .ok()?;

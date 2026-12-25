@@ -205,9 +205,7 @@ fn stale_copy_references_are_not_occurrences() {
         vec![occurrence_id(20), occurrence_id(21), occurrence_id(22)]
     );
     assert_eq!(component_pattern(&result).instances.len(), 2);
-    // The repeated copy.
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
-    // The stale reference 23 and the stale clone 24.
     assert_eq!(count(&result, "assembly.pattern-copy-excluded"), 2);
 }
 
@@ -275,8 +273,6 @@ fn a_pattern_that_does_not_read_keeps_every_copy_reference() {
     for spec in references.iter_mut().skip(1) {
         spec.role = 0x40;
     }
-    // The copies 21 and 22 state one index, and no copy names the reference
-    // 23. A pattern that reads leaves out 22 and 23.
     for (layout, stated) in [(None, vec![20, 21]), (Some(20), vec![20, 21, 22, 23])] {
         let result = decode_copies(&pattern, &references, &[(1, 0, 21), (1, 0, 22)], layout);
         let ids: Vec<_> = result
@@ -343,8 +339,6 @@ fn copy_list_rejects_text_that_is_not_the_identifier() {
 
 #[test]
 fn circular_copy_repeating_the_first_index_is_not_an_occurrence() {
-    // A circular pattern keys its copies by the first index alone, so the copy
-    // (1, 1) repeats (1, 0); its reference is stale, not a lone occurrence.
     let pattern = three_arc_circle();
     let mut references = references(&[0.0, 0.04, 0.08]);
     for spec in references.iter_mut().skip(1) {
@@ -373,7 +367,6 @@ fn unreadable_copy_list_keeps_the_copy_references() {
         copies: &[(1, 0, 21)],
         layout: None,
     });
-    // The list item of copy object 40: identifier, 0x10, "40" and zero.
     let item = [40, 0, 0, 0, 0x10, b'4', b'0', 0];
     let at = bytes.windows(item.len()).position(|w| w == item).unwrap();
     bytes[at + 5] = b'x';

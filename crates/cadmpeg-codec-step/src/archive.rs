@@ -40,8 +40,6 @@ pub(crate) fn has_root_marker(
     ctx: &DecodeContext<'_>,
     prefix: View<'_>,
 ) -> Result<bool, CodecError> {
-    // The root name is evidence only in the structured central directory.
-
     if !has_zip_magic(prefix.window()) && !ArchiveSnapshot::has_footer(prefix.window()) {
         return Ok(false);
     }

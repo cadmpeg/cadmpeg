@@ -554,7 +554,6 @@ fn ring<'a>(
         low: Point2::new(f64::INFINITY, f64::INFINITY),
         high: Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
     };
-    // The end of the use before, and the start of the first use.
     let mut joint = None;
     let mut start = None;
     for coedge in boundary.coedges() {
@@ -622,7 +621,6 @@ fn curve(
     let carrier = edge.curve().ok_or(UNBOUNDED)?;
     let carrier = records.curves.get(carrier).ok_or(MISSING)?;
     let range = edge.param_range().ok_or(UNBOUNDED)?.get();
-    // A distance that is not a number is not within the tolerance.
     let meets = |points: [Point3; 2]| {
         points
             .into_iter()
@@ -709,8 +707,6 @@ fn planar_spline(
                 .iter()
                 .zip(&hull)
                 .map(|(pole, point)| {
-                    // The box of the poles holds the curve only where each
-                    // weight is positive.
                     (pole.weight.get() > 0.0)
                         .then_some(WeightedPole2 {
                             point: *point,

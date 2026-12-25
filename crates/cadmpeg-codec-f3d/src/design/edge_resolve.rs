@@ -183,7 +183,6 @@ fn edge_flange_updated_edges(
     previous_state_id: Option<i64>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<GroupEdges> {
-    // The edges that the names select for fewer than all members.
     let named: &[i64] = match selection {
         GroupEdges::Unread => &[],
         GroupEdges::State {
@@ -858,9 +857,6 @@ fn edge_group_with_transition_chain(
         Some(chain) => recipe_supports_transition_chain(chain),
         None => false,
     };
-    // A cardinality mismatch is a group-level transition proof, not a
-    // member-to-edge assignment. Recipe evidence must therefore cover the
-    // complete chain before it can replace the unresolved member identities.
     let identity_group_transition_is_admitted = match identity_group_transition_slots.as_deref() {
         Some(edges) => edges.len() == members.len() || recipe_supports_transition_chain(edges),
         None => false,
@@ -1101,8 +1097,6 @@ fn edge_group_with_transition_chain(
     } else if resolved_slots.is_some() || transition_state_id.is_none() {
         resolved_slots
     } else if has_standard_recipe_operands {
-        // Standard recipes resolve member by member; their group may also
-        // take the edges its transition deletes.
         if allow_edge_treatment_transition_chain {
             let slots = shared_reference_deleted_edge_group_candidates(&matched_operands);
             assumptions.deleted_set = slots.is_some();
@@ -1542,9 +1536,6 @@ pub(super) enum EdgeAssignmentCandidates {
     Edges(Vec<i64>),
 }
 
-// `None` means the record claims an edge operand but its proofs do not admit a
-// candidate. `Context` means the recipe has no edge-assignment proof and the
-// record only contributes topology context to its neighboring operands.
 pub(super) fn edge_group_assignment_candidates<'a>(
     selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     reference_edge_sets: impl IntoIterator<Item = &'a [i64]>,
@@ -2006,10 +1997,6 @@ fn radius_edge_identity_group_candidates(
     }
     let tolerance =
         EPS_EDGE_RESOLVE_RADIUS_EDGE_IDENTITY_GROUP_CANDIDATES_E9 * (1.0 + radius.abs());
-    // Radius candidates on identity operands describe the complete operation
-    // transition, not one member. They prove a group only when that group has
-    // one member. A multi-member group requires an exact contribution from
-    // every identity; recipe-local radius candidates are handled separately.
     let use_transition_radius = operands.len() == 1;
     let mut chain = Vec::new();
     for operand in operands {

@@ -450,8 +450,6 @@ fn scale_nurbs_surface(value: &mut NurbsSurface, scale: PositiveReal) -> Result<
     Ok(())
 }
 
-// Keep the recursive placement walk separate from the carrier match. Its
-// analytic construction temporaries otherwise occupy every recursive frame.
 impl PlacedCurve {
     fn scale_in_place(
         &mut self,

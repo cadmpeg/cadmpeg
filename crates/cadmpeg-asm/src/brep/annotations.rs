@@ -222,7 +222,6 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
     for (pos, raw) in records.iter().enumerate() {
         let record = raw.as_ref();
         let kind = view.kinds[pos];
-        // The other kinds name fixed heads, which are identity components.
         if kind == RecordKind::Other && !checked_heads.contains(record.head()) {
             unknown_record_id(record, format)?;
             checked_heads.insert(record.head());

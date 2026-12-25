@@ -739,7 +739,6 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
             direction: cadmpeg_ir::units::UnitVector3::normalized(direction.get())
                 .expect("a nonzero axis direction"),
         };
-        // A profile on the +X side of the axis, which passes through x = 5 mm.
         let profile = [Point3::new(15.0, 0.0, 0.0), Point3::new(25.0, 3.0, 0.0)];
         let (low, high) = swept_box(&profile, &axis, 0.0..=angle.get());
         assert!((low[2] - low_z).abs() <= EPS_SWEEP_MM, "{low:?}");

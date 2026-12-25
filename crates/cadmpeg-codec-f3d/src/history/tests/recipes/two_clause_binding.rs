@@ -280,9 +280,7 @@ fn an_extension_without_a_common_edge_takes_the_standard_reading() {
 #[test]
 fn an_extension_keeps_the_standard_edge_and_its_losses() {
     let mut program = TWO_FACE_PROGRAM.to_vec();
-    // The second clause names faces 1 and 3, so face 1 alone is common.
     program[28] = 3;
-    // One topology entry in the first clause.
     program.splice(23..24, [1, 0, 4, 2, 1, 2, 3, 2, 3]);
     let names = ["8", "6", "-3", "3", "4", "5"].map(|name| (name, &[DESIGN_REFERENCE][..]));
     for (tail_edge, executed) in [(25, true), (25, false), (TARGET, true), (TARGET, false)] {
@@ -309,7 +307,6 @@ fn an_extension_keeps_the_standard_edge_and_its_losses() {
             references[1].candidate_faces = vec![face(12)];
             references[3].candidate_edges =
                 vec![EdgeId::mint(format!("f3d:brep:entity#{tail_edge}")).unwrap()];
-            // The prologue names the shared edge reference of the clauses.
             records.operand.recipe_program[0] = 3;
             let structure = records.operand.surface_patch_recipe_structure.take();
             assert!(structure.is_some());
@@ -370,7 +367,6 @@ fn a_patch_keeps_the_edge_of_the_first_design_reference() {
                 .map(|slot| EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap())
                 .collect::<Vec<_>>()
         };
-        // The face name comes first, so ordinal one names the edge.
         let structure = records
             .operand
             .surface_patch_recipe_structure
@@ -571,7 +567,6 @@ fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
     assert_eq!(bound.terminal_candidate_faces, [face(FACE)]);
     assert_eq!(bound.terminal_boundary_edge_slots, [21, TARGET, 23, 24]);
 
-    // State numbers are local to a history, so two histories can share one.
     let (shared, reading) = bind(FACE, &[(1, &first), (1, &second)]);
     assert_eq!(reading, EdgeReading::Plain);
     assert_eq!(shared.recipe_state_id, None);
@@ -716,7 +711,6 @@ fn a_history_that_the_tail_selects_charges_its_assumption_beside_the_standard_ru
         let bind = |states: &[(i64, &AsmHistoricalTopology)]| {
             let mut records = decoded_with(DesignFeatureKind::SurfaceExtend, &names, &program);
             assert!(records.operand.recipe_structure.is_some());
-            // The prologue names the shared edge reference of the clauses.
             records.operand.recipe_program[0] = 3;
             let face = |slot: i64| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
             records.operand.candidate_faces = vec![face(FACE)];

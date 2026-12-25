@@ -775,7 +775,6 @@ fn parse_v5(
         legacy_linked_path.clear();
     }
     reader.skip(48)?;
-    // The complete unit-detail child replaces these legacy unit fields.
     reader.skip(12)?;
     let legacy_relative_path = reader.bool()?;
     let legacy_relative_linked_path = if legacy_relative_path {
@@ -973,7 +972,6 @@ fn extract_member_ids(
         ));
     }
     outer.skip_remaining()?;
-    // Recovery needs the outer field boundaries, independent of metadata admission.
     skip_definition_child(data, &mut reader, archive, MODEL_ATTRIBUTES)?;
     reader.skip(4)?; // definition kind
     skip_definition_child(data, &mut reader, archive, ANONYMOUS)?;
@@ -1179,7 +1177,6 @@ pub(crate) fn parse_definitions(
                 )?;
                 Ok((definition, userdata_degraded))
             });
-            // A definition that does not parse still names its members.
             if definition.is_err() {
                 match extract_member_ids(data, class_data_range, archive, v5_layout) {
                     Ok(member_ids) => result.scan.member_object_ids.extend(member_ids),
@@ -1303,9 +1300,6 @@ pub(crate) fn check_invertible_affine(transform: Transform) -> Result<(), Invers
         .compose(transform)
         .map_err(InverseRefusal::Product)?;
     let source_rows = transform.affine_rows();
-    // The composition is exact, so a column states its inverse only to the
-    // relative precision of its own coefficients: a translation near the
-    // finite limit cancels to the units it cannot represent, not to zero.
     let tolerance: [f64; 4] = std::array::from_fn(|column| {
         EPS_INVERSE_IDENTITY
             * source_rows

@@ -79,7 +79,6 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
     let change = || test_support::Feature::Part("JMProtrusionFunction");
     let design = "SE 7.0.0.1 Type86";
     let suppressed_change = || test_support::Feature::PartState("JMProtrusionFunction", 0x10);
-    // The features, the last built feature, the body roles and the result.
     for (features, last, roles, resolved) in [
         (vec![copy()], None, vec![design], true),
         (vec![copy()], None, vec![design, design], false),

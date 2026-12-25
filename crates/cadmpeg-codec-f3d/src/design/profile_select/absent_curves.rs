@@ -416,7 +416,6 @@ fn absent_runs(stored: &Loop, held: &HeldCurves<'_>, tracked: &[TrackedCurve]) -
         let [[first, second]] = ends.as_slice() else {
             return None;
         };
-        // The first end of a curve of an exterior loop is its start.
         let link = if entry.reversed {
             (*second, *first)
         } else {
@@ -473,8 +472,6 @@ fn chains(
         .filter(|curve| held.holds(curve.primary_id) && !taken.contains(&curve.primary_id))
         .collect::<Vec<_>>();
     let mut found = Vec::<Vec<Entry>>::new();
-    // Every candidate is entered at each end at most once in an unambiguous
-    // table.
     let mut steps = candidates.len().checked_mul(2)?;
     let mut open = vec![(run.before, None::<&[u64]>, Vec::<Entry>::new())];
     while let Some((previous, exits, path)) = open.pop() {
@@ -758,8 +755,6 @@ pub(super) fn from_outlines(
             return Ok(None);
         }
         if parts.is_empty() {
-            // The parts that closed are not used, so neither are their
-            // assumptions.
             resolution.profile_work.set_assumed_flags(assumed);
             outlined |= !region.further.is_empty();
             let outline = if region.leaves_out_inner_curves(&held) {

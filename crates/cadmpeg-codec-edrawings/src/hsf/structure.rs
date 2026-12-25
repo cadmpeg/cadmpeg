@@ -1102,8 +1102,6 @@ impl Extractor<'_, '_, '_> {
             return Ok(());
         };
         let is_root = seg_id == self.tree.root();
-        // Skip inactive configN subtrees completely so their bodies, nodes, and
-        // display states never enter the active model.
         if !is_root
             && segment.parent == Some(self.tree.root())
             && is_numbered(&segment.name, "config")

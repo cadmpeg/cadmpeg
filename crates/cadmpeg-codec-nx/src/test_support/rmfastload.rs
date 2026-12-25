@@ -9,7 +9,6 @@ pub(crate) fn payload() -> Vec<u8> {
         bytes.extend_from_slice(&1_u32.to_le_bytes());
         bytes.extend_from_slice(text);
     }
-    // Header ends at77; three physical spans end at132. No class declarations.
     for word in [3_u32, 7, 0, 0, 2, 0, 0, 0, 132] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }

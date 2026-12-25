@@ -79,8 +79,6 @@ pub(super) fn instance_rows(
             matched = false;
             continue;
         }
-        // Rank by translation for pruning, but break ties by the current
-        // swap_remove slot, not by rank or original input order.
         let x = |i: usize| second[i].affine_rows()[0][3];
         let mut order: Vec<_> = (0..second.len()).collect();
         order.sort_unstable_by(|&a, &b| x(a).total_cmp(&x(b)));
@@ -95,7 +93,6 @@ pub(super) fn instance_rows(
             let mut consider = |rank: usize| {
                 let i = order[rank];
                 let dx = tx - x(i);
-                // Match deviation's rounding, including underflow.
                 if (dx * dx).sqrt() > best {
                     return false;
                 }

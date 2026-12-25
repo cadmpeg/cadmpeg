@@ -1378,9 +1378,6 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             let Some(sketch_id) = compact_sketch_id(lane_key, native_feature.ordinal) else {
                 continue;
             };
-            // A configuration pass after the main pass meets the sketch that
-            // pass read, from the feature's marker records where they replaced
-            // this reading, and binds it instead of reading the records again.
             if let Some(read) = [
                 marker_sketch_id(lane_key, native_feature.ordinal),
                 Some(sketch_id.clone()),
@@ -2446,8 +2443,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             ) else {
                 continue;
             };
-            // A sketch in the configuration objects takes the one frame that
-            // the objects of its feature in the `ResolvedFeatures` lanes state.
             let main_lane_support = is_supplemental_config_lane(lane)
                 .then(|| main_lane_frames.get(native_feature.id.as_str()).copied())
                 .flatten();
@@ -2473,8 +2468,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 )
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());
-            // A sketch that holds no plane record and follows a plane object
-            // lies on that plane, not on the plane's own reference.
             let support = match support {
                 Some(SupportFrame {
                     binding: PlaneBinding::Borrowed { own_records: false },
@@ -2532,10 +2525,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 }
                 markers.push(marker);
             }
-            // A feature object whose markers in this lane give no entity
-            // keeps the curves that its unmarked records read, unless another
-            // feature's markers stand in its range or its markers are in
-            // another lane.
             let foreign_marker = marker_offsets
                 .within(u64_from_index(start), u64_from_index(end))
                 .iter()
@@ -2638,9 +2627,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             }
             let stream_reading = bound_sketch.clone().filter(is_profile_stream_sketch);
             if let Some(read) = sketches.iter().find(|sketch| sketch.id == sketch_id) {
-                // A later pass over configuration states meets the marker
-                // sketch the first pass read, and takes it in place of a
-                // stream circle only where the first pass did.
                 if stream_reading.is_some() && read.profiles.is_empty() {
                     continue;
                 }
@@ -2878,9 +2864,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         if is_recovered_legacy_profile_point(start_marker)
                                             || is_recovered_legacy_profile_point(end_marker)
                                         {
-                                            // A zero-length line is not valid IR geometry. Preserve
-                                            // the marker whose endpoint collapsed because a newly
-                                            // recognized profile point supplied its coordinates.
                                             SketchGeometry::native(cadmpeg_core::nonblank_const!(
                                                 DEGENERATE_LINE_PLACEHOLDER
                                             ))
@@ -3265,8 +3248,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                                     .ok_or(MarkerGeometryFailure::Absent)?
                                                     * QUANTUM,
                                             );
-                                            // The three transformed points are quantized independently.
-                                            // Allow two quanta when the record supplies the center directly.
                                             let tolerance = if roster_center_witness {
                                                 QUANTUM * 2.0
                                             } else {
@@ -3849,7 +3830,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 continue;
             };
             sketch.profiles = profiles;
-            // A sketch that holds only text is kept for its texts.
             let holds_text = stream_reading.is_none()
                 && bound_sketch.is_none()
                 && walked_texts
@@ -3984,8 +3964,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 sketch_entities.retain(|entity| entity.sketch != *bound_sketch);
                 sketches.retain(|sketch| sketch.id != *bound_sketch);
                 forget_sketch_notes(losses, bound_sketch);
-                // The texts placed in the replaced sketch, from any lane,
-                // move to this one, anchored in its frame.
                 for text in texts.iter_mut().filter(|text| text.sketch == *bound_sketch) {
                     let walked = lanes.iter().find_map(|other| {
                         let texts = self::walked_texts(cached_context, other);
@@ -4417,8 +4395,6 @@ pub(crate) fn project_sketch_block_profiles(
                             transform: *transform,
                         })
                     });
-                // The owning sketch takes the copies of each instance that has a placement in
-                // its plane. A sketch assembled from the copies needs all of them.
                 let instances = if own_host.is_some() {
                     placed
                         .flatten()
@@ -4771,7 +4747,6 @@ impl BlockCopy {
                     major_radius: length(radii.major())?,
                     minor_radius: length(radii.minor())?,
                 },
-                // The parameter counts from the major axis, which turns with the copy.
                 bounds: match *bounds {
                     Some([start, end]) if mirrored => {
                         Some([Angle::new(-end.get())?, Angle::new(-start.get())?])
@@ -4850,7 +4825,6 @@ fn project_detached_legacy_config_sketches_with_cache(
             let [frame] = frames.as_slice() else {
                 continue;
             };
-            // A feature with no frame of its own takes the lane's only frame.
             SupportFrame {
                 binding: PlaneBinding::LaneFrame,
                 ..*frame
@@ -5956,7 +5930,6 @@ mod detached_legacy_sketch_tests {
             }],
             ..bare_lane(lane_id)
         };
-        // A closed triangle of lines, which one character owns.
         let triangle = std::sync::Arc::new(GlyphOutline {
             loop_segment_counts: vec![3],
             segment_kinds: vec![1; 3],
@@ -5994,7 +5967,6 @@ mod detached_legacy_sketch_tests {
         exact.texts.insert(
             lane_id.to_owned(),
             vec![
-                // Before the sketch's object: no sketch holds it.
                 walked(4, TextSize::CapHeight(0.004), false),
                 walked(20, TextSize::CapHeight(0.004), false),
                 walked(30, TextSize::Points(0), true),
@@ -6053,7 +6025,6 @@ mod detached_legacy_sketch_tests {
         assert!((height.get() - 4.0).abs() < 1e-9);
         assert_eq!(on_path.id.as_str(), id(30));
         assert_eq!(on_path.anchor, None);
-        // Only the text on a path places the outline that all of them store.
         assert_eq!(placed.outline, None);
         assert_eq!(on_path.outline.as_ref().map(Vec::len), Some(1));
         assert_eq!(unread.outline, None);

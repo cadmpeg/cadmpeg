@@ -91,7 +91,6 @@ pub(crate) fn charge(
     losses: &mut Vec<LossNote>,
 ) {
     let outputs = ir.design.stated_outputs();
-    // The bodies of each state after a feature whose native result they are.
     let mut results_held = HashSet::new();
     let holds_result = |feature: &FeatureId| {
         held_bodies.iter().any(|body| {

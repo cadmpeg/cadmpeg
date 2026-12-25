@@ -91,8 +91,6 @@ fn generated_source_less_writes_design_type_metastream() {
         )
         .unwrap(),
     ];
-    // Record 999 of the third type row, which the write holds with no
-    // primary index entry.
     native.construction_recipes = vec![crate::records::recipes::ConstructionRecipe {
         id: "f3d:generated:recipe#0".into(),
         byte_offset: 0,

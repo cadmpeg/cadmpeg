@@ -154,8 +154,6 @@ fn sole_region<O: MemberOrder + std::fmt::Debug>(picks: &Picks<O>) -> &SketchReg
 
 #[test]
 fn the_caps_of_an_extrusion_in_its_state_pick_the_regions_they_bound() {
-    // The cube's 10 mm square and a strip beside it that the extrusion
-    // leaves out.
     let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
     curves.extend([
         line([10.0, 0.0], [14.0, 0.0]),
@@ -184,7 +182,6 @@ fn the_caps_of_an_extrusion_in_its_state_pick_the_regions_they_bound() {
     assert_eq!(region.outer.len(), 4);
     assert!(region.holes.is_empty());
 
-    // Caps of another producer pick nothing.
     let other = Caps {
         producers: HashMap::from([(feature_id("Boss"), 8)]),
         ..caps
@@ -204,8 +201,6 @@ fn side_face(producer: i64, local: i64) -> NameEntry {
 
 #[test]
 fn the_side_faces_of_an_extrusion_in_its_state_pick_the_regions_their_curves_bound() {
-    // The cube's 10 mm square and a strip beside it that shares the square's
-    // side at x = 10; the extrusion has no caps in its state.
     let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
     curves.extend([
         line([10.0, 0.0], [14.0, 0.0]),
@@ -229,7 +224,6 @@ fn the_side_faces_of_an_extrusion_in_its_state_pick_the_regions_their_curves_bou
     let region = sole_region(&picks.picks);
     assert_eq!(region.outer.len(), 4);
 
-    // Side curves that name no curve of the sketch pick nothing.
     let elsewhere = square
         .keys()
         .map(|&(producer, local)| {
@@ -248,7 +242,6 @@ fn the_side_faces_of_an_extrusion_in_its_state_pick_the_regions_their_curves_bou
 
 #[test]
 fn a_separate_region_without_side_faces_does_not_show_the_extrusion_left_it_out() {
-    // The cube's square and a separate square that cut or added no material.
     let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
     curves.extend(polygon(&[
         [20.0, 0.0],
@@ -268,16 +261,12 @@ fn a_separate_region_without_side_faces_does_not_show_the_extrusion_left_it_out(
 
 #[test]
 fn a_side_face_whose_curve_is_not_joined_leaves_the_side_curves_incomplete() {
-    // The cube's square around a concentric circle: the profile is the
-    // annulus between them.
     let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
     curves.push(circle([5.0, 5.0], 2.0));
     let ir = extruded_cube(curves);
     let caps_faces = [faces_at(&ir, 0.0), faces_at(&ir, 10.0)].concat();
     let sides = side_faces(&ir, &caps_faces);
     assert_eq!(sides.len(), 4);
-    // The square's four side faces, and the circle's side face, local 5,
-    // whose curve no identity record joins.
     let mut names = named_side_faces(&sides);
     names.insert(EntityRef::Face(caps_faces[0].clone()), side_face(7, 5));
     let state = held(&ir, names);

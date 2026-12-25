@@ -168,7 +168,6 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
             Role::Sketch(None),
         ),
     ];
-    // The plane object holds the Front reference that it is parallel to.
     let mut payload = vec![0; 100];
     payload.extend_from_slice(b"moCompRefPlane_c");
     payload.extend([0; 12]);
@@ -794,9 +793,6 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         .iter()
         .all(|entity| entity.sketch == expected_sketch));
 
-    // A text placed in the replaced compact sketch moves to the marker
-    // sketch, anchored in its frame, and its off-plane position is charged
-    // once.
     let compact_id = SketchId::mint("sldprt:model:sketch#compact:lane:7").unwrap();
     let mut compact_sketch = sketches[0].clone();
     compact_sketch.id = compact_id.clone();

@@ -76,8 +76,6 @@ fn a_bound_body_is_listed_by_its_part_definition_only() {
 
 #[test]
 fn an_unbound_studio_body_stays_on_its_studio_definition() {
-    // The `studio` body is bound by both instances; the `other` studio's body
-    // is bound by none.
     let model = decode(&bundle_with_studios(definition(), true));
     assert_eq!(errors(&model), Vec::<String>::new());
     let owners = owners(&model);

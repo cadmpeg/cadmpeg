@@ -392,7 +392,6 @@ fn states_in_force(
     scope: &DesignScope,
 ) -> Result<BTreeMap<FeatureId, ConfiguredFeature>, EditError> {
     match ir.configured_feature_states(&scope.definition, scope.active_configuration.as_ref()) {
-        // A marked scope with nothing in force over its base.
         Err(EditError::Unstated(_))
             if scope.active_configuration.is_none() && scope.active_arrangements.is_empty() =>
         {

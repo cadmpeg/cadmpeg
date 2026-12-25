@@ -450,8 +450,6 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         later = true;
         reader.skip(length);
     } else if let Some(at) = pattern_field_start(reader, class) {
-        // No fourth list and no fixed block stand behind the third list: the
-        // pattern's own fields open at the first object behind that list.
         reader.p = at;
         reader.layout_assumptions.push(
             "feature pattern: assume the pattern's own fields stand behind the first object \
@@ -594,7 +592,6 @@ fn pattern_fields(
         }
         let held_axis = z < PATTERN_END_GAP && objat(reader, reader.p + z);
         if held_axis {
-            // A temporary axis holds the axis values itself.
             if let Some(V::List(read)) = ax.value() {
                 if let [_, values @ V::List(_)] = read.as_slice() {
                     reader.note_pattern_axis(values, 0, false);
@@ -605,17 +602,14 @@ fn pattern_fields(
             }
             reader.skip(z);
             if !isclass(reader, reader.p, DISPLAY)? {
-                // The pattern ends with its axis.
                 return Ok(count);
             }
-            // The pattern's display objects and its end block follow the axis.
             display_objects(reader)?;
             while reader.byte(reader.p)? <= 1 && isclass(reader, reader.p + 1, DISPLAY)? {
                 reader.skip(1);
                 display_objects(reader)?;
             }
         }
-        // The axis reference can end with its values, the end block following it at once.
         if !held_axis && !cirpattern_end_at(reader, reader.p)? {
             let tail = axistail(reader)?;
             let flag = reader.u8()?;
@@ -692,7 +686,6 @@ fn pattern_fields(
     if class == "moMirrorPattern_c" {
         reader.st.sk.set_mirror(true);
         let site = reader.p;
-        // The mirror plane: a reference plane, or a planar face.
         let pl = reader.ptr(Some(&["moCompRefPlane_c", "moCompFace_c"]));
         reader.st.sk.set_mirror(false);
         let pl = pl?;

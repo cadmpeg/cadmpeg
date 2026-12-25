@@ -11,8 +11,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// One recursively framed native law formula.
-// A source states raw values; a law store holds the admitted formula, whose
-// scalars, vectors and points are checked.
 #[derive(
     Debug,
     Clone,

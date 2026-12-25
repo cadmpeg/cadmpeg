@@ -225,8 +225,6 @@ fn the_paths_of_a_fixed_span_scope_place_their_occurrences() {
         cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
     assert_eq!(restored, decoded);
 
-    // The fixed layout takes four owners at the local ordinals 0 through 3,
-    // which are the last table entries.
     let mut fifth_owner = fixed_span(true, false, true);
     let (_, _, owners, _) = versioned_fixture(3, 4, false, true, false, 0);
     fifth_owner.owners.push(owners[4].clone());
@@ -446,7 +444,6 @@ fn a_fixed_span_scope_in_another_form_keeps_its_fixed_layout() {
     let mut foreign_joint = fixed_span(true, false, true);
     foreign_joint.types.insert(29, (OTHER_GUID, 4));
     keeps_the_fixed_layout(&foreign_joint, true, "foreign joint record");
-    // A set state byte needs the no-result flag.
     let mut bad_state = fixed_span(true, false, true);
     bad_state.set_state([1, 0, 0]);
     keeps_the_fixed_layout(&bad_state, true, "state bytes");
@@ -454,8 +451,6 @@ fn a_fixed_span_scope_in_another_form_keeps_its_fixed_layout() {
     let identity = table_scope("Assemble", [false, true], 16, 4, 0, NO_RUN);
     assert_eq!(identity.scope.frame_length(), 637);
     keeps_the_fixed_layout(&identity, false, "connector without a matrix");
-    // The owner references follow the second frame and four zero bytes in
-    // angle, Z, X, Y order.
     let mut other_order = fixed_span(true, false, true);
     crate::test_support::write_marked_reference(&mut other_order.bytes, 312 + 22, 106);
     crate::test_support::write_marked_reference(&mut other_order.bytes, 312 + 33, 103);

@@ -66,8 +66,6 @@ fn a_closed_chart_refines_to_a_curve_with_one_closure_point() {
 
 #[test]
 fn a_chart_where_its_supports_touch_stays_on_both() {
-    // The floor z = 0 and a plane tilted 1e-5 from it about the y axis
-    // touch along the y axis.
     let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -125,8 +123,6 @@ fn a_chart_where_its_supports_touch_stays_on_both() {
 
 #[test]
 fn a_node_without_a_tangent_takes_the_arc_through_its_neighbour() {
-    // On the unit circle about the origin, the arc leaving (1, 0, 0)
-    // along +y reaches (0, 1, 0) heading along -x.
     let tangent = super::arc_tangent(
         Point3::new(0.0, 1.0, 0.0),
         Point3::new(1.0, 0.0, 0.0),
@@ -184,8 +180,6 @@ fn assert_on_circle(curve: NurbsCurve, samples: u32, tolerance: f64) -> [Point3;
 
 #[test]
 fn a_chart_on_a_plane_and_a_cylinder_refines_onto_their_circle() {
-    // Chart points lie near the circle of radius 10 in z = 0, off it by
-    // the chord sag of a coarse polyline.
     let points = (0..=8)
         .map(|k| {
             let angle = std::f64::consts::FRAC_PI_2 * f64::from(k) / 8.0;
@@ -390,8 +384,6 @@ mod ribbon {
 
 #[test]
 fn a_point_beside_the_end_of_a_support_is_no_intersection() {
-    // The chart starts 18 degrees into the ribbon's second turn. The start of
-    // the ribbon passes the same angle 0.2 above the plane.
     let (plane, surface) = (ribbon::plane(), ribbon::surface());
     let supports = [Support::Analytic(&plane), Support::Analytic(&surface)];
     let angle = 18.0_f64.to_radians();
@@ -433,7 +425,6 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(band)) = &surface else {
         panic!("the ribbon is a B-spline surface");
     };
-    // Near the first stored point: the second turn of the ribbon.
     let mut near = Point2::new(1.0, 4.2);
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
     for sample in 0..=360 {
@@ -445,7 +436,6 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
                 .get()
         };
         let (stored, refined) = (on(&chart), on(&solved));
-        // The sag of a 19 degree chord on a radius of 10 is 0.137.
         assert!(stored.distance(refined) < 0.14, "{at}: {refined:?}");
         assert!(
             (refined.z - ribbon::HEIGHT).abs() <= super::REFINED_CHORD_TOLERANCE_MM,
@@ -534,7 +524,6 @@ mod flank {
             part * part,
         ];
         let weight: f64 = basis.iter().sum();
-        // The middle pole is `(radius, radius)` in the frame of the quarter.
         let ahead = (basis[0] + basis[1]) / weight;
         let aside = (basis[1] + basis[2]) / weight;
         let start = quarter * FRAC_PI_2;
@@ -594,7 +583,6 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    // The search with no start misses the first point by a turn or more.
     let (missed, _, _) =
         evaluate::nurbs_surface_foot_seeded_hinted(&ctx, &surface, points[0], None, &mut None)
             .unwrap()
@@ -612,7 +600,6 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
             .unwrap()
             .get();
         assert!((p.x.hypot(p.y) - 9.0).abs() < 2.0e-5, "{at}: {p:?}");
-        // Half a turn from the first point to the last, on that turn.
         let height = flank::point(0.5, 29.3 + at / 4.0).z;
         assert!((p.z - height).abs() < 0.05, "{at}: {p:?}");
     }

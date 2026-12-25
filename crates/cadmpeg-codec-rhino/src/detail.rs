@@ -35,7 +35,6 @@ fn anonymous<'a>(
     let (reader, next, major, minor) = anonymous_record(data, offset, end, archive, family)?;
     if major != 1 {
         return Err(GeometryError::UnsupportedVersion {
-            // The version words open the chunk body.
             offset: reader.position() - 8,
             message: format!("unsupported {family} version {major}.{minor}"),
         });

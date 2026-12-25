@@ -342,7 +342,6 @@ fn array(
             copies.len()
         )));
     }
-    // A stored compound locates each copy in full.
     let lists = root.is_none();
     let scale = value(scale_property(owned, true))?
         .flatten()

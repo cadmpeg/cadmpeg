@@ -619,8 +619,6 @@ fn after(object: &str) -> Anchor {
 
 #[test]
 fn a_body_sketch_attached_to_an_earlier_solid_feature_reads_the_state_after_it() {
-    // `FreeCAD` reads the Pad's shape, the Body's state after the Pad, not
-    // the state entering the sketch, which a Pocket between them changes.
     let ir = decode(&document(&[
         (
             "PartDesign::Body",
@@ -640,9 +638,6 @@ fn a_body_sketch_attached_to_an_earlier_solid_feature_reads_the_state_after_it()
 
 #[test]
 fn a_body_sketch_reads_each_stateless_member_at_its_input() {
-    // A sketch has no state of its own (§5.4). The Body lists `Later` after
-    // the sketch, and `FreeCAD` computes it first, so the container holds it
-    // before the sketch. The `Tip` is the pad: a `Tip` keeps its place.
     let ir = decode(&document(&[
         (
             "PartDesign::Body",
@@ -697,8 +692,6 @@ fn a_body_sketch_attached_to_a_later_solid_feature_picks_it_by_native_name() {
 
 #[test]
 fn a_sketch_attached_into_another_body_reads_the_state_after_its_target() {
-    // As the spec reads a binder's source, a feature of another Body is
-    // read after itself, stateless or not.
     let ir = decode(&document(&[
         ("PartDesign::Body", "Body", body(&["Base", "Pad"])),
         ("Sketcher::SketchObject", "Base", sketch_on("", 0, &[])),
@@ -716,8 +709,6 @@ fn a_sketch_attached_into_another_body_reads_the_state_after_its_target() {
 
 #[test]
 fn a_body_sketch_attached_to_a_group_member_reads_its_result() {
-    // A member of the `Group` with a shape of its own is read as that
-    // result (§5.3); a stateless one has none, and no state holds it.
     let ir = decode(&document(&[
         ("PartDesign::Body", "Body", body(&["Sketch"])),
         (
@@ -737,9 +728,6 @@ fn a_body_sketch_attached_to_a_group_member_reads_its_result() {
 
 #[test]
 fn a_group_sketch_reads_the_result_of_the_one_group_member_it_picks() {
-    // §5.8: an operand that picks only the result of another member `m` of
-    // the same unordered container is anchored after `m`; a stateless
-    // member, or a member of a Body, is read in the current geometry.
     let ir = decode(&document(&[
         ("PartDesign::Body", "Body", body(&["Pad"])),
         ("PartDesign::Pad", "Pad", String::new()),
@@ -762,10 +750,6 @@ fn a_group_sketch_reads_the_result_of_the_one_group_member_it_picks() {
 
 #[test]
 fn a_group_sketch_picks_an_edge_of_a_body_sketch_after_the_tip_within_that_sketch() {
-    // `Body::addObject` puts a new sketch or datum at the end of the Body
-    // and moves `Tip` only for a solid feature. A stateless feature that a
-    // `Group` sketch picks depend-orders before its `Current` selections
-    // (§5.3), also after the rollback, so the pick keeps `Later`.
     let document = document(&[
         (
             "PartDesign::Body",
@@ -874,8 +858,6 @@ fn a_group_sketch_attached_to_a_feature_after_the_tip_picks_it_by_native_name() 
 
 #[test]
 fn a_deactivated_attachment_decides_no_anchor() {
-    // The support of a deactivated sketch states no input, so it does not
-    // pin the external geometry to the state after the Pad.
     let ir = decode(&document(&[
         ("PartDesign::Body", "Body", body(&["Base", "Sketch", "Pad"])),
         ("Sketcher::SketchObject", "Base", sketch_on("", 0, &[])),
@@ -892,8 +874,6 @@ fn a_deactivated_attachment_decides_no_anchor() {
 
 #[test]
 fn a_sketch_attached_to_an_app_link_picks_it_by_native_name() {
-    // An `App::Link` places an occurrence and has no result of its own
-    // (§5.3), so no design pick restates it.
     let document = document(&[
         ("PartDesign::Body", "Body", body(&["Sketch"])),
         (

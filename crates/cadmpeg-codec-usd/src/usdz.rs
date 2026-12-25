@@ -214,8 +214,6 @@ fn package_layer_by(
     if left_out.is_empty() {
         return (bytes, Vec::new());
     }
-    // The root layer only shrinks, so each member admitted after the larger
-    // root layer is admitted after the smaller one.
     let root = std::str::from_utf8(root).map_or_else(
         |_| root.to_vec(),
         |text| crate::writer::text::without_assets(text, &left_out).into_bytes(),
@@ -257,8 +255,6 @@ fn package_by(
 ) -> (Vec<u8>, Vec<String>) {
     let mut out = Vec::new();
     let mut entries = Vec::new();
-    // The archive end, the central directory length and the member count
-    // of the members written so far.
     let (mut end, mut central_len, mut count) = (0_u32, 0_u32, 0_u16);
     let mut left_out = Vec::new();
     for (name, data) in members {
@@ -280,7 +276,6 @@ fn package_by(
         u16_le(&mut out, member.padding_len);
         out.extend_from_slice(name.as_bytes());
         if member.padding_len > 0 {
-            // A padding is at least its own header (`admit`).
             let filler = member.padding_len - PADDING_HEADER_LEN;
             u16_le(&mut out, PADDING_ID);
             u16_le(&mut out, filler);

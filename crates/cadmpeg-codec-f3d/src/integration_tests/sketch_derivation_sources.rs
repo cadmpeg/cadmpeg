@@ -126,7 +126,6 @@ fn a_recipe_that_names_no_single_face_takes_the_face_that_gives_the_solved_curve
         .map(|header| usize::try_from(header.byte_offset).unwrap())
         .unwrap();
 
-    // A program that fits no face, with each reference as stored.
     let name = b"bounded_face_recipe_data";
     let word = position(&stream, header, name) + name.len() + 8;
     assert_eq!(stream[word..word + 4], 4_u32.to_le_bytes());
@@ -138,7 +137,6 @@ fn a_recipe_that_names_no_single_face_takes_the_face_that_gives_the_solved_curve
     );
     assert_eq!(assumed(&open), 1);
 
-    // The reference that names the face now names no face.
     let token = position(&stream, header, b"\x01\0\0\x001\0\0\0\0\x01\0\0\0\xc2\x01") + 4;
     stream[token] = b'8';
     let unnamed = decode(&replaced(CONTROLLER, BULK_STREAM, &stream));

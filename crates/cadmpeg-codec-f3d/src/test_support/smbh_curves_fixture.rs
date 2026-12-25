@@ -137,9 +137,9 @@ fn append_transform_vec_variable(bytes: &mut Vec<u8>) {
         t_vec(bytes, vector);
     }
     t_dbl(bytes, 0.1);
-    bytes.push(0x0b); // false
-    bytes.push(0x0b); // false
-    bytes.push(0x0a); // true
+    bytes.push(0x0b);
+    bytes.push(0x0b);
+    bytes.push(0x0a);
 }
 
 /// Build the version-stamped `law_int_cur` subtype span (opening `0x0f` through
@@ -598,8 +598,6 @@ pub(crate) fn synthetic_geometry_with_deformable_curve_smbh(mode: i64) -> Vec<u8
                     t_dbl(curve, 5.5);
                     t_long(curve, 6);
                 }
-                // The tail is mode-specific. A mode outside this set states no
-                // tail, and the decode assertion in the calling test then fails.
                 _ => {}
             }
         },

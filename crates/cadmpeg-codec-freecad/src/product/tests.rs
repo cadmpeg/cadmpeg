@@ -179,7 +179,6 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         &[[1.0; 3], [2.0; 3]]
     );
     assert_eq!(occurrence.element_visibility(), [true, false]);
-    // The link state of an `App::Link` stays in its native record (§9.2).
     assert_eq!(occurrence.linked_subelements(), ["Face1"]);
     assert_eq!(occurrence.element_objects().len(), 2);
     assert_eq!(occurrence.claim_child(), Some(true));
@@ -187,7 +186,6 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
     assert!(occurrence.copy_on_change_source().is_some());
     assert!(occurrence.copy_on_change_group().is_some());
     assert_eq!(occurrence.copy_on_change_touched(), Some(true));
-    // Five objects and the document, which is the root definition.
     assert_eq!(result.ir().model.product_definitions.len(), 6);
     let component = result
         .ir()
@@ -233,7 +231,6 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         .collect::<Vec<_>>();
     assert_eq!(assembly_occurrence.transform.unwrap().rows()[0][3], 10.0);
     assert_eq!(link_occurrences.len(), 2);
-    // The assembly owns the link's elements, in element order.
     assert_eq!(
         component.occurrences,
         link_occurrences
@@ -241,8 +238,6 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
             .map(|occurrence| occurrence.id.clone())
             .collect::<Vec<_>>()
     );
-    // Each element's transform composes the link placement, the link's
-    // scale, and the element's placement and scale.
     let first = link_occurrences[0].transform.unwrap().rows();
     let second = link_occurrences[1].transform.unwrap().rows();
     assert_eq!(first[0][3], 6.0);
@@ -796,8 +791,6 @@ fn wrong_runtime_type_for_copy_on_change_policy_is_given_up() {
 
 #[test]
 fn wrong_runtime_types_for_named_product_carriers_are_given_up() {
-    // (carrier, whether the link keeps its record, whether it keeps its
-    // transform)
     for (name, carrier, kept, placed) in [
         (
             "LinkedObject",
@@ -1206,9 +1199,6 @@ fn composes_nested_link_prototype_placements_once_by_policy() {
             })
             .expect("named occurrence")
     };
-    // A link that follows its object's placement composes the prototype's
-    // placement, through nested links, after its own; one that does not
-    // keeps its own.
     for (name, local) in [("Inner", 8.0), ("Outer", 10.0), ("Override", 4.0)] {
         assert_eq!(
             occurrence(name).transform.unwrap().rows()[0][3],
@@ -1265,7 +1255,6 @@ fn transfers_external_product_paths_and_targets() {
         .iter()
         .find(|definition| definition.id == by_path.prototype)
         .expect("prototype definition");
-    // FreeCAD stores a path and the object the link names (§8.1).
     assert_eq!(
         prototype.storage,
         cadmpeg_ir::products::Storage::External(
@@ -1524,7 +1513,6 @@ fn a_stated_zero_element_count_is_a_scalar_link_and_never_a_floored_one() {
         1
     );
 
-    // Expanded element objects restore the count independently of the stated zero.
     let populated = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3"><Object type="Part::Feature" name="Prototype"/><Object type="Part::Feature" name="ElementA"/><Object type="App::Link" name="Occurrence"/></Objects>
 <ObjectData Count="3"><Object name="Prototype"><Properties Count="0"/></Object><Object name="ElementA"><Properties Count="0"/></Object><Object name="Occurrence"><Properties Count="3">

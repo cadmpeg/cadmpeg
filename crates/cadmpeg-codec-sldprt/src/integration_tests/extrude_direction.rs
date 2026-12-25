@@ -551,7 +551,6 @@ fn a_cleared_reversal_over_its_stored_caps_is_written_and_named() {
     let extrude = feature.id.clone();
     assert_eq!(direction, Some(normal(true)));
     assert_eq!(word, [1, 0, 0, 0]);
-    // The solid holds the reversal, so it rests on more than the flag.
     assert!(!has(
         &losses(&decoded),
         SldprtLossCode::FeatureExtrudeReversalAssumed
@@ -811,7 +810,6 @@ fn a_cleared_reversal_is_cleared_in_the_definition_of_a_configuration() {
         }
     };
     let normal = |reversed| Some(DesignDirection::ProfileNormal { reversed });
-    // The caps are no depth of the extrusion apart, so they do not settle it.
     let decoded = decode(lane_flagged(Some(-2.0), Some(1)).0);
     let reversed = cadmpeg_ir::design::dimension::Dimension::Literal(true);
     assert_eq!(direction(decoded.ir()), normal(Some(reversed)));

@@ -343,7 +343,6 @@ fn a_new_body_distance_extrude_can_store_a_selected_face_start_without_a_group()
         native
     };
     assert!(!conflicts(&native(DesignExtrudeOperation::NewBody, true)));
-    // Other operations still need the start group, and the offset stays required.
     assert!(conflicts(&native(DesignExtrudeOperation::Join, true)));
     assert!(conflicts(&native(DesignExtrudeOperation::NewBody, false)));
 }
@@ -422,7 +421,6 @@ fn a_one_sided_face_target_can_lack_only_its_termination_group() {
         [Some(Start), Some(Termination)].into_iter()
     ));
     assert!(!lacks(OneSidedToFace, &[Start], [Some(Start)].into_iter()));
-    // Two-sided face targets keep their termination rule.
     assert!(!lacks(
         TwoSidedToFaces,
         &[Termination, Termination],
@@ -459,7 +457,6 @@ fn localized_extrude_scopes_validate_by_canonical_name_frame_length() {
             draft.reference_count_offset = 392;
             draft.reference_members = ReferenceRun::unlocated((101..=113).collect());
             draft.layout_fixture_references();
-            // Canonical class 357 length is 538; "Extrudieren" adds 8 UTF-16 bytes.
             draft.frame_length = 546;
             draft.paired_byte_offset = 646;
             draft.feature_ordinal_offset = draft.kind_offset + 22;

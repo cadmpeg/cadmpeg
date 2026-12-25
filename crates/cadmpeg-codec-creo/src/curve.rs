@@ -6315,7 +6315,6 @@ fn refine_nonlinear_solution(
             }
             scale *= 0.5;
         }
-        // A line search that finds no improving step leaves the block unsolved.
         let Some((candidate, candidate_residuals)) = accepted else {
             work_caps.insert("MAX_NONLINEAR_SOLVE_LINE_SEARCH_STEPS");
             return Ok(None);
@@ -6328,7 +6327,6 @@ fn refine_nonlinear_solution(
             return Ok(None);
         }
     }
-    // A block that has not converged at the iteration ceiling stays unsolved.
     if !nonlinear_residuals_converged(&residuals) {
         work_caps.insert("MAX_NONLINEAR_SOLVE_ITERATIONS");
         return Ok(None);
@@ -6777,8 +6775,6 @@ pub(crate) fn depdb_cross_section_rows(
     };
     let mut cursor = topology + b"topol_ref_data\0".len();
     let positional_count = count - 1;
-    // Each row consumes at least one payload byte past the topology cursor
-    // before its terminator, so the row count cannot exceed the unread bytes.
     if bounded_len(
         cadmpeg_core::decode::u64_from_index(positional_count),
         1,
@@ -6801,8 +6797,6 @@ pub(crate) fn depdb_cross_section_rows(
             search = offset + marker.len();
         }
     }
-    // This close is owned by the end of the supplied cross-section payload;
-    // an interior image does not establish a curve-row boundary.
     let section_terminal = b"\xe1\xf4\x04";
     if let Some(before_close) = payload.strip_suffix(section_terminal) {
         boundaries.push((before_close.len(), section_terminal.len()));
@@ -6884,8 +6878,6 @@ fn parse_depdb_curve_segment(
     let source_body = &segment[prefix.end..suffix_start];
     let mut body = ctx.alloc_filled(source_body.len(), 0, "creo cross-section body bytes")?;
     body.copy_from_slice(source_body);
-    // Prefix and pointer ownership do not establish the body's internal
-    // scalar grammar. Do not resynchronize into unowned coordinate images.
     let opaque_spans = if body.is_empty() {
         Vec::new()
     } else {

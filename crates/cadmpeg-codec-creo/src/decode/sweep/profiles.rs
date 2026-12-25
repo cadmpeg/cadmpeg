@@ -232,9 +232,6 @@ pub(in super::super) fn extrusion_cap_pcurve(
             start_angle,
             end_angle,
         } => {
-            // The cap traces the forward sweep the profile area and the edge
-            // curves use: at most one turn from the start angle. An arc stored
-            // within one turn keeps its stored end angle.
             let start = start_angle.get();
             let sweep = forward_arc_sweep(start, end_angle.get());
             let end = if end_angle.get() - start == sweep {
@@ -999,7 +996,6 @@ fn append_nurbs_profile_point(
     points: &mut Vec<[f64; 2]>,
     point: [f64; 2],
 ) -> Result<(), ProfileSamplingStop> {
-    // A profile that needs more points than the ceiling is not sampled.
     if points.len() >= MAX_NURBS_PROFILE_POINTS {
         return Err(ProfileSamplingStop::Capped {
             bound: "MAX_NURBS_PROFILE_POINTS",
@@ -1077,7 +1073,6 @@ fn append_nurbs_profile_span_with_midpoint(
     if flatness <= span.tolerance {
         return Ok(append_nurbs_profile_point(points, span.end_point));
     }
-    // A span that is not flat at the subdivision ceiling is not sampled.
     if span.depth >= MAX_DEPTH {
         return Ok(Err(ProfileSamplingStop::Capped {
             bound: "MAX_DEPTH",
@@ -1814,8 +1809,6 @@ fn sole_outer_profile(
     }
     let mut outer = None;
     for (candidate, shape) in shapes.iter().enumerate() {
-        // A shape's bounds hold its own first point, so a first point outside
-        // them belongs to another profile that the shape cannot contain.
         let Some(shape) = shape
             .as_ref()
             .filter(|shape| shape.bounds.covers(first_point_bounds))

@@ -149,7 +149,6 @@ pub(super) fn neutral_surface(
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                 record: Some(payload.clone()),
             }),
-            // The resolved extrusion is retained by the surface plan.
             procedure: { Some(SurfaceProcedure::Extrusion(Box::new(extrusion))) },
         });
     }
@@ -758,7 +757,6 @@ mod tests {
         };
         let mut ir = CadIr::empty();
         let mut stated_directrices = std::collections::HashSet::new();
-        // Two surfaces name the same directrix object.
         for surface_object_id in [30, 31] {
             let surface_id =
                 SurfaceId::mint(format!("catia:test:surface#result-{surface_object_id}"))

@@ -969,9 +969,6 @@ fn a_refused_curve_carrier_is_stated_not_dropped() {
                 && stream[position + 7] == 43
         })
         .expect("curve knot array");
-    // State the distinct knots in decreasing order. The count still agrees
-    // with the degree and the pole count, so the record is a curve record of
-    // the right kind and the carrier is the reader that refuses it.
     put_f64(&mut stream, knots + 8, 1.0);
     put_f64(&mut stream, knots + 16, 0.0);
     let (curves, refusals) = curves(&stream);
@@ -1512,8 +1509,6 @@ fn nurbs_surface_reads_an_inline_control_value_node() {
 
 #[test]
 fn topology_rejects_ownership_records_inside_counted_lanes() {
-    // The 12-value surface lane count ends in `00 0c`, and the lane's node
-    // identity 22 follows it.
     let mut stream = bspline_partition_stream();
     assert_eq!(
         Graph::parse(&stream, &crate::xt::layout_profile::ParasolidFixedLayout)

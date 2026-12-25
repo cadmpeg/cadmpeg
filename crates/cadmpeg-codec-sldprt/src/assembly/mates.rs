@@ -188,10 +188,6 @@ pub(super) fn read_list(
             heads.len()
         ));
     }
-    // The first record declares the first class of the list, which takes the
-    // map index that the header states. A later declaration takes an index the
-    // reader does not count, so a reference resolves only to the first class,
-    // or to the one other mate class declared before it.
     let first_reference = heads
         .first()
         .filter(|head| head.start == header_len)
@@ -202,8 +198,6 @@ pub(super) fn read_list(
                 .map(|base| (base | CLASS_REFERENCE, name.clone())),
             ClassTag::Reference(_) => None,
         });
-    // A compact list states no class-map index, so the reader finds and reads
-    // its sides but resolves no class reference to the first wrapper class.
     let mut sides = heads
         .first()
         .and_then(|head| sides::SideReader::new(bytes, base, head));
@@ -282,8 +276,6 @@ pub(super) fn read_list(
                 }
             })
             .collect::<Vec<_>>();
-        // An operand without a component name is geometry of the assembly or
-        // a form the reader does not know.
         if let Some(count) = operand_count {
             let named = u64_from_index(components.len());
             if named != u64::from(count) {
@@ -481,13 +473,11 @@ fn operands(bytes: &[u8], name_end: usize, end: usize) -> Option<Operands> {
         != operand_head::ZERO_PAIR_VALUE
         || *record.get(head + operand_head::FLAG)? > 1
         || View::u32_le_at(record, head + operand_head::ZERO)? != operand_head::ZERO_VALUE
-        // The first operand follows the head.
         || record.len() <= head + operand_head::LEN
     {
         return None;
     }
     let count = View::u32_le_at(record, head + operand_head::COUNT)?;
-    // Each operand holds at least its two-byte class tag.
     if count == 0 || u64::from(count) > u64_from_index((end - head) / 2) {
         return None;
     }

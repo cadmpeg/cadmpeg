@@ -35,8 +35,6 @@ impl Carrier {
         match self {
             Self::Segment(ends) => Some(ends.map(FinitePoint2::get)),
             Self::Line { origin, direction } => {
-                // A step as long as the coordinates of the origin keeps the
-                // digits of the direction in the second point.
                 let reach = origin.u.abs().max(origin.v.abs()).max(1.0);
                 Some([
                     origin.get(),
@@ -240,7 +238,6 @@ mod tests {
             assert!((found.u - 2.0).abs() <= 1e-10 && found.v == 0.0);
         }
         assert_eq!(corner(&[circle(0.0, 2.0), circle(3.0 + 1e-8, 1.0)]), None);
-        // Circles of almost one size leave the place of the contact open.
         assert_eq!(
             corner(&[circle(0.0, 1.0), circle(1e-3 + 1e-10, 1.0 - 1e-3)]),
             None

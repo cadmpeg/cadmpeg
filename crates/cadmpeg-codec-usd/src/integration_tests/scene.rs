@@ -149,8 +149,6 @@ fn a_fallback_mesh_binds_the_materials_of_its_faces() {
         .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
         .count();
     assert_eq!(face_bindings, 6, "{text}");
-    // Every face of the box binds the one material, so its subset holds
-    // every triangle of the mesh.
     let [mesh] = model.tessellations.as_slice() else {
         panic!("one fallback mesh: {text}");
     };
@@ -426,8 +424,6 @@ fn a_y_up_centimetre_stage_turns_and_scales_the_model() {
             "{metre} m, {centimetre} cm"
         );
     }
-    // The decoded model keeps its size in millimetres and its points in
-    // place, and gains the turn as the transform of the root occurrence.
     let round = decode(&y_up);
     let turned = round
         .ir()
@@ -436,7 +432,6 @@ fn a_y_up_centimetre_stage_turns_and_scales_the_model() {
         .iter()
         .find_map(|occurrence| occurrence.transform.as_ref())
         .expect("a transform");
-    // The rows of the map (x, y, z) -> (x, z, -y).
     let [r0, r1, r2] = turned.affine_rows();
     let expected = [
         [1.0, 0.0, 0.0, 0.0],
@@ -461,7 +456,6 @@ fn a_turned_stage_turns_its_gravity_and_scales_its_magnitude() {
             ..SceneOptions::DEFAULT
         },
     );
-    // The source points gravity along -Z at 981 cm/s^2.
     assert!(
         text.contains("vector3f physics:gravityDirection = (0, -1, 0)"),
         "{text}"

@@ -34,8 +34,6 @@ fn solver_settings(solver: &str, schema: &str, values: Vec<(&str, SolverValue)>)
 
 #[test]
 fn values_return_to_scene_units_by_their_dimension() {
-    // Kilogram square millimetres to kilogram square metres; radians per
-    // second to degrees per second.
     let settings = joint_settings(vec![
         (
             "physxJoint:armature",
@@ -212,8 +210,6 @@ fn mujoco_solver_parameters_are_written_as_a_double_list() {
 
 #[test]
 fn newton_joint_and_articulation_values_are_written_in_scene_units() {
-    // Kilogram square millimetres to kilogram square metres; radians per
-    // second to degrees per second.
     let joint = solver_settings(
         "newton",
         "NewtonJointAPI",

@@ -715,7 +715,6 @@ fn read_face(
         constant: signed.constant / denominator,
         axis: signed.axis.map(|a| a / denominator),
     });
-    // An algebraic chart for the stored loops; never a sketch attachment frame.
     let reference = if normal[0].abs() < normal[1].abs() {
         [1.0, 0.0, 0.0]
     } else {
@@ -824,7 +823,6 @@ fn read_face(
     let outline = if time.is_some() {
         Some(Outline::new(footprint)?)
     } else {
-        // The face chart admits the loops of a plane parallel to the travel direction.
         Outline::new(charted)?;
         None
     };
@@ -854,7 +852,6 @@ pub(super) fn prove(
     let mut faces = Vec::new();
     for (id, face) in &state.faces {
         if !state.live_faces.contains(id) {
-            // The body is consumed by a composite and is not a live part.
             continue;
         }
         let face = read_face(id, face, state, &profile, &mut work)?;

@@ -408,8 +408,6 @@ fn assert_seeded_search_exhausts(
         fit_tolerance,
         &exhausted_budget,
     );
-    // The original cap cannot admit all pole traversals. The local slice
-    // runs out, the solve has no value, and the session continues.
     assert_eq!(exhausted, Ok(None));
     assert!(exhausted_budget.exhausted());
     assert_eq!(
@@ -443,7 +441,6 @@ fn budgeted_nurbs_surface_inverse_accepts_a_fit_qualified_seed_first() {
     .expect("a fit-qualified continuation seed does not need global search");
 
     assert_eq!(parameters, Point2::new(0.3, 0.7));
-    // Four poles enter each of four coordinate sums and the constant scan.
     assert_eq!(budget.consumed(), 4 * 5);
 }
 
@@ -773,7 +770,6 @@ fn a_search_from_no_seed_answers_alike_after_another_surface_takes_its_place() {
         .expect("an unsliced search is not refused")
         .map(|parameters| [parameters.u.to_bits(), parameters.v.to_bits()])
     };
-    // A thread of its own starts with no kept coarse grid.
     let alone = |surface: fn() -> NurbsSurface, point: Point3| {
         std::thread::scope(|scope| scope.spawn(|| search(&surface(), point)).join())
             .expect("search thread")
@@ -890,7 +886,6 @@ fn surface_jets_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
 #[test]
 fn periodic_nurbs_inversion_wraps_seed_across_the_seam() {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
-    // Full-turn rational quadratic NURBS cylinder periodic along `v` over `[0, TAU]`.
     let q = FRAC_PI_2;
     let v_knots = vec![
         0.0,
@@ -966,7 +961,6 @@ fn periodic_nurbs_inversion_wraps_seed_across_the_seam() {
 
 #[test]
 fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
-    // The plane z = x + y / 2, and a point 0.01 off it along its normal.
     let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
     let surface = NurbsSurface::from_lanes(
         axis(),

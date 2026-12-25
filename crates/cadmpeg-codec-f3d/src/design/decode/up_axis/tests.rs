@@ -617,8 +617,6 @@ fn the_fixed_offsets_supply_agreeing_stored_pairs_where_no_form_closes() {
     scaled[settings::SCENE_SCALE..settings::SCENE_SCALE + 8].copy_from_slice(&1.0f64.to_le_bytes());
     assert_eq!(read_stream(&scaled), Some(UpAxisRead::Stated(UpAxis::Z)));
 
-    // A null second slot closes at this scale; the pairs it reads state no
-    // axis, and the pairs at the fixed offsets do.
     let mut closing = stream(0, Z_UP_PAIR, Z_UP_PAIR);
     let moved = settings::SCENE_SCALE - (PLAIN - 1) - (WIDE - 1);
     for value in 0..3 {

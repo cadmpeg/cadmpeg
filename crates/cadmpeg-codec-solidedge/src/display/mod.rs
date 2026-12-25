@@ -913,8 +913,6 @@ mod tests {
         ];
         let decoded = test_support::decode(test_support::document(&streams));
         let ir = decoded.ir();
-        // sphere_partition() carries no role attribute, so it takes the construction default;
-        // the unused model style is omitted.
         assert_eq!(ir.model.appearances.len(), 1);
         assert_eq!(ir.model.appearances[0].name.as_deref(), Some("Ghost"));
         let color = ir.model.appearances[0].base_color.unwrap();
@@ -1089,7 +1087,6 @@ mod tests {
 
     #[test]
     fn empty_strip_cache_and_partial_uv_cache_charge_display_stream_unread() {
-        // One face with a 2-vertex strip produces no valid strips.
         let mut short_level = vec![0x04, 0x00, 1, 2];
         short_level.extend_from_slice(&[0x03, 0x00, 1, 2]);
         short_level.extend_from_slice(&57u32.to_le_bytes());
@@ -1133,7 +1130,6 @@ mod tests {
             .iter()
             .any(|l| l.code == unread_code && l.message.contains("no valid triangle strips")));
 
-        // One UV face with a non-finite UV drops texture coordinates and charges a loss.
         let mut nan_uv = cache::synthetic_level(&[cache::SyntheticFace {
             face_num: 10,
             owner_id: Some(1),

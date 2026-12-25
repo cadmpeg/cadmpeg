@@ -34,8 +34,6 @@ fn charges(result: &cadmpeg_ir::DecodeResult, code: F3dLossCode) -> bool {
 /// `archive` with the marker of the table of `copies` source GUID pairs
 /// cleared, so that the pairs do not read.
 fn without_source_pairs(archive: &[u8], copies: u8) -> Vec<u8> {
-    // Byte 1, four zero bytes, the u32 pair count, and the code-unit count of
-    // the first GUID.
     let table = [1, 0, 0, 0, 0, copies, 0, 0, 0, 36, 0, 0, 0];
     crate::test_support::zip_fixture::with_member(
         archive,
@@ -201,9 +199,6 @@ fn assert_paste_inserts_its_copies(
 /// Each corpus file decodes once for both checks.
 #[test]
 fn a_paste_inserts_its_copies_and_each_copy_names_its_source() {
-    // The three-body and two-component scopes store their GUID pairs in the
-    // reverse of body order. The one-body paste has no second source to
-    // tell apart by volume.
     for (bytes, copies, volumes_pair_sources) in [
         (
             &include_bytes!("../../../../corpus/f3d/copy_paste_one_body.f3d")[..],

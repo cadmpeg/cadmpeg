@@ -100,8 +100,6 @@ impl Record {
         }
         self.0.push_str(&(magnitude / 1000).to_string());
         self.0.push('.');
-        // A thousandths remainder is three digits wide, so the fixed field is
-        // written digit by digit rather than padded by a formatter.
         let thousandths = magnitude % 1000;
         for place in [100, 10, 1] {
             let digit =

@@ -165,8 +165,6 @@ fn numerical_0922b_wide_segment_incidence() {
 
 #[test]
 fn an_arc_box_reaches_the_axis_points_that_the_arc_passes() {
-    // The arc from -pi/4 to 3 pi/4 of the unit circle about (1, 2) passes the
-    // points of the circle at the angles 0 and pi/2 only.
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let arc = |start_angle, end_angle| PlanarSegment::Arc {
         center: Point2::new(1.0, 2.0),

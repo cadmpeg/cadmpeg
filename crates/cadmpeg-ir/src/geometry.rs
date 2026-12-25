@@ -113,8 +113,6 @@ pub enum LegacyExtensionFlags {
 }
 
 /// Mutually exclusive pre-revision and revision-gated offset layouts.
-// A source states raw scalars; an `OffsetSurfaceConstruction` holds the
-// admitted extension, whose scalars are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -1375,7 +1373,6 @@ impl ProceduralCurveRow {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_carrier_parameter_range,
     crate::topology::IncreasingParameterInterval,

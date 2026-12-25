@@ -174,7 +174,6 @@ pub(crate) fn config_object_stream() -> Vec<u8> {
 /// [`config_object_stream`] with `class` in place of `moLengthParameter_c`
 /// at index 7.
 pub(crate) fn config_object_stream_declaring(class: &str) -> Vec<u8> {
-    // The walk reads the `swVersion` fallback from offset 22.
     let mut stream = vec![0; 22];
     stream.extend_from_slice(&17_000_u32.to_le_bytes());
     stream.extend(part_named_at(4));
@@ -285,7 +284,6 @@ pub(crate) fn sldprt_with_version(resolved: &[u8], version: Option<u32>) -> Vec<
             format!("<swSolidWorks swVersion=\"{version}\"/>").as_bytes(),
         ));
     } else {
-        // No `swVersion` fallback in the configuration stream either.
         config[22..26].fill(0);
     }
     file.extend_from_slice(&make_block(0x20, "Contents/Config-0", &config));

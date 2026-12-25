@@ -25,7 +25,6 @@ fn the_deleted_faces_of_an_interval_are_absent_after_all_its_transitions() {
         });
         state
     };
-    // State 2 deletes faces 1 and 2. State 3 holds face 2 again and deletes 3.
     let history = crate::test_support::history::history(
         "history".into(),
         0,
@@ -692,7 +691,6 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
     );
     let base = state_change_chain_fixture();
     let cases: &[BrokenChain] = &[
-        // Acyclic skip: transition.previous_state_id skips state 2 while next_ref still links 3 -> 2 -> 1.
         (AsmTransitionError::PreviousState, |history| {
             history.states_mut()[0]
                 .transition
@@ -700,11 +698,9 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
                 .unwrap()
                 .previous_state_id = Some(1);
         }),
-        // Mismatched header link: next_ref skips state 2 while previous_state_id still names state 2.
         (AsmTransitionError::Chain, |history| {
             history.states_mut()[0].next_ref = Some(1);
         }),
-        // Cycle in transition.previous_state_id.
         (AsmTransitionError::PreviousState, |history| {
             history.states_mut()[1]
                 .transition
@@ -712,15 +708,12 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
                 .unwrap()
                 .previous_state_id = Some(3);
         }),
-        // Cycle in next_ref.
         (AsmTransitionError::Chain, |history| {
             history.states_mut()[2].next_ref = Some(3);
         }),
-        // Missing intermediate state.
         (AsmTransitionError::Chain, |history| {
             history.states_mut().remove(1);
         }),
-        // Missing transition.
         (AsmTransitionError::MissingTransition, |history| {
             history.states_mut()[1].transition = None;
         }),
@@ -736,7 +729,6 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
         assert_eq!(edge_changes_across_state_chain(&invalid, newest, 3), None);
     }
 
-    // Duplicate state_id across distinct node_index values.
     let mut duplicate_ids = base.clone();
     duplicate_ids.states_mut()[1].state_id = 1;
     duplicate_ids.states_mut()[0]
@@ -753,7 +745,6 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
         None
     );
 
-    // Reversed, missing target, foreign state, and unbound history.
     assert_eq!(
         face_changes_across_state_chain(&base, &base.states()[2], 3),
         None

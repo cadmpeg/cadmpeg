@@ -188,7 +188,6 @@ impl<'a> RecordTable<'a> {
             .zip(&held)
             .map(|(slot, held)| held.is_ok() || self.unread.binary_search(slot).is_ok())
             .collect::<Vec<_>>();
-        // A slot outside `slots` holds the same revision before and after.
         let live_before = |target: i64| match slots.binary_search(&target) {
             Ok(at) => was_live[at],
             Err(_) => versions.contains_slot(target),

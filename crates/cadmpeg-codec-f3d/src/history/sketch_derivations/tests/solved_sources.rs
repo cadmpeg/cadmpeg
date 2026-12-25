@@ -45,19 +45,16 @@ fn solved_results_select_an_edge_that_the_references_leave_open() {
 
     let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
-    // Edge 101 also bounds face 30, which no reference names.
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
 
     let mut faces = vec![recipe_ref("5", 600, 10), recipe_ref("1", 500, 20)];
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::One(101));
 
-    // The third reference names edges 100 and 102.
     faces.push(recipe_ref("6", 700, 30));
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
 
-    // A face that is not live is not compared.
     topology.faces.retain(|face| *face != 20);
     let mut caches = SketchDerivationCaches::default();
     assert_eq!(
@@ -391,8 +388,6 @@ fn locators(len: usize, path: Option<&[u32]>, auxiliary: &[u32]) -> Option<Occur
     if let Some(path) = path {
         let count = u32::try_from(path.len()).unwrap().to_le_bytes();
         write_header(&mut bytes, "257", 999);
-        // The high half of the record index, an empty name, the zero run,
-        // and no dependency.
         bytes.extend_from_slice(&[0; 18]);
         bytes.extend_from_slice(&count);
         for occurrence in path {
@@ -443,7 +438,6 @@ fn solved_results_need_one_occurrence_from_each_locator() {
         (62, Some(&[300][..]), &[500], found(&[300], true), true),
         (62, Some(&[300, 301]), &[500], found(&[], false), false),
         (62, None, &[500], found(&[], false), false),
-        // A locator with a transform.
         (190, Some(&[300]), &[500], None, false),
     ] {
         let read = locators(len, path, auxiliary);

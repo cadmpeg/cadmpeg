@@ -1742,7 +1742,6 @@ fn the_hole_type_of_the_second_data_form_states_whether_a_hole_goes_through() {
     for value in [-1.0f64, 1.0, 1.0, -1.0] {
         second.extend(value.to_le_bytes());
     }
-    // The identifier bytes where the data header stands read as Through All.
     for value in [0u32, 1 << 16, 0] {
         second.extend(value.to_le_bytes());
     }

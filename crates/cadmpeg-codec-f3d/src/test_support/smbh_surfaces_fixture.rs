@@ -245,8 +245,6 @@ pub(crate) fn synthetic_taper_spl_sur_smbh(name: &str) -> Vec<u8> {
                 t_dbl(surface, 0.8);
                 t_dbl(surface, 1.25);
             }
-            // "taper_spl_sur", and any taper name outside this set, states no
-            // extra field. The decode assertion in the calling test then fails.
             _ => {}
         }
     })
@@ -667,8 +665,6 @@ pub(crate) fn synthetic_referenced_t_spl_sur_smbh() -> Vec<u8> {
     t_end(&mut surface);
     bytes.splice(old_offset..old_offset + old_len, surface);
     let records = solved_records(&bytes);
-    // Resolve the fixture's unique shared definition in framed token order,
-    // including nested definitions and excluding reference wrappers.
     let definitions: Vec<&str> = records
         .iter()
         .flat_map(|record| record.tokens.windows(2))

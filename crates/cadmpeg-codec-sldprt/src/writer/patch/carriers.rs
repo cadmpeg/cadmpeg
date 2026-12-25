@@ -87,8 +87,6 @@ impl Patcher<'_> {
         parameter: &'p DesignParameter,
     ) -> Option<(RecordPlace, &'p str)> {
         let name = parameter.name.as_ref()?.as_str();
-        // The design states no owner of a global variable, whose record is
-        // that of the part's equations.
         let stated = self
             .source
             .parameters
@@ -400,7 +398,6 @@ impl Patcher<'_> {
             if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
                 *text = rewritten;
             }
-            // The design spells a reference that the decode does not bind.
             let replayed = self.replayed.design.parameters.get_mut(i);
             if let Some(ParameterDefinition::Expression(Expression::Source { tokens, .. })) =
                 replayed.map(|parameter| &mut parameter.definition)
@@ -607,8 +604,6 @@ fn feature_input_rename(
             }
         }
     }
-    // A later object of the class is a repeated-class record away from
-    // the declaration; it is linked when one lane name carries the name.
     if matches.is_empty() {
         matches = native
             .feature_input_lanes

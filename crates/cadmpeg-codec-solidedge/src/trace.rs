@@ -205,7 +205,6 @@ pub(crate) fn refine(
             if snapped.iter().any(|point| point.distance(moved) <= target) {
                 continue;
             }
-            // The chord whose interior holds the vertex, nearest first.
             let mut best: Option<(usize, f64, f64)> = None;
             for index in 0..count - 1 {
                 let span = snapped[index + 1].vector_from(snapped[index]);
@@ -228,7 +227,6 @@ pub(crate) fn refine(
                 vertex_gap = vertex_gap.max(vertex.distance(moved));
                 continue;
             }
-            // A vertex beyond a chart end continues the chart to it.
             let beyond = |end: usize, inner: usize| {
                 moved
                     .vector_from(snapped[end])
@@ -295,8 +293,6 @@ pub(crate) fn refine(
             refined_parameters.push(end);
         }
     }
-    // The end points stay at positions the document states; the measured
-    // departure covers their distance to the supports.
     let range = [
         refined_parameters[0],
         refined_parameters[refined_parameters.len() - 1],

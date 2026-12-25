@@ -135,7 +135,6 @@ fn invalid_color_metadata_and_indices_name_the_prim_and_keep_opacity() {
         else {
             panic!("the mesh keeps the default display gray and the kept opacity");
         };
-        // The default display gray is linear, and CADIR states it encoded.
         let gray = crate::color::encode(0.5);
         assert_eq!(
             [color.r(), color.g(), color.b(), color.a()],
@@ -347,7 +346,6 @@ fn export_losses_are_emitted() {
     .unwrap();
     ir.geometry.surfaces[0].geometry =
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder));
-    // An edge curve with no shape leaves the face unmeshed.
     let face = ir
         .geometry
         .faces
@@ -939,7 +937,6 @@ fn body_display_mesh_does_not_replace_the_body_geometry() {
 fn body_mesh_is_written_for_faced_and_faceless_bodies() {
     use cadmpeg_ir::tessellation::Meshed;
 
-    // Body with faces keeps its authored mesh without reporting it omitted.
     let source = decode(&format!(
         "#usda 1.0\ndef NurbsPatch \"Sheet\" {{\n{PATCH}\n}}\ndef Mesh \"Marker\" {{\n{TRIANGLE}\n}}\n"
     ));
@@ -958,7 +955,6 @@ fn body_mesh_is_written_for_faced_and_faceless_bodies() {
         UsdLossCode::ExportDisplayMeshNotWritten
     ));
 
-    // Faceless body with a stored Meshed::Body tessellation keeps its mesh.
     let mesh_source = decode(&mesh(TRIANGLE));
     let mut faceless_ir = mesh_source.ir().clone();
     let body_id = cadmpeg_ir::ids::BodyId::mint("synthetic:test:body#faceless").unwrap();

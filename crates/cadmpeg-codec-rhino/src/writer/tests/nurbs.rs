@@ -726,9 +726,6 @@ fn the_nurbs_surface_pole_lane_is_the_admitted_count() {
 
     let payload = super::super::nurbs_surface_payload(&surface, pole_count)
         .expect("finite homogeneous poles");
-    // 0x10 version byte, eight i32 header lanes, six f64 bounding-box
-    // coordinates, then each of the two knot lanes as one i32 count and two
-    // interior f64 knots.
     let lane = 1 + 8 * 4 + 6 * 8 + 2 * (4 + 2 * 8);
     assert_eq!(
         cadmpeg_core::decode::View::i32_le_at(&payload, lane),

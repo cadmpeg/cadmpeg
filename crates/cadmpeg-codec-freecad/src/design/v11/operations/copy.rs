@@ -269,8 +269,6 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
         ReadCopyOnChange::Mutated => 2,
     };
     let join = i64::try_from(form.offset.join).ok();
-    // A detached binder with no source is a snapshot. The link tells the other
-    // modes apart.
     let detached = (form.mode == ReadBindMode::Detached && !read.sources.is_empty()).then_some(2);
     for (key, value) in [
         (
@@ -303,7 +301,6 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
             None => omitted.push("binder context"),
         }
     }
-    // Only a shape with no face of its own gets one.
     let makes_face = form.result.make_face
         && stored("MakeFace")
         && !read.sources.iter().all(|source| {

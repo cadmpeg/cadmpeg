@@ -433,7 +433,6 @@ fn design_projection_gaps(
             let stream = crate::ids::native_stream(owner.id())?;
             let item = u64::from(owner.scope_record_index());
             let named_sketch = sketch_owners.get(&(stream, owner.record_index()));
-            // The legacy 68-byte owner form names no scope.
             ((owner.is_unscoped()
                 && named_sketch.is_none_or(|sketch| {
                     projected_sketches.contains(&(stream, u64::from(*sketch)))
@@ -1468,9 +1467,6 @@ fn try_decode_text_model(
             given_up.extend(decoded.give_up_withheld(ctx, scan, name, None)?);
             continue;
         }
-        // Facts for the report and source attributes. The header carries the
-        // stream's own unit; the decoded token values are already in the
-        // centimetre convention.
         let mut header = stream.header.as_kernel_header();
         header.scale = match stream.header.units() {
             cadmpeg_asm::sat::TextUnits::Declared(scale) => Some(scale.get()),
@@ -1838,16 +1834,12 @@ impl<'a> F3dDecodeSession<'a> {
         );
         let projected_ends = crate::geometry_admission::admit(ctx, &mut ir, &mut report.losses)?;
         crate::geometry_admission::record_projected(&mut report.coverage, projected_ends);
-        // ASM transfer already charged its delta; keep the running counter in
-        // sync so a later admit_entities call cannot double-count those bodies.
         let mut admitted_entities = u64_from_index(ir.entity_count());
         let AsmTransferRemainder {
             unknowns,
             stats: _,
             annotation_records,
             unbounded_faces: _,
-            // Each BREP entry gave its withheld records up before the graphs
-            // merged.
             withheld: _,
             undecoded_procedural_curve_edges: _,
             approximated_procedural_curve_edges: _,
@@ -2364,8 +2356,6 @@ impl<'a> F3dDecodeSession<'a> {
                 },
             },
         })?;
-        // A record-level recovery turns every other error into a loss. A
-        // resource refusal that one of them swallowed still ends the session.
         if let Some(limit) = self.ctx.resource_refusal() {
             return Err(limit.into());
         }
@@ -2692,7 +2682,6 @@ impl<'a> F3dDecodeSession<'a> {
             FinalizePath::Bodyless(inputs) => inputs.occurrence_losses = unstated.losses(),
         }
         self.report.losses.extend(local.losses);
-        // The opacity of a body fades its final colour.
         if matches!(finalize_path, FinalizePath::Geometry(_)) {
             self.report.losses.extend(apply_body_opacities(
                 &mut self.ir,
@@ -3537,9 +3526,6 @@ fn decode_scanned_document<'a>(
         ModelBrepOutcome::NotAttempted
     };
 
-    // Every Design body-map pair names its owning BREP blob. Decode the
-    // complete referenced set; a document-level model is not confined to one
-    // arbitrary `.smbh` entry.
     let mut brep_given_up = Vec::new();
     if !model_breps.is_empty() {
         let mut primary_model_brep = None;
@@ -3660,8 +3646,6 @@ fn decode_scanned_document<'a>(
         }
     }
 
-    // No binary stream decoded: the model may be carried only in the text
-    // encoding.
     if let Some((text_facts, text_brep)) = try_decode_text_model(ctx, scan, &mut brep_given_up)? {
         let (session, path) = F3dDecodeSession::from_geometry(
             ctx,
@@ -3683,7 +3667,6 @@ fn decode_scanned_document<'a>(
         return session.into_result(path, None);
     }
 
-    // Keep the selected physical carrier outcome through metadata projection.
     let (session, path) = F3dDecodeSession::from_metadata(
         ctx,
         scan,
@@ -3830,7 +3813,6 @@ fn mesh_texture_asset(
         })
         .map(str::to_owned);
     let bytes = scan.entry_bytes(file.archive_entry_name())?;
-    // The asset keeps a decoded copy of the source texture bytes.
     ctx.retain_bytes(u64_from_index(bytes.len()), "retain F3D mesh texture bytes")?;
     cadmpeg_ir::assets::Asset::try_new(
         asset.clone(),
@@ -4055,8 +4037,6 @@ fn project_mesh_bodies(
         given_up.extend(scan.give_up_entry(ctx, &entry_name, cause, error)?);
     }
     let mut unresolved = std::collections::BTreeMap::<_, usize>::new();
-    // A container that no body names can hold the mesh of a listed body whose
-    // records do not join, so it then counts as untransferred.
     let projection = MeshProjection {
         count: bodies.len() + inline,
         unjoined: if decoded.joined { unjoined } else { 0 },
@@ -4392,10 +4372,6 @@ pub(crate) fn apply_carrier_classification(
                 ),
             );
         } else {
-            // One rule for every path: the design is empty when its Design
-            // stream was read, the model-body maps are explicitly empty, no
-            // mesh container went untransferred, the xref table parsed, and no
-            // Design record states geometry.
             let empty = carriers.design_decoded
                 && !carriers.xref_unparsed
                 && carriers.model_body_maps_explicitly_empty
@@ -4490,8 +4466,6 @@ fn apply_bodyless_design_classification(
         ));
         return;
     }
-    // Sketches of rolled-back scopes are among the entities, so the note calls
-    // the entities the complete geometry only where no scope is rolled back.
     let sketches = if rolled_back_scopes == 0 {
         format!("its {sketch_entities} sketch entity(s) are its complete geometry")
     } else {
@@ -4677,8 +4651,6 @@ fn decode_result(
     retained: RetainedArtifacts,
     admitted_entities: &mut u64,
 ) -> Result<AuthoredDecoded, CodecError> {
-    // ASM transfer already charged its delta; admit any remaining neutral entities
-    // (sketches, appearances, products) before finalizing.
     ctx.admit_entities(
         u64_from_index(ir.entity_count() + retained.joints.len()),
         admitted_entities,
@@ -4709,7 +4681,6 @@ fn decode_result(
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::with_annotations(retained.annotations, decode_digest);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", retained.unknowns, ctx)?;
-    // `header_losses` reported the losses of the scan's parts.
     commit_parts(
         ctx,
         scan.given_up.iter().cloned(),
@@ -4895,8 +4866,6 @@ fn mark_planar_z_noise_fields(
     projected: &cadmpeg_ir::design::ids::SketchEntityId,
     planar_z_noise: Option<[f64; 3]>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    // Admitted z noise is read as zero, so the projected endpoints are
-    // derived rather than byte-exact.
     if planar_z_noise.is_some() {
         for field in ["geometry.start", "geometry.end"] {
             annotations.derived(projected, field)?;
@@ -5014,7 +4983,6 @@ fn finish_annotations(
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     use std::collections::HashMap;
 
-    // The archive members a native record id can name as its stream.
     let streams = scan
         .entries
         .iter()
@@ -5083,7 +5051,6 @@ fn finish_annotations(
             );
         }};
     }
-    // A history record's annotation key shares the text of its id.
     macro_rules! note_shared {
         ($id:expr, $tag:expr $(,)?) => {{
             let id: &crate::history_records::SharedText = $id;
@@ -6187,8 +6154,6 @@ impl SelectedBreps {
         {
             past_tags = crate::brep::graph_ops::qualify_tags(ctx, past_tags, namespace)?;
         }
-        // The give-up follows the body selection, so that each shell it
-        // marks is a shell the document keeps.
         let given_up = part.give_up_withheld(
             ctx,
             scan,
@@ -6614,9 +6579,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote>
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
             ),
         ),
-        // The loss of a carrier names the faces, edges, or coedges that rest
-        // on it, and one loss lists the residual record kinds with their
-        // counts.
         AsmLoss::RecordRetained(RetainedKind::Edge | RetainedKind::Carrier)
         | AsmLoss::SurfaceCacheUntyped { .. }
         | AsmLoss::SurfaceFieldsUnprojected { .. }
@@ -6791,7 +6753,6 @@ fn container_losses(
             format!("B-rep topology was not built for the selected stream `{stream}`."),
         ),
         ModelBrepOutcome::NotAttempted => match (brep_count, selected) {
-        // The text carrier is present but its decode produced no geometry.
         (0, _) if text_count != 0 => {
             let text_names = join_text_brep_names(scan);
             (
@@ -6854,8 +6815,6 @@ fn container_losses(
         ),
     ];
 
-    // An absent carrier and an unselectable carrier produce different findings.
-    // Full decode rejects an ambiguous selection before it builds this report.
     if selected.is_none() && matches!(outcome, ModelBrepOutcome::NotAttempted) {
         losses.push(F3dLossCode::MissingGeometryStream.note(
             if brep_count == 0 && text_count != 0 {
@@ -7079,9 +7038,6 @@ pub(crate) fn resolve_face_appearance_bindings(
                         ))
                     })?;
             new_bindings.push(AppearanceBinding {
-                // The face id completes the key: one appearance attribute GUID
-                // reaches every face carrying it, so the assignment pair alone
-                // repeats across those faces.
                 id,
                 target: target.into(),
                 appearance: appearance_id,

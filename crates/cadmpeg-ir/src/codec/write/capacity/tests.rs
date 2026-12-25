@@ -28,7 +28,6 @@ fn an_ascii_text_is_cut_to_the_width() {
 
 #[test]
 fn a_multibyte_utf8_character_is_never_split() {
-    // "ab" + U+00E9 (2 bytes) + U+20AC (3 bytes): the euro sign starts at byte 4.
     let fitted = UTF8.fit("ab\u{e9}\u{20ac}");
     assert_eq!(
         (fitted.text, fitted.units, fitted.stated_units),
@@ -40,7 +39,6 @@ fn a_multibyte_utf8_character_is_never_split() {
 
 #[test]
 fn a_utf16_surrogate_pair_is_never_split() {
-    // U+1F600 is two UTF-16 code units; at width 3 only "ab" fits before it.
     let fitted = UTF16.fit("ab\u{1f600}c");
     assert_eq!(
         (fitted.text, fitted.units, fitted.stated_units),

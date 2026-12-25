@@ -349,9 +349,6 @@ fn linear_pcurve_geometry(
     Ok(PcurveGeometry::Nurbs { nurbs })
 }
 
-// Keep the object-map, serialized lanes, and shared geometry budget explicit:
-// this function decides which native lane can be admitted to which support.
-
 /// The index inputs one serialized support-UV lane is validated against.
 pub(crate) struct SerializedSupportUvFit<'inputs> {
     /// Surface carriers keyed by stream identity.
@@ -399,8 +396,6 @@ pub(crate) fn assign_ext11_support_uv_with_index(
     )
 }
 
-// Keep the object-map, serialized lanes, and shared geometry budget explicit:
-// validation must preserve the same support identity proof as assignment.
 /// Validate serialized support-UV lanes against their surfaces by stream identity.
 pub(crate) fn validate_serialized_support_uv_with_index(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
@@ -1019,8 +1014,6 @@ pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let mut tasks = Vec::new();
     for (procedural_id, samples, fit_tolerance, serialized) in pending {
-        // A lane reproduces its chart within the chordal error and within the
-        // modeller linear precision.
         let fit_tolerance = fit_tolerance.max(LINEAR_RESOLUTION_MM);
         let Some(procedural) =
             model_index.procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)
@@ -1258,9 +1251,6 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         lane_work,
         workers,
     } = scope;
-    // A failed fit can become solvable when either lane is filled by an
-    // earlier wave. Keep those dependencies as the direct and coupled retry
-    // keys; unrelated progress must not repeat the same inverse problems.
     let mut failed_attempts = BTreeMap::<(ProceduralCurveId, usize), FailedLaneAttempt>::new();
     let mut failed_coupled_attempts = BTreeMap::<
         ProceduralCurveId,
@@ -1282,9 +1272,6 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         }
         blend_tracker.flush_geometry(geometry_budget);
         blend_tracker.flush_coupled(coupled_geometry_budget);
-        // Each wave holds one whole lane slice for every lane side it can
-        // attempt, so the lanes a wave runs do not depend on the stream order
-        // or on the work of earlier waves.
         let wave_work = before.checked_mul(lane_work.slice);
         let wave_budgets = wave_work.map(|limit| {
             (
@@ -1317,8 +1304,6 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         )?;
         let remaining = pending_sides_requiring_completion(ir, pending);
         let after = remaining.len();
-        // Without progress, a later wave differs from the first only for a
-        // lane whose opposite side is complete.
         let opposite_available = || {
             let mut lanes = BTreeMap::<&ProceduralCurveId, usize>::new();
             for ((procedural_id, _), _) in &remaining {
@@ -1755,9 +1740,6 @@ fn pending_sides_requiring_completion(
     sides
 }
 
-// Keep independent work budgets, retry state, and the witness sink explicit at
-// this completion boundary.
-
 struct BlendFrameDependencyTracker<'d> {
     curves: Option<&'d HashSet<ProceduralCurveId, FastBuildHasher>>,
     geometry_dirty: bool,
@@ -2023,8 +2005,6 @@ fn complete_support_uv_wave(
                 let task = LaneTask {
                     procedural_id,
                     samples,
-                    // A lane reproduces its chart within the chordal error and
-                    // within the modeller linear precision.
                     fit_tolerance: fit_tolerance.max(LINEAR_RESOLUTION_MM),
                     serialized,
                     side,
@@ -2106,9 +2086,6 @@ fn complete_support_uv_wave(
             }
         }
     }
-    // Independent inverse admission is the cheapest certified route. Run
-    // coupled continuation only after this wave has had a chance to fill the
-    // same lanes, so difficult nested supports are reserved for residuals.
     let coupled_geometry_exhausted = coupled_geometry_budget.exhausted();
     if !coupled_geometry_exhausted {
         support_uv_attempts
@@ -2535,9 +2512,6 @@ fn commit_conflict_aware_step<'t, T, R>(
         TakeOutcome::Break => Ok(false),
         TakeOutcome::Committed => Ok(true),
         TakeOutcome::ReplayedSerial => {
-            // Only invalidate queued forks for surfaces that transitioned
-            // from cold to warm; point-level frame collisions on already-warm
-            // surfaces keep remaining ready forks intact.
             let newly_warmed = newly_warmed_surfaces(surfaces, was_warm, grids, is_warm);
             invalidate_conflicting_prefetched(
                 prefetched,
@@ -2831,10 +2805,6 @@ fn complete_lane_task(
             .note_attempt(task.procedural_id, task.side, LaneAttemptStop::Budget);
         return Ok(());
     };
-    // The validation of serialized lane values and the attempts seeded from
-    // them take their own slice, blend-frame cache, and contact seeds, so the
-    // inverse search of the lane runs the same work whether or not the record
-    // carries those values.
     let serialized = parent.isolated_slice(lane_work.slice);
     let mut lane_grids = LaneGrids::new(grids);
     let solution = attempt_support_uv_lane(
@@ -2957,9 +2927,6 @@ fn attempt_support_uv_lane(
     };
     let effective_fit_tolerance =
         blend_spine_cache_fit_tolerance_with_index(model_index, surface_id, *fit_tolerance);
-    // A sample first solves to the chart tolerance, so a wider effective
-    // tolerance admits a sample without loosening the samples the chart
-    // tolerance already reaches.
     let solve_tolerances: Vec<f64> = if *fit_tolerance < effective_fit_tolerance {
         vec![*fit_tolerance, effective_fit_tolerance]
     } else {
@@ -2967,8 +2934,6 @@ fn attempt_support_uv_lane(
     };
     let mut serialized_contact_seeds = BlendContactSeedCache::default();
     let mut contact_seeds = BlendContactSeedCache::default();
-    // Whether a lane sample took a solution at a tolerance below the last
-    // solve tolerance.
     let below_last_tolerance = std::cell::Cell::new(false);
     let off_edge = match other_surface_id {
         Some(_) if blend_surface_definition_with_index(model_index, surface_id).is_some() => {
@@ -3226,9 +3191,6 @@ fn attempt_support_uv_lane(
                                         0,
                                         geometry_budget,
                                     )?;
-                                    // A grid that a pass slice stopped is
-                                    // incomplete, and a serialized seed
-                                    // builds its grid on its own work.
                                     if origin == SeedOrigin::Decoded
                                         && (!geometry_budget.exhausted()
                                             || lane_geometry_budget.exhausted())
@@ -3305,10 +3267,6 @@ fn attempt_support_uv_lane(
             off_edge_boundaries,
         }))
     };
-    // A lane solved to the chart tolerance first keeps that solution when its
-    // ends reach the edge vertices; otherwise the lane solves to the effective
-    // tolerance alone. A lane whose every sample took the effective tolerance
-    // is that solution already.
     let uv = match solve_lane(&solve_tolerances)? {
         Ok(lane)
             if solve_tolerances.len() > 1
@@ -3532,7 +3490,6 @@ fn solve_pass_slice<'b>(
     passes: usize,
 ) -> Option<GeometryWorkBudget<'b>> {
     (pass + 1 < passes).then(|| {
-        // A lane that holds no more than the reserve gives the pass no work.
         lane.remaining()
             .checked_sub(EFFECTIVE_TOLERANCE_PASS_RESERVE_WORK)
             .map_or_else(|| lane.charging_slice(0), |work| lane.charging_slice(work))
@@ -4156,8 +4113,6 @@ fn complete_coupled_support_uv_tracking(
             procedural_id,
             samples,
             points,
-            // A lane reproduces its chart within the chordal error and within
-            // the modeller linear precision.
             fit_tolerance: fit_tolerance.max(LINEAR_RESOLUTION_MM),
             owner,
             surfaces,
@@ -4966,8 +4921,6 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         .collect::<HashMap<_, _, FastBuildHasher>>();
     let mut replacements = Vec::new();
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-    // Each source settles its endpoints and departures before the next one
-    // charges the shared budget.
     for coedge_candidates in candidates_by_source {
         if coedge_candidates.is_empty() {
             continue;
@@ -4983,9 +4936,6 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 edge_endpoint_contracts.insert(edge_id, contract);
             }
         }
-        // A chart carrier's serialized endpoint witnesses are a necessary
-        // edge-incidence condition. Reuse a prior sample-wise proof; evaluate
-        // the face surface only for keys without that proof.
         let mut endpoint_admissible_keys: HashSet<(&CurveId, &SurfaceId), FastBuildHasher> =
             HashSet::with_capacity_and_hasher(coedge_candidates.len(), FastBuildHasher::default());
         for &(_, edge_id, curve, surface, edge_tolerance, _) in &coedge_candidates {
@@ -5042,7 +4992,6 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 endpoint_tasks.push((key, &candidate.0));
             }
         }
-        // Sort to match canonical BTreeMap<(CurveId, SurfaceId), _> order.
         endpoint_tasks.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         if !endpoint_tasks.is_empty() {
             let workers = workers.max(1);
@@ -5191,8 +5140,6 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 if !witnessed_keys.remove(&key) {
                     continue;
                 }
-                // A witness from another geometry phase is a shortcut. The
-                // endpoint evaluator resolves a disagreement with that proof.
                 flush(&mut pending)?;
                 let fallback = pcurve_surface_endpoints_with_index_and_budget(
                     &model_index,
@@ -5217,8 +5164,6 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                     continue;
                 }
             }
-            // The pcurve of a coedge whose edge interval lies inside the lane
-            // range spans that interval.
             let interval = edge_intervals
                 .get(edge_id)
                 .copied()

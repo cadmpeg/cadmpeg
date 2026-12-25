@@ -626,8 +626,6 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         .expect("relations")
         .rows
         .push(duplicate);
-    // Keep the table complete so duplicate identity, rather than a stale
-    // allocation count, is the sole reason source-row ownership is ambiguous.
     duplicate_relation_id
         .relations
         .as_mut()

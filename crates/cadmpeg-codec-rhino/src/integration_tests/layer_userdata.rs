@@ -339,8 +339,6 @@ fn unstamped_layer_carries_the_parent_link_typed_loss_code() {
         unstamped.report().losses
     );
 
-    // The same record under a stamp: the parent link is read, so nothing is
-    // charged and the layer still reaches the native arena.
     let stamped = decode(document(archive, layer));
     let layers = &stamped.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert_eq!(layers.len(), 1);

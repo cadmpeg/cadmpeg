@@ -1336,7 +1336,6 @@ fn parse_threaded_hole_template(value: &str) -> Option<(ThreadedHoleFamily, Simp
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_first_reference_prefix,
     cadmpeg_ir::native::bytes::NativeBytes<[u8; 8]>,

@@ -174,9 +174,6 @@ pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError>
     };
     for seed in 0..count {
         let mut retries = 0_usize;
-        // The seed stays unassigned when it misses the plane of the largest
-        // triangle of its first growth; the next round then excludes the
-        // triangles taken, so each round makes progress.
         while *regions.region_of.slot(seed)? == NONE {
             if retries >= MAX_SEED_REGROWS {
                 let index = to_u32(regions.list.len())?;

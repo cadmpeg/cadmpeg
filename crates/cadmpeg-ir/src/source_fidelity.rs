@@ -1493,9 +1493,6 @@ impl SourceFidelity {
             .into());
         }
 
-        // The native product text of each appended record bypasses the record
-        // serializer, so count it here, before either destination changes. The
-        // codec that copied the source bytes counted them at the copy.
         for record in &native_records {
             if retained.contains_key(record.id()) {
                 ctx.retain_bytes(u64_from_index(record.text_len()), ATTACH_UNKNOWN_RECORD)?;
@@ -1597,9 +1594,6 @@ mod tests {
             Some(&record(&[1]))
         );
 
-        // A record id is a map key, so a document cannot carry two records
-        // under one id. `serde_json` hands both to the visitor, so the reader
-        // refuses the second by name rather than keeping the last.
         let error = serde_json::from_str::<SourceFidelity>(&fidelity_text(
             r#"{
                  "synthetic:source:record#a":{"stream":"source","offset":0,

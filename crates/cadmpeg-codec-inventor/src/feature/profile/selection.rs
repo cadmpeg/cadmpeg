@@ -436,9 +436,6 @@ impl ProfileIndex<'_> {
             if entity.sketch != sketch.id || entity.construction {
                 return None;
             }
-            // An edge can be a part of its sketch curve: the curve is split
-            // where other curves cross it. The edges of one name lie on one
-            // sketch curve, and the curve generates the same surface.
             match owners.iter().find(|(seen, _)| seen == name) {
                 Some((_, owner)) => {
                     if *owner != &entity.id {

@@ -513,9 +513,6 @@ impl Brep {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         site: &str,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        // The site qualifier is admitted once, here, as a key tail. Appending
-        // an admitted tail to an admitted key cannot leave the grammar, so no
-        // identity below is rebuilt from text.
         let tail =
             cadmpeg_ir::ids::IdentityKeyTail::try_new(format!("@{site}")).map_err(|error| {
                 cadmpeg_core::CodecError::malformed(format_args!(

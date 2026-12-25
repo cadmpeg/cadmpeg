@@ -923,7 +923,6 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         ExtrudeOrigin::ProfilePlane
     };
     let boolean = if matches!(body, BodyForm::Sheet) {
-        // An extrusion that stores no operation makes a new body.
         surface::boolean(source, source.tag("surfaceOperationType").or(Some("NEW")))?
     } else {
         boolean(source)?
@@ -1342,8 +1341,6 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         body: Some(BodyForm::Solid),
         boolean: Some(boolean(source)?),
     };
-    // `ccw` is not shown to be a right-hand twist about the path, so the
-    // typed member stays absent and the twist parameters stay unread.
     if !(can_twist && source.peek_flag("hasTwist")?) {
         source
             .usage
@@ -1607,7 +1604,6 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
             "{array}: at least two profile sections are required"
         )));
     }
-    // Each section and guide states its own id and parameters in this record.
     let mut record = source.record.clone();
     let mut sections = Vec::new();
     for (index, item) in items.iter().enumerate() {

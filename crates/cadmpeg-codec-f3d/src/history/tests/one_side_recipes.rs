@@ -270,13 +270,11 @@ const ONE_NAME_EACH: [Names<'static>; 2] = [&[("first", &[50])], &[("second", &[
 
 #[test]
 fn a_recipe_without_clauses_binds_the_treated_closed_edge_of_its_two_faces() {
-    // Edge 30 stays, and edge 34 bounds one named face.
     let before = topology(&[
         (30, &FACES, 6, 6),
         (TREATED, &FACES, 5, 5),
         (34, &[10], 8, 8),
     ]);
-    // No face joins the Design reference 60 or the name `lost`.
     let with_unbound_reference: [Names<'_>; 2] = [
         &[("first", &[50, 60])],
         &[("second", &[50]), ("lost", &[50])],
@@ -317,7 +315,6 @@ fn a_recipe_without_clauses_whose_names_join_different_faces_is_inferred() {
         bind_without_clauses(&references, &one),
         (vec![TREATED], Some(TREATED), vec![INFERRED.to_owned()])
     );
-    // Each candidate of an operand without a selected edge has its note.
     let two = topology(&[(TREATED, &FACES, 5, 5), (34, &FACES, 6, 6)]);
     assert_eq!(
         bind_without_clauses(&references, &two),
@@ -327,8 +324,6 @@ fn a_recipe_without_clauses_whose_names_join_different_faces_is_inferred() {
 
 #[test]
 fn a_recipe_without_clauses_that_reads_the_faces_of_any_name_is_inferred() {
-    // Face 29 carries both names of the first reference and does not bound
-    // the treated edge. Face 10 carries one of them.
     let mut before = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]);
     before.faces.push(29);
     for token in ["first", "third"] {

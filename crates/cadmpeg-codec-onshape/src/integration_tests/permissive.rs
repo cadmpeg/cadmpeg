@@ -329,7 +329,6 @@ fn an_oversized_history_member_retains_readable_geometry() {
         ),
         1
     );
-    // The give-up of the member is the one entry for the lost history.
     assert_eq!(
         named_losses(&result, "onshape/history.not-supported", Charge::Any),
         0

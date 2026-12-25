@@ -370,7 +370,6 @@ fn fillet_operands_keep_an_edge_set_with_listed_items() {
 
 #[test]
 fn fillet_operands_keep_the_listed_items_of_a_partly_empty_set() {
-    // One empty and one listed item in the same set: the empty item selects no edge.
     let (source, properties) = two_set_fixture(&[vec![9], vec![]]);
     let read = read_two(&source, &properties).expect("partly empty set");
     assert_eq!(read.len(), 2);
@@ -399,7 +398,6 @@ fn fillet_operands_keep_the_listed_items_of_a_partly_empty_set() {
 
 #[test]
 fn fillet_operands_refuse_a_fillet_without_listed_edges() {
-    // Every set is empty.
     let (source, mut properties) = two_set_fixture(&[vec![]]);
     change(&mut properties[6], |kind| {
         if let PmDcFeaturePropertyKind::EdgeItem {
@@ -738,7 +736,6 @@ fn a_segment_major_10_fillet_requires_ten_slots_and_null_slots_1_and_9() {
         read(&filled, &properties, 2.5, false).err(),
         Some(NativeReason::Slot(9))
     );
-    // Other segment major versions keep the continuity check.
     let (_, properties) = formless_fixture();
     let (source, _) = fixture();
     assert_eq!(

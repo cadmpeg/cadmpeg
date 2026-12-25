@@ -75,7 +75,6 @@ pub(crate) fn losses(
             if carrier.holds(ctx, point, allowance, &mut parameters)? {
                 continue;
             }
-            // The search behind `holds` can stop before it decides.
             match carrier.distance(ctx, point, parameters)? {
                 Some(distance) if distance <= allowance => {}
                 Some(distance) => {

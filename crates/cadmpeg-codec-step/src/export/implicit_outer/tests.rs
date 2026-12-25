@@ -58,7 +58,6 @@ fn implicit_outer_on_a_nurbs_patch_writes_the_parameter_rectangle() {
 #[test]
 fn implicit_outer_writes_a_seam_once_and_leaves_out_a_side_at_a_point() {
     let ring = [[0.0, 0.0], [4.0, 0.0], [0.0, 4.0], [0.0, 0.0]];
-    // A gap within the linear tolerance closes the ring as an exact one does.
     let open = [[0.0, 0.0], [4.0, 0.0], [0.0, 4.0], [1.0e-7, 0.0]];
     let tip = [[1.0, 1.0]; 4];
     let bow = [[0.0, 0.0], [1.0, -1.0], [2.0, -1.0], [3.0, 0.0]];

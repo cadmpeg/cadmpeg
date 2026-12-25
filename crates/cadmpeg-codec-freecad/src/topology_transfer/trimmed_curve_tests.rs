@@ -66,7 +66,6 @@ Co 1001000 +2 1 *
 /// carrier's.
 #[test]
 fn reads_a_placed_edge_on_a_trimmed_parabola() {
-    // Focal distance 2: the point at u is (u * u / 8, u, 0).
     assert_placed_edge_meets_its_ends(
         "8 2 6\n4 0 0 0 0 0 1 1 0 0 0 1 0 2",
         [2.0, 6.0],
@@ -76,7 +75,6 @@ fn reads_a_placed_edge_on_a_trimmed_parabola() {
 
 #[test]
 fn reads_a_placed_edge_on_a_trimmed_hyperbola() {
-    // Radii 2 and 3: the point at u is (2 cosh u, 3 sinh u, 0).
     let at = |u: f64| [2.0 * u.cosh(), 3.0 * u.sinh(), 0.0];
     assert_placed_edge_meets_its_ends(
         "8 0.25 1.5\n5 0 0 0 0 0 1 1 0 0 0 1 0 2 3",

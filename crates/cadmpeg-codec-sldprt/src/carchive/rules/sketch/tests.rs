@@ -1379,7 +1379,6 @@ fn a_temporary_axis_with_no_name_ends_at_the_next_object() {
     bytes.extend_from_slice(&[0xff, 0xff, 1, 0, 14, 0]);
     bytes.extend_from_slice(b"moDisplayDim_c");
     assert_eq!(read_temp_axis(&bytes, 20000), Ok(next));
-    // Without an object after the zero bytes, the name is required.
     bytes.truncate(next);
     bytes.resize(next + 16, 0);
     assert!(read_temp_axis(&bytes, 20000).is_err());
@@ -1724,7 +1723,6 @@ fn a_component_profile_can_end_with_an_identifier_before_the_next_object() {
     with_reader(&ending(12, &values), |r| {
         assert_eq!(super::comp_profile_id_end(r, 0), None);
     });
-    // i32 `-7` and u32 `0` read as a denormal f64: words, not values.
     values[..4].copy_from_slice(&(-7_i32).to_le_bytes());
     with_reader(&ending(12, &values), |r| {
         assert_eq!(super::comp_profile_id_end(r, 0), None);

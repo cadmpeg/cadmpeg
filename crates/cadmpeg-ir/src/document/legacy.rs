@@ -33,8 +33,6 @@ const EARLIER_DESIGN_ARENAS: [&str; 14] = [
 /// given the reader's refusal `message`. Earlier builds of wire 11 wrote these
 /// arenas.
 pub(super) fn omitted_arena_refusal(message: &str) -> Option<String> {
-    // The model reader lists its members from `assets`, the first arena of the
-    // `model` home; a record nested in the model lists its own.
     let arena = EARLIER_DESIGN_ARENAS.iter().find(|arena| {
         message.contains(&format!(
             "unknown field `{arena}`, expected one of `assets`"

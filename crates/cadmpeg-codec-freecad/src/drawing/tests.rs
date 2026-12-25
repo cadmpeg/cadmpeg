@@ -343,7 +343,6 @@ fn every_lister_places_its_items_and_an_unlisted_position_is_an_option() {
             "fcstd:Y": {"kind": "length", "value": {"kind": "literal", "value": 4.0}}
         })
     );
-    // The balloon is an annotation and no drawing.
     assert_eq!(result.ir().model.drawings.len(), 7);
     assert_eq!(drawing(&result, "Page").unstated, None);
     let (balloon, shown) = crate::test_support::presentation(result.ir(), "Balloon");
@@ -389,7 +388,6 @@ fn the_eye_of_a_perspective_is_before_the_scale() {
     );
     assert_eq!(stated, cadmpeg_core::json!(50.0));
     assert_eq!(kept, cadmpeg_core::json!([{}, {}]));
-    // Without a scale the distance before it is not stored.
     let (stated, kept) = view("");
     assert_eq!(stated, serde_json::Value::Null);
     assert!(kept[0].get("fcstd:Perspective").is_some(), "{kept}");

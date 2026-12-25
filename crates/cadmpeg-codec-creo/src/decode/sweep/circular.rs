@@ -125,10 +125,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
         }
         let region_id: RegionId = circular_identity(feature_id, "region")?;
         let shell_id: ShellId = circular_identity(feature_id, "shell")?;
-        // Both caps state the same full-turn circle in section parameters, so
-        // the cap pcurve is stated once and before the first record of this
-        // body reaches the model. A refused lane here leaves no partial body
-        // behind, so the model carries the absence of this one extrusion.
         let cap_geometry = {
             let mut refusal = crate::lane_refusal::LaneRefusals::new();
             let cap_record = format!("extrusion feature {feature_id} cap");

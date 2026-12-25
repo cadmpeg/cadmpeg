@@ -270,8 +270,6 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
     if stored.is_some_and(|stored| stored.roles_assumed) {
         reader.out.draft_roles.push(reader.feature.id.clone());
     }
-    // A pull-normal alignment stores no face records. An empty path list
-    // would become a named selection and drop the unread loss.
     let faces = stored
         .filter(|stored| !stored.faces.is_empty())
         .and_then(|stored| reader.faces(&context.read.paths(&stored.faces)))
@@ -478,8 +476,6 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
         return None;
     };
     let context = reader.context;
-    // Whether each face of the solid of this identity holds the setback; None where the solid
-    // holds none that carries the edge.
     let holds = |list: &Vec<u32>, start: [f64; 3], end: [f64; 3]| {
         let mut held = context
             .names
@@ -545,7 +541,6 @@ fn chamfer_reference(
             vec![edge[side]]
         }
         (bounds, _) => {
-            // The measured edge: the walked one, else the one that the points give a side.
             let (sides, measured) = match walked {
                 Some(walked) => {
                     let sides = walked.edge.get(..2)?;
@@ -718,7 +713,6 @@ mod tests {
         assert_eq!(of(&[], Some(1), None), Some(vec![&b, &c]));
         assert_eq!(of(&[], None, Some(1)), None);
 
-        // Edges of no common face.
         let d = vec![4];
         let apart = [[&a, &b], [&c, &d]];
         let of = |measured, flag| edge_references(&apart, &[], [&a, &b], measured, flag);
@@ -738,11 +732,9 @@ mod tests {
         let ring = [[far, side], [back, far], [near, back], [side, near]];
         let both = [named.clone(), None];
         assert_eq!(selected_faces(&both, &ring), Some(vec![near, far]));
-        // With no unnamed entry, each edge has to bound a named face.
         let one = [named];
         assert_eq!(selected_faces(&one, &ring[2..]), Some(vec![near]));
         assert_eq!(selected_faces(&one, &ring), None);
-        // Edges that share no face, and one edge whose two faces they share, give none.
         assert_eq!(shared_face(&ring), None);
         assert_eq!(shared_face(&ring[..1]), None);
         assert_eq!(shared_face(&ring[..2]), Some(far));

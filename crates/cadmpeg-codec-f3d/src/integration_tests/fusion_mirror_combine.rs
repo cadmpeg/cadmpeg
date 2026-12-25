@@ -5,8 +5,6 @@ use crate::test_support::design_facts::{feature, operation, picks, wire};
 
 #[test]
 fn a_mirror_with_combine_merges_the_copy_with_its_seed() {
-    // Fusion: Mirror1 of P1 across its own face with isCombine = true. The
-    // final model holds P1 and P2.
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/mirror_body_combine.f3d"
     ));

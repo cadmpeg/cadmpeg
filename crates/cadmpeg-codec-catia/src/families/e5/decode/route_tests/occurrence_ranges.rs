@@ -84,7 +84,6 @@ fn half_rim(named: [Option<u32>; 2]) -> (E5Topology, E5Surface) {
 
 #[test]
 fn a_stored_edge_end_fixes_the_branch_of_an_occurrence() {
-    // The two halves of the rim have the same end points.
     for (named, range) in [
         ([Some(21), Some(21)], [PI, TAU]),
         ([Some(20), Some(21)], [PI, TAU]),

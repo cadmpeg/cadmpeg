@@ -90,7 +90,6 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
         let histories = [history(vec![front, offset, top, right])];
         let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
         let nodes = nodes::read(&histories, &datums, &[]).expect("synthetic support frame");
-        // The stored source frame is the Top frame the reference names.
         assert!(matches!(
             &nodes[1].role,
             Role::Plane(NodePlane::Offset {

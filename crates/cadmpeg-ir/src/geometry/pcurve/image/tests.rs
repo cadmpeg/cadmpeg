@@ -289,8 +289,6 @@ fn an_image_on_a_surface_of_revolution_follows_its_curve() {
 
 #[test]
 fn a_meridian_takes_the_chart_of_the_sphere_that_holds_the_parameter() {
-    // The latitude rises from the equator, reaches the pole at a quarter turn
-    // and falls on the opposite half.
     let great_circle = circle([0.0; 3], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], 5.0);
     let line = |radius: f64, at: f64| image(&sphere(radius), &great_circle, at).pcurve;
     let (rising, falling) = (Point2::new(0.0, 1.0), Point2::new(0.0, -1.0));
@@ -304,8 +302,6 @@ fn a_meridian_takes_the_chart_of_the_sphere_that_holds_the_parameter() {
 
 #[test]
 fn a_circle_plane_beyond_the_pole_departs_from_the_sphere() {
-    // The radius is within rounding of zero, so that the plane alone states
-    // the sphere.
     let station = |height: f64, radius: f64| {
         let circle = circle([0.0, 0.0, height], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0e-9);
         let CurveImage { pcurve, departure } = image(&sphere(radius), &circle, 0.0);

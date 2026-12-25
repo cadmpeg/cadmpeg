@@ -468,8 +468,6 @@ pub(super) fn indexed_operands(
     {
         return None;
     }
-    // The solid body of slot 14 bounds a through-all extent; no other extent
-    // reads it.
     if output == Output::Surface
         && source
             .properties
@@ -583,7 +581,6 @@ fn profile_corners(
                 corners.push(at(start.u, start.v));
                 corners.push(at(end.u, end.v));
             }
-            // The box of the full circle contains every arc of it.
             Curve::Circle { center, radius } | Curve::Arc { center, radius, .. } => {
                 let center = center.get();
                 let reach = radius.get();
@@ -664,8 +661,6 @@ fn surface_extent(
                 }
                 _ => return false,
             };
-            // Travel from the point to each plane; the planes are met in the
-            // order start, end when the end distance exceeds the start distance.
             let meets =
                 |origin: cadmpeg_ir::math::Point3, normal: Vector3, toward: f64, p: Vector3| {
                     Vector3::new(origin.x - p.x, origin.y - p.y, origin.z - p.z).dot(normal)

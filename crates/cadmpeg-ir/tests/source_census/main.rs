@@ -798,8 +798,6 @@ fn collect_optional_fields(
                     );
                 }
             }
-            // A const block is no function body: the items it declares are
-            // read in its module.
             syn::Item::Const(syn::ItemConst { expr, .. })
             | syn::Item::Static(syn::ItemStatic { expr, .. }) => collect_optional_fields(
                 &initializer_items(expr),
@@ -1098,9 +1096,6 @@ fn record_unguarded_fields(
             }
         };
         let written = if writer.owner == *reader && writer.variant.is_none() {
-            // The reading and writing declarations are one declaration, so the
-            // field states both halves and no key lookup is needed. A field
-            // with no name states no key at all, and is only reachable here.
             write_spelling(field, true)
         } else {
             match index.spelling(&writer, &name) {
@@ -1380,8 +1375,6 @@ fn cfg_requires_test(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<bool>
         return Ok(has_argument && every_branch_requires_test);
     }
     if meta.path.is_ident("not") {
-        // `not(test)` is a production configuration. Retain it in the walk;
-        // the source may be compiled outside the test configuration.
         meta.parse_nested_meta(|nested| {
             cfg_requires_test(&nested)?;
             Ok(())

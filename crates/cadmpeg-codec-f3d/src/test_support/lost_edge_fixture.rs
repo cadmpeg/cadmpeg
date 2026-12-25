@@ -70,7 +70,6 @@ pub(super) fn remove_body_lost_edge_bulkstream(run: u32) -> (Vec<u8>, Vec<(u64, 
     for operand in OPERANDS {
         push_reference_u64(&mut out, u64::from(operand));
     }
-    // Both optional references are absent.
     out.extend_from_slice(&[0, 0]);
     out.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut out, u64::from(wrapper));
@@ -86,8 +85,6 @@ pub(super) fn remove_body_lost_edge_bulkstream(run: u32) -> (Vec<u8>, Vec<(u64, 
     push_reference_u64(&mut out, u64::from(SCOPE));
     header(&mut out, b"259", GROUP);
 
-    // The generated MetaStream registers only the first operand's records, and
-    // the primary index may list only registered records.
     let first_operand = push_body_operand(&mut out, OPERANDS[0]);
     records.extend(first_operand);
     push_body_operand(&mut out, OPERANDS[1]);

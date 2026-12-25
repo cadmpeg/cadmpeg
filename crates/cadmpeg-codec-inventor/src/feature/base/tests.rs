@@ -353,7 +353,6 @@ fn history_candidate_requires_the_carrier_link_and_no_final_body_with_the_key() 
     let link = body_entity_link(cadmpeg_ir::identity_key!("seg"), 1, 7);
     let key = body_key();
     assert!(history_candidate(&output, &link, "seg", 0, &[]));
-    // A final body that carries the key is not a candidate.
     assert!(!history_candidate(
         &output,
         &link,
@@ -361,7 +360,6 @@ fn history_candidate_requires_the_carrier_link_and_no_final_body_with_the_key() 
         0,
         std::slice::from_ref(&key)
     ));
-    // Duplicate final keys are still final bodies.
     assert!(!history_candidate(
         &output,
         &link,
@@ -369,7 +367,6 @@ fn history_candidate_requires_the_carrier_link_and_no_final_body_with_the_key() 
         0,
         &[key.clone(), key.clone()]
     ));
-    // A body of another carrier or another key does not hold the key.
     let mut other = key.clone();
     other.source_brep = Some("Bother:record:0".into());
     assert!(history_candidate(&output, &link, "seg", 0, &[other]));

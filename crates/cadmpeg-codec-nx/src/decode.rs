@@ -118,8 +118,6 @@ pub(crate) fn decode<'a>(
         .losses
         .extend(scan.container.deviation_losses());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
-    // A record an attachment rolled back is not retained, and its note goes
-    // with it.
     for (id, classes) in scan.untyped.take() {
         if decoded
             .source_fidelity

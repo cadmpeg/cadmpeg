@@ -351,10 +351,8 @@ mod tests {
     #[test]
     fn a_contradiction_holds_back_only_the_loops_it_joins() {
         let edge_uses = HashMap::from([
-            // Two edges between the loops 0 and 1 ask for opposite choices.
             (0, vec![(0, false), (1, false)]),
             (1, vec![(0, false), (1, true)]),
-            // Three loops use one edge.
             (2, vec![(2, false), (3, true), (4, true)]),
             (3, vec![(5, true), (6, true)]),
         ]);

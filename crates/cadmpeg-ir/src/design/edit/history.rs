@@ -740,10 +740,6 @@ impl Graph {
                 }
             }
         }
-        // At the first differing step a reader accepts earlier siblings,
-        // or either side for unstated order. Each bucket fires only once.
-        // Intern each matching prefix by parent, container and member slot.
-        // Zero denotes the empty prefix.
         let mut prefixes = BTreeMap::new();
         let mut paths = BTreeMap::new();
         let mut roots = BTreeMap::<_, Vec<usize>>::new();
@@ -753,7 +749,6 @@ impl Graph {
                     Some(Extent::Root(root)) => roots.entry(root).or_default().push(at),
                     Some(Extent::Path(steps, inclusive)) => {
                         let mut prefix = 0usize;
-                        // The terminal container does not block earlier ancestors.
                         let blocked = steps.split_last().and_then(|(_, ancestors)| {
                             ancestors
                                 .iter()

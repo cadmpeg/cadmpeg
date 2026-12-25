@@ -237,7 +237,6 @@ impl<'a> PipeIndex<'a> {
             {
                 return None;
             }
-            // The group's members follow it immediately in the scope table.
             let member_start = ordinal.checked_add(1)?;
             if members
                 .len()

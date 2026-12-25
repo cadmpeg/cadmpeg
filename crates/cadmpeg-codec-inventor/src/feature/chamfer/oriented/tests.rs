@@ -63,7 +63,6 @@ fn fixture() -> (FeatureInventory, TestFeature) {
             },
         ));
     }
-    // The result-body collection of slot 11 holds one surface body.
     slots.push((11, 90));
     properties.push(test_property(
         90,

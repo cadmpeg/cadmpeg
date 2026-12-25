@@ -40,10 +40,6 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{HashMap, HashSet};
 
-// Relation geometry is projected after feature coordinates are rounded to the
-// model-space quantum. Keep the ordinary identity comparison strict, but allow
-// the bounded error that two independently rounded operand points can add to a
-// stored dimensional value.
 const RELATION_DIMENSION_RELATIVE_TOLERANCE: f64 = 1.0e-9;
 const RELATION_GEOMETRY_QUANTUM_MM: f64 = 1.0e-8;
 const RELATION_GEOMETRY_ABSOLUTE_TOLERANCE_MM: f64 = 2.0 * RELATION_GEOMETRY_QUANTUM_MM;
@@ -418,10 +414,6 @@ impl<'a> DimensionRecord<'a, '_> {
         if let Some(pair) = only_pair(&self.direct_points(), fits) {
             return Ok(Some(pair.map(SketchLocus::from)));
         }
-        // A family-scoped native tag is not a locus identity. Where no marker
-        // resolves to a center carrier, the points of the whole sketch are the
-        // witness; an ambiguous center must not be bypassed by a distance that
-        // coincides elsewhere in the sketch.
         for marker in [self.marker(0), self.marker(1)].into_iter().flatten() {
             let centers = dynamic_marker_center_candidates(
                 self.ctx,
@@ -469,7 +461,6 @@ impl<'a> DimensionRecord<'a, '_> {
         if let Some(pair) = only_match(&self.located(&points), &self.lines(&lines), fits) {
             return Ok(Some(definition(pair)));
         }
-        // An operand that names an entity narrows the sketch to it.
         let explicit = |index: usize| {
             let operand = self.relation.operands.get(index);
             operand.is_some_and(|operand| operand.entity_ref.is_some())
@@ -530,8 +521,6 @@ impl<'a> DimensionRecord<'a, '_> {
                 entities: pair.iter().map(|(id, _)| (*id).clone()).collect(),
                 parameter: parameter.id.clone(),
             };
-        // Two operands of different index that resolve to one line leave the
-        // other line open.
         let other_line = |line| match self.relation.operands.as_slice() {
             [first, second] if first.entity_index != second.entity_index => only_operands(
                 [Some(line), None],
@@ -582,8 +571,6 @@ impl<'a> DimensionRecord<'a, '_> {
         let pair = lines
             .and_then(|lines| only_operands(lines, || self.profile.lines(None), fits))
             .or_else(|| {
-                // A dynamic operand carries a family tag, not the identity of a
-                // line, so the whole sketch is the remaining scope.
                 (!self.names_an_entity())
                     .then(|| only_pair(&self.profile.lines(None), fits_exactly))
                     .flatten()
@@ -628,7 +615,6 @@ impl<'a> DimensionRecord<'a, '_> {
             };
             return Ok(pair.map(definition));
         }
-        // The line role of a dynamic operand states no direction.
         let fits = |first: Straight, second: Straight| {
             same_undirected_angle(first.angle(second), expected)
         };
@@ -1038,7 +1024,6 @@ fn repeated_dimensioned_circular_entities(
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
 ) -> Option<Vec<SketchEntityId>> {
-    // Display-only scalar runs use the owner sketch's radius population.
     let repeated_display = relation.parameter_scalar_ref().is_none()
         && relation.scalar_refs().len() >= 2
         && relation.operands.len() == 1
@@ -1841,7 +1826,6 @@ fn linked_locus<'a, 'loci>(
     }
     let mut places = HashMap::from([(marker_id, 0)]);
     let mut settled = HashMap::new();
-    // The markers entered and not settled, in the order of their places.
     let mut unsettled = vec![marker_id];
     let mut path = vec![enter(marker_id, 0)];
     while let Some(marker) = path.last_mut() {
@@ -1866,7 +1850,6 @@ fn linked_locus<'a, 'loci>(
         };
         let mut loci = done.loci;
         if done.lowest == done.place {
-            // The markers entered since then lead to each other.
             if matches!(loci, LinkedLoci::Differ) {
                 loci = LinkedLoci::None;
             }
@@ -2094,7 +2077,6 @@ fn unique_profile_line_through_points(
 }
 
 fn sort_profile_loci(loci: &mut Vec<SketchLocus>) {
-    // Equal sort keys identify equal locus values.
     loci.sort_unstable_by(|left, right| left.place().cmp(&right.place()));
     loci.dedup();
 }
@@ -2658,8 +2640,6 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
         HashMap::<&SketchId, Vec<&SketchEntity>, FastBuildHasher>::default();
     let mut entities_by_native =
         HashMap::<(&SketchId, &str), Vec<&SketchEntity>, FastBuildHasher>::default();
-    // A relation point drawn for a marker that only a list-read record
-    // reaches is no evidence for the transform that places main's geometry.
     for entity in sketch_entities
         .iter()
         .filter(|entity| !super::relation_geometry::is_listed_relation_point(entity))
@@ -2745,8 +2725,6 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                     HashSet<GridPoint, FastBuildHasher>,
                     FastBuildHasher,
                 >::default();
-                // Precompute per-entity quantized loci/anchors once per sketch
-                // instead of recomputing them for every marker.
                 let primary_loci = primary_only.then(|| {
                     sketch_entities
                         .iter()

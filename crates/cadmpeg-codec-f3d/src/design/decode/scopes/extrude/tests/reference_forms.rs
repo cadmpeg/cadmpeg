@@ -370,7 +370,6 @@ fn a_one_sided_distance_at_a_shifted_offset_keeps_an_opaque_target_option_word()
             u64::try_from(first + pair::TARGET_OPTION).unwrap()
         );
 
-        // A symmetric direction, another face extension, and a sheet do not take it.
         for (at, changed) in [
             (operation_offset + 4, 3),
             (operation_offset + 8, 1),

@@ -264,8 +264,6 @@ impl WorkerPool {
         if helpers == 0 {
             return caller();
         }
-        // Reserve one permit per helper before touching the pool mutex or
-        // rayon scope, keeping in-flight helpers bounded by `self.threads`.
         let granted = reserve_helpers(&self.shared.free_workers, helpers);
         if granted == 0 {
             return caller();

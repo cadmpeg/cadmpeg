@@ -505,7 +505,6 @@ impl Nesting {
         for (pos, &id) in solids.iter().enumerate() {
             *solid_slot.slot_mut(id)? = to_u32(pos)?;
         }
-        // Build flat CSR triangle lists only for solid components.
         let mut counts: Vec<u32> = (0..solids.len()).map(|_| 0).collect();
         let mut largest: Vec<u32> = (0..solids.len()).map(|_| NONE).collect();
         for (t, &component) in self.component_of.iter().enumerate() {
@@ -644,8 +643,6 @@ impl Nesting {
                 if !c.closed && !all_paired {
                     continue;
                 }
-                // Keep one side of each exact opposite-winding pair so the
-                // double-sided surface survives once as an open sheet.
                 for (&t_even, &t_odd) in evens.iter().zip(odds.iter()) {
                     let dropped = t_even.max(t_odd);
                     *drop_tri.slot_mut(dropped)? = true;

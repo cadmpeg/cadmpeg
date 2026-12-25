@@ -78,14 +78,11 @@ fn a_distribution_block_with_a_misplaced_field_stays_unread() {
     };
     let bytes = body_payload(None, &[30, 31], 1, 0);
     assert!(parse(&bytes).is_some());
-    // The body count, the second reference mark, the last zero byte, a
-    // Compute option of 3, and the sentinel.
     for (offset, value) in [(134, 3), (149, 2), (167, 1), (168, 3), (176, 0)] {
         let mut corrupt = bytes.clone();
         corrupt[offset] = value;
         assert!(parse(&corrupt).is_none(), "offset {offset}");
     }
-    // A body count beyond the payload.
     let mut corrupt = bytes.clone();
     corrupt[134..138].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(parse(&corrupt).is_none());

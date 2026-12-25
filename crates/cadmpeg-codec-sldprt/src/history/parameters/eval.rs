@@ -190,8 +190,6 @@ fn compare_integer_real(integer: i64, real: f64) -> Option<std::cmp::Ordering> {
         return None;
     }
     let Some(truncated) = truncate_f64_to_i64(real) else {
-        // The truncation lies outside the `i64` range: below it for a negative
-        // real, above it for a non-negative one.
         return Some(if real < 0.0 {
             std::cmp::Ordering::Greater
         } else {

@@ -97,9 +97,6 @@ fn native_sketch_relation_operands(result: &DecodeResult) {
         .expect("native entities");
     let mut checked = false;
     for target in &ir.design.sketch_constraints {
-        // An angle between two lines is a typed relation whose operands are
-        // the records `first` and `second`; any other two-operand relation
-        // stays native and names its operands in its options.
         let (operands, typed) = match &target.relation {
             SketchRelation::Native { operands, .. } if operands.len() == 2 => {
                 (operands.clone(), false)
@@ -268,9 +265,6 @@ fn transfers_dimension_tolerances_and_targets(result: &DecodeResult) {
         .flat_map(|(pmi, _)| pmi.targets.iter().map(|target| format!("{target:?}")))
         .collect();
     assert_eq!(diameter_targets.len(), 7);
-    // Workbook row 10: the two position frames attach to two location
-    // dimensions between plane pairs; the STEP twin gives each two faces and
-    // no tolerance.
     let locations: Vec<_> = dimensions
         .iter()
         .filter(|(_, dimension)| dimension.dimension == DimensionKind::Location)
@@ -311,7 +305,6 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
         .collect();
     datums.sort_unstable();
     assert_eq!(datums, ["A", "B", "C"]);
-    // The workbook frames name their datums in the order A, B, C.
     for annotation in pmi {
         if let PmiDefinition::DatumSystem { references } = &annotation.definition {
             let order: Vec<_> = references
@@ -327,8 +320,6 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
             assert_eq!(order, expected, "{}", annotation.id.as_str());
         }
     }
-    // Workbook rows 3 through 12: seven size dimensions, one angular and two
-    // location dimensions, six frames, three datums, and five datum systems.
     assert_eq!(pmi.len(), 24);
     let datum_count = |system: &cadmpeg_ir::ids::PmiId| {
         pmi.iter()

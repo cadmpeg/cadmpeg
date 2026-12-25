@@ -159,9 +159,6 @@ fn blend(ir: &CadIr) -> &BlendSurfacePayload {
 #[test]
 fn a_blend_whose_first_rail_is_on_its_second_support_states_that_support_first() {
     crate::test_support::with_decode_context(|ctx| {
-        // From the ball centre, the contact on x = 0 lies along -x and the
-        // contact on y = 0 along -y; (-x) × (-y) = +z, so on a spine along
-        // +z the s = 0 rail is on the second support.
         let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
         let reordered = super::super::state_blend_supports_in_rail_order(
             ctx,
@@ -208,8 +205,6 @@ fn a_blend_whose_first_rail_is_on_its_first_support_keeps_its_order() {
 #[test]
 fn every_lane_of_a_blend_takes_its_settled_rail_order() {
     crate::test_support::with_decode_context(|ctx| {
-        // The s = 0 rail is on the second support, so the first support's
-        // rail is at s = 1.
         let ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let surface = id!(SurfaceId, "blend");
@@ -316,9 +311,6 @@ fn blend_on_a_support_pair() -> CadIr {
 #[test]
 fn a_ball_on_a_support_pair_touches_its_common_edge() {
     crate::test_support::with_decode_context(|ctx| {
-        // From the ball centre, the contact on x = 0 lies along -x and the
-        // contact on the edge along -y; (-x) × (-y) = +z, so on a spine along
-        // +z the s = 0 rail is on the pair, and the rail on x = 0 is at s = 1.
         let ir = blend_on_a_support_pair();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let budget = super::super::GeometryWorkBudget::from_context(
@@ -341,9 +333,6 @@ fn a_ball_on_a_support_pair_touches_its_common_edge() {
 #[test]
 fn a_ball_off_its_support_pair_edge_by_its_spine_fit_has_no_section() {
     crate::test_support::with_decode_context(|ctx| {
-        // The spine chart x = 2, y = 2.1 states a fit tolerance of 0.25. The
-        // centre is at 2.1 from the common edge, which is exact, so the edge
-        // contact has no radius certificate within the linear tolerance.
         let mut ir = blend_on_a_support_pair();
         let spine = id!(CurveId, "spine");
         let carrier = ir
@@ -514,9 +503,6 @@ fn assert_lanes_on_rail(ir: &CadIr, s: f64) {
 #[test]
 fn a_reordered_blend_states_its_lanes_completed_under_an_assumed_order_on_their_rails() {
     crate::test_support::with_decode_context(|ctx| {
-        // Completion assumed the serialized order and put the first support's
-        // rail at s = 0. The s = 0 rail is on the second support, so the
-        // reordered blend has the first support's rail at s = 1.
         let mut ir = blend_with_a_completed_lane(0.0);
         let assumed = std::collections::BTreeSet::from([id!(SurfaceId, "blend").to_string()]);
         let reordered = reorder_completed(
@@ -560,7 +546,6 @@ fn a_blend_whose_completion_read_its_serialized_order_keeps_it_and_its_lanes() {
 #[test]
 fn a_reordered_blend_keeps_the_lanes_that_completion_did_not_derive() {
     crate::test_support::with_decode_context(|ctx| {
-        // A lane stated before completion is in the order the reorder reads.
         let mut ir = blend_with_a_completed_lane(1.0);
         let assumed = std::collections::BTreeSet::from([id!(SurfaceId, "blend").to_string()]);
         let stated = super::super::CompletedRailOrders::stated_lanes(&ir, 0);

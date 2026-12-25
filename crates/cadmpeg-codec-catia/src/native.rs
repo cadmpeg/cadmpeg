@@ -1946,7 +1946,6 @@ impl CatiaValueBlock {
     }
 }
 
-// Compatibility fields are derived on output and checked once on input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CatiaValueBlockWire {
     /// Globally unique value-block identity.
@@ -2049,7 +2048,6 @@ pub(crate) struct CatiaCatalog {
     pub(crate) entries: Vec<CatiaCatalogEntry>,
 }
 
-// The stored header carries no entries until the entry arena is joined.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CatiaCatalogWire {
     /// Globally unique catalog identity.
@@ -4089,8 +4087,6 @@ fn entity_value_schema_selections(
         let mut selected = Vec::new();
         if let Some(start) = value_start_offset {
             let first = packets_by_start.partition_point(|(range, _)| range.start < start);
-            // A packet range never ends before it starts, so a packet that
-            // starts past the value end cannot end inside it.
             selected.extend(
                 packets_by_start[first..]
                     .iter()
@@ -6356,8 +6352,6 @@ impl CatiaNative {
             entities: &entities_by_graph_identity,
             classes: &entity_classes_by_graph_identity,
         };
-        // The first graph with an id owns it, and within that graph the first
-        // record with an id, as front-to-back searches resolve them.
         let mut object_records = HashMap::<&str, HashMap<&str, &CatiaObjectRecord>>::new();
         for graph in &object_graphs {
             if let std::collections::hash_map::Entry::Vacant(slot) =
@@ -6413,9 +6407,6 @@ impl CatiaNative {
             ),
         ];
         alias_rows.retain(|row| {
-            // A marker inside the first four bytes of the image has no row
-            // frame, so the row is not an independent alias core. Refuse it
-            // here rather than aliasing its frame with the file head.
             let Some(row_start) = row.row_byte_offset() else {
                 return false;
             };

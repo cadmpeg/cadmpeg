@@ -35,8 +35,6 @@ pub fn assert_native_limit<T: Serialize>(record: &T, expected: impl Into<serde_j
     assert_eq!(visits.get(), 1);
     assert_eq!(json::to_value(&stored[0]).expect("stored record"), expected);
 
-    // The stored text is the record's only retained charge, so a ceiling one
-    // byte below its length refuses the record.
     let text = json::to_string(&stored[0]).expect("stored text");
     visits.set(0);
     let mut policy = DecodePolicy::service();

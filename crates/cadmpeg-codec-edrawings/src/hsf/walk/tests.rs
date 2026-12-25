@@ -215,7 +215,6 @@ fn segment_depth_is_capped() {
 
 #[test]
 fn header_and_bitmap_trailer_follow_user_data_rules() {
-    // Test header with both empty and non-empty include paths.
     for include_len in [0, 32] {
         let mut hdr = Stream::new();
         hdr.header(include_len).raw(b"z");
@@ -270,7 +269,6 @@ fn v20_90_requires_zero_precision_byte_on_selected_records() {
 
 #[test]
 fn shell_variants_quantized_connectivity_and_attributes_walk() {
-    // Raw shell with 32-bit face list, f32 normals (scheme 0), and attr 28.
     let mut raw = vec![b'S', 0x0a, 5, 0, 0, 0, 0];
     raw.extend(3_u32.to_le_bytes());
     raw.extend([0_u8; 36]);
@@ -304,7 +302,6 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
         other => panic!("{other:?}"),
     }
 
-    // Quantized points (flag 0x11 -> no refinement index, quantized points).
     let mut q = vec![b'S', 0x11, 0, 1];
     q.extend(2_u32.to_le_bytes());
     for f in [0.0_f32, 0.0, 0.0, 1.0, 1.0, 1.0] {
@@ -329,7 +326,6 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
         other => panic!("{other:?}"),
     }
 
-    // Connectivity shell (flag 0x50 -> no refinement index, connectivity stream, raw points).
     let mut conn = vec![b'S', 0x50, 0, 5];
     let mut stream = [0_u8; 24];
     stream[0] = 2; // layout 2
@@ -347,7 +343,6 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
         other => panic!("{other:?}"),
     }
 
-    // Vertex count exceeding cap returns Undecoded.
     let mut capped = vec![b'S', 0x10, 0];
     capped.extend(i32::MAX.to_le_bytes());
     assert_eq!(walk(&capped).unwrap_err().cause, Cause::Undecoded);
@@ -405,13 +400,10 @@ fn rendering_options_three_words_and_misc_opcodes_walk() {
         bytes.extend(word.to_le_bytes());
     }
     bytes.push(0); // display_list_level
-                   // Marker size with negative value -> unit byte follows.
     bytes.push(b'+');
     bytes.extend((-2.0_f32).to_le_bytes());
     bytes.push(2);
-    // Indexed marker symbol and named line pattern.
     bytes.extend([b'@', 9, b'-', 0xff, 3, b'a', b'b', b'c']);
-    // User index and user index data.
     bytes.push(b'n');
     bytes.extend(1_u32.to_le_bytes());
     bytes.extend(7_i32.to_le_bytes());
@@ -421,18 +413,15 @@ fn rendering_options_three_words_and_misc_opcodes_walk() {
     bytes.extend(42_i32.to_le_bytes());
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend([0xde, 0xad]);
-    // Grid mesh (2x2 raw).
     bytes.push(b'M');
     bytes.push(0);
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend([0_u8; 4 * 12]);
-    // Text with encoding and text region.
     bytes.push(b'x');
     bytes.extend([0_u8; 12]);
     bytes.extend([10, 2, b'h', b'i', 1, 0, 2]);
     bytes.extend([0_u8; 24]);
-    // Elliptical arc, distant light, NURBS curve, selectability, callback, handedness.
     bytes.push(b'e');
     bytes.extend([0_u8; 44]);
     bytes.push(b'd');
@@ -490,7 +479,6 @@ fn wide_and_long_user_options_walk() {
         Record::UserOptionWide(utf16) => assert_eq!(utf16.len(), 18),
         other => panic!("{other:?}"),
     }
-    // Long form (0xffff followed by u32 count).
     let mut long = vec![b'U', 0xff, 0xff];
     long.extend(3_u32.to_le_bytes());
     long.extend(b"xyz");

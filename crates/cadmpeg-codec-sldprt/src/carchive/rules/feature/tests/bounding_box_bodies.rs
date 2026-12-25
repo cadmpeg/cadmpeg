@@ -139,12 +139,9 @@ fn a_body_of_a_box_list_can_be_followed_by_its_selector() {
     let ids = list([27, 109, 53, 1]);
     assert_eq!(selector_len(&selector_then(&[0x67], &ids), true), Some(20));
     assert_eq!(selector_len(&selector_then(&[0x67], &ids), false), None);
-    // The list's identifiers without a selector, whose words could read as a selector's.
     assert_eq!(selector_len(&list([27, 0, 0, 1]), true), None);
     let short = [&1_u32.to_le_bytes()[..], &0x0075_8236_u32.to_le_bytes()].concat();
     assert_eq!(selector_len(&selector_then(&[0x67], &short), true), None);
-    // Before the next body, the selector's last two words can hold any value; before the list's
-    // identifiers they are zero.
     let mut bytes = selector_then(&[0x67], &body);
     bytes[12] = 1;
     assert_eq!(selector_len(&bytes, false), Some(20));

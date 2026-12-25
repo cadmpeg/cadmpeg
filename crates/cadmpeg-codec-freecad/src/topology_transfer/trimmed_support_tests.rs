@@ -151,7 +151,6 @@ fn a_degenerated_edge_keeps_the_interval_of_its_pcurve() {
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
 </Document>"#;
-    // One eighth of a sphere: the equator, two meridians, and the pole.
     let quarter = std::f64::consts::FRAC_PI_2;
     let brep = format!(
         "CASCADE Topology V1, (c) Matra-Datavision

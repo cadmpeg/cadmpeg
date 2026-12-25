@@ -91,8 +91,6 @@ fn a_circle_outline_center_in_a_placed_container_is_read_in_the_definition_s_fra
 fn a_stiffening_rib_point_in_a_placed_container_is_read_in_the_definition_s_frame() {
     let mut ir = fixture::document();
     curve_bottom(&mut ir);
-    // The shift carries the cylinder's axis to (12, 5) and (10, 5, 3) to
-    // (17, 5, 3), 5 from it.
     contained(&mut ir, Some(frame([7.0, 0.0, 0.0], 1.0)), [7.0, 0.0, 0.0]);
     with(&mut ir, |ir| rib(ir, 10.0));
     assert!(ruled(&ir, PLACEMENT).is_empty());

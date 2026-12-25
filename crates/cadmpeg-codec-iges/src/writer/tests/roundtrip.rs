@@ -683,8 +683,6 @@ fn semantic_writer_writes_a_placed_nurbs_type122_directrix() {
     for version in [IgesVersion::V4_0, IgesVersion::V5_0, IgesVersion::V5_3] {
         let original = decode(placed_tabulated_line_file());
         let (report, produced) = write_at(original.ir(), version);
-        // The Type 128 output has no directrix, so the physically dependent
-        // source directrix has no written parent.
         let withheld = report
             .losses
             .iter()

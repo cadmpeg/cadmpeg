@@ -182,7 +182,6 @@ pub(super) fn exact_point_data<'a>(
             if stored.is_some_and(|(type_guid, _)| type_guid != POINT_DATA_TYPE_GUID) {
                 continue;
             }
-            // The payload begins after the record name that closes the header.
             let Some((_, payload_at)) =
                 lp_ascii_filtered_view(bytes, after_tag + 8, 0..=256, u8::is_ascii_graphic)
             else {
@@ -207,8 +206,6 @@ pub(super) fn exact_point_data<'a>(
                     }
                 }
             }
-            // Agreement is over the levels the fitting versions name, so the
-            // duplicates are removed by value regardless of version order.
             let Some(level) = unique_level.filter(|_| !ambiguous_level) else {
                 continue;
             };

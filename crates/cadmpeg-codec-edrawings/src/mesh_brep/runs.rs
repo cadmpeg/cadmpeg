@@ -38,7 +38,6 @@ pub(super) fn build(
 ) -> Result<Option<RunSet>, MeshBrepError> {
     let half_edges = mesh.tris.len() * 3;
     let mut run_of: Vec<u32> = (0..half_edges).map(|_| NONE).collect();
-    // Flat CSR storage for each run's half-edges avoids one heap allocation per run.
     let mut member_hes: Vec<u32> = Vec::new();
     let mut member_starts: Vec<u32> = Vec::new();
     let mut rings = Vec::with_capacity(loops.regions.len());

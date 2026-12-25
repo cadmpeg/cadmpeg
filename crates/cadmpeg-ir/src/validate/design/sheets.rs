@@ -123,7 +123,6 @@ pub(super) fn entering<'a>(
     let mut thicknesses = Some(Vec::new());
     let mut sheets = Vec::new();
     let mut reshapers = Vec::new();
-    // The `DeleteBodies` features in force that remove each sheet whole.
     let mut deleters: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for &id in index.state_features(StateAt::Entering(feature))?.iter() {
         let record = *index.records.features.get(id)?;
@@ -161,16 +160,11 @@ pub(super) fn entering<'a>(
             Effect::Unknown => return None,
         }
     }
-    // Whether `earlier` is in the state entering `feature`, taken as so where
-    // that state is not read.
     let before = |earlier: &str, feature: &'a str| {
         index
             .state_features(StateAt::Entering(feature))
             .is_none_or(|state| state.contains(earlier))
     };
-    // A sheet survives where no delete removes it whole, or where a feature
-    // that runs after it and before every delete of it can copy or reshape
-    // it.
     let sheet_metal = sheets.iter().any(|&sheet| match deleters.get(sheet) {
         None => true,
         Some(deletes) => reshapers.iter().any(|&reshaper| {

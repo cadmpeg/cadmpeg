@@ -94,7 +94,6 @@ pub(crate) fn bind(
     }
     let lookup = StateLookup::new(histories);
     let mut ages = histories.iter().map(|_| None).collect::<Vec<_>>();
-    // The scope, its state and the histories that its identities select.
     let mut open = Vec::<(usize, i64, Vec<usize>)>::new();
     for (index, scope) in scopes.iter().enumerate() {
         let (Some(stream), Some(state)) = (

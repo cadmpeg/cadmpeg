@@ -92,10 +92,6 @@ impl TryFrom<[f64; 2]> for BlendOffsets {
     }
 }
 
-// Positive finite f64 bit patterns have numeric order. Multiplication by the
-// positive scale is monotone, so two lower bounds give every source float that
-// rounds to the stored distance. Comparing the nearest interval endpoints uses
-// the original metre-space subtraction and tolerance, without a scaled epsilon.
 fn source_interval(millimetres: f64) -> Option<(f64, f64)> {
     let lower_bound = |strict: bool| {
         let mut low = 1;

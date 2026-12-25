@@ -127,7 +127,6 @@ pub(crate) fn bind_sketch_profiles(
             }
             profiles.push(profile);
         }
-        // The other operands alone would state a part of the profile.
         if unread {
             continue;
         }
@@ -281,7 +280,6 @@ fn parse_indexed_frame<'a>(
     {
         return None;
     }
-    // A separate status record is proven above; the ordinary one is `N + 2`.
     let names_marker = |at| {
         separate_marker || marked_record_reference(bytes, at) == header.record_index.checked_add(2)
     };
@@ -448,8 +446,6 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     selection_delta: u32,
 ) -> Option<DesignSketchProfileRegionSelection> {
     const COUNT_LEN: usize = 4;
-    // Each counted region stores at least its four-byte loop count, so the
-    // bytes after a count bound it.
     let fits = |count: u32, after: usize| {
         usize::try_from(count)
             .ok()
@@ -554,7 +550,6 @@ pub(super) fn parse_sketch_profile_region_loops(
     const COUNT_LEN: usize = 4;
     const EXTERIOR_LEN: usize = 1;
     let loop_count = View::u32_le_at(bytes, at)?;
-    // Each loop holds at least a count, one member, and its exterior byte.
     let minimum_loop_len = COUNT_LEN
         .checked_add(region_member::LEN)?
         .checked_add(EXTERIOR_LEN)?;
@@ -1024,8 +1019,6 @@ pub(super) fn parse_profile_curve_selection(
         else {
             return Ok(None);
         };
-        // A nested region selection whose members name curves without a
-        // secondary identity is the sketch-profile frame's own selection.
         if parse_sketch_profile_region_selection(bytes, header.record_index, paired_at)
             .is_some_and(|selection| !selection.has_secondary_identity())
         {
@@ -1135,7 +1128,6 @@ pub(super) fn parse_profile_region_groups(
     }
     let mut view = field!(View::over_retained(bytes).child(start, end));
     let count = field!(view.u32_le());
-    // A group is one region and the u32 count of its further regions.
     let count = field!(view.counted(u64::from(count), MIN_PROFILE_REGION_BYTES + 4)).get();
     if count == 0 {
         return Ok(None);

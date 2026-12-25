@@ -63,8 +63,6 @@ pub(super) enum FaceNeeds {
 
 /// Everything measured about one face.
 pub(crate) struct FaceResult<'ir> {
-    // Move the row and both readings by pointer through the worker results,
-    // their ordered collection and the face index.
     pub(crate) row: Box<FaceMeasures>,
     /// The face's box under its reported reading, when measured.
     pub(crate) aabb: Option<Aabb>,
@@ -317,9 +315,6 @@ pub(crate) fn can_open_shell(owners: &Owners<'_, '_>, face: &Face, placement: Pl
             carrier.leaf,
             Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(_))
         ) || match carrier.chart() {
-            // An explicit outer ring on a finite chart excludes the domain
-            // exterior. Only a whole domain or an implicit exterior can
-            // supply a natural edge here.
             Ok(Chart::Nurbs(chart)) if chart.periods == [None, None] && !carrier.implicit_outer =>
                 !matches!(&face.loops, cadmpeg_ir::topology::FaceLoops::Classified { outer, .. }
                     if owners.loop_(outer.as_str()).is_some_and(|lp| matches!(lp.boundary, cadmpeg_ir::topology::LoopBoundary::Ring(_)))),
@@ -925,11 +920,6 @@ impl<'ir> FaceInput<'_, 'ir> {
             alpha,
         };
         let resolved = frame.resolve(eval)?;
-        // On a NURBS with an unsupported periodic ring region (implicit outer
-        // on a singly periodic surface, or doubly periodic), finite::classify
-        // rejects a ring region before reading its shapes. Findings still need
-        // the resolved coedges and their order, but only a face report reads
-        // the winding.
         if self.work == Work::Orientation
             && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [Some(_), Some(_)]) || (implicit_outer && nurbs.periods.iter().any(Option::is_some)))
         {
@@ -1394,7 +1384,6 @@ impl<'ir> FaceInput<'_, 'ir> {
                     "the coedge's pcurve uses are listed from its end to its start",
                 ));
             }
-            // The findings pass only reads the caveats collected above.
             if self.work == Work::Orientation {
                 continue;
             }

@@ -660,7 +660,6 @@ pub(super) fn historical_recipe_faces<'a>(
     let index = recipe_topologies.get(topology);
     let topology = index.topology;
     let mut faces = Vec::new();
-    // The lookup borrows the index, which the loop reads.
     let tag_indices = index.face_tags(design_reference).to_vec();
     for tag_index in tag_indices {
         let tag = &topology.persistent_subentity_tags[tag_index];
@@ -1388,8 +1387,6 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     } else {
         let mut candidates =
             crate::design::face_resolve::historical_face_operand_candidates(operand);
-        // The names select no face, so a face that only a name adds does not
-        // compete with the faces that the Design reference joins alone.
         if recipe_face.is_none()
             && operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::Face
             && candidates.iter().any(|face| plain_faces.contains(face))
@@ -1567,8 +1564,6 @@ let mut groups=matching_groups();
     };
     let fallback_slots = operand.resolved_face_slots.clone();
     if let Some(candidates) = &thread_face_candidates {
-        // Thread's first prefix reference is its exclusive selection lane.
-        // An unresolved lane must not fall back to construction context.
         let mut resized = false;
         operand.resolved_face_slots =
             crate::design::face_resolve::resolve_face_operand_history_candidate_from(
@@ -1597,8 +1592,6 @@ let mut groups=matching_groups();
         }
     }
     if let Some(candidates) = &grouped_reference_face_candidates {
-        // A grouped frame's unique changed topology-face reference is its
-        // exact historical selection lane.
         operand.resolved_face_slots =
             crate::design::face_resolve::resolve_face_operand_history_candidate_from(
                 operand, candidates,

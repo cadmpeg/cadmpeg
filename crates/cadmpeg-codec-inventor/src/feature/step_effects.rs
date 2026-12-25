@@ -234,8 +234,6 @@ pub(crate) fn classify(
     };
     let wanted: HashSet<u32> = candidates.iter().map(|&(_, ordinal)| ordinal).collect();
 
-    // First walk: the changes of each candidate state and the revision each
-    // slot they touch holds in that state.
     let work = WorkBudget::new(work_cap);
     let mut stepped: HashMap<u32, (&[EntityChange], Vec<Option<i64>>)> = HashMap::new();
     closed.walk_back_to(oldest, |state| {
@@ -259,7 +257,6 @@ pub(crate) fn classify(
         Ok(())
     })?;
 
-    // Record-level classes, then the reach sets of the remaining steps.
     let mut residual: Vec<(usize, u32, Vec<StepChange>)> = Vec::new();
     for (index, ordinal) in &candidates {
         let Some((changes, revs)) = stepped.get(ordinal) else {
@@ -293,8 +290,6 @@ pub(crate) fn classify(
         return Ok(out);
     };
 
-    // Second walk: the reach of the part solids in the states the remaining
-    // steps read.
     let mut needed: HashSet<u32> = HashSet::new();
     for &(_, ordinal, _) in &residual {
         needed.insert(ordinal);

@@ -991,6 +991,5 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 crate::named_optional_field!(deserialize_stored, u64, "stored");
 crate::named_optional_field!(deserialize_expanded, u64, "expanded");

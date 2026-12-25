@@ -596,10 +596,6 @@ fn read(
         let scope = &native.design_parameter_scopes[feature.scope];
         let stored = sources.components.get(&scope.id);
         feature.stated = feature.owner.is_some() && names_component(stored);
-        // A feature whose changed bodies a later feature consumes has no
-        // output body. It belongs to the definition that owns the bodies of
-        // the history that it changes, unless its scope names the owner or it
-        // is a joint or a rigid group.
         if let (true, Some(owner), Some(holder)) = (
             feature.outputs.is_empty() && !feature.stated && !component_context::is_joint(scope),
             &feature.owner,
@@ -618,11 +614,6 @@ fn read(
                 moved.push((index, definition.clone()));
             }
         }
-        // A feature whose scope states its owner can create and change bodies
-        // of other components: they stay its outputs, and a loss names those
-        // that the decoder takes from the body history. A linked scope of a Reverse
-        // Normal keeps the bodies of its own component where it names any. A
-        // joint or a rigid group keeps every output body.
         let linked = scope
             .reverse_normal_operation()
             .is_some_and(|operation| operation.link.is_some());
@@ -635,8 +626,6 @@ fn read(
                         .outputs
                         .iter()
                         .any(|body| owned_bodies.contains(body));
-            // The body that an `UnStitch` consumes keeps its output link and
-            // takes no part in the owner of the feature.
             let outputs = feature
                 .outputs
                 .iter()
@@ -647,10 +636,6 @@ fn read(
                 .filter(|body| !owned_bodies.contains(*body))
                 .filter(|body| trimmed || !feature.recorded.contains(body))
                 .count();
-            // A feature can place its result bodies in another component than
-            // the one whose naming space holds its scope. When one product
-            // definition owns every output body, that definition owns the
-            // feature.
             let output_owner = if outside == 0 || feature.stated {
                 None
             } else {
@@ -719,8 +704,6 @@ fn read(
             feature.owner = listed.cloned();
             continue;
         }
-        // The position of a Base Feature and of a `CutPaste` gives an owner
-        // only where that component holds every stored result body.
         if matches!(stored, Some(StoredOwner::Unnamed))
             && position_misleads(native, &scope.id)
             && owned_by_position(native, &scope.id, scope.record_index)
@@ -741,8 +724,6 @@ fn read(
                 }
             }
         }
-        // A feature its body history moved is moved like one its outputs
-        // moved: the inputs it alone consumes follow it.
         if history_moved.contains(&feature.scope) && !moved.iter().any(|(at, _)| *at == index) {
             if let Some(owner) = feature.owner.clone() {
                 moved.push((index, owner));
@@ -751,9 +732,6 @@ fn read(
         let Some((sketch, cluster)) = feature.sketch.clone().zip(feature.owner.clone()) else {
             continue;
         };
-        // The sketch collection links a sketch to its component by an explicit
-        // reference, which outranks the owner of the Sketch scope. The first
-        // owner to claim an unlisted sketch keeps it.
         match sources.listed.get(&sketch) {
             Some(holder) => {
                 if feature.stated && *holder != cluster {
@@ -775,8 +753,6 @@ fn read(
             }
         }
     }
-    // A record states these owners, so an input without a readable owner follows
-    // them as it follows a moved feature.
     if features.iter().any(|feature| !feature.stated) {
         for (index, feature) in features.iter().enumerate() {
             let scope = &native.design_parameter_scopes[feature.scope];

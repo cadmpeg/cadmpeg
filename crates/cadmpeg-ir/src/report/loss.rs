@@ -711,7 +711,6 @@ impl LossNote {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_strict_floor, Severity, "strict_floor");
 cadmpeg_core::named_optional_field!(deserialize_provenance, SourceProvenance, "provenance");
 cadmpeg_core::named_optional_field!(deserialize_count, u64, "count");

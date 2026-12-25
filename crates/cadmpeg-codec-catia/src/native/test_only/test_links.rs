@@ -277,9 +277,6 @@ pub(super) fn validate_native_links(
         .filter_map(|entity| Some((entity.id.as_str(), entity.compact_class.as_ref()?)))
         .collect::<HashMap<_, _>>();
     for catalog in catalogs {
-        // The `7C02` count atom is one byte for a stored count up to 0x50 and
-        // two beyond it. The stored count is the entry population plus one, so
-        // the one-byte form is exactly a population below 0x50.
         let count_width = if catalog.entries.len() < 0x50 { 1 } else { 2 };
         let Some(mut expected_offset) = catalog.byte_offset.checked_add(6 + count_width) else {
             return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(

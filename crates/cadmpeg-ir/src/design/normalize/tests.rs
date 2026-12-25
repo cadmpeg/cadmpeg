@@ -1216,7 +1216,6 @@ fn a_path_into_the_prototype_a_configuration_replaced_keeps_the_state() {
 #[test]
 fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
     let mut ir = other_replaced_by("part");
-    // `alt` is a configuration of `other`, the original prototype.
     ir.design.configurations.push(DesignConfiguration {
         id: id("configuration", "alt"),
         scope: id("definition", "other"),

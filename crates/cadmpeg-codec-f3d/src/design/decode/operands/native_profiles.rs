@@ -91,7 +91,6 @@ pub(crate) fn charge_native_profiles(
     for extrusion in extrusions {
         let native = match &extrusion.profile {
             ProfileRef::Planar(PlanarProfileRef::Native(native)) => Some(native),
-            // The design layer states no face of the current model.
             ProfileRef::Planar(PlanarProfileRef::Faces(_)) => None,
             _ => continue,
         };
@@ -99,7 +98,6 @@ pub(crate) fn charge_native_profiles(
             continue;
         };
         let owner = format!("Feature {}", extrusion.feature);
-        // The group of a surface Extrude has another role.
         let groups = records.groups_of(extrusion.scope, stream, |group| {
             group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
                 || native == Some(&group.id)

@@ -181,7 +181,6 @@ pub(crate) fn decode(
         replays: BTreeMap::new(),
         annotations,
     };
-    // Below design depth the document gives its product structure alone.
     if !designs {
         let assembled = walk.assembly(document, components)?;
         outcome.losses.extend(assembled.losses);
@@ -424,8 +423,6 @@ impl Walk<'_, '_> {
         let frame = record
             .get("plane")
             .and_then(|plane| sketch::plane(plane, &self.scope, &self.planes, 0));
-        // A frame the upgrade of an earlier format wrote is derived from the
-        // format's own rule, so its placement says so.
         let upgraded = record
             .get("plane")
             .and_then(|plane| plane.get("migrated"))
@@ -470,7 +467,6 @@ impl Walk<'_, '_> {
             loops: Vec::new(),
             id: sketch_id.clone(),
             owner: make::feature_id(key),
-            // The owning feature has the name.
             name: None,
             plane: SketchPlane::Placed(Box::new(placed)),
             origin: None,
@@ -488,7 +484,6 @@ impl Walk<'_, '_> {
         }
         let mut loci = constraints::Loci::default();
         let mut typed = BTreeSet::new();
-        // The roles each point has on the curves that are neutral entities.
         let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();
         for (index, curve) in (0_u64..).zip(curves) {
             let entity = curve
@@ -518,7 +513,6 @@ impl Walk<'_, '_> {
                 flag("centerline").then_some(true),
             ));
         }
-        // A midpoint names its point as an entity, so the origin needs one.
         let origin_named = body
             .get("constraints")
             .and_then(Value::as_array)
@@ -910,7 +904,6 @@ impl Walk<'_, '_> {
         let mut features = Vec::new();
         for (record, component, mut feature) in std::mem::take(&mut self.features) {
             let made = outputs.get(&record).map_or(&[][..], Vec::as_slice);
-            // A component owns the feature when it owns all that it made.
             let definition = make::product_id(&component.to_string());
             let owns = ownership.get(&component);
             if spanned
@@ -1101,9 +1094,6 @@ fn extrude(
             Some(first) => {
                 let end_abs = first.abs();
                 let start_abs = second.abs();
-                // Direction fixes the sides, and a sign only turns its own
-                // side over; the second side follows the first across the
-                // sketch plane only for a design that says so.
                 let negative = extent.get("direction").and_then(Value::as_str) == Some("negative");
                 let first = if negative { -first } else { first };
                 let follows =
@@ -1119,7 +1109,6 @@ fn extrude(
                 } else {
                     -second
                 };
-                // The first side is along the direction, the second against.
                 if other < 0.0 && first > 0.0 {
                     reversed = false;
                 } else if other > 0.0 && first < 0.0 {
@@ -1388,7 +1377,6 @@ fn primitive(
                     corner[1] - w / 2.0,
                     corner[2] - h / 2.0,
                 ];
-                // A size link would not move the corner frame of a centred box.
                 [make::positive(l)?, make::positive(w)?, make::positive(h)?]
             } else {
                 [positive("length")?, positive("width")?, positive("height")?]
@@ -1453,7 +1441,6 @@ fn primitive(
     };
     Some(FeatureOperation::Primitive(Box::new(Primitive {
         shape,
-        // The identity placement is absent.
         placement: (!frame.is_identity()).then(|| make::frame(frame)),
         output: make::output(record, bodies),
         native_options: NativeOptions::new(),

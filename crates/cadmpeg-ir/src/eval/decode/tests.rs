@@ -489,7 +489,6 @@ fn support_values_batching_preserves_exact_work_charges_and_refusal() {
     let policy = DecodePolicy::default();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
 
-    // remaining < batch_cap refuses at the exact element boundary.
     let budget = WorkBudget::new(2);
     let result: Result<(), EvaluationFailure<()>> = EvaluationAdmission::Decode(&ctx)
         .within_work_slice(&budget, |admission| {
@@ -500,7 +499,6 @@ fn support_values_batching_preserves_exact_work_charges_and_refusal() {
     assert!(result.is_err());
     assert_eq!(budget.consumed(), 2);
 
-    // remaining == batch_cap succeeds with exact total charge.
     let budget = WorkBudget::new(4);
     let result: Result<(), EvaluationFailure<()>> = EvaluationAdmission::Decode(&ctx)
         .within_work_slice(&budget, |admission| {
@@ -512,7 +510,6 @@ fn support_values_batching_preserves_exact_work_charges_and_refusal() {
     assert_eq!(result, Ok(()));
     assert_eq!(budget.consumed(), 4);
 
-    // Mid-stream None charges only the consumed prefix.
     let budget = WorkBudget::new(16);
     let result: Result<(), EvaluationFailure<()>> = EvaluationAdmission::Decode(&ctx)
         .within_work_slice(&budget, |admission| {

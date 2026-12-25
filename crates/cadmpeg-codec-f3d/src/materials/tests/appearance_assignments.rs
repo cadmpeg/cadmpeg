@@ -315,7 +315,6 @@ fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
     let nodes = std::collections::HashMap::from([(NODE.to_owned(), 985)]);
     for (library, entity, expected) in [
         (APPEARANCE_LIBRARY_ID, 985, vec![(985, Set)]),
-        // The browser node names another body than the record.
         (
             APPEARANCE_LIBRARY_ID,
             986,

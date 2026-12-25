@@ -59,7 +59,6 @@ mod ids;
 /// Byte-offset constants generated from `docs/layouts/catia.toml`.
 mod layout;
 mod legacy_entity;
-// Loss catalog is consumed by tests and the writer.
 mod loss;
 mod math;
 mod mesh_owner;

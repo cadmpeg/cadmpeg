@@ -28,7 +28,6 @@ pub(super) fn embedded_image_asset(
     if bytes.is_empty() {
         return Ok(None);
     }
-    // The asset keeps a decoded copy of the source image bytes.
     ctx.retain_bytes(u64_from_index(bytes.len()), "retain F3D embedded image")?;
     let data = bytes.to_vec();
     let name = asset_name.to_owned();

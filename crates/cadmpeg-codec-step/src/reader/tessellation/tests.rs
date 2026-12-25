@@ -434,7 +434,6 @@ fn repositioned_annotation_mesh_transfers_one_placement() {
         StepLossCode::TessellationItemBodyUnresolved.kind(),
         &["tessellation item #7"]
     ));
-    // The mesh and its placement are all that the set states.
     assert!(!retains_record_number(decoded.ir(), 84));
 }
 

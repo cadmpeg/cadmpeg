@@ -42,7 +42,6 @@ fn the_settings_block_is_shorter_below_swversion_7000() {
 #[test]
 fn a_settings_block_below_swversion_6000_can_follow_two_zero_bytes() {
     let mut bytes = settings_block_of(70);
-    // Two zero bytes between the zero word and the block.
     bytes.insert(4, 0);
     bytes.insert(4, 0);
     with_reader(&bytes, 4, 5000, |reader| {
@@ -96,7 +95,6 @@ fn dimension_with_short_tail() -> Vec<u8> {
     let mut bytes = dimension_head();
     bytes.extend(inline_declaration("sgPointHandle"));
     bytes.extend(handle_body());
-    // The reader's counter is 1, so the declaration takes class index 1.
     bytes.extend(0x8001_u16.to_le_bytes());
     bytes.extend(handle_body());
     bytes.extend(short_tail());
@@ -277,7 +275,6 @@ fn a_circle_dimension_below_swversion_7000_followed_by_no_dimension_reads_the_la
 #[test]
 fn the_last_circle_dimension_of_a_group_below_swversion_7000_ends_before_the_next_count() {
     let (mut bytes, parameter_end) = declared_dimension("sgCircleDim");
-    // The next group's count `1` and a dimension's class tag.
     bytes.splice(parameter_end..parameter_end, [1, 0]);
     let end = with_reader(&bytes, 0, 6000, |reader| {
         reader.st.sk.set_dimlast(true);

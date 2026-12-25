@@ -412,9 +412,6 @@ fn explicit_reference_axis_requires_redundant_collinear_witnesses() {
 
 #[test]
 fn explicit_reference_axis_ignores_shifted_window_of_axis_along_z() {
-    // A line from the origin along +Z: the zeros around the scalars let a window one scalar
-    // later read a second unit-direction frame along +Y. Only the first agrees with its
-    // parameters, which are the end-point coordinates along the direction.
     let mut payload = vec![0xaa; 24];
     for value in [
         0.0_f64, 0.0, 0.0, 0.0, 0.0, 0.01, -0.0, 0.01, 0.0, 0.0, 1.0, 0.0, 0.0,
@@ -1580,7 +1577,6 @@ fn ranges_overlap_orders_ends_past_usize_max_beyond_every_offset() {
     assert!(ranges_overlap(0, 4, 3, 4));
     assert!(!ranges_overlap(0, 3, 3, 4));
     assert!(!ranges_overlap(3, 4, 0, 3));
-    // [1, usize::MAX + 1) contains usize::MAX; a saturated end excluded it.
     assert!(ranges_overlap(usize::MAX, 1, 1, usize::MAX));
     assert!(ranges_overlap(1, usize::MAX, usize::MAX, 1));
     assert!(!ranges_overlap(0, usize::MAX, usize::MAX, 1));

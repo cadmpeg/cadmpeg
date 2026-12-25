@@ -29,7 +29,6 @@ pub(crate) fn a5_cone_bound_edge_stream() -> Vec<u8> {
     bytes.extend_from_slice(&b2_cone_stream());
     for (u, v) in u.into_iter().zip(v) {
         let phi = u / 3.0;
-        // The rulings climb at 0.25 from a circle of radius 4.
         let radius = 4.0 + v * 0.25f64.cos();
         let point = [
             1.0 + radius * phi.cos(),

@@ -105,7 +105,6 @@ fn text_record(persistence: &Persistence, record: &ObjectRecord) -> Option<Recor
     (persistence.unique_integer_scalar(at, "type")? == RECORD_TYPE).then_some(())?;
     let array = numbers::<ENTRIES>(only(reals(persistence, at, "value"))?)?;
     let angular = numbers::<ENTRIES>(only(reals(persistence, at, "ang_value"))?)?;
-    // A record older than the two fields has no standard.
     let older = ["standard", "iso_tol_tbls_ptr"]
         .iter()
         .all(|field| persistence.lacks_field(record, field));
@@ -133,7 +132,6 @@ fn text_linear(
                 })
                 .ok_or("its class does not read")?;
             match tables {
-                // A class of -1 is no class: the array is in force.
                 (_, -1) => Ok(Linear::ByDecimals(array)),
                 (tables, class) => text_class(persistence, tables, class)
                     .map(Linear::Iso2768)

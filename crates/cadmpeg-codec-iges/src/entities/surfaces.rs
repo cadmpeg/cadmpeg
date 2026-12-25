@@ -305,9 +305,6 @@ fn equal_arc_length_parameterization(
     global: &ProjectedGlobal,
 ) -> Result<bool, CodecError> {
     let [first_sequence, second_sequence] = sequences;
-    // A normalized parameter is an arc-length parameter only for a constant-
-    // speed carrier. The test is deliberately structural; numerical sampling
-    // cannot prove the Form 0 correspondence.
     let mut first_storage = [0_u8; 64];
     let mut second_storage = [0_u8; 64];
     let first_id =
@@ -811,9 +808,6 @@ fn ruled_surface_span_lanes(
     if degree == 0 {
         return Ok(None);
     }
-    // Each rail contributes its span boundaries to the shared partition, and
-    // every aligned span costs about `(degree + 1)²` blends in splits and
-    // products.
     let aligned_spans =
         rail_span_count(first, first_degree) + rail_span_count(second, second_degree) - 1;
     if bezier_blends(aligned_spans, degree).is_none_or(|blends| blends > MAX_BEZIER_BLENDS) {
@@ -1023,13 +1017,6 @@ fn indicator_normal(
             ))?
         }
         None => {
-            // A support with no procedural entry is evaluated from its solved
-            // geometry. Building the whole `ModelIndex` to serve that one arena
-            // lookup is the bulk of this function's cost, so the carrier is
-            // resolved here instead. The reverse scan is deliberate:
-            // the index maps an arena through a `HashMap` where a repeated
-            // identity is won by the last entry, and directory sequence numbers
-            // come straight from the card, so duplicate ids are not excluded.
             let Some(carrier) = ir
                 .geometry
                 .surfaces
@@ -1583,15 +1570,12 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<ProjectionOutcome, CodecError> {
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
 
-    // Only ruled, revolved and tabulated surfaces read their curves through
-    // the index.
     let composite_index = if directory
         .iter()
         .any(|entry| matches!(entry.entity_type, 118 | 120 | 122))
@@ -2727,8 +2711,6 @@ pub(super) fn project(
         let procedural_is_exact = if entry.transform == 0 {
             true
         } else if let Some(orientation) = similarity_orientation(transform) {
-            // This arm is the transformed route, so the generatrix is placed
-            // here rather than carried past the untransformed one.
             let mut placed_generatrix = generatrix;
             let Ok(()) = placed_generatrix
                 .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
@@ -2841,10 +2823,6 @@ pub(super) fn project(
         commit_type128(entry_losses, staged)?;
     }
 
-    // No `ModelIndex` can be hoisted out of this loop: every accepted offset
-    // surface appends to `ir.model`, and an offset may serve as the support
-    // of a later one in the same pass, so an index built up front would miss
-    // surfaces that must be resolvable by the time they are referenced.
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 140 && entry.form == 0)

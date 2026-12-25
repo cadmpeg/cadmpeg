@@ -355,7 +355,6 @@ fn standard_owners_leading_typed_trailer_decodes_nonzero_offset_and_multiple_gro
     assert!(construction.modeled);
     assert_eq!(construction.external(), None);
 
-    // Negative offset or non-positive length is refused.
     assert_eq!(
         decode(
             &bytes,
@@ -375,7 +374,6 @@ fn standard_owners_leading_typed_trailer_decodes_nonzero_offset_and_multiple_gro
         ThreadRefusal::References
     );
 
-    // Swapped owner references, wrong flag byte, wrong owner GUID, or mismatched group count fail.
     assert_eq!(
         decode(
             &build_bytes(&[130], true, 1, OWNER_GUID),

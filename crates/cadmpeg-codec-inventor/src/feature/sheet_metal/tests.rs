@@ -658,7 +658,6 @@ fn a_native_face_plate_names_its_first_refused_check() {
         "feature.sheet-metal-face-refused"
     );
     assert!(losses[0].message.ends_with("is direction-normal."));
-    // A typed feature has no face note.
     let typed = Node {
         kind: crate::feature::node::NodeKind::Feature("InventorFeature".to_owned()),
         ..feature
@@ -673,7 +672,6 @@ fn a_native_plate_without_another_note_names_its_projection_stage() {
     label["class_id"] = json::to_value(super::super::PLATE_CLASS_ID).expect("class");
     inventory.labels[0] = json::from_value(label).expect("plate label");
     feature.kind = crate::feature::node::NodeKind::Feature("Plate".to_owned());
-    // A plate without a bend and without a face refusal.
     let losses = unexplained_losses(&inventory, read(vec![(feature.clone(), None)]), |_| false);
     assert_eq!(losses.len(), 1);
     assert_eq!(
@@ -681,11 +679,9 @@ fn a_native_plate_without_another_note_names_its_projection_stage() {
         "feature.sheet-metal-native-unexplained"
     );
     assert!(losses[0].message.ends_with("the projection stage is face."));
-    // A refusal explains the plate.
     assert!(
         unexplained_losses(&inventory, read(vec![(feature.clone(), None)]), |_| true).is_empty()
     );
-    // A record that no label classifies and no flange owns is not sheet metal.
     inventory.labels.clear();
     assert!(unexplained_losses(&inventory, read(vec![(feature, None)]), |_| false).is_empty());
 }
@@ -695,7 +691,6 @@ fn a_missing_edge_inventory_reports_its_reason_for_selecting_plates() {
     use crate::test_support::sheet_metal::feature;
     let mut inventory = FeatureInventory::default();
     inventory.edge_inputs.unavailable = Some(crate::feature::edge_selection::Unavailable::Archive);
-    // No plate selects edges: no note.
     assert!(native_kind_losses(&inventory, Nodes::EMPTY).is_empty());
     let mut slots = vec![0; 13];
     slots[12] = 5;

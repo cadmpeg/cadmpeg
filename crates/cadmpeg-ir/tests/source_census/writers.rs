@@ -20,39 +20,30 @@ use crate::{
 /// and optional writing variant. The writing type resolves from the reading
 /// type's own module.
 const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
-    // `PolylineCurve` writes through `PolylineCurveWriteWire` in its
-    // hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry/sampled.rs",
         "PolylineCurveWire",
         "PolylineCurveWriteWire",
         None,
     ),
-    // `CadIr` writes through `CadIrWriteWire` in its hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/document.rs",
         "CadIrReadWire",
         "CadIrWriteWire",
         None,
     ),
-    // `SourceFidelity` writes through `SourceFidelityWriteWire` in its
-    // hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/source_fidelity.rs",
         "SourceFidelityWire",
         "SourceFidelityWriteWire",
         None,
     ),
-    // Each of these is read by a hand-written `Deserialize` impl for the type
-    // named beside it, which derives `Serialize` and writes the keys.
     (
         "crates/cadmpeg-ir/src/geometry/sampled.rs",
         "PolygonalSurfaceWire",
         "PolygonalSurface",
         None,
     ),
-    // `NurbsSurface` writes through `NurbsSurfaceInner` in its hand-written
-    // `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry/nurbs.rs",
         "NurbsSurfaceWire",
@@ -65,8 +56,6 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         "TextStyle",
         None,
     ),
-    // `TSplineSubtransform` writes its `Inline` form by delegating to
-    // `InlineTSplineSubtransform`, which derives `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry.rs",
         "TSplineSubtransformWire",

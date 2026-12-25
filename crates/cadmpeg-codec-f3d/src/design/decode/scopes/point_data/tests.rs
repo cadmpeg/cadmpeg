@@ -170,8 +170,6 @@ fn work_point_reads_the_class_version_its_type_table_stores() {
         [4.0, 5.0, 6.0]
     );
     assert_eq!(frame.position_offset, u64_from_index(position_at));
-    // The stored version drives the read: a version that describes a
-    // different member sequence does not yield this frame's coordinate.
     assert_ne!(
         exact_work_point_construction(
             &bytes,
@@ -182,7 +180,6 @@ fn work_point_reads_the_class_version_its_type_table_stores() {
         .map(|frame| frame.position_offset),
         Some(u64_from_index(position_at))
     );
-    // An unregistered entity falls back to the agreement sweep.
     assert_eq!(
         exact_work_point_construction(
             &bytes,
@@ -196,9 +193,6 @@ fn work_point_reads_the_class_version_its_type_table_stores() {
 
 #[test]
 fn work_point_position_does_not_depend_on_the_segment_local_class_tag() {
-    // A class tag is `256` plus an index into the segment's own type table,
-    // so the point-data class wears a different tag in every segment. The
-    // coordinate is the same wherever the type table names the class.
     for class_tag in ["282", "316", "364", "409", "424", "460", "468"] {
         let (bytes, scope, position_at) =
             work_point_stream(class_tag, 2, false, None, [7.5, 8.5, 9.5], 5, 1);
@@ -261,8 +255,6 @@ fn work_point_position_reads_every_class_version_that_stores_one() {
 
 #[test]
 fn work_point_rejects_a_registered_entity_of_another_type() {
-    // The tag says `282`, but the type table names a different class for
-    // this entity, so the record is not point data whatever its tag reads.
     let (bytes, scope, _) = work_point_stream("282", 2, false, None, [4.0, 5.0, 6.0], 5, 1);
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
 
@@ -304,9 +296,6 @@ fn work_point_rejects_a_registered_version_whose_members_are_not_known() {
 
 #[test]
 fn work_point_uses_the_serialized_input_count_for_every_rule() {
-    // The input count is a member of the point-data level. It frames the
-    // run independently of the rule selector, including three-input
-    // constructions.
     let (bytes, scope, _) = work_point_stream("282", 2, false, None, [1.0, 2.0, 3.0], 18, 1);
 
     let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
@@ -410,8 +399,6 @@ fn work_point_direct_record_carries_model_space_position() {
 
 #[test]
 fn work_point_input_count_frames_the_rule_inputs() {
-    // The counted input run is framed by its serialized count. The rule
-    // selector is retained independently and does not impose a fixed arity.
     let (mut bytes, scope, [_, position_at, count_at]) =
         direct_work_point_stream([4.0, 5.0, 6.0], 18);
     let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
@@ -423,8 +410,6 @@ fn work_point_input_count_frames_the_rule_inputs() {
     assert_eq!(frame.rule.reference_type(), 18);
     assert_eq!(work_point_input_indices(&frame.rule), [56]);
 
-    // A rule above the values the shipped range check admitted still names a
-    // coordinate when its input arity agrees.
     bytes[position_at + 24..position_at + 28].copy_from_slice(&64u32.to_le_bytes());
     let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(

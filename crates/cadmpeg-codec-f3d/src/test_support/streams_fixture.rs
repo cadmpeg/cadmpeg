@@ -91,9 +91,6 @@ fn segment_metastream(
             out.extend_from_slice(&entity_id.to_le_bytes());
         }
     }
-    // Empty named-entity list, the primary record index, and an empty secondary
-    // index, then the next-entity counter, the flag, and an empty property
-    // block.
     out.extend_from_slice(&0_u32.to_le_bytes());
     out.extend_from_slice(
         &(u32::try_from(records.len()).expect("fixture value fits u32")).to_le_bytes(),
@@ -778,9 +775,6 @@ pub(super) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
             u64::from(record_index),
             u64::try_from(out.len()).expect("synthetic Design record offset"),
         ));
-        // A relation is `u8 1`, the counted `(reference, relation ordinal)`
-        // pairs, the property-block presence byte, `ParentNode`, the u64
-        // mask, the counted return run, and one zero byte.
         let mut relation = vec![0u8; 101];
         relation[0..4].copy_from_slice(&3u32.to_le_bytes());
         relation[4..7].copy_from_slice(class_tag.as_bytes());

@@ -245,7 +245,6 @@ fn a_check_is_a_boolean_parameter_that_holds_its_predicate() {
     assert!(states(wide, native_integer("check_severity", 1)));
     assert!(states(wide, native_text("check_message", "Too narrow.")));
     assert!(charges(&decoded, CatiaLossCode::HistoryChecksAsParameters));
-    // A null entity is no parameter of another document.
     assert!(!charges(
         &decoded,
         CatiaLossCode::HistoryExternalParameterUnlinked

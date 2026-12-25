@@ -212,7 +212,6 @@ pub(super) struct Facts {
 
 impl Facts {
     pub(super) fn of(ir: &CadIr, charged: &Charged) -> Self {
-        // A colour can stand in an appearance binding only.
         let own = cadmpeg_ir::display::with_own_display(ir);
         let geometry = &own.as_ref().unwrap_or(ir).geometry;
         let geometry = cadmpeg_core::serde_erase::json::to_value(geometry).unwrap();

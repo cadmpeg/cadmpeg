@@ -485,7 +485,6 @@ fn face_changes(
     }
     let mut states = crate::history_records::states::history_state_index(history);
     while next != previous_state_id {
-        // Removing the row also rejects cycles.
         let transition = states.remove(&next)??.transition.as_ref()?;
         next = transition.previous_state_id?;
         let faces = &transition.topology.faces;

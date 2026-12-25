@@ -170,7 +170,6 @@ fn face_chain(
         } else {
             face.front?
         };
-        // A complete front chain can supply the owner of a null front-shell cell.
         if (owner != shell.xmt && (back || owner > 1))
             || (preceding > 1).then_some(preceding) != previous
             || !visited.insert(next)

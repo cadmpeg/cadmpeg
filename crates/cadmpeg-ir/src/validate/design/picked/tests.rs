@@ -348,7 +348,6 @@ fn a_stiffening_rib_point_is_read_in_its_bend_face_s_frame() {
     let rule = "design.stiffening-rib-point-off-bend";
     let mut ir = fixture::document();
     curve_bottom(&mut ir);
-    // The turn carries the cylinder's axis to (-2, 5), 5 from (3, 5, 3).
     turn_body(&mut ir);
     assert_rule_splits(&mut ir, rule, |ir| rib(ir, 3.0), |ir| rib(ir, 10.0));
 }
@@ -790,8 +789,6 @@ fn top_on_floor() -> (CadIr, usize) {
 fn a_patch_support_on_a_sphere_meets_its_boundary_curve() {
     let rule = "design.patch-support-face-off-curve";
     let (mut ir, floor) = top_on_floor();
-    // A top edge comes within 50^0.5 of the cube's middle at its midpoint,
-    // and its ends lie 75^0.5 from it.
     sphere_face(&mut ir, floor, 50.0_f64.sqrt());
     assert!(ruled(&ir, rule).is_empty());
     sphere_face(&mut ir, floor, 1.0);
@@ -1042,7 +1039,6 @@ fn a_spine_limit_lies_on_a_free_form_or_placed_spine() {
         spine_sweep(ir, &three, face(ir, level(ir, 10.0)))
     });
     assert_eq!(ruled(&ir, rule).len(), 1);
-    // A rigid placement moves the spine and the face together.
     place_body(
         &mut ir,
         [
@@ -1056,7 +1052,6 @@ fn a_spine_limit_lies_on_a_free_form_or_placed_spine() {
         spine_sweep(ir, &three, EntityRef::Vertex(raised))
     });
     assert_eq!(ruled(&ir, rule).len(), 1);
-    // A placement that scales is not rigid, and no bound reads it.
     place_body(
         &mut ir,
         [
@@ -1092,7 +1087,6 @@ fn a_curved_spine_limit_off_the_spine_is_reported_once() {
     let three = bottom_edges(&ir)[..3].to_vec();
     let top = level(&ir, 10.0);
     with(&mut ir, |ir| spine_sweep(ir, &three, face(ir, top)));
-    // The sphere lies 50^0.5 - 1 or more from each bottom edge.
     sphere_face(&mut ir, top, 1.0);
     let resolves = "design.spine-limit-resolves-no-point-or-plane";
     assert_eq!(ruled(&ir, resolves).len(), 1);

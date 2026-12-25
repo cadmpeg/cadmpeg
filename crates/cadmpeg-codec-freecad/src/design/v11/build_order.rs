@@ -124,8 +124,6 @@ impl<'a> BuildOrder<'a> {
             .into_iter()
             .collect::<Vec<_>>();
         while let Some(read) = stack.pop() {
-            // A solid feature links the Body that lists it, whose result it
-            // does not read.
             let home = self
                 .owners
                 .get(&read.id)

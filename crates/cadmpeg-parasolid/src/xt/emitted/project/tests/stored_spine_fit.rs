@@ -221,9 +221,6 @@ fn unsolved(brep: &mut ProjectedBrep, stored: &StoredSpineCharts) -> bool {
 
 #[test]
 fn a_rolling_ball_that_fails_on_a_refined_spine_rolls_along_its_stored_chart() {
-    // The current spine has collapsed onto the centre at x = 5, so the
-    // face's vertices span no interval of it; the stored chart, in the same
-    // parameters, runs along the centres.
     let collapsed = chart(&[centre(5.0), centre(5.0)]);
     let stored = chart(&[centre(0.0), centre(10.0)]);
     let (mut without, _) = corner_blend(collapsed.clone());

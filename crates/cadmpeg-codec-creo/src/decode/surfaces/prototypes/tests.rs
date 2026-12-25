@@ -251,8 +251,6 @@ fn first_instance_type26_radius_override_replaces_prototype_radii() {
 
 #[test]
 fn first_instance_cone_takes_the_signs_that_its_row_envelope_proves() {
-    // One half of a countersink. The prototype alone reads the apex height as
-    // positive; the row's envelope holds only for the negative one.
     let envelope = [
         24, 40, 189, 243, 182, 69, 161, 202, 165, 17, 80, 208, 229, 96, 65, 137, 40, 223, 150, 135,
         43, 2, 12, 74, 40, 182, 240, 6, 141, 184, 186, 203, 47, 10, 0, 222, 105, 120, 212, 253,

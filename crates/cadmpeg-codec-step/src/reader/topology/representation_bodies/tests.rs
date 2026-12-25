@@ -114,7 +114,6 @@ fn the_bodies_of_a_chain_are_charged() {
             bodies_of([1], exchange, topology, ctx)
         })
     };
-    // Representation `n` stands for `COUNT - n + 1` bodies.
     let bodies = walk(COUNT * COUNT).expect("within the limit");
     assert_eq!(bodies[0].len(), roots.len());
     assert!(matches!(
@@ -127,7 +126,6 @@ fn the_bodies_of_a_chain_are_charged() {
 
 #[test]
 fn representations_that_reach_each_other_have_the_same_bodies() {
-    // 1 and 2 name each other, 3 and 4 map each other, 2 maps 3, and 5 maps 1.
     let records = "#1=SHAPE_REPRESENTATION('',(#11),$);
 #2=SHAPE_REPRESENTATION('',(#12,#23),$);
 #3=SHAPE_REPRESENTATION('',(#24),$);

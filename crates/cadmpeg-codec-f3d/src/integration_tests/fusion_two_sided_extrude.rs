@@ -40,7 +40,6 @@ fn span(ir: &serde_json::Value, extrude: &serde_json::Value) -> (f64, f64) {
         assert_eq!(span[key]["kind"], "amount", "{extrude}");
         sense * scalar(ir, &span[key]["value"])
     };
-    // The start is measured against the direction.
     let (a, b) = (-amount("start"), amount("end"));
     (a.min(b), a.max(b))
 }
@@ -48,12 +47,11 @@ fn span(ir: &serde_json::Value, extrude: &serde_json::Value) -> (f64, f64) {
 #[test]
 fn two_sided_distances_of_every_sign_pair_span_the_final_bodies() {
     let ir = decoded();
-    // Side one / side two in millimetres, and the z range of the final body.
     for (name, expected) in [
-        ("Extrude1", (5.0, 20.0)),   // +20 / -5
-        ("Extrude2", (-20.0, -5.0)), // -20 / +5
-        ("Extrude3", (-20.0, 5.0)),  // -20 / -5
-        ("Extrude4", (-5.0, 20.0)),  // +20 / +5
+        ("Extrude1", (5.0, 20.0)),
+        ("Extrude2", (-20.0, -5.0)),
+        ("Extrude3", (-20.0, 5.0)),
+        ("Extrude4", (-5.0, 20.0)),
     ] {
         let extrude = operation(feature(&ir, name), "extrude");
         let (low, high) = span(&ir, extrude);

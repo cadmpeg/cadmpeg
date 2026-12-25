@@ -361,9 +361,7 @@ fn the_stored_axis_of_a_revolution_proves_its_line() {
                 Some(true),
             ),
             ([4.0, 20.0, 0.0], [1.0, 0.0, 0.0], true, Some(4), Some(true)),
-            // The stored axis is on another line than the named one.
             ([0.0, 7.0, 0.0], [0.0, 1.0, 0.0], false, None, None),
-            // It is on no line of the sketch.
             ([0.0, 7.0, 0.0], [0.0, 0.0, 1.0], false, None, None),
         ] {
             let case = Case {
@@ -452,10 +450,8 @@ fn an_edge_of_a_sketch_is_the_drawn_line_it_lies_on() {
 #[test]
 fn a_selection_with_no_line_stays_unread() {
     let unread = [
-        // An edge that the shape does not hold, and a later state.
         ("Seed", "Edge9", vec![("Seed", brep(&SEED, EDGE))]),
         ("Body", "Edge1", vec![("Body", brep(&SEED, EDGE))]),
-        // The sketch has three construction lines.
         ("Sketch", "Axis3", Vec::new()),
         ("Seed", "Axis0", Vec::new()),
     ];
@@ -571,7 +567,6 @@ fn the_fixtures_count_construction_lines_from_zero_in_stored_order() {
         let pick = (sub, Some(records[number]));
         assert_axis(result, name, pick, origin(number), along(number));
     }
-    // The plane holds the line and the sketch normal.
     let [u, v, _] = along(0);
     let pick = ("Axis0", Some(RECORDS[0]));
     assert_axis(&mirrored, "Mirrored0", pick, origin(0), [-v, u, 0.0]);
@@ -601,7 +596,6 @@ fn the_fixtures_read_a_second_direction_a_stage_and_a_helix() {
     let FeatureOperation::Pattern(multi) = operation(&result, "Multi") else {
         panic!("a pattern")
     };
-    // A transformation of one stage states the layout of that stage.
     let PatternLayout::Linear(stage) = &multi.layout else {
         panic!("{:?}", multi.layout)
     };
@@ -664,7 +658,6 @@ fn the_fixtures_turn_about_the_axis_of_a_circle_edge() {
         (&forward, "PolarForwardCircle", "Edge2", 0.0),
         (&reversed, "PolarReversedCircle", "Edge3", 6.0),
     ] {
-        // The disk turns by 10 degrees about X at (3, 2, 0).
         let center = [3.0, 2.0 - height * sine, height * cosine];
         assert_axis(
             result,

@@ -120,7 +120,6 @@ impl PartitionHistory {
                 out.redundant.insert(delta.mark.xmt());
             }
             for entry in &delta.content.removed {
-                // An index that a step frees can name another node before it.
                 let xmt = entry.index();
                 if !current.remove(&xmt) {
                     continue;

@@ -400,9 +400,6 @@ fn read_interval(
             tails.push(tail);
         }
     }
-    // A lead word of 1 is the tail. A lead word of 0 is read when the
-    // interval holds no lead word of 1, including when that lead word's
-    // body list stays unread.
     if tails.iter().any(|tail| tail.lead == 1) {
         tails.retain(|tail| tail.lead == 1);
     }

@@ -378,15 +378,12 @@ fn an_open_edge_whose_vertex_misses_its_spline_is_written_with_record_invalid() 
         .find(|row| row.id == point)
         .expect("the end point");
     let position = row.position().get();
-    // The fixture's line runs along x; the vertex moves 1 mm off it.
     *row = cadmpeg_ir::topology::Point::new(
         point,
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(position.x, position.y + 1.0, position.z))
             .expect("finite"),
         None,
     );
-    // The writer states a range from the vertices' feet on a line or conic
-    // only; on a spline the edge keeps no range.
     ir.geometry
         .curves
         .iter_mut()

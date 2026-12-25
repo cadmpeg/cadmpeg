@@ -430,7 +430,6 @@ impl XmlPlan {
     fn options<'input>(&self) -> roxmltree::ParsingOptions<'input> {
         roxmltree::ParsingOptions {
             allow_dtd: self.doctype,
-            // An external entity expands to empty text, so the parse fetches nothing.
             entity_resolver: Some(&|_, _| Ok(Some(""))),
             ..roxmltree::ParsingOptions::default()
         }
@@ -663,14 +662,10 @@ fn xml_counts_checked<'text, E>(
     let mut state = XmlScan::Text;
     let mut tag_attributes = 0_u64;
     let mut prefix_start = None::<usize>;
-    // Open elements; whether the current tag closes one; its last byte
-    // outside whitespace, which is `/` for an empty element.
     let mut open = scope.open;
     let mut balanced = true;
     let mut closing = false;
     let mut last = 0_u8;
-    // Start of the current text run or attribute value, and whether
-    // roxmltree copies it.
     let mut run_start = scope.range.start;
     let mut copied = false;
     for (index, &byte) in bytes.iter().enumerate().skip(scope.range.start) {
@@ -714,7 +709,6 @@ fn xml_counts_checked<'text, E>(
                 if let Some(name) = dtd::reference(tail) {
                     refer(name, true);
                 }
-                // Text outside the root element is not a node.
                 if open != 0 {
                     counts.contains(open);
                 }
@@ -801,7 +795,6 @@ fn xml_counts_checked<'text, E>(
             other => other,
         };
     }
-    // A text run or CDATA section that the text ends in.
     counts.copy(copied, bytes.get(run_start..).unwrap_or_default());
     if let Some(start) = prefix_start {
         add_prefix(
@@ -1267,7 +1260,6 @@ mod tests {
         );
         assert_eq!(shape.attributes, 5);
         assert_eq!(shape.tag_attributes, 3);
-        // Three attributes give three pairs, and two give one.
         assert_eq!(shape.attribute_pairs, 4);
         assert_eq!(shape.declarations, 3);
         assert_eq!(prefixes.into_iter().collect::<Vec<_>>(), [&b"p"[..]]);
@@ -1281,7 +1273,6 @@ mod tests {
         assert_eq!(shape.less_than, 6);
         assert_eq!(shape.equals, 5);
         assert_eq!(shape.cdata, 1);
-        // Two values, the run that joins the CDATA, and the run with `\r`.
         assert_eq!(shape.copies, 4);
         assert_eq!(shape.copied, 7 + 3 + 20 + 2);
     }
@@ -1556,7 +1547,6 @@ mod tests {
     fn xml_attribute_comparisons_charge_the_session_s_expanded_bytes() {
         let wide = wide_tag(1 << 13);
         let cost = xml_cost(&wide);
-        // Each attribute is compared with the earlier attributes of its tag.
         assert!(cost > (1 << 13) * ((1 << 13) - 1) / 2);
         with_expanded_ceiling(cost - 1, |ctx| {
             let refused = ctx.parse_xml(&wide, "XML");
@@ -1603,7 +1593,6 @@ mod tests {
                 expanded_refusal(ctx, &refused),
                 (LimitScope::Session, ceiling, 0, ceiling + 1)
             );
-            // A later parse gives the fuse in force.
             let wider = declared_prefixes(20);
             let refused = ctx.parse_xml(&wider, "XML");
             assert_eq!(
@@ -1662,7 +1651,6 @@ mod tests {
 
     #[test]
     fn input_xml_admits_its_attributes_and_prefixes_as_entities() {
-        // Four attributes, two of them declarations, and two prefixes.
         let text = "<r xmlns:p='u' a='1'><p:c xmlns:q='v' b='2'/></r>";
         with_session(
             |policy| policy.limits.max_entities = 6,

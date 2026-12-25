@@ -31,7 +31,6 @@ fn a_sub_assembly_placed_twice_states_its_children_once() {
     assert!(definitions[0].is_root());
     assert_eq!(definitions[1].id.as_str(), "sldprt:assembly:model#5");
     assert_eq!(definitions[1].source_name.as_deref(), Some("Sub"));
-    // The pin's document and the virtual part are not read.
     assert_eq!(definitions.len(), 4);
     assert!(
         definitions[2..]
@@ -108,8 +107,6 @@ fn a_sub_assembly_suppressed_everywhere_keeps_its_instances() {
         owned(&projection, "sldprt:assembly:model#5"),
         ["sldprt:assembly:occurrence#14"]
     );
-    // The instance inside keeps the state the tree gives it; its parent
-    // holds it out of the product.
     assert_eq!(
         occurrence(&projection, "sldprt:assembly:occurrence#14").suppressed,
         Some(false)

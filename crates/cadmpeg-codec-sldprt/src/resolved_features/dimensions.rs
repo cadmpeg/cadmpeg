@@ -315,8 +315,6 @@ fn dimensioned_arc_native_geometry(
             _ => return None,
         }
     } else {
-        // The endpoint search does not establish a bounded arc. Keep the
-        // existing exact radial-witness fallback.
         if unique_native_radial_witness(lane, marker, expected_radius) {
             let center = marker
                 .coordinates_m
@@ -590,8 +588,6 @@ fn indexed_relation_carrier<'a>(
                 return None;
             }
         } else {
-            // A declared handle blocks point-based guessing. An explicit native
-            // line-or-circle or arc marker remains a direct geometry carrier.
             return None;
         }
     } else {
@@ -1219,7 +1215,6 @@ pub(super) fn compact_legacy_radial_circle_index(payload: &[u8], offset: usize) 
 }
 
 fn radial_circle_records(payload: &[u8]) -> Vec<(usize, usize, bool)> {
-    // Three five-byte prefix comparisons precede every fixed-layout probe.
     let mut records = Vec::new();
     let Some(scan_len) = payload.len().checked_sub(LEGACY_SKETCH_MARKER.len() - 1) else {
         return records;
@@ -1761,7 +1756,6 @@ pub(crate) fn project_marker_dimensioned_circles(
             }))
             .collect::<Vec<_>>();
             roster.sort_unstable_by_key(|(left, _)| left.offset());
-            // Only this suffix can have exactly one witness per dimension.
             if let Some(center_index) = roster
                 .len()
                 .checked_sub(radial_dimensions.len())

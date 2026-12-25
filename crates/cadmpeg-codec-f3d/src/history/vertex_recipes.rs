@@ -112,7 +112,6 @@ pub(crate) fn bind_vertex_recipe_history(
     }) {
         let transform = scope.work_plane_transform();
         let state_id = input_states.get(&scope.id).copied();
-        // A construction that the frame does not name is kept only on a checked resolution.
         let checked_only = scope.work_plane_reference().is_none();
         let Some(construction) = scope.work_plane_construction_mut() else {
             continue;

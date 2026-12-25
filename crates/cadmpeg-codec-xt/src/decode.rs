@@ -397,7 +397,6 @@ impl XtHostHooks for XtFileHost<'_> {
         _stream: &XtStream<'_>,
         unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        // The file stores one stream, so one record retains its bytes.
         if unknown.data().is_some() || self.source_stream_retained {
             return Ok(());
         }

@@ -88,8 +88,6 @@ fn faces_that_share_a_ring_vertex_take_one_seam_line() {
         y: 0.0,
         z: 0.0,
     };
-    // The middle face is first. The faces after it share its ring vertices,
-    // but their reference directions are different.
     let faces = [
         ring_face([1, 2], 5.0, y),
         ring_face([0, 1], 0.0, REFERENCE),

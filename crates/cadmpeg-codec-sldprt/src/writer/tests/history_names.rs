@@ -502,9 +502,6 @@ fn a_refused_history_keeps_the_stored_blocks_of_its_member_for_every_history_of_
     assert_eq!(sldprt_native(decoded.ir()).feature_histories.len(), 2);
     crate::test_support::make_source_image_unavailable(decoded.source_fidelity_mut());
     let mut bytes = Vec::new();
-    // Each stored block expands within the ceiling, and the regenerated member
-    // of the wide history, which adds a lead byte, a declaration and `Type`,
-    // expands past it.
     let mut limits = cadmpeg_core::decode::ResourceLimits::desktop();
     limits.max_decompressed_bytes_per_expand = cadmpeg_core::decode::u64_from_index(second.len());
     let output = SldprtCodec

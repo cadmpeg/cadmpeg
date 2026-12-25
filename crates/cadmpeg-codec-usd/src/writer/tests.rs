@@ -380,7 +380,6 @@ fn a_definition_no_occurrence_places_is_a_prototype_with_no_reference() {
         .unwrap_or_else(|| panic!("a Prototypes prim: {text}"));
     assert!(prototypes.contains("\"Spare\""), "{text}");
     assert!(!text.contains("references = </Prototypes/"), "{text}");
-    // The layer holds the definition, so nothing is placed for it.
     assert!(
         report
             .losses
@@ -621,7 +620,6 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
     assert!(text.contains("int[] curveVertexCounts = [2, 2]"), "{text}");
     assert!(!has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
 
-    // A range that ends within a piece cuts it.
     let (text, report) = over(1.5);
     assert!(!text.contains("curveVertexCounts"), "{text}");
     assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
@@ -1155,13 +1153,11 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
         }
     };
 
-    // Normal scene streams in one pass.
     let normal = decode(&format!(
         "#usda 1.0\ndef Xform \"Root\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"
     ));
     check(normal.ir(), false);
 
-    // A prim with a past-range point triggers the buffered rewrite fallback.
     let mut past_range = decode(
         "#usda 1.0\ndef Xform \"Root\"\n{\n    def Mesh \"Good\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n    def Mesh \"Bad\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n}\n",
     )
@@ -1175,7 +1171,6 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
         .expect("edit vertices");
     check(&past_range, true);
 
-    // A document with a PhysX target placeholder skips live streaming and resolves identically.
     let mut physx_ir = normal.ir().clone();
     let occ = physx_ir.model.occurrences[0].id.clone();
     let settings = cadmpeg_ir::physics::solver::SolverSettings {
@@ -1197,7 +1192,6 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     physx_ir.model.solver_settings.push(settings);
     check(&physx_ir, false);
 
-    // A document with a relationship target placeholder verifies `has_placeholders()` path.
     let mut rel_ir = normal.ir().clone();
     let rel_occ = rel_ir.model.occurrences[0].id.clone();
     let target_occ = cadmpeg_ir::physics::solver::SolverTarget::Occurrence {

@@ -136,8 +136,6 @@ fn named_solid_primitives_bind_ordered_parameter_owners() {
             }
         )) if height.get() == 0.7 && diameter.get() == 3.0
     ));
-    // Owners whose local ordinals do not follow the cylinder fields take
-    // their fields from the source kinds of their parameters.
     let swapped = vec![owner(13, 30, 1, 0.7), owner(13, 31, 0, 3.0)];
     let kinds = [parameter(30, "Height"), parameter(31, "Diameter")];
     assert!(matches!(
@@ -594,7 +592,6 @@ mod typed_reference_box {
             edit(&mut bytes);
             decode(&bytes, &scope, &owners)
         };
-        // Header, prologue and fixed-byte deviations.
         assert!(mutate(&|bytes| bytes[21] = 0).is_none());
         assert!(mutate(&|bytes| bytes[15] = 1).is_none());
         assert!(mutate(&|bytes| bytes[24] = 1).is_none());
@@ -605,17 +602,14 @@ mod typed_reference_box {
         assert!(mutate(&|bytes| bytes[653] = 1).is_none());
         assert!(mutate(&|bytes| bytes[22] = 5).is_none());
         assert!(mutate(&|bytes| bytes[22] = 0).is_none());
-        // Null GUID and tail reference.
         assert!(mutate(&|bytes| bytes[580] = b'1').is_none());
         assert!(mutate(&|bytes| bytes[518..522].copy_from_slice(&0u32.to_le_bytes())).is_none());
-        // Prefix reference target, type GUID and table type GUID.
         assert!(mutate(&|bytes| bytes[28] ^= 1).is_none());
         assert!(mutate(&|bytes| bytes[27 + 13] = b'6').is_none());
         assert!(mutate(&|bytes| bytes[27 + 51 * 4 + 13] = b'6').is_none());
         assert!(mutate(&|bytes| bytes[659 + 13] = b'6').is_none());
         assert!(mutate(&|bytes| bytes[659 + 51 * 7 + 13] = b'6').is_none());
         assert!(mutate(&|bytes| bytes[655] = 7).is_none());
-        // Frame: left-handed, scaled and non-bottom rows.
         for edit in [
             FRAME.map(|row| [row[0], row[1], -row[2], row[3]]),
             FRAME.map(|row| [row[0] * 2.0, row[1], row[2], row[3]]),
@@ -638,12 +632,10 @@ mod typed_reference_box {
                 )
             );
         }
-        // Reference count and reference order.
         assert!(decode(&valid, &scope(&MEMBERS[..7]), &good_owners).is_none());
         let mut reordered = MEMBERS;
         reordered.swap(2, 3);
         assert!(decode(&valid, &scope(&reordered), &good_owners).is_none());
-        // An owner whose record is not the ordered member of its ordinal.
         let mut shifted = good_owners.clone();
         shifted[0] = owner(MEMBERS[2] + 50, 0, 1.2);
         assert!(decode(&valid, &scope(&MEMBERS), &shifted).is_none());
@@ -651,7 +643,6 @@ mod typed_reference_box {
         swapped[0] = owner(MEMBERS[3], 0, 1.2);
         swapped[1] = owner(MEMBERS[2], 1, 0.8);
         assert!(decode(&valid, &scope(&MEMBERS), &swapped).is_none());
-        // A missing owner.
         assert!(decode(&valid, &scope(&MEMBERS), &good_owners[..4]).is_none());
     }
 }
@@ -673,7 +664,6 @@ fn box_body_runs(group: u32, consumed: bool) -> Vec<u8> {
 fn marked_reference_boxes_project_both_selection_cardinalities() {
     use crate::records::feature::scope::DesignFeatureKind;
     use crate::records::parameters::DesignParameterOwnerWire;
-    // The last element is the table position after the eight box members.
     for (prefix_shift, tail_shift, count, end) in [
         (0usize, 0usize, 8usize, 8usize),
         (0, 0, 10, 10),
@@ -685,7 +675,6 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
         (4, 8, 8, 8),
         (4, 8, 10, 10),
         (4, 8, 10, 8),
-        // Two target bodies, and with a tail shift of 15 a consumed body too.
         (0, 4, 11, 11),
         (0, 4, 11, 8),
         (0, 15, 11, 11),
@@ -819,7 +808,6 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
             bytes[at] = saved;
         }
         if count == 11 {
-            // The count and the group of the target run, which ends at the GUID.
             for at in [241 + tail_shift, 246 + tail_shift] {
                 let saved = bytes[at];
                 bytes[at] ^= 2;
@@ -856,7 +844,6 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
                 exact_solid_primitive(&bytes, &records, &scope, &invalid_owners, &[]).is_none()
             );
         }
-        // A negative length runs against the x axis of the frame.
         let mut against = owners.clone();
         let mut wire: DesignParameterOwnerWire = against[0].clone().into();
         wire.evaluated_value = -1.0;
@@ -865,8 +852,6 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
             exact_solid_primitive(&bytes, &records, &scope, &against, &[]),
             Some(DesignSolidPrimitive::Box(value)) if value.length.get() == -1.0
         ));
-        // Owners whose local ordinals do not follow the box fields take their
-        // fields from the source kinds of their parameters.
         let scrambled: Vec<_> = owners
             .iter()
             .enumerate()

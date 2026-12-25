@@ -97,7 +97,6 @@ fn binary_extrusion_bytes(wrappers: usize) -> Vec<u8> {
 
 #[test]
 fn a_directrix_spends_the_same_budget_as_its_surface_on_both_routes() {
-    // The extrusion record and the line leaf are two of the records.
     let admitted = super::super::MAX_GEOMETRY_NESTING_DEPTH - 1;
 
     let tokens = text_extrusion_tokens(admitted);

@@ -531,7 +531,6 @@ pub(crate) fn read(
             .zip(line_direction)
             .map(|(origin, direction)| AxisValue { origin, direction });
     }
-    // The line and the input roles then state all that the carrier says.
     if roles_from_rule && parameters_zero && tangent_zero && axis.line.is_some() {
         axis.native_options = NativeOptions::new();
     }

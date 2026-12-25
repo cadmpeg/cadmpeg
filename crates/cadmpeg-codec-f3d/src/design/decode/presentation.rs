@@ -1854,7 +1854,6 @@ mod tests {
             assert_eq!(presentations[0].name.as_deref(), Some("Top"), "{derive:?}");
             assert!(presentations[0].browser_node.is_some());
         }
-        // Record 61 is no scene node, and record 31 no `ExternalDerived` record.
         for (derive, scene_node) in [(None, 61), (Some(31), 60)] {
             let (bytes, meta) = later_scene_node(derive, scene_node);
             let presentations = body_presentations(&bytes, &meta).expect("body frame");

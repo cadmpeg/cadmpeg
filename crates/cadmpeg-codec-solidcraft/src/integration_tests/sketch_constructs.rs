@@ -52,7 +52,6 @@ fn write(ir: &CadIr) -> Result<(Value, Vec<LossNote>), EncodeError> {
     let plan = SolidcraftEncoder::new().plan(
         EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
     )?;
-    // The cube fixture supplies the timeline and a separate evaluated B-rep.
     let losses = plan
         .report()
         .losses
@@ -116,9 +115,7 @@ fn eval_cli(name: &str, doc: &Value, edits: &[&str], check: impl Fn(&Value)) {
     std::fs::remove_file(path).unwrap();
 }
 
-// Cubic millimetres. Allow integration noise on analytic planes and cylinders.
 const VOLUME_ERROR_MM3: f64 = 1.0e-7;
-// Millimetres. Allow numerical noise in the solid's centroid and bounding box.
 const POSITION_ERROR_MM: f64 = 1.0e-8;
 
 fn volume(body: &Value, expected: f64) {

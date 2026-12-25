@@ -37,7 +37,6 @@ fn mesh_body_transform_applies_nonuniform_scale_and_translation() {
 
 #[test]
 fn mesh_body_transform_applies_quarter_turn_then_translation() {
-    // Rotation of 90 degrees about Z, then a translation, on a 0.1 scale.
     let cells = [
         0.0, -0.1, 0.0, 1.0, 0.1, 0.0, 0.0, 2.0, 0.0, 0.0, 0.1, 3.0, 0.0, 0.0, 0.0, 1.0,
     ];
@@ -106,7 +105,6 @@ fn a_reflected_mesh_placement_turns_each_triangle_and_its_corner_data() {
     );
     assert_eq!(body.triangles(), [[2, 1, 0]]);
     assert_eq!(body.feature_edges(), [[0, 2]]);
-    // The stored corners 0, 1 and 2 take the values 3, 0 and 4.
     assert_eq!(body.channels()[0].indices(), [3, 4, 0]);
 }
 

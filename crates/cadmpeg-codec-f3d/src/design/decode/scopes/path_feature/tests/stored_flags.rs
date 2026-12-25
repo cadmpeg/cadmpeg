@@ -29,8 +29,6 @@ fn standard_and_compact_loft_bodies_store_the_closed_and_solid_flags_after_the_r
     standard.push(0);
     let body = standard.len();
     push_loft_body(&mut standard, true, &[40, 50], &[29, 44], false);
-    // The head, the null reference, the selector, the null reference, and
-    // the counted rail list.
     let trailer = body + BODY_HEAD + 1 + 4 + 1 + 4 + 2 * REFERENCE;
     standard[trailer] = 1;
     let construction = listed_loft(&standard, LISTED_LOFT_MEMBERS.to_vec());
@@ -174,7 +172,6 @@ fn a_short_six_lane_sweep_reads_its_controls_four_bytes_earlier() {
                 (134, 3),
                 (Some((3, 134)), Some(Scaling::Scale)),
             ),
-            // Orientation 5 belongs to a Sweep with guide faces.
             (1, [1, 0], &[78][..], (134, 5), (None, None)),
         ] {
             let bytes = short_sweep(operation, guide_flag, scaling, guides, orientation);
@@ -202,7 +199,6 @@ fn a_short_six_lane_sweep_needs_its_lead_bytes_and_its_orientation() {
     assert_eq!(short(None), (true, true));
     for edit in [
         (4, 0),
-        // The guide byte is set without a guide reference.
         (5, 1),
         (6, 1),
         (123, 1),

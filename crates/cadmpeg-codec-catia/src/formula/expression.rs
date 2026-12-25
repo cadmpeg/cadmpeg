@@ -215,7 +215,6 @@ fn sum(left: Term, op: AddOp, right: Term) -> Option<Term> {
                 left.whole && right.whole,
             ))
         }
-        // `+` joins two texts, and `-` removes the second from the first.
         (Term::Text(_), Term::Text(_) | Term::Opaque)
         | (Term::Opaque, Term::Text(_) | Term::Number(_) | Term::Opaque)
         | (Term::Number(_), Term::Opaque) => Some(Term::Opaque),

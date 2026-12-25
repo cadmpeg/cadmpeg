@@ -590,7 +590,6 @@ fn compared_of_skips_base_when_now_is_clean_and_preserves_inherited_suppression(
     clean.report("clean", &mut out);
     assert!(out.is_empty());
 
-    // Inherited breach present in both base and now is still suppressed.
     let mut broken = Topology::default();
     let mut ghost = ir.geometry.edges[0].clone();
     let ends = ghost.ends.clone().unwrap();
@@ -604,7 +603,6 @@ fn compared_of_skips_base_when_now_is_clean_and_preserves_inherited_suppression(
     suppressed.report("suppressed", &mut out);
     assert!(out.is_empty());
 
-    // New breach absent from base is still reported.
     let reported = Compared::of(&ctx, doc, (empty, broken), false, None).unwrap();
     assert!(reported.inherited.is_empty());
     assert!(!reported.found.is_empty());

@@ -240,7 +240,6 @@ pub(super) fn validate_trim(
         ),
     };
     let fault = trim_fault(ctx, &trim, samples, along, |uv| {
-        // A non-finite pcurve point fails the domain test.
         if !inside(uv) {
             return Ok(Err(TrimFault::OutsideDomain));
         }
@@ -398,8 +397,6 @@ fn closest_edge_distance(
 ) -> Result<f64, CodecError> {
     let count = samples.points.len();
     distances.resize(count, f64::NAN);
-    // A NaN distance can order first under `total_cmp`, so only finite
-    // distances end the scan early.
     let early = samples.finite && point.is_finite() && tolerance.is_finite();
     let start = *hint;
     let outward = (0..count)

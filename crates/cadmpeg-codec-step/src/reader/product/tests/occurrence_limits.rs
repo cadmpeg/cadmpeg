@@ -80,7 +80,6 @@ fn occurrence_output_truncates(source: &[u8]) {
             let outcome =
                 expand(&mut ir, limit).expect("the occurrence limit truncates instead of refusing");
             let stated = format!("limit of {limit} occurrences");
-            // A root definition's occurrence has no source record to give up.
             let noted = has_loss(
                 &outcome.losses,
                 StepLossCode::OccurrenceExpansionOutputTruncated.kind(),
@@ -98,8 +97,6 @@ fn occurrence_output_truncates(source: &[u8]) {
 
 #[test]
 fn document_root_occurrence_output_limit_truncates_with_a_loss() {
-    // Without the usage both products are top-level, so the file's root
-    // definition places each of them.
     let source = std::str::from_utf8(super::PRODUCT_STRING_LIMIT_SOURCE)
         .expect("ASCII source")
         .replace(

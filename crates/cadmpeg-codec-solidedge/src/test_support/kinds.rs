@@ -115,7 +115,6 @@ const LINE_BYTES: usize = 65;
 /// of an arc, a straight edge, an arc and a straight edge.
 pub(crate) fn bends_proxy(spec: &BendSpec) -> Vec<u8> {
     let mut proxy = vec![0_u8; BENDS_BYTES - 8];
-    // The proxy frame is 8 bytes, so a proxy offset `o` is body index `o - 8`.
     proxy[NUMBER_AT - 8..NUMBER_AT - 4].copy_from_slice(&spec.number.to_le_bytes());
     proxy[DOCUMENT_AT - 8..DOCUMENT_AT + 8].copy_from_slice(&spec.document);
     for (group, at) in BENDS_GROUPS.iter().enumerate() {

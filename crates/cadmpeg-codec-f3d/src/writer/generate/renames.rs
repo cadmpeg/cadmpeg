@@ -85,7 +85,6 @@ impl<'a> Renames<'a> {
             return Ok(None);
         }
         output.push_str(&text[start..]);
-        // An adjacent number can consume a new name as its exponent.
         {
             let mut tokens = lex(&output);
             for (at, name) in replacements {

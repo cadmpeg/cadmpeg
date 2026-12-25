@@ -142,7 +142,6 @@ fn a_surface_placement_chain_past_the_bound_is_unwritable() {
     let mut emitter = crate::writer::Emitter::new();
     assert!(surface(&mut emitter, &accepted).is_some());
 
-    // One placement deeper is unwritable because it is unbuildable.
     assert_eq!(
         placed_plane(ACCEPTED_PLACEMENTS + 1),
         Err("PlacedSurface.basis nests past the admitted inline basis depth")
@@ -173,7 +172,6 @@ fn a_curve_placement_chain_past_the_bound_is_unwritable() {
     let mut emitter = crate::writer::Emitter::new();
     assert!(curve(&mut emitter, accepted.solved().expect("solved carrier")).is_some());
 
-    // One placement deeper is unwritable because it is unbuildable.
     assert_eq!(
         placed_line(ACCEPTED_PLACEMENTS + 1),
         Err("PlacedCurve.basis nests past the admitted inline basis depth")
@@ -207,7 +205,6 @@ fn a_pcurve_placement_chain_past_the_bound_is_unwritable() {
     let mut emitter = crate::writer::Emitter::new();
     assert!(pcurve(&mut emitter, &accepted).is_some());
 
-    // One carrier deeper is unwritable because it is unbuildable.
     assert_eq!(
         placed_pcurve(ACCEPTED_PLACEMENTS + 1),
         Err("PlacedPcurve.basis nests past the admitted inline basis depth")
@@ -317,7 +314,6 @@ fn rigid_placements_are_written_into_their_carriers() {
         write(&mut e).expect("carrier is writable");
         e.into_lines().join("\n")
     };
-    // A quarter turn about z, then a move to (10, 20, 30).
     let turn = Transform::affine([
         [0.0, -1.0, 0.0, 10.0],
         [1.0, 0.0, 0.0, 20.0],
@@ -365,8 +361,6 @@ fn rigid_placements_are_written_into_their_carriers() {
     assert!(text.contains("CARTESIAN_POINT('',(10.,21.,30.))"));
     assert!(text.contains("CYLINDRICAL_SURFACE("));
 
-    // A reflection of the chart places a line, which keeps its parameter,
-    // but not a circle, which would run the other way.
     let flip = Transform2::affine([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]).expect("reflection");
     let placed =
         |basis| PcurveGeometry::Transformed(PlacedPcurve::try_new(Box::new(basis), flip).unwrap());

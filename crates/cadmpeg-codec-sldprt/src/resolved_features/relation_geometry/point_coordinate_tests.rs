@@ -195,7 +195,6 @@ fn a_configuration_pass_charges_a_subnormal_marker_the_model_pass_does_not_reach
     let subnormal = f64::MIN_POSITIVE / 4.0;
     let (bound, entities, mut lane, marker) = fixture([subnormal, subnormal]);
     lane.configuration = Some("0".into());
-    // The baseline leaves the sketch unbound; the configuration binds it.
     let mut unbound = bound.clone();
     unbound.role = Role::Sketch(None);
     let configuration = ReadConfiguration {
@@ -643,7 +642,6 @@ fn drawn(class: Drawn) -> Vec<(Point2, Drawn)> {
 
 #[test]
 fn relation_points_drawn_before_do_not_vote_in_the_fit_of_an_added_point() {
-    // Main's relation points, which vote in the fit of main's geometry.
     let (entities, losses, marker) =
         project_between_readings(Reach::ListedRecord, &[], &drawn(Drawn::Main));
     assert!(relation_points(&entities, &marker).is_empty());
@@ -667,9 +665,6 @@ fn added_relation_points_do_not_move_a_point_main_places() {
 
 #[test]
 fn a_point_main_draws_for_a_marker_of_a_lane_the_pass_is_not_given_votes_as_on_main() {
-    // The drawn points' markers belong to a lane the pass is not given. As on
-    // main, they vote with the anchors: two transforms, so the frame places
-    // the point.
     let (entities, losses, marker) =
         project_between_readings(Reach::Relation, &[], &drawn(Drawn::Main));
     assert_near(drawn_at(&entities, &marker), FRAMED);
@@ -694,7 +689,6 @@ fn a_later_pass_that_draws_a_named_marker_withdraws_the_note() {
     let mut readings = Readings::new(Reach::ListedRecord, SWAPPED_ANCHORS, &[], &[]);
     let mut decisions = readings.project();
     let sketch = readings.entities[0].sketch.clone();
-    // A curve that a later pass draws ends on the fitted place.
     readings.entities.push(circle(&sketch, 0, FITTED));
     decisions.extend(readings.project());
     assert_near(drawn_at(&readings.entities, &readings.marker), FITTED);
@@ -795,8 +789,6 @@ fn second_lane_passes(held: bool) -> (Vec<SketchEntity>, RelationPointNotes, Str
 #[test]
 fn an_added_point_of_a_second_lane_is_drawn_only_in_the_sketch_of_that_lane() {
     let (entities, decisions, marker, sketches) = second_lane_passes(false);
-    // A relation row of the second lane reads the first entity bound to each
-    // of its operand markers.
     let operand = entities
         .iter()
         .find(|entity| entity.native_ref.as_deref() == Some(marker.as_str()))

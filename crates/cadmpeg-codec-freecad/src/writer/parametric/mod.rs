@@ -102,7 +102,6 @@ fn numbered(prefix: &str, index: usize) -> String {
     }
 }
 
-// FlatFace maps an XY support to its own frame.
 fn xy_plane() -> Transform {
     Transform::identity()
 }

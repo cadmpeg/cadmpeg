@@ -199,14 +199,10 @@ pub fn spine_rolling_ball_domain(
         spine_parameters.push(u);
         section_parameters.push(v);
     }
-    // The contacts at zero and one bound every section, even when a rail's edge
-    // has no curve to sample.
     section_parameters.extend([0.0, 1.0]);
     let Some(v_range) = padded_range(&section_parameters) else {
         return Ok(None);
     };
-    // Sample points on closed rails can miss the seam of a closed spine, and a band that stops
-    // short of its seam has no surface for the two closed rails to bound.
     let u_range = if closed && whole_spine {
         Some(domain)
     } else if periodic {
@@ -572,8 +568,6 @@ fn closest_on_blend(
     direction: Vector3,
 ) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
     let mut nearest: Option<(f64, Point3, [Option<Nappe>; 2])> = None;
-    // The point is on the ball and can be far from a contact, so on a cone each
-    // nappe can hold the contact. The ball that passes through the point tells.
     let nappes = [0, 1].map(|side| supports[side].nappes(point));
     for [first, second] in nappes[0]
         .clone()
@@ -583,7 +577,6 @@ fn closest_on_blend(
         let Some((foot, normal)) = supports[0].foot_and_normal(point)? else {
             continue;
         };
-        // The ball is on one side of the support, which is the side of its point.
         let height = difference(point, foot).dot(normal);
         let normal = if height < 0.0 {
             normal.scale(-1.0)
@@ -668,8 +661,6 @@ fn intersection_point_with_tangent(
         ) else {
             return Ok(None);
         };
-        // Surfaces that touch tangentially have no curve direction there, but a
-        // point on both is still the answer.
         let normals = NormalPair::new([first_normal, second_normal]);
         let tangent = normals.tangent();
         let residuals = [
@@ -779,8 +770,6 @@ fn spine_parameter(
     if let Some((u, _)) = best {
         return Ok(Some(u));
     }
-    // A stored spine can stop just short of the face's end section, so no section plane on the
-    // spine holds a vertex there. The parameter then continues past the end at the end's speed.
     let reach = (domain[1] - domain[0]) * SPINE_END_REACH;
     let mut past: Option<(f64, f64)> = None;
     for (end, direction) in [(domain[0], -1.0), (domain[1], 1.0)] {
@@ -1198,8 +1187,6 @@ fn closest_nurbs_point(
         if moved <= SECTION_RESIDUAL * 0.01 {
             return Ok(Some((at.foot, target)));
         }
-        // A full step can overshoot on a strongly curved surface, or land where the surface has
-        // no derivatives, and then repeat forever, so a step that does not get closer is halved.
         let mut scale = 1.0;
         let accepted = loop {
             let trial = [
@@ -1356,7 +1343,6 @@ impl SmoothChart {
         if chart.degree() != 1 {
             return None;
         }
-        // A clamped chart repeats its first and last node parameters.
         let (_, rest) = chart.knots().as_slice().split_first()?;
         let (_, parameters) = rest.split_last()?;
         Self::new(parameters, &chart.pole_rows().raw_points())
@@ -1475,9 +1461,6 @@ fn anchored_rolling_ball_section(
         let Some((normals, distances)) = NormalPair::from_contacts(center, [first, second]) else {
             return Ok(None);
         };
-        // The center curve's own tangent varies smoothly with the center, while
-        // the tangent of a piecewise seed would put a kink in the section at
-        // each chart node.
         let tangent = normals.tangent().unwrap_or(seed_tangent);
         let held = match anchor {
             Some(0) => first,
@@ -1505,9 +1488,6 @@ fn anchored_rolling_ball_section(
                 center,
                 contacts: [first, second],
             });
-        // The section plane turns with the center, so a target near the axis of the center curve
-        // shrinks the plane's residual only slowly, and an overshooting one flips its sign. Past
-        // the plain iterations, the residual's own response to the last step sizes the next one.
         if iteration >= SECTION_PLAIN_ITERATIONS && last_plane_residual != 0.0 {
             let response = (1.0 - residuals[2] / last_plane_residual) / plane_gain;
             plane_gain = if response > 0.0 { 1.0 / response } else { 1.0 };
@@ -2043,9 +2023,6 @@ mod tests {
 
     #[test]
     fn section_held_through_a_point_near_the_axis_of_the_center_curve_is_solved() {
-        // A ball of radius 1 rolls on the plane z = 0 around a cylinder of radius 9, so its center
-        // runs on a circle of radius 10. Every section plane holds the axis, so a target near the
-        // axis fixes the plane only weakly, and each plain step gains only half a percent.
         let closest = |side: usize, point: Point3| {
             Ok(Some(if side == 0 {
                 Point3::new(point.x, point.y, 0.0)
@@ -2125,8 +2102,6 @@ mod tests {
 
     #[test]
     fn closest_point_near_a_center_of_curvature_converges_to_the_foot() {
-        // The parabola z = x^2 curves with radius 0.5 at its vertex, and the point lies 0.49 above
-        // the vertex, where a step that ignores curvature shrinks the error by only two percent.
         let linear = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
         let quadratic = NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false);
         let row = |x: f64, z: f64| vec![Point3::new(x, -1.0, z), Point3::new(x, 1.0, z)];
@@ -2282,7 +2257,6 @@ mod tests {
             Vector3::new(0.0, 1.0, 0.0),
             20.0,
         );
-        // The offsets meet at y = 20, x^2 = 35^2 - 20^2 and z^2 = 25^2 - 20^2.
         let seed = Point3::new(28.0, 20.5, 14.5);
         let tangent = Vector3::new(0.5, -0.7, 1.0);
 
@@ -2332,8 +2306,6 @@ mod tests {
 
         assert!((section.center.z - 3.0).abs() < 1.0e-9);
         assert!(section.contacts[0].z.abs() < 1.0e-9);
-        // The center is the point of the offset curve nearest the seed: the arm
-        // from the seed is normal to the curve there.
         let first = Vector3::new(0.0, 0.0, 1.0);
         let center = section.center;
         let along = center.x * axis.x + center.z * axis.z;
@@ -2458,8 +2430,6 @@ mod tests {
         .unwrap()
         .unwrap();
 
-        // The arm from the point to its foot lies along the normal, and the normal
-        // has unit length, so the foot is the nearest point on the ball's circle.
         assert!((normal.norm() - 1.0).abs() < 1.0e-12);
         let arm = Vector3::new(
             near_surface.x - foot.x,
@@ -2502,8 +2472,6 @@ mod tests {
         ] {
             let geometry = cone_and_plane(degrees.to_radians());
             let (sine, cosine) = degrees.to_radians().sin_cos();
-            // The ball of radius 2 is outside of the cone and touches the ruling
-            // in the plane y = 0.
             let along = Vector3::new(sine, 0.0, nappe * cosine);
             let outward = Vector3::new(cosine, 0.0, -nappe * sine);
             let on_cone = Point3::new(0.0, 0.0, 0.0).translated(along, across / sine);
@@ -2566,8 +2534,6 @@ mod tests {
 
     #[test]
     fn a_ball_is_on_the_side_of_its_support_on_which_its_point_is() {
-        // The planes z = 0 and y = 0 are perpendicular, so the distance from one
-        // of them does not tell the side of the other.
         let up = Vector3::new(0.0, 0.0, 1.0);
         let across = Vector3::new(0.0, 1.0, 0.0);
         for normal in [up, up.scale(-1.0)] {
@@ -2601,8 +2567,6 @@ mod tests {
 
     #[test]
     fn an_intersection_stays_on_the_nappe_of_the_curve() {
-        // The plane y = 2 cuts the cone in two hyperbolas, 3z² = x² + 4. The seed
-        // is past the apex.
         let geometry = cone_and_plane(std::f64::consts::FRAC_PI_3);
         let (point, tangent) = super::surface_intersection_point_near(
             EvaluationAdmission::Standard,
@@ -2725,7 +2689,6 @@ mod tests {
         let jump = Vector3::new(before.x - after.x, before.y - after.y, before.z - after.z);
         assert!(jump.norm() < 1.0e-6);
 
-        // Continuous curvature: the slope changes at the same rate on both sides.
         let step = 1.0e-5;
         let (low, middle, high) = (slope(1.0 - step), slope(1.0), slope(1.0 + step));
         assert!(((middle.x - low.x) - (high.x - middle.x)).abs() < 1.0e-7);

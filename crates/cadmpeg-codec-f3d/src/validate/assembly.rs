@@ -331,8 +331,6 @@ pub(super) fn valid_assembly_operand_path_link(
     };
     link.locator_reference_offset == locator_reference_offset
         && link.locator_record_index.checked_add(1) == Some(path.record_index)
-        // A variable-reference or wide locator's path can continue over
-        // further records before its wrapper.
         && if design::decode::scopes::assembly_v3::registered(scope, stream_types) {
             typed_path_record_count(path, stream_types)
                 .and_then(|count| link.locator_record_index.checked_add(1)?.checked_add(count))
@@ -733,10 +731,6 @@ pub(super) fn validate_component_occurrences(ctx: &Ctx<'_, '_>, findings: &mut V
         let unique_identity = identities.insert((stream, key));
         let unique_record = record_indices.insert((stream, occurrence.record_index));
         let placement_admitted = !occurrence.is_class_256_first_matrix();
-        // The duplicated references must agree within one carrier, which
-        // the decoder checks. The component-record reference names the
-        // definition; carriers of one definition can store different
-        // carrier GUIDs.
         for (holds, message) in [
             (
                 unique_identity,
@@ -843,8 +837,6 @@ pub(super) fn joint_activation_offsets_hold(
         motion.freedoms.last(),
     ) {
         (None, None, None) => true,
-        // The expression of a driven entry stands between the lock byte and
-        // the code.
         (Some(locked), Some(first), Some(last)) => {
             locked
                 .offset

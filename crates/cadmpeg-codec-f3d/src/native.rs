@@ -2557,7 +2557,6 @@ impl F3dNative {
             )?;
             let mut attached_boards = Vec::new();
             for (mut board, mut changes) in boards.into_iter().zip(changes_by_board) {
-                // Grouping matched each parent to this board's id; share its text.
                 for change in &mut changes {
                     change.parent = board.id.clone();
                 }
@@ -2958,13 +2957,11 @@ impl F3dNative {
     pub(crate) fn is_never_linked_source_backed(name: &str) -> bool {
         matches!(
             name,
-            // CAM raw/definition arenas (cam_setups, cam_operations, cam_tools can be native_ref targets).
             "cam_parameters"
                 | "cam_tool_definitions"
                 | "cam_operation_definitions"
                 | "cam_setup_definitions"
                 | "cam_tool_documents"
-                // ASM history children and unlinked face boundary records.
                 | "asm_bulletin_boards"
                 | "asm_entity_changes"
                 | "asm_history_records"
@@ -2985,7 +2982,6 @@ impl F3dNative {
                 | "transform_hints"
                 | "vertex_ownerships"
                 | "wire_topologies"
-                // ACT, patch-only, and unlinked design/sketch arenas.
                 | "act_component_links"
                 | "act_entities"
                 | "act_guids"
@@ -3140,7 +3136,6 @@ impl F3dNative {
             }
             target.extend(by_id.into_values());
         }
-        // Adopt all absent/never-linked arenas wholesale when empty.
         macro_rules! adopt_empty {
             ($($field:ident),+ $(,)?) => {
                 $(
@@ -3209,8 +3204,6 @@ impl F3dNative {
             vertex_ownerships,
             wire_topologies,
         );
-        // Merge native_ref-filtered arenas in baseline order so retained rows
-        // keep their values while omitted unlinked rows come back from baseline.
         merge_by_id(&mut self.sketch_surfaces, &baseline.sketch_surfaces, |r| {
             &r.id
         });

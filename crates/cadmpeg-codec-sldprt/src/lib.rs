@@ -422,8 +422,6 @@ impl Written {
     fn coverage(&self) -> ArenaCoverage {
         match self {
             Self::Replayed => ArenaCoverage::Complete,
-            // The stored part may represent a record of any arena; the loss
-            // names the edits it does not carry.
             Self::Stored { .. } => ArenaCoverage::Declared(writer::stored_part_coverage()),
             Self::Semantic { coverage, .. } => ArenaCoverage::Declared(**coverage),
         }

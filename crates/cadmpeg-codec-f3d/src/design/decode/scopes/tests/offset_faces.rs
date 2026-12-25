@@ -170,7 +170,6 @@ fn offset_faces_distance_first_member_runs_refuse_mutations() {
                 (marker + 1, 72),
                 (marker + 11, 2),
                 (marker + 15, 0),
-                // The face-group reference names the third ordered reference.
                 (marker + 16, 46),
             ] {
                 let mut changed = bytes.clone();

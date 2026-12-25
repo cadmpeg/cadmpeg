@@ -239,7 +239,6 @@ fn native_annotation_paths_report_only_unresolvable_paths() {
 #[test]
 fn many_native_annotation_paths_parse_their_record_once() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    // Scanning the record per path would read 2^28 members.
     const FIELDS: usize = 1 << 14;
     let id = "test:native:record#wide";
     let mut ir = crate::CadIr::empty();
@@ -556,7 +555,6 @@ fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
         let mut records = crate::document::Topology::default();
         records.vertices.push(vertex.clone());
         if idx == 0 {
-            // Duplicate vertex in the first delta tests first-record precedence.
             let mut duplicate = vertex.clone();
             duplicate.point = ir.geometry.points[1].id.clone();
             records.vertices.push(duplicate);
@@ -620,7 +618,6 @@ fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
         );
     }
 
-    // Tight max_recursion_depth must propagate the exact ResourceLimit refusal.
     let mut tight_policy = cadmpeg_core::decode::DecodePolicy::service();
     tight_policy.limits.max_recursion_depth = 1;
     let tight_arena = cadmpeg_core::decode::DecodeArena::new();

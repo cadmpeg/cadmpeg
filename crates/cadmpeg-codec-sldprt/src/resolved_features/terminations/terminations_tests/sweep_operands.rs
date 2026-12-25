@@ -423,8 +423,6 @@ fn a_section_source_after_a_header_word_states_the_sketch() {
 fn a_declared_section_is_preferred_over_a_classless_candidate_and_charges_it() {
     let mut input = input(false, false, false);
     identified_reference(&mut input.lane.native_payload, 800, 21, 0x1f);
-    // The class token of the candidate, which no compact child prefix carries:
-    // the record of the candidate states the source.
     input.lane.native_payload[800..802].copy_from_slice(&0x80e1u16.to_le_bytes());
     let notes = enrich(&mut input);
     assert_eq!(profile(&input), Some("section"));

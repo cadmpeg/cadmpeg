@@ -1488,8 +1488,6 @@ fn parse_from_records_with_class21(
                 if stored == SurfaceMerge::Conflict {
                     continue;
                 }
-                // The surface serves other records even where the
-                // construction is refused.
                 changed |= stored == SurfaceMerge::Stored;
                 if supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
                     && construction
@@ -2943,9 +2941,6 @@ fn bind_native_vertices(
     for (&vertex, &point) in native_coordinates {
         logical_coordinates.insert(vertex, point);
     }
-    // Native vertex identity fixes topology even when incident lifted endpoints
-    // are separated. Keep the first deterministic finite lift as the logical
-    // coordinate; the pass below records every separation in vertex tolerance.
     for loop_ in loops.values() {
         for member in &loop_.members {
             let (Some(vertices), Some(lifted)) = (
@@ -3284,9 +3279,6 @@ fn parse_profile(record: &B5Record) -> Option<B5Profile> {
                 direction_x,
                 direction_y,
                 radius,
-                // The angular check divides both endpoints by the positive
-                // radius and finds them strictly increasing, so the stored
-                // endpoints are strictly increasing too.
                 parameter_range: IncreasingParameterInterval::new(parameter_range)?,
             })
         }
@@ -3399,9 +3391,6 @@ fn pcurve_endpoints(
         .and_then(|parameters| {
             bounded_occurrence_range(parameters, pcurve_parameter_domain(pcurve)?)
         })
-        // A missing or invalid edge incidence selects the complete pcurve
-        // knot domain. This is the native object-stream fallback; it is not
-        // permission to use an arbitrary control-polygon endpoint.
         .or_else(|| pcurve_parameter_domain(pcurve));
         let Some(parameters) = parameters else {
             return Ok(pcurve.lifted_endpoints);
@@ -3668,8 +3657,6 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 && periodic_angular_range_is_valid(angular_range, angular_domain)
                 && f64_le(&record.payload, b5_cone_payload::PARAMETER_SCALE)?.get() == 1.0)
                 .then_some(())?;
-            // The angular check admits a strictly increasing range inside a
-            // strictly increasing full-turn domain.
             let angular_range = IncreasingParameterInterval::new(angular_range)?;
             let angular_domain = IncreasingParameterInterval::new(angular_domain)?;
             let slant_range = IncreasingParameterInterval::new(slant_range)?;
@@ -3753,8 +3740,6 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                         <= EPS_B5_GRAPH_EXACT_GEOMETRY
                 }))
             .then_some(())?;
-            // The sphere chart check admits strictly increasing azimuth and
-            // latitude ranges.
             Some(B5Surface::Sphere {
                 center,
                 frame,
@@ -3818,8 +3803,6 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                     minor_angular_domain,
                 ))
             .then_some(())?;
-            // Each angular check admits a strictly increasing range inside a
-            // strictly increasing domain.
             Some(B5Surface::Torus {
                 center: f64_point(&record.payload, b5_torus_payload::CENTER)?,
                 frame,
@@ -4133,7 +4116,6 @@ fn parse_offset_surface_cached(
         )
         .then_some(B5OffsetCarrierKind::Torus)?,
         Some(B5Surface::RollingBall { .. }) => B5OffsetCarrierKind::RollingBall,
-        // An offset that names the same cache stores it as unread.
         None
         | Some(B5Surface::Unknown {
             family: 0xb5,
@@ -4720,7 +4702,6 @@ fn parse_extrusion_directrix(
     let Some(first) = parameter_map_support(map.reference, records, object_stream_pcurves) else {
         return Ok(None);
     };
-    // Both operands must resolve. Either side may name a surface-curve wrapper.
     let Some(_second) = parameter_map_support(map.co_curve, records, object_stream_pcurves) else {
         return Ok(None);
     };
@@ -6202,8 +6183,6 @@ fn framed_records(bytes: &[u8], frames: &[ObjectFrame]) -> Vec<B5Record> {
         seen.insert(frame.object_id, (record.class, record.payload.clone()));
         records.push((frame.end, record));
     }
-    // Preserve the historical child-before-wrapper order for records nested in
-    // an A8 frame while retaining the walker's bounded admission rules.
     records.sort_unstable_by(|(left_end, left), (right_end, right)| {
         left_end
             .cmp(right_end)
@@ -7349,7 +7328,6 @@ fn loop_metadata(bytes: &[u8], edge_count: usize) -> Option<(B5LoopMetadata, Vec
                     FiniteReal::new(view.f64_le()?)?,
                     FiniteReal::new(view.f64_le()?)?,
                 ];
-                // Canonical compact bytes preserve decoded patch-ID order.
                 if (controls[1], scalars[0].get()) > (controls[3], scalars[2].get())
                     || (controls[2], scalars[1].get()) > (controls[4], scalars[3].get())
                 {

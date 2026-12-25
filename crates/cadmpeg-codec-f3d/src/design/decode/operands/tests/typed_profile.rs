@@ -252,7 +252,6 @@ fn typed_profile_selection_reads_entry_kinds_zero_and_two() {
 
 #[test]
 fn typed_profile_selection_rejects_a_chain_without_the_scope_record_or_exact_end() {
-    // A changed chain prefix no longer names the Sketch scope.
     let mut bytes = chain(false);
     let chain_record = bytes
         .windows(7)
@@ -261,7 +260,6 @@ fn typed_profile_selection_rejects_a_chain_without_the_scope_record_or_exact_end
     bytes[chain_record + 25] = 0;
     assert!(parse(&bytes).is_none());
 
-    // A trailing byte before the paired identity header breaks the exact end.
     let mut bytes = chain(false);
     let paired = bytes
         .windows(7)
@@ -278,8 +276,6 @@ fn typed_reference_of(out: &mut Vec<u8>, target: u32, guid: &str) {
 #[test]
 fn typed_profile_selection_lists_the_sketch_containers_its_scope_record_names() {
     const CONTAINER: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
-    // The chain names record 77. That record references the Sketch containers
-    // 75 and 80, record 60 of another type, and container 75 a second time.
     let mut bytes = chain(false);
     header(&mut bytes, b"383", 77);
     bytes.extend_from_slice(&[0; 14]);
@@ -292,7 +288,6 @@ fn typed_profile_selection_lists_the_sketch_containers_its_scope_record_names() 
     let selection = parse(&bytes).expect("typed profile selection");
     assert_eq!(selection.sketch_scope_record_index, 77);
     assert_eq!(selection.scope_sketch_containers, [75, 80]);
-    // A chain target with no record in the stream names no container.
     assert!(parse(&chain(false))
         .expect("typed profile selection")
         .scope_sketch_containers
@@ -404,11 +399,9 @@ fn typed_profile_selection_refuses_region_groups_that_miss_the_record_end() {
         parse(&chain_with_groups(&body))
     };
     assert!(group(2, &[]).is_some());
-    // One group leaves the second behind; three run past the record.
     assert!(group(1, &[]).is_none());
     assert!(group(3, &[]).is_none());
     assert!(group(2, &[0]).is_none());
-    // No group at all.
     assert!(parse(&chain_with_groups(&0u32.to_le_bytes())).is_none());
 }
 
@@ -826,8 +819,6 @@ fn typed_profile_status_record_lists_lost_profile_references() {
     ))
     .expect("typed profile selection");
     assert!(!live.reference_lost());
-    // A reference of another type, or to a record without the marker, names
-    // no lost profile reference.
     for (guid, marker) in [
         (TYPE, &b"PROFILE_REFERENCE_LOST"[..]),
         (STATUS_REFERENCE, &b"EDGE_REFERENCE_LOST"[..]),
@@ -835,7 +826,6 @@ fn typed_profile_status_record_lists_lost_profile_references() {
         let selection = parse(&chain_with_status(&[120], guid, marker)).unwrap();
         assert!(selection.lost_reference_records.is_empty());
     }
-    // The plain chain has no status record fields.
     assert!(!parse(&chain(false)).unwrap().reference_lost());
 }
 
@@ -949,7 +939,6 @@ fn a_selection_of_sketch_curves_does_not_borrow_a_later_face_recipe() {
         DesignFeatureKind::Extrude,
         80,
     );
-    // The profile selection is the last reference, so no later one bounds it.
     scope
         .try_edit(|draft| {
             draft.frame_length = 192;

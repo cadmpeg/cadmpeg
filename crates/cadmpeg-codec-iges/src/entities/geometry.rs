@@ -38,7 +38,6 @@ const COMPUTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const CURVE_PLANE_NORMAL_EPSILON: f64 = 1.0e-10;
 
 pub(crate) fn curve_is_line(curve: &Curve) -> bool {
-    // PlacedCurve construction bounds the transformed basis chain.
     fn is_line(geometry: &SolvedCurveGeometry) -> bool {
         match geometry {
             SolvedCurveGeometry::Line(_) => true,
@@ -899,8 +898,6 @@ pub(super) fn declared_unit_vector(
     vector: Vector3,
     precision: RealPrecision,
 ) -> Option<Vector3> {
-    // CADIR admission for an IGES unit-vector field uses its declared-real
-    // interval; IGES defines no separate receiver epsilon.
     let normalized = unit_vector(vector)?;
     let values = [vector.x, vector.y, vector.z];
     let components = std::array::from_fn::<_, 3, _>(|offset| {
@@ -922,8 +919,6 @@ pub(super) fn declared_orthogonal_vectors(
     right: Vector3,
     precision: RealPrecision,
 ) -> bool {
-    // The same CADIR policy admits an orthogonal pair when its dot-product
-    // interval contains zero.
     let left_values = [left.x, left.y, left.z];
     let right_values = [right.x, right.y, right.z];
     let left = std::array::from_fn::<_, 3, _>(|offset| {
@@ -951,8 +946,6 @@ fn validate_declared_transform_frame(
     coefficient_intervals: [DeclaredInterval; 9],
     expected_determinant: f64,
 ) -> Result<(), DeclaredTransformFrameError> {
-    // CADIR admission for the IGES Type 124 invariants uses declared-real
-    // intervals; IGES does not define a separate receiver epsilon.
     let columns = std::array::from_fn::<_, 3, _>(|column| {
         [
             coefficient_intervals[column],
@@ -1350,10 +1343,6 @@ pub(crate) struct BoundaryVertexDerivation {
     pub(crate) source_endpoints: Vec<BoundaryVertexSourceEndpoint>,
 }
 
-// The `merge_into` drains on the outcome types take `self` by value: every
-// field a sub-projector returns has to be handed to an accumulator, so an
-// outcome field cannot be dropped silently at the merge site. The accumulator
-// element types are pairwise distinct, so arguments cannot be transposed.
 impl ProjectionOutcome {
     fn merge_into(self, decoded: &mut BTreeSet<u32>, losses: &mut Vec<LossNote>) {
         for sequence in self.decoded {
@@ -2991,8 +2980,6 @@ pub(crate) fn project_geometry(
     for (entry, staged) in type126_entries.iter().zip(staged) {
         commit_type126(entry, staged);
     }
-    // The stanza sequence keeps source order in losses, wire edges, and free
-    // vertices. Each projection admits its model entities before creation.
     super::conics::project(ir, directory, parameters, global, ctx, &mut sequences)?.merge_into(
         &mut decoded,
         &mut losses,
@@ -3033,9 +3020,6 @@ pub(crate) fn project_geometry(
         &mut wire_edges,
     );
 
-    // A valid V5 Type 130 constituent is deferred until its exact offset
-    // carrier has been projected above. The second composite pass consumes
-    // that carrier while retaining each entity's ordered child list.
     super::composite::project_type_130_children(
         ir,
         directory,
@@ -3113,8 +3097,6 @@ pub(crate) fn project_geometry(
         free_geometry::retain_independent(ir, &shell, &entries, &mut sequences);
     }
 
-    // A point recorded from an analytic surface's location stays only where
-    // a vertex stands on it; every other point stays.
     let locations = sequences.points_at(&analytic_surface_locations);
     if !locations.is_empty() {
         let mut vertex_points = HashSet::new();

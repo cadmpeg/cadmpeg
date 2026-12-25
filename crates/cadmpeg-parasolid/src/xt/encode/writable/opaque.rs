@@ -109,7 +109,6 @@ impl<'a> OpaqueCarriers<'a> {
             .collect();
         let mut surface_constructions = BTreeSet::new();
         let mut curve_constructions = BTreeSet::new();
-        // Every carrier with no record, also one that is not opaque.
         let mut unstated: BTreeSet<CarrierId<'_>> = model
             .surfaces
             .iter()

@@ -83,7 +83,6 @@ fn the_first_display_object_of_a_bend_begins_130_or_142_bytes_after_the_flange_b
         let (at, _, _) = with_reader(&bytes, |r| bend_displays_at(r, 0));
         assert_eq!(at, Ok(Some((displays - gap, displays))), "{gap}");
     }
-    // No display object at either distance: the first distance stands.
     let (bytes, _) = block_with_gap(215, 8, 100);
     let (at, _, _) = with_reader(&bytes, |r| bend_displays_at(r, 0));
     let string_end = bend_block_and_flange_block(215, 0).1;

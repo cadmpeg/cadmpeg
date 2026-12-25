@@ -217,7 +217,6 @@ mod tests {
         let mut flagged = head(3, u32::MAX);
         flagged.extend_from_slice(&[0; 8]);
         assert!(listing(&flagged).entries.is_empty());
-        // The text ends before its count; the count has another width.
         for text in [&b"\x14cut"[..], b"\x11wide\0"] {
             let mut bytes = head(3, 2);
             bytes.push(0b01);

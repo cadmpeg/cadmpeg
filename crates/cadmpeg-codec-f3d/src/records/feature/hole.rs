@@ -398,8 +398,6 @@ impl DesignHoleConstruction {
                 }) {
                     return Some(vec![self.position]);
                 }
-                // A point record on a reconstructed plane places the Hole at its
-                // own point; the carrier position is not that point.
                 if let [location] = self.locations.as_slice() {
                     if location.reference_type == POINT_DATA_HOST_POINT
                         && location
@@ -410,8 +408,6 @@ impl DesignHoleConstruction {
                         return Some(vec![location.position]);
                     }
                 }
-                // Records that name no plane and lie at one point, one of
-                // them a face point, place the Hole at that point.
                 let first = self.locations.first()?;
                 (self
                     .locations
@@ -1038,19 +1034,14 @@ mod tests {
 
     #[test]
     fn face_point_carrier_places_a_hole_at_its_record_on_a_reconstructed_plane() {
-        // The plane z = 2 with normal +z; the carrier direction is +z.
         let on_plane = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(entry_points(&on_plane), Some(vec![B]));
-        // A record off the plane places no Hole.
         let off_plane = plane_located(B, [0.0, 0.0, 2.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(entry_points(&off_plane), None);
-        // A plane whose normal is not the carrier direction places no Hole.
         let slanted = plane_located(B, [0.0, 1.5, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         assert_eq!(entry_points(&slanted), None);
-        // Either sign of the normal is parallel to the carrier direction.
         let flipped = plane_located(B, [0.0, 0.0, 2.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
         assert_eq!(entry_points(&flipped), Some(vec![B]));
-        // Axes that are not an orthonormal frame give no normal.
         let scaled = plane_located(B, [0.0, 0.0, 2.0], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(entry_points(&scaled), None);
         let skew = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.6, 0.8, 0.0]);
@@ -1070,7 +1061,6 @@ mod tests {
         two["locations"].as_array_mut().unwrap().push(first);
         let two: DesignHoleConstruction = json::from_value(two).unwrap();
         assert_eq!(entry_points(&two), None);
-        // Another point-data rule never takes its position from the plane.
         let mut other = json::to_value(plane_located(
             B,
             [0.0, 0.0, 2.0],
@@ -1094,7 +1084,6 @@ mod tests {
             entry_points(&carrier(19, ZERO, &[(5, B), (17, B)])),
             Some(vec![B])
         );
-        // Records at different points, or without a face point, select none.
         assert_eq!(entry_points(&carrier(19, ZERO, &[(17, A), (5, B)])), None);
         assert_eq!(entry_points(&carrier(19, A, &[(5, B)])), None);
         assert_eq!(entry_points(&carrier(19, A, &[(5, B), (6, B)])), None);

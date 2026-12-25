@@ -234,7 +234,6 @@ fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
             metadata: PcurveMetadata::general(None, None, None),
         });
     }
-    // (coedge, edge, loop, next coedge about the edge)
     let mut coedges = vec![
         ("base", "base", "outer", "base"),
         ("apex", "apex", "inner", "apex"),

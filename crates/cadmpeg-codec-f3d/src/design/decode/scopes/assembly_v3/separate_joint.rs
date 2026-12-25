@@ -219,7 +219,6 @@ fn names_paths(
             _ => return None,
         }
     }
-    // The kind code and one more u32.
     view.skip(2 * size_of::<u32>())?;
     if view.u8()? != 0 || usize::try_from(view.u32_le()?).ok()? != paths.len() {
         return None;

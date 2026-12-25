@@ -356,8 +356,6 @@ pub(crate) fn project(
         .iter()
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
-    // The features whose own result is in the current state: each Body, and
-    // each member of the Group that changes state and stores a body.
     let current_features = features
         .iter()
         .filter(|feature| {
@@ -370,8 +368,6 @@ pub(crate) fn project(
         .chain(body_containers.keys())
         .cloned()
         .collect::<BTreeSet<_>>();
-    // Top-level sketches outside every Body keep their shapes in `ir.geometry`
-    // as unproduced scope bodies, which `Anchor::Current` holds (§5.5).
     let unproduced_features = features
         .iter()
         .filter(|feature| {
@@ -458,8 +454,6 @@ pub(crate) fn project(
     ir.design.features = features;
     ir.design.parameters = parameters;
     ir.design.spreadsheets = sheets.into_values().collect();
-    // A member of the Group that changes state has its own result, the
-    // bodies of its shape (§5.3).
     for member in grouped {
         let Member::Feature(id) = &member else {
             continue;
@@ -543,7 +537,6 @@ fn places(
         ProductNode::Group(_) | ProductNode::Part(_) | ProductNode::LinkGroup { .. } => false,
     }) {
         let container = crate::native::model_id("occurrence", &link.object, "container");
-        // The occurrences of the link in its other containers repeat these.
         let placed = by_object
             .get(link.object.as_str())
             .into_iter()

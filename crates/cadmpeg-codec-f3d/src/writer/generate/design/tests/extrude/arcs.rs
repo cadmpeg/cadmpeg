@@ -155,7 +155,6 @@ fn a_slot_runs_counterclockwise_from_its_last_curve() {
             entry(2, false)
         ])])
     );
-    // Both lines drawn against the ring.
     let [bottom, right, top, left] = slot([0.0, 0.0], 4.0, 3.0);
     let flip = |line: Draw| match line {
         Draw::Line(a, b) => Draw::Line(b, a),
@@ -315,7 +314,6 @@ fn arcs_outside_a_closed_loop_bound_nothing() {
             },
         ],
     );
-    // An open curve bounds nothing.
     assert_eq!(loops(&stray), Ok(vec![exterior(vec![entry(0, false)])]));
     let open = drawn(
         &id,
@@ -351,18 +349,13 @@ fn loops_with_arcs_that_cross_or_touch_are_refused() {
     let sketch_of = |loops: &[&[Draw]]| drawn(&id, &sketch, &loops.concat());
     let outer = slot([0.0, 0.0], 4.0, 3.0);
     let loops_meet = [
-        // A circle that crosses the right arc.
         sketch_of(&[&outer, &[Draw::Circle([6.5, 0.0], 1.0)]]),
-        // A circle tangent to the right arc from inside.
         sketch_of(&[&outer, &[Draw::Circle([5.0, 0.0], 2.0)]]),
-        // A circle closer to the right arc than the tolerance.
         sketch_of(&[&outer, &[Draw::Circle([5.0 - CONTACT / 2.0, 0.0], 2.0)]]),
-        // A square whose corner lies on the right arc.
         sketch_of(&[
             &outer,
             &polygon(&[[7.0, 0.0], [6.0, 1.0], [5.0, 0.0], [6.0, -1.0]]),
         ]),
-        // A rectangle that crosses the right arc.
         sketch_of(&[
             &outer,
             &polygon(&[[5.0, -0.5], [8.0, -0.5], [8.0, 0.5], [5.0, 0.5]]),
@@ -370,19 +363,16 @@ fn loops_with_arcs_that_cross_or_touch_are_refused() {
     ];
     let disc = [Draw::Circle([0.0, 0.0], 20.0)];
     let holes_meet = [
-        // Two slots that cross.
         sketch_of(&[
             &disc,
             &slot([0.0, 0.0], 4.0, 2.0),
             &slot([0.0, 3.0], 4.0, 2.0),
         ]),
-        // Two slots whose arcs touch.
         sketch_of(&[
             &disc,
             &slot([-6.0, 0.0], 4.0, 2.0),
             &slot([6.0, 0.0], 4.0, 2.0),
         ]),
-        // Two slots whose arcs are closer than the tolerance.
         sketch_of(&[
             &disc,
             &slot([-6.0, 0.0], 4.0, 2.0),
@@ -800,7 +790,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
                 (Sense::Reversed, Sense::Forward)
             };
             let before = (i + n - 1) % n;
-            // (coedge, loop, edge, sense, radial partner).
             coedges.extend([
                 (
                     name(&format!("f{i}-bottom")),
@@ -1167,8 +1156,6 @@ fn a_slot_is_written_as_an_extrude() {
         report.losses
     );
     assert!((depth(&decoded) - SIDE).abs() <= TOLERANCE);
-    // The walk from the left arc `c3`: the left arc, the bottom line, the
-    // right arc, the top line.
     let faces = named_faces(&decoded);
     assert_eq!(faces.len(), 6, "{faces:?}");
     let (left, right) = (cylinder(&faces, "3"), cylinder(&faces, "5"));
@@ -1193,13 +1180,11 @@ fn a_slot_is_written_as_an_extrude() {
         .iter()
         .map(|(primary, _)| *primary)
         .collect::<Vec<_>>();
-    // `c3` has the largest identity; the others follow in drawing order.
     assert!(
         primaries[1] < primaries[2] && primaries[2] < primaries[3] && primaries[3] < primaries[0],
         "{primaries:?}"
     );
     assert!(entries.iter().all(|(_, flag)| *flag == 0), "{entries:?}");
-    // Each curve meets the curve before it in the ring at its start point.
     for (position, (key, record)) in tracked_sides(&design, scope, 4).into_iter().enumerate() {
         assert_eq!(key, 3 + u64::try_from(position).expect("a key"));
         assert_eq!(
@@ -1250,7 +1235,6 @@ fn a_square_with_a_square_hole_is_written_as_an_extrude() {
         "{:#?}",
         report.losses
     );
-    // The hole runs clockwise from its last line `c7` (x = 5).
     let faces = named_faces(&decoded);
     assert_eq!(faces.len(), 10, "{faces:?}");
     for (token, at) in [
@@ -1285,8 +1269,6 @@ fn a_square_with_a_square_hole_is_written_as_an_extrude() {
     assert!(outer.iter().all(|(_, flag)| *flag == 0), "{outer:?}");
     assert!(inner.iter().all(|(_, flag)| *flag == 1), "{inner:?}");
     let sides = tracked_sides(&design, scope, 8);
-    // An exterior line meets the line before it at its start point; a
-    // hole line meets the line before it where the ring starts its run.
     assert_eq!(
         neighbours(sides[0].1),
         (outer[0].0, 1, outer[3].0, outer[1].0)
@@ -1331,7 +1313,6 @@ fn a_circle_with_a_slot_hole_is_written_as_an_extrude() {
         "{:#?}",
         report.losses
     );
-    // The hole runs clockwise from its last curve, the left arc `c4`.
     let faces = named_faces(&decoded);
     assert_eq!(faces.len(), 7, "{faces:?}");
     let outer = cylinder(&faces, "3");

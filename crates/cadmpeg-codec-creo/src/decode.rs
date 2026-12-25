@@ -74,7 +74,6 @@ pub(crate) fn decode(
     surfaces::cone_origins::withhold_unresolved_cone_origins(ctx, &mut scan)?;
     scan.plane_candidates = analytic::planes::PlaneCandidateMemo::on();
     let classification = crate::dialect::classify(&scan)?;
-    // Admit section identities before model construction.
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(scan.framing.sections.len()),
         "admit Creo sections",

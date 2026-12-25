@@ -363,7 +363,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_first_index, u32, "first_index");
 cadmpeg_core::named_optional_field!(
     deserialize_raw_first_index,

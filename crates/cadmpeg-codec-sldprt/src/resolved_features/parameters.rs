@@ -349,8 +349,6 @@ pub(crate) fn enrich_parameters<'a>(
             feature.parameters.entry(name).or_insert(expression);
         }
     }
-    // Keep the named cell in the parameter roster, without fabricating a
-    // numeric expression, so later parameters retain their identities.
     for (history, feature, name) in unread {
         let Some(name) = cadmpeg_core::text::NonBlankString::new(name) else {
             continue;

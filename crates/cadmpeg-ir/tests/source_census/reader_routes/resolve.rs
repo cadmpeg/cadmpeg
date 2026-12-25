@@ -319,9 +319,6 @@ fn resolve_absolute_path(
     if external_root(first) {
         return external(source_path, segments, true, index);
     }
-    // A leading `::` starts at the crate or extern prelude root. Lexical
-    // imports in the current source module must not rewrite it: consulting
-    // them would let an unrelated alias certify an absolute path.
     let root_path = module_context_path(source_path, &[], index);
     let Some(symbol) = index.lookups().symbols(&root_path, &[], first).first() else {
         return ResolvedPath::Unknown;

@@ -167,7 +167,6 @@ fn failing_candidate_tower(levels: usize) -> Vec<u8> {
             .expect("a pad keeps the frame length ASCII");
         let mut candidate = vec![0x7c, 0x02];
         candidate.extend_from_slice(&total_len.to_le_bytes());
-        // 128 declared entries; the frame holds 127.
         candidate.extend_from_slice(&[0xd1, 0x80]);
         for entry in PREFIX {
             candidate.push(u8::try_from(entry.len() + 1).expect("fixture entry length"));

@@ -121,7 +121,6 @@ impl TryFrom<Vec<ElementMapNodeWire>> for ElementMapNodes {
     fn try_from(wire_nodes: Vec<ElementMapNodeWire>) -> Result<Self, Self::Error> {
         let mut nodes = Vec::new();
         for (position, wire) in wire_nodes.into_iter().enumerate() {
-            // Every position is below the vector's representable length.
             let expected_index = position + 1;
             if wire.index != expected_index {
                 return Err(format!(

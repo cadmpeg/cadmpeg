@@ -152,8 +152,6 @@ pub(crate) fn stated_parameters<'l>(
         .iter()
         .map(|name| (name.id.as_str(), name))
         .collect::<HashMap<_, _>>();
-    // A fully framed real witnesses the compact header unless another
-    // scalar establishes a different width.
     let compact_header = 'header: {
         let mut compact = false;
         for scalar in &lane.scalars {
@@ -602,8 +600,6 @@ pub(super) fn only_assignments(
     declarations: usize,
     fits: impl Fn(usize, usize) -> bool,
 ) -> Vec<Option<usize>> {
-    // `forward[t][d]`: the tokens up to `t` have an assignment that gives
-    // `t` the declaration `d`; `backward[t][d]`: the tokens from `t` on.
     let mut forward = Vec::<Vec<bool>>::new();
     for token in 0..tokens {
         let previous = forward.last();

@@ -152,7 +152,6 @@ fn a_refused_zero_entity_carrier_drops_the_curves_of_its_support_records() {
     let mut bytes = vec![0u8; 16];
     bytes[..8].copy_from_slice(crate::container::OUTER_MAGIC);
     let stream = zero_entity_support_stream();
-    // The stream holds a plane carrier and its support record.
     let support = stream[0x6a + 12..].to_vec();
     bytes.extend(stream);
     let carrier = bytes.len();
@@ -169,7 +168,6 @@ fn a_refused_zero_entity_carrier_drops_the_curves_of_its_support_records() {
     )
     .id()
     .unwrap();
-    // The refused support record is the fourth framed record.
     let curve = crate::resource::compose_u32_id(
         &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "support-curve"),
         4,
@@ -213,7 +211,6 @@ fn a_refused_zero_entity_carrier_charges_the_faces_of_the_closed_topology() {
     nurbs[167..175].copy_from_slice(&f64::NAN.to_le_bytes());
     bytes.extend(nurbs);
     bytes.extend(support);
-    // The face record is the third framed record.
     let face = cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "topology-face"),
         3,
@@ -237,7 +234,6 @@ fn a_refused_zero_entity_carrier_charges_the_faces_of_the_closed_topology() {
 #[test]
 fn an_e5_face_record_outside_a_parsed_graph_is_given_up() {
     let mut face = Vec::new();
-    // A face record that states no loop.
     append_e5_record(&mut face, 0x00, 41, &[0x81]);
     let result = decode(e5_catpart_appending(&face));
     let charges = undecoded(&result);

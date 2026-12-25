@@ -228,10 +228,6 @@ pub fn has_text_magic(bytes: &[u8]) -> bool {
     digits >= 3 && bytes.get(digits) == Some(&b' ')
 }
 
-// ---------------------------------------------------------------------------
-// Primitive fields
-// ---------------------------------------------------------------------------
-
 mod plane_pcurves;
 mod segments;
 
@@ -339,10 +335,6 @@ impl<'a> FieldReader<'a> {
         Ok(payload)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Header parsing
-// ---------------------------------------------------------------------------
 
 /// Split one header line into whitespace-separated fields.
 fn header_line<'a>(bytes: &'a [u8], pos: &mut usize, what: &str) -> Result<&'a [u8], StreamError> {
@@ -591,8 +583,6 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
                     kind: StreamDiagnosticKind::Metadata,
                     error,
                 });
-                // The newline frames this entire metadata line. A damaged
-                // count does not justify guessing the next string boundary.
                 if !framed {
                     cursor = line2.len();
                     break;
@@ -692,10 +682,6 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
     })
 }
 
-// ---------------------------------------------------------------------------
-// Record framing
-// ---------------------------------------------------------------------------
-
 fn record_error_reason(name: &str, description: &'static str) -> String {
     format!("record `{name}` {description}")
 }
@@ -710,7 +696,6 @@ pub fn parse_container(bytes: &[u8]) -> Result<(TextHeader, KernelFamily), Strea
         .next()
         .and_then(|marker| std::str::from_utf8(marker).ok())
         .and_then(KernelFamily::of_end_record)
-        // Full parsing reports the missing terminator line.
         .unwrap_or_else(|| header.save_format_branch());
     Ok((header, branch))
 }
@@ -727,8 +712,6 @@ fn is_sequence_number(field: &str) -> bool {
 pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, StreamFailure> {
     let mut pos = 0usize;
     let header = parse_header(bytes, &mut pos)?;
-    // Length conversion into the binary centimetre convention: the stream
-    // stores lengths in `scale` millimetres per unit.
     let mut scale = header.scale().get();
     let mut segment_scales = vec![(0, scale)];
     let mut record_count = header.record_count;
@@ -761,7 +744,6 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         "preflight SAT header entities",
     )
     .map_err(StreamFailure::from_operation)?;
-    // Record name field, then payload fields until the terminator.
     'stream: loop {
         let table_complete = terminator.is_some()
             || record_count.is_some_and(|count| {
@@ -780,9 +762,6 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                     return Err(error)
                 }
                 Err(error) => {
-                    // `next_header` admits only a first line of four decimal
-                    // words, so a save-format word past `u32` is the one
-                    // well-formed header that selects no native layout.
                     let layout = bytes[next..]
                         .split(|byte| is_ws(*byte))
                         .find(|word| !word.is_empty())
@@ -853,7 +832,6 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             }
             break 'stream;
         }
-        // Payload fields until the `#` terminator.
         prims.clear();
         let mut subtype_depth = 0usize;
         loop {
@@ -1067,10 +1045,6 @@ fn lex_prim(
     }
     Ok(Prim::Word(field.into_owned()))
 }
-
-// ---------------------------------------------------------------------------
-// Typing: per-head shape grammars
-// ---------------------------------------------------------------------------
 
 /// One typed field slot of a fixed-shape record ([`asm.md` §5, §6]).
 #[derive(Clone, Copy)]
@@ -1550,10 +1524,6 @@ fn try_shape(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Construction grammars (subtype scopes)
-// ---------------------------------------------------------------------------
-
 /// Coordinate domain of one B-spline curve block.
 #[derive(Clone, Copy)]
 enum BsKind {
@@ -1836,8 +1806,6 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
         "plane" => {
             cur.bump();
             push_token!(cur, out, Token::Ident("plane".into()));
-            // The reference vector scales the plane coordinates, which take
-            // the stream unit; it is not a length itself.
             for slot in [Slot::P, Slot::VUnit, Slot::VUnit, Slot::UvSense] {
                 take_slot(cur, slot, out)?;
             }
@@ -2121,10 +2089,6 @@ fn fallback_scope(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()>
     }
 }
 
-// ---------------------------------------------------------------------------
-// Head shape tables
-// ---------------------------------------------------------------------------
-
 mod legacy;
 
 use Slot::{DLen, DLenSentinel, OptB, Sense, Sides, Sub, UvSense, VLen, VUnit, B, D, L, P, R, S};
@@ -2204,13 +2168,7 @@ fn head_shapes(head: &str) -> &'static [&'static [Slot]] {
             P, VUnit, DLen, DLen, VUnit, UvSense, OptB, OptB, OptB, OptB
         ]],
         "spline" => &[shape![Sense, Sub, OptB, OptB, OptB, OptB]],
-        "pcurve" => &[
-            // Ref form: nonzero discriminator, intcurve reference, interval.
-            shape![L, R, D, D],
-            // Wrapped form: zero discriminator, wrapper boolean, one balanced
-            // subtype, interval.
-            shape![L, Sense, Sub, D, D],
-        ],
+        "pcurve" => &[shape![L, R, D, D], shape![L, Sense, Sub, D, D]],
         "rgb_color" => &[shape![R, R, D, D, D, D], shape![R, R, D, D, D]],
         "ATTRIB_CUSTOM" => &[shape![R, R, S, L, D], shape![R, R, S, L, L, L, S]],
         "DXID" => &[shape![R, R, S, S]],
@@ -2484,7 +2442,6 @@ mod tests {
         assert_eq!(acis.terminator, KernelFamily::Acis);
         assert_eq!(acis.header.save_format_version, 700);
         assert!(approx(acis.header.scale().get(), 25.4));
-        // No asmheader record: the first record is `body` at index 0.
         assert_eq!(acis.records[0].head(), "body");
         assert_eq!(acis.records[0].index, 0);
     }
@@ -2513,7 +2470,6 @@ mod tests {
         assert_eq!(header.save_format_version, Some(23200));
         assert_eq!(header.entity_count, Some(2));
         assert_eq!(header.flags, Some(2));
-        // The token values were converted; the reported unit is centimetres.
         assert_eq!(header.scale, Some(10.0));
         let expected_resabs_cm = stream.header.resabs().unwrap().get() / 10.0;
         assert_eq!(header.linear, Some(expected_resabs_cm));
@@ -2765,7 +2721,6 @@ mod tests {
             stream.records[0].tokens[5],
             Token::Str("a b\nc d e".to_string())
         );
-        // The tabled ATTRIB_CUSTOM shape types the trailing value as DOUBLE.
         assert_eq!(stream.records[0].tokens[6], Token::Long(1));
         assert!(matches!(stream.records[0].tokens[7], Token::Double(v) if approx(v, 7.0)));
 
@@ -2881,7 +2836,6 @@ mod tests {
 
     #[test]
     fn position_slots_coalesce_three_numbers_with_unit_conversion() {
-        // Header scale 1 (millimetres): centimetre conversion divides by 10.
         let stream = parse(&asm_stream("point $-1 -1 $-1 180 30 20 #\n")).expect("point");
         let Token::Position(p) = &stream.records[0].tokens[3] else {
             panic!("position token expected");
@@ -2891,7 +2845,6 @@ mod tests {
 
     #[test]
     fn range_bound_words_and_logical_words_type_by_slot_class() {
-        // `F` in a straight-curve range slot is a present bound: TRUE + value.
         let stream = parse(&asm_stream(
             "straight-curve $-1 -1 $-1 0 0 0 10 0 0 F 0 F 1 #\n",
         ))
@@ -2901,14 +2854,12 @@ mod tests {
         assert!(matches!(tokens[6], Token::Double(v) if approx(v, 0.0)));
         assert_eq!(tokens[7], Token::True);
         assert!(matches!(tokens[8], Token::Double(v) if approx(v, 1.0)));
-        // `I` is an absent bound with no value.
         let stream = parse(&asm_stream(
             "straight-curve $-1 -1 $-1 0 0 0 10 0 0 I I #\n",
         ))
         .expect("straight unbounded");
         let tokens = &stream.records[0].tokens;
         assert_eq!(&tokens[5..], [Token::False, Token::False]);
-        // In an untabled head, `F` is the plain logical FALSE.
         let stream = parse(&asm_stream("mystery $-1 -1 F T #\n")).expect("mystery");
         assert_eq!(
             &*stream.records[0].tokens,
@@ -2967,13 +2918,10 @@ mod tests {
             assert_eq!(tokens[6], Token::Ident(name.into()));
             assert_eq!(tokens[7], Token::Ident("nubs".into()));
             assert_eq!(tokens[8], Token::Long(1));
-            // The closure word is an enumeration token, not an identifier.
             assert_eq!(tokens[9], Token::Enum(0));
             assert_eq!(tokens[10], Token::Long(2));
-            // Knot values are doubles even when written as bare integers.
             assert!(matches!(tokens[11], Token::Double(v) if approx(v, 0.0)));
             assert_eq!(tokens[12], Token::Long(1));
-            // The record ends with the two interval doubles.
             assert!(matches!(tokens[tokens.len() - 1], Token::Double(_)));
             assert!(matches!(tokens[tokens.len() - 2], Token::Double(_)));
         }
@@ -2981,8 +2929,6 @@ mod tests {
 
     #[test]
     fn exact_int_cur_grammar_types_the_cache_and_scales_control_points() {
-        // Header scale 25.4 (inches): control points convert x2.54, knots and
-        // parameters stay unscaled.
         let text = "700 0 1 0 \n30 Autodesk Translation Framework 21 ASM 232.4.0.65535 OSX 24 \
                     Fri Jul 17 14:48:06 2026 \n25.4 1e-06 1.0e-10 \nintcurve-curve $-1 -1 $-1 \
                     forward { exact_int_cur 23100 full nubs 1 open 2 0 1 1 1 1 2 3 4 5 6 0 \
@@ -2994,7 +2940,6 @@ mod tests {
         assert_eq!(tokens[6], Token::Long(23100));
         assert_eq!(tokens[7], Token::Enum(0));
         assert_eq!(tokens[8], Token::Ident("nubs".into()));
-        // Knot value stays unscaled; the first control point scales.
         assert!(matches!(tokens[12], Token::Double(v) if approx(v, 0.0)));
         let cp0 = tokens
             .iter()
@@ -3005,7 +2950,6 @@ mod tests {
             .nth(2)
             .expect("first control coordinate");
         assert!(approx(cp0, 2.54));
-        // The extension words are enumeration tokens.
         assert_eq!(
             tokens.iter().filter(|t| **t == Token::Enum(0)).count(),
             4 // full + open + UNEXTENDED x2
@@ -3115,7 +3059,6 @@ mod tests {
         ))
         .expect("untabled");
         let tokens = &stream.records[0].tokens;
-        // Field-for-token fidelity: 12 fields, 12 tokens.
         assert_eq!(tokens.len(), 12);
         assert_eq!(tokens[3], Token::Ident("keep".into()));
         assert_eq!(tokens[5], Token::Str("abc".to_string()));
@@ -3193,8 +3136,6 @@ mod tests {
             .nth(ordinal)
             .map(|(pos, _)| pos)
             .expect("BS2 marker");
-        // Degree 1, two unique knots: marker, degree, closure, count, two
-        // knot pairs, then two poles.
         tokens[marker + 8..marker + 12]
             .iter()
             .map(|token| match token {
@@ -3206,8 +3147,6 @@ mod tests {
 
     #[test]
     fn plane_support_pcurve_lengths_take_the_stream_unit() {
-        // A plane support's pcurve stores lengths; a cone support's pcurve
-        // stores a generator coordinate and an angle.
         let stream = parse(&inch_stream(
             "intcurve-curve $-1 -1 $-1 forward { int_int_cur 23100 full nubs 1 open 2 0 1 1 1 \
              1 2 3 4 5 6 0 plane 0 0 0 0 0 1 1 0 0 reverse_v I I I I cone 0 0 0 0 0 1 1 0 0 1 \

@@ -96,7 +96,6 @@ fn dimension_parameter(at_28: u16, at_30: u16, placed: bool) -> Vec<u8> {
     bytes.extend(inline_declaration("sgPointHandle"));
     bytes.extend(2_u16.to_le_bytes());
     put_u32(&mut bytes, 0xffff_ffff);
-    // The name object takes index 2 and the declaration class index 3.
     bytes.extend(0x8003_u16.to_le_bytes());
     bytes.extend(3_u16.to_le_bytes());
     put_u32(&mut bytes, 0xffff_ffff);

@@ -160,8 +160,6 @@ impl<'a> Plan<'a> {
     pub(super) fn of(ir: &'a CadIr, schema: StepSchema) -> Self {
         let mut plan = Self::default();
         let drawings = &ir.model.drawings;
-        // The flat texts and their links are PMI, and no camera can satisfy the
-        // rules of the older schemas.
         if !schema.supports_semantic_pmi() {
             for drawing in drawings {
                 plan.charges
@@ -771,7 +769,6 @@ impl<'a> Writer<'_, 'a> {
                 let own = stated(&sheet.number)
                     .filter(|number| numbers.get(*number) == Some(&false))
                     .map(str::to_owned);
-                // One sheet can have the identifier that states nothing.
                 let blank = (sheet.number.is_none() && !unnumbered).then(String::new);
                 unnumbered |= blank.is_some();
                 let number = own.or(blank).unwrap_or_else(|| {

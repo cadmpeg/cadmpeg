@@ -126,7 +126,6 @@ fn section(cur: &mut Cur<'_>, parameter: f64) -> Option<Section> {
                 return None;
             }
             let [low, high] = bounds(cur)?;
-            // The second axis is `normal x major` for a circle.
             let minor = Point3::new(
                 n[1] * major.z - n[2] * major.y,
                 n[2] * major.x - n[0] * major.z,
@@ -179,7 +178,6 @@ fn boundary_rows(surface: &NurbsSurface, tolerance: f64) -> Option<[Vec<Point3>;
         let first = surface.pole(u, 0)?.get();
         let last = surface.pole(u, degree)?.get();
         for (v, step) in (1..v_degree).zip(1..degree) {
-            // Equally spaced Bezier poles are a linear function of v.
             let t = f64::from(v) / f64::from(v_degree);
             let linear = Point3::new(
                 first.x + (last.x - first.x) * t,

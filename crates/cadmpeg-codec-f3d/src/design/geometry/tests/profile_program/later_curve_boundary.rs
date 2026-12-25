@@ -143,7 +143,6 @@ fn two_rings_on_one_face_define_no_selection() {
 #[test]
 fn several_qualifying_faces_define_no_selection() {
     let (sketch, _) = divided_circle(false);
-    // Two squares share their bottom edge; every other curve is later.
     let entities = lines(
         &sketch,
         &[

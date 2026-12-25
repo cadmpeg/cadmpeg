@@ -365,7 +365,6 @@ impl Inputs<'_> {
             pull => {
                 let direction = unit(sketch::numbers3(pull)?)?;
                 let offset = cross(normal, direction);
-                // A pull off the plane normal has no neutral pull frame.
                 if sketch::dot(offset, offset).sqrt() > DRAFT_PULL_PARALLEL {
                     return None;
                 }
@@ -697,8 +696,6 @@ impl Inputs<'_> {
         if signed < 0.0 {
             direction = direction.map(|component| -component);
         }
-        // A negative spacing is carried by the direction. Binding the name
-        // would keep that flip and also emit the negative expression.
         let pitch = if spacing >= 0.0 {
             super::bind::length_link(self.scope, spacing_expr, spacing)
                 .or_else(|| make::length(spacing))?
@@ -757,8 +754,6 @@ impl Inputs<'_> {
         let (left, sides) = match pattern.get("alignment").and_then(Value::as_str) {
             None | Some("right") => (false, RunSides::One),
             Some("left") => (true, RunSides::One),
-            // The copies alternate about the seed, the first on the positive
-            // side.
             Some("center") => (
                 false,
                 RunSides::Symmetric {
@@ -772,8 +767,6 @@ impl Inputs<'_> {
         if (total < 0.0) != (left != reversed) {
             axis = axis.map(|component| -component);
         }
-        // The axis carries the sign of a negative angle, so its span is the
-        // literal magnitude and binds no parameter.
         let span = if total < 0.0 {
             make::angle(-total)?
         } else {
@@ -989,7 +982,6 @@ impl Inputs<'_> {
             Hand::Right
         };
         let output = make::output(record, self.bodies);
-        // The helix starts on the frame's x axis.
         let placed = make::frame(FrameValue::from_axes(
             make::point3(base)?,
             axis,
@@ -1029,8 +1021,6 @@ impl Inputs<'_> {
                     .get(*field)
                     .is_some_and(|value| !value.is_null() && value != &json!([]))
             });
-        // Rails reshape the sections evenly unless the source asks for the
-        // fit across the rails, which has no neutral form.
         let scale_fit = record
             .get("rail_fit")
             .is_none_or(|fit| fit.is_null() || fit.as_str() == Some("scale"));

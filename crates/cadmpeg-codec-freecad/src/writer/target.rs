@@ -193,8 +193,6 @@ fn construct(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         return super::synthesis::plan(input);
     }
     match super::parametric::plan(ir) {
-        // Only a design without a FreeCAD form gives way to its bodies: a
-        // limit, a cancellation, or a malformed document refuses the write.
         Err(CodecError::NotImplemented(reason)) if !ir.geometry.bodies.is_empty() => {
             super::synthesis::plan_without_history(input, &reason)
         }
@@ -231,8 +229,6 @@ pub(crate) fn uncarried_digest(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
 ) -> Result<Sha256Digest, CodecError> {
-    // FCStd retains no whole-file source image, so no unknown record is
-    // excluded as one.
     let digest = cadmpeg_ir::hash::document_local_sha256_without_carried(
         ctx,
         ir,
@@ -350,8 +346,6 @@ fn finish(
         )),
     }
     losses.extend(outcome.losses);
-    // The patched archive holds every record of the retained graph; a
-    // namespace of another format has no place in it.
     let mut native = NativeDispositions::dropped("which the FCStd writer does not write");
     native.namespace("fcstd", NativeDisposition::Written);
     outcome.omitted.declare(&mut native);
@@ -514,7 +508,6 @@ fn read_entries(
     ctx: &DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
 ) -> Result<(Vec<Retained>, Vec<String>), CodecError> {
-    // A malformed record must still reach the per-member recovery below.
     if let Ok(Some(entries)) = crate::native::entry_read::checked_entries(ctx, namespace) {
         return Ok((
             entries

@@ -1308,7 +1308,6 @@ pub fn link_committed(
     else {
         return Ok(false);
     };
-    // The arena is in identity order only once the document is finalized.
     let found = match arena.binary_search_by(|stub| stub.id().cmp(id)) {
         Ok(at) => Some(at),
         Err(_) => arena.iter().position(|stub| stub.id() == id),

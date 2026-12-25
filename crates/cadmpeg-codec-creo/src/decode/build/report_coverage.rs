@@ -753,7 +753,6 @@ mod tests {
     #[test]
     fn each_short_feature_table_gives_up_its_unread_rows_as_one_part() {
         let mut scan = crate::test_support::empty_container_scan();
-        // A definition read twice at one offset holds one set of tables.
         scan.features.definitions = vec![
             definition_with_short_tables(),
             definition_with_short_tables(),
@@ -773,8 +772,6 @@ mod tests {
         assert!(losses
             .iter()
             .all(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()));
-        // Each part runs from the first unread row to the next table label or
-        // to the end of the definition.
         let expected = [
             (
                 110,

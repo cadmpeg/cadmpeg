@@ -85,8 +85,6 @@ fn compact_wide_scope_fixture(
             bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
     }
-    // The 850-byte scope: its two limit owners after the count at 526, then
-    // the locator count at 552 and the locators at 556 and 567.
     bytes[526..530].copy_from_slice(&2_u32.to_le_bytes());
     bytes[552..556].copy_from_slice(&2_u32.to_le_bytes());
     for (at, target) in [(530, 54_u32), (541, 55), (556, 64), (567, 67)] {
@@ -190,11 +188,9 @@ fn compact_wide_assemble_scope_reads_owners_frames_and_wide_operand_paths() {
     );
     assert_eq!(paths[1].link().locator_record_index, 67);
 
-    // The owners are the first four reference members, not the last.
     let (bytes, scope, owners) = compact_wide_scope_fixture(false);
     assert!(read(&bytes, &scope, &owners).is_none());
 
-    // The limit-owner run names the fifth and sixth owners.
     let (mut bytes, scope, owners) = compact_wide_scope_fixture(true);
     bytes[531] = 53;
     assert!(read(&bytes, &scope, &owners)
@@ -202,7 +198,6 @@ fn compact_wide_assemble_scope_reads_owners_frames_and_wide_operand_paths() {
         .operand_frames()
         .is_none());
 
-    // A malformed locator leaves the frames without qualifiers.
     let (mut bytes, scope, owners) = compact_wide_scope_fixture(true);
     bytes[850 + 11 + 39] = 4;
     let alignment = read(&bytes, &scope, &owners).expect("frames still read");
@@ -224,7 +219,6 @@ fn compact_wide_operand_flag_is_the_frame_sense() {
         })
         .unwrap()
     };
-    // 0: the operand frames mate with their z axes aligned; 1: opposed.
     for (flag, sense) in [
         (0, DesignJointFrameSense::Aligned),
         (1, DesignJointFrameSense::Opposed),

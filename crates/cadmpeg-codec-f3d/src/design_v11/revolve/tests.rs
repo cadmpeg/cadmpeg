@@ -121,7 +121,6 @@ fn a_second_angle_is_the_start_and_a_symmetric_one_is_each_side() {
         revolve(&sides).span,
         Some(between(amount(0.4), amount(1.2)))
     );
-    // A start against a negative angle lies on the side of side one.
     two["second_side"]["angle"] = cadmpeg_core::json!(-0.4);
     let within = stated(&two);
     assert!(within.complete());

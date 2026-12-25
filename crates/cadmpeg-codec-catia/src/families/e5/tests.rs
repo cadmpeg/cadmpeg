@@ -1006,8 +1006,6 @@ fn a_result_without_a_readable_surface_keeps_the_other_carriers() {
 
 #[test]
 fn a_face_without_a_complete_boundary_leaves_the_other_faces() {
-    // A loop without a reading, and a surface without a reading under vertices
-    // that no other face places.
     for broken in [94, 51] {
         let stream = two_squares_without_record(broken);
         let result = decode_part(object_main_catpart(&stream));
@@ -1065,7 +1063,6 @@ fn a_nested_body_replaces_an_e5_result_that_it_covers() {
     use crate::loss::CatiaLossCode::{
         TopologyE5NestedSpineFallback as Fallback, TopologyE5NestedSpineWithheld as Withheld,
     };
-    // The nested body is one unit square at `z = 0`.
     let one_surface = two_sided_square_stream(1, |id| (id == 51).then(|| vec![0]));
     for (stream, e5_faces, faces, code) in [
         (two_squares_without_record(94), 1, 1, Fallback),
@@ -1258,7 +1255,6 @@ fn charges(result: &cadmpeg_ir::codec::DecodeResult, code: crate::loss::CatiaLos
 
 #[test]
 fn a_jet_with_a_native_subrange_transfers_the_body_with_a_loss() {
-    // The first UV line as a jet on the knots 0 and 2, cut to the range 0 to 1.
     let jet = rewritten_torus_stream(|class, id, line| {
         if (class, id) != (0x96, 60) {
             return None;
@@ -1408,7 +1404,6 @@ fn e5_offset_carriers_keep_the_chart_of_their_base() {
 #[test]
 fn e5_d8_offset_result_measures_its_section_from_the_base() {
     let jets = |stream: &[u8]| crate::families::e5::records::e5_rolling_ball_jets(stream).len();
-    // The fixture stores section radius 2 and tail radius 2 with sense -1.
     let offset = |distance: f64| {
         let mut payload = vec![0x82, 0xaa, 0x80];
         payload.extend_from_slice(&le_f64(distance));
@@ -1421,7 +1416,6 @@ fn e5_d8_offset_result_measures_its_section_from_the_base() {
     assert_eq!(jets(&offset(0.0)), 1);
     assert_eq!(jets(&offset(0.5)), 0);
     let mut shifted = offset(0.5);
-    // Three tail fields state the radius; the base radius is 1.5.
     let end = e5_d8_rolling_ball_stream().len() - 3;
     for at in [end - 8, end - 28, end - 36] {
         shifted[at..at + 8].copy_from_slice(&le_f64(1.5));
@@ -1431,7 +1425,6 @@ fn e5_d8_offset_result_measures_its_section_from_the_base() {
 
 #[test]
 fn e5_d8_section_lies_inside_its_maximal_limits() {
-    // The section limits, the radius, the sense, and the maximal limits.
     let end = e5_d8_rolling_ball_stream().len() - 3;
     let assumed = |fields: &[(usize, f64)]| -> Vec<bool> {
         let mut stream = e5_d8_rolling_ball_stream();

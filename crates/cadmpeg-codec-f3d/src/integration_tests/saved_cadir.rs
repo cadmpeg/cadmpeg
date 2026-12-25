@@ -423,7 +423,6 @@ fn each_patched_edit_writes_the_same_file_from_the_decode_and_from_cadir() {
             "point",
             &carriers,
             Box::new(|ir| {
-                // CADIR JSON holds the negative zero as zero.
                 let at = ir.geometry.points[0].position().get();
                 ir.geometry.points[0].set_position(
                     FinitePoint3::new(Point3::new(at.x + 1.0, at.y, -0.0)).expect("finite"),
@@ -600,7 +599,6 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
         )
         .expect("compacted decode");
     let (ir, report, fidelity) = decoded.into_parts();
-    // Serialize and deserialize both document and sidecar.
     let ir_json = ir.to_canonical_json().expect("serialize ir");
     let mut sidecar_bytes = Vec::new();
     cadmpeg_ir::source_fidelity::DecodeSidecar::write_bound(
@@ -618,7 +616,6 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
     .expect("deserialize sidecar");
     let restored_fidelity = restored_sidecar.fidelity.expect("sidecar fidelity");
 
-    // Verify writer/target restoration recovers all omitted source-backed arenas.
     let image = cadmpeg_ir::codec::write::EncodeInput::new(&restored_ir, Some(&restored_fidelity))
         .kept_image(crate::ids::FILE_SOURCE_IMAGE_ID)
         .expect("the sidecar keeps the source image");
@@ -651,7 +648,6 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
         full_native.body_native_keys
     );
 
-    // Apply a neutral geometry edit and patch via source_image.
     let orig = restored_ir.geometry.points[0].position().get();
     restored_ir.geometry.points[0].set_position(
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(

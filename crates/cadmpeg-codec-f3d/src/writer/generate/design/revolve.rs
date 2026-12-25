@@ -126,9 +126,6 @@ pub(super) fn plan<'a>(
     new_solid(&revolve.output)?;
     let result = body
         .map(|body| {
-            // The scope frame stores the solid flag, and a full turn of a
-            // sheet has the faces of the solid: the face row cannot tell
-            // them apart.
             let kind = target
                 .geometry
                 .bodies
@@ -363,8 +360,6 @@ fn beside(
             } => {
                 let (a, b) = (line.side(at(start)?), line.side(at(end)?));
                 let center = line.side(at(center)?);
-                // The arc reaches its extremes across the line where it
-                // passes the left and the right normal of the line.
                 let left = line.direction[0].portable_atan2(-line.direction[1]);
                 let spans =
                     |angle: f64| (angle - angles[0]).rem_euclid(TAU) <= angles[1] - angles[0];

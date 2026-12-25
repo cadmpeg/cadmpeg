@@ -205,7 +205,6 @@ impl TryFrom<PositionWire> for SketchReferencePosition {
 
 #[cfg(test)]
 mod tests {
-    // Source fixtures and wire assertions construct checked positions directly.
     use super::{
         OperationPayload, SketchReferenceCount, SketchReferenceField, SketchReferencePosition,
     };
@@ -323,22 +322,16 @@ mod tests {
     }
     #[test]
     fn a_stated_zero_count_is_the_implicit_form_and_never_a_declared_one() {
-        // Count byte zero states no count. The field carries its terminal
-        // alone, so the effective count is one, and that one is the form's own
-        // cardinality, not a floored zero: the implicit form and a declared
-        // count of one are distinct values.
         let implicit = SketchReferenceCount::from_count_byte(0);
         assert_eq!(implicit, SketchReferenceCount::Implicit);
         assert_eq!(implicit.effective().get(), 1);
         assert_ne!(implicit, SketchReferenceCount::from_count_byte(1));
         assert_eq!(implicit.count_byte(), 0);
 
-        // A second ordinal has no place in an implicit field.
         assert!(SketchReferencePosition::new(implicit, 1)
             .unwrap_err()
             .contains("ordinal"));
 
-        // The explicit form refuses a zero count byte at the source.
         let zero_count_byte = b"\x01\x00\x01\x00\x00\x00\xf0\x42\x01\x00\x00\x00";
         assert!(SketchReferenceField::read(
             OperationPayload::new(zero_count_byte, 100, "SKETCH").unwrap(),

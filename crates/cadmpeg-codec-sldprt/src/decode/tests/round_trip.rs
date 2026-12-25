@@ -52,8 +52,6 @@ fn decode_encode_is_equivariant_under_rigid_motion() {
         },
     ];
 
-    // The `.sldprt` semantic writer refuses a body or face name without a
-    // material, so strip the labels the round trip does not exercise here.
     let prepare = |ir: &mut cadmpeg_ir::document::CadIr| {
         ir.geometry.bodies[0].name = None;
         ir.geometry
@@ -191,7 +189,6 @@ fn decode_is_equivariant_under_rigid_translation() {
     let base_out = encode_decode(&base);
     let moved_out = encode_decode(&moved);
 
-    // Topology is invariant under a rigid motion.
     assert_eq!(
         base_out.geometry.faces.len(),
         moved_out.geometry.faces.len()
@@ -205,7 +202,6 @@ fn decode_is_equivariant_under_rigid_translation() {
         moved_out.geometry.vertices.len()
     );
 
-    // Point positions of the moved decode equal the base decode shifted by t.
     let base_positions = sorted_point_positions(&base_out);
     let moved_positions = sorted_point_positions(&moved_out);
     assert_eq!(base_positions.len(), moved_positions.len());
@@ -239,7 +235,6 @@ fn authored_with_retained_native_envelope_cube_reaches_encode_decode_fixpoint() 
     let second_hash = crate::test_support::document_local_sha256(&second).unwrap();
     assert_eq!(first_hash, second_hash, "round trip is not a fixed point");
 
-    // Value golden: the cube's record families and counts, asserted directly.
     assert_eq!(first.ir().geometry.bodies.len(), 1);
     assert_eq!(first.ir().geometry.faces.len(), 6);
     assert_eq!(first.ir().geometry.edges.len(), 12);

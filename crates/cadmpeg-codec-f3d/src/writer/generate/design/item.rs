@@ -656,8 +656,6 @@ impl<'a, 'p> Rows<'a, 'p> {
             .sketch(&self.target.design.sketch_entities)
             .ok_or(SKETCH_NOT_WRITTEN)?;
         let items = &self.sketches.items;
-        // The item of a sketch that a feature keeps stands just before the
-        // feature's own.
         let after = items
             .iter()
             .take_while(|item| {

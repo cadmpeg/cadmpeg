@@ -755,8 +755,6 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                     && face_outlines_cover_caps(&caps, outlines, tolerance)
             };
             if !repeats_caps(&selected, &outlines) {
-                // The caps lie on the other side of their plane from the
-                // height of the faces.
                 let along = if reversed { height } else { -height };
                 let Some(facing) = selected
                     .iter()

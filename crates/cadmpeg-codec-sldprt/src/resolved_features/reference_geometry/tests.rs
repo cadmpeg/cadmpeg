@@ -165,7 +165,6 @@ fn repeated_block_instances_pair_definition_indices_with_definitions_in_stream_o
 
     let paired = definitions_by_index(&[0x20, 0x15, 0x20], &[650, 700]);
     assert_eq!(paired, HashMap::from([(0x15, 650), (0x20, 700)]));
-    // One index cannot tell which of two definitions it names.
     assert!(definitions_by_index(&[0x20], &[650, 700]).is_empty());
 }
 

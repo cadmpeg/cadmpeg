@@ -505,7 +505,6 @@ fn of_open_group(
                 if first {
                     selected_rings.push(rings);
                 }
-                // The further regions compose the first one.
                 let composed = first && !group.further.is_empty();
                 if composed || !held || exterior.len() != 1 {
                     continue;
@@ -543,7 +542,6 @@ fn compare(
         let Ok(closed) = PlanarProfileRef::sketch_regions(sketch.id.clone(), stored.closed) else {
             return Ok(Checked::Refused);
         };
-        // The index of a loop states no hole, and its regions do.
         let loops = agreeing
             .and_then(|loops| PlanarProfileRef::sketch_regions(sketch.id.clone(), loops).ok())
             .filter(|loops| own_rings::states_loops(&closed, loops, std::slice::from_ref(sketch)));
@@ -560,7 +558,6 @@ fn compare(
             None => return Ok(Checked::Refused),
         }
     }
-    // A region inside a stored part that the regions lack divides that part.
     for region in &regions {
         if covers(&lacking, region, sketch, resolution)? == Some(true) {
             return Ok(Checked::Refused);
@@ -638,7 +635,6 @@ fn inner_of(
     let meets = |ring: &HashSet<SketchEntityId>, curves: &HashSet<&SketchEntityId>| {
         ring.iter().any(|curve| curves.contains(curve))
     };
-    // The exterior ring of a part between both loops has curves of both.
     let exterior = stored
         .exteriors
         .iter()
@@ -848,7 +844,6 @@ fn own_regions(
             }
         }
     };
-    // The regions around a region are larger, so they are decided before it.
     let mut largest_first = (0..regions.len()).collect::<Vec<_>>();
     largest_first.sort_by(|a, b| size(&rings[*b]).total_cmp(&size(&rings[*a])));
     let mut own = vec![false; regions.len()];
@@ -1111,7 +1106,6 @@ fn polygons(
             if use_.reversed {
                 points.reverse();
             }
-            // The next use starts at the last point.
             points.pop();
             polygon.extend(points);
         }

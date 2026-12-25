@@ -149,7 +149,6 @@ fn assert_mixed_hatch_extensions(basepoint_complete: bool, gradient_valid: bool,
     );
     let result = decode(support::archive_writer("80", 202_608_010, &[hatch]));
     let hatch = retained_hatch(&result);
-    // The malformed extension leaves the base point of the record.
     let basepoint = if basepoint_complete {
         [2.5, 3.5]
     } else {

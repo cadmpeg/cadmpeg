@@ -63,8 +63,6 @@ impl HistoryPartition {
         let count = i64::try_from(self.states.len()).unwrap();
         assert!(count > 0, "a history partition has a head state");
         let last = count - 1;
-        // The node index of the state at chain position `at`: the head `0`,
-        // the tail `1`, the head's next state `2`, and so on.
         let node_of = |at: i64| {
             if at <= last / 2 {
                 2 * at
@@ -72,8 +70,6 @@ impl HistoryPartition {
                 2 * (last - at) + 1
             }
         };
-        // The tail state's id is `2`, and the head state's id equals the
-        // preamble stream size.
         let state_id = |at: i64| count + 1 - at;
         for part in ["Begin", "of", "ASM", "History"] {
             t_subident(smbh, part);
@@ -113,7 +109,6 @@ impl HistoryPartition {
                 t_long(smbh, 0);
             }
             t_long(smbh, 0);
-            // The separator's terminator delimits the next `delta_state`.
             t_long(smbh, 0);
             t_end(smbh);
         }
@@ -134,7 +129,6 @@ impl HistoryPartition {
             smbh.extend_from_slice(record);
             t_end(smbh);
         }
-        // The final record ends at the stream boundary without a terminator.
         for part in ["End", "of", "ASM"] {
             t_subident(smbh, part);
         }
@@ -244,9 +238,6 @@ impl DesignScale {
             self.updates_per_state <= edges_per_body,
             "each state inserts at least one body, whose edges cover the updates"
         );
-        // Chronological updates: the next edges, in body order, of bodies
-        // that an earlier state inserted. Each is (edge, first vertex of its
-        // face, ordinal within the face).
         let mut updated_edges = vec![Vec::new(); self.states];
         let mut cursor = 0usize;
         for (state, edges) in updated_edges.iter_mut().enumerate().skip(1) {
@@ -262,8 +253,6 @@ impl DesignScale {
         }
         let first_revision = i64::try_from(self.active_records()).unwrap();
         let mut partition = HistoryPartition::default();
-        // States are built head first, so a tool body's deletion allocates
-        // the revisions that its older insertion state then inserts.
         let mut tool_revisions = None;
         for state in (0..self.states).rev() {
             let mut boards = Vec::new();

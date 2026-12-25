@@ -130,7 +130,6 @@ impl Layouts {
         match space {
             Space::Model => model,
             Space::Page(_) => self.page_scale,
-            // A length whose unit is not known has no millimetre value.
             Space::Unknown => model.filter(|_| self.one_unit(model)),
         }
     }
@@ -433,8 +432,6 @@ impl Camera {
             viewport.camera_z_axis,
         ]
         .map(|axis| axis.map(FiniteReal::get));
-        // The view plane of a perspective camera is the near plane, on which
-        // the frustum is given.
         let depth = if parallel { 0.0 } else { near };
         let origin: [f64; 3] = std::array::from_fn(|index| {
             location[index] + x[index] * centre[0] + y[index] * centre[1] - z[index] * depth

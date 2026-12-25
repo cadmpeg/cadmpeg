@@ -119,14 +119,12 @@ pub(crate) fn binary_sphere_stream(kind: BinaryFixtureKind) -> Vec<u8> {
             long(bytes, 7);
         }
     };
-    // asmheader (index 0)
     ident(&mut bytes, 0x0d, "asmheader");
     reference(&mut bytes, -1);
     long(&mut bytes, -1);
     bytes.extend_from_slice(&[0x07, 13]);
     bytes.extend_from_slice(b"232.4.0.65535");
     bytes.push(0x11);
-    // body (1) -> lump 2
     ident(&mut bytes, 0x0d, "body");
     reference(&mut bytes, -1);
     long(&mut bytes, -1);
@@ -138,7 +136,6 @@ pub(crate) fn binary_sphere_stream(kind: BinaryFixtureKind) -> Vec<u8> {
         }
     }
     bytes.push(0x11);
-    // lump (2) -> shell 3, owner 1
     ident(&mut bytes, 0x0d, "lump");
     reference(&mut bytes, -1);
     long(&mut bytes, -1);
@@ -147,7 +144,6 @@ pub(crate) fn binary_sphere_stream(kind: BinaryFixtureKind) -> Vec<u8> {
         reference(&mut bytes, value);
     }
     bytes.push(0x11);
-    // shell (3) -> face 4, owner 2
     ident(&mut bytes, 0x0d, "shell");
     reference(&mut bytes, -1);
     long(&mut bytes, -1);
@@ -156,7 +152,6 @@ pub(crate) fn binary_sphere_stream(kind: BinaryFixtureKind) -> Vec<u8> {
         reference(&mut bytes, value);
     }
     bytes.push(0x11);
-    // face (4) -> shell 3, surface 5, loopless
     ident(&mut bytes, 0x0d, "face");
     reference(&mut bytes, -1);
     long(&mut bytes, -1);
@@ -165,7 +160,6 @@ pub(crate) fn binary_sphere_stream(kind: BinaryFixtureKind) -> Vec<u8> {
         reference(&mut bytes, value);
     }
     bytes.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-    // sphere-surface (5): center, radius 2.5 cm, two axes, uv sense, bounds
     ident(&mut bytes, 0x0e, "sphere");
     ident(&mut bytes, 0x0d, "surface");
     reference(&mut bytes, -1);

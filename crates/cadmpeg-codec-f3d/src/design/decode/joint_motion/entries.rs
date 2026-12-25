@@ -150,7 +150,6 @@ fn base_level_joint<'t>(
     if version == 3 {
         view.skip(suffix::LEN)?;
     }
-    // The occurrences of the path of the joint.
     for _ in 0..view.u32_le()? {
         skip_reference(record, &mut view)?;
     }
@@ -160,10 +159,8 @@ fn base_level_joint<'t>(
         view = kind;
         let values = usize::try_from(view.u32_le()?).ok()?;
         view.skip(values.checked_mul(4)?)?;
-        // The cross-segment reference.
         skip_reference(record, &mut view)?;
     }
-    // The component.
     skip_reference(record, &mut view)?;
     let named = skip_reference(record, &mut view)?;
     let joint = if named.names_external_joint() {

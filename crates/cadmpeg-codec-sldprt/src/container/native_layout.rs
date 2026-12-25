@@ -865,8 +865,6 @@ mod tests {
             .windows(MARKER.len())
             .rposition(|bytes| bytes == MARKER)
             .unwrap();
-        // The final embedded primary-looking marker belongs to the named residual;
-        // find the actual named header by its nonzero length scaling instead.
         let named_marker = (0..marker)
             .rev()
             .find(|at| View::u32_le_at(&source, *at + named::L) == Some(945))

@@ -100,8 +100,6 @@ pub(crate) fn parse(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(StringTables, Vec<ElementMapRecord>), CodecError> {
-    // Orphan carriers are diagnosed once; each marker still proves its own
-    // framing so a damaged table cannot erase independently framed peers.
     // discarded-value: framing errors become diagnostics; node admission below is authoritative
     let _ = recover_metadata(
         validate_string_hasher_framing(xml.root_element()),
@@ -389,7 +387,6 @@ pub(crate) fn parse(
                     _ => Cause::Unreadable,
                 };
                 let identity = |id: String| Identity::new(id).map_err(CodecError::malformed);
-                // The kept property record holds the same raw XML.
                 let part = Part::at(
                     crate::dialect::registry_ids::FORMAT,
                     "property-element",
@@ -1069,8 +1066,6 @@ fn parse_string_table(
             ));
         }
     }
-    // Each record consumes at least one non-whitespace byte, so the declared count
-    // cannot exceed the table's byte length.
     bounded_len(
         cadmpeg_core::decode::u64_from_index(declared_count),
         1,
@@ -1257,8 +1252,6 @@ fn parse_element_map(bytes: &[u8], side_entry: bool) -> Result<ParsedMap, CodecE
     }
     expect(&mut tokens, "MapCount")?;
     let map_count = next_count(&mut tokens, "map count", MAX_MAP_NODES)?;
-    // Each map node consumes at least one whitespace-separated token, so its count
-    // cannot exceed the element map's byte length.
     bounded_len(
         cadmpeg_core::decode::u64_from_index(map_count),
         1,
@@ -1276,7 +1269,6 @@ fn parse_element_map(bytes: &[u8], side_entry: bool) -> Result<ParsedMap, CodecE
         }
         let node_id = next_u64(&mut tokens, "map node id")?;
         let group_count = next_count(&mut tokens, "group count", MAX_GROUPS)?;
-        // Each group consumes at least one token, so its count cannot exceed the byte length.
         bounded_len(
             cadmpeg_core::decode::u64_from_index(group_count),
             1,
@@ -1288,7 +1280,6 @@ fn parse_element_map(bytes: &[u8], side_entry: bool) -> Result<ParsedMap, CodecE
             let indexed_name = next_token(&mut tokens, "indexed name")?.to_owned();
             expect(&mut tokens, "ChildCount")?;
             let child_count = next_count(&mut tokens, "child count", MAX_NAMES)?;
-            // Each child consumes at least one token, so its count cannot exceed the byte length.
             bounded_len(
                 cadmpeg_core::decode::u64_from_index(child_count),
                 1,
@@ -1304,7 +1295,6 @@ fn parse_element_map(bytes: &[u8], side_entry: bool) -> Result<ParsedMap, CodecE
             }
             expect(&mut tokens, "NameCount")?;
             let name_count = next_count(&mut tokens, "name count", MAX_NAMES)?;
-            // Each name consumes at least one token, so its count cannot exceed the byte length.
             bounded_len(
                 cadmpeg_core::decode::u64_from_index(name_count),
                 1,

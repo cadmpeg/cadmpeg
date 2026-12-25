@@ -72,7 +72,6 @@ impl<'a> Tree<'a> {
                 Some(record) if listed => owners.records.push(*record),
                 record => {
                     listed = false;
-                    // The root occurrence has no record.
                     owners.complete &= record.is_none()
                         && native_ref.is_none()
                         && self.instances.parent(at).is_none();
@@ -243,7 +242,6 @@ fn place(
         for (ordinal, _) in &reaching {
             bound.insert((reference.id.as_str(), *ordinal));
         }
-        // The poses that list the most owners place the instance.
         let most = reaching
             .iter()
             .map(|(_, pose)| pose.owner_record_indices.len())

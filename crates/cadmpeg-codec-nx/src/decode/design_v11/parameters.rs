@@ -135,7 +135,6 @@ pub(super) fn state(
             unread.push(id.clone());
         }
         let definition_expression = expression(&text, &declared, &resolve);
-        // The decoder states no value that it evaluates from a formula.
         let value = rows[index]
             .cached_value
             .map(FiniteReal::get)

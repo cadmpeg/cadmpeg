@@ -630,7 +630,6 @@ fn persistent_subentity_tags(
     else {
         return Ok(Vec::new());
     };
-    // Each group consumes at least four leading attribute values from `rest`.
     let Ok(group_count) = u64::try_from(group_count) else {
         return Ok(Vec::new());
     };

@@ -999,12 +999,8 @@ fn decode_stream(
     pass: &StreamPass<'_, '_>,
     part_stream: &PartStream,
 ) -> Result<(), CodecError> {
-    // The stream projects into its own model, so every per-stream pass
-    // scans only the stream's entities. The model joins the accumulated
-    // model when the stream ends.
     let accumulated_geometry = std::mem::take(&mut state.ir.geometry);
     let accumulated_model = std::mem::take(&mut state.ir.model);
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&state.ir.geometry);
     let mut intersection_index = IntersectionIncidenceIndex::default();
@@ -1029,8 +1025,6 @@ fn decode_stream(
     let mut carriers = StreamCarriers::default();
     let first_surface = state.ir.geometry.surfaces.len();
     let first_curve = state.ir.geometry.curves.len();
-    // The model is accumulated across streams. Completion must not retry
-    // unresolved curves that an earlier stream already admitted.
     let procedural_start = state.ir.geometry.procedural_curves.len();
     emit_points_and_surfaces(state, pass, &mut carriers, &parsed_nurbs.surfaces)?;
     let saved_offset_carriers = saved_offset_carriers(
@@ -1144,8 +1138,6 @@ fn decode_stream(
         collect_blend_boundaries(state, pass, &carriers, primary)?;
     }
     retain_stream_record(state, pass, first_surface, first_curve)?;
-    // A lane the stream's later passes completed copies to a
-    // parameterization-equivalent side.
     complete_parameterization_equivalent_support_uv(&mut state.ir)?;
     drop(procedural_admission);
     let ir = &mut state.ir;
@@ -2039,8 +2031,6 @@ fn scan_intersections(
         let eval_one = |construction: &crate::xt::topology::CompositeCurve,
                         geometry_budget: &GeometryWorkBudget<'_>|
          -> Result<Option<(u32, SupportUv)>, cadmpeg_core::CodecError> {
-            // A chart with a null chordal error states no bound for its
-            // support parameters, so no support pcurve derives from it.
             let Some((charted, fit_tolerance)) = charted_intersections
                 .get(&construction.xmt)
                 .and_then(|charted| Some((charted, charted.fit_tolerance?.get())))
@@ -2181,7 +2171,6 @@ fn scan_intersections(
         };
         for construction in &intersection_constructions[start_serial..] {
             let budget = serialized_support_uv_geometry_budget;
-            // A forked construction shares no certificate with the others.
             let slice = budget.isolated_slice(budget.remaining());
             let value = eval_one(construction, &slice)?;
             budget.absorb_section_orders_assumed(&slice);
@@ -2312,7 +2301,6 @@ fn emit_intersections(
                 values: [value_first?, value_second?],
                 ext11: [ext_first?, ext_second?],
             };
-            // A null chordal error leaves the edge tolerance to the vertex gaps.
             let fit_tolerance = charted
                 .fit_tolerance
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
@@ -2942,8 +2930,6 @@ fn settle_stream_carriers(
         )?;
         chart_fit_tolerances.insert(curve_id, fit_tolerance);
     }
-    // Swept, spun, mesh, and late offset surfaces resolve after the blend
-    // pass. A blend side that names one of them binds here.
     attach_blend_supports(ir, pending_blend_supports, surfaces_by_xmt);
     attach_intersection_supports(ir, pending_intersection_supports, surfaces_by_xmt);
     retain_unresolved_topology_carriers(
@@ -2959,7 +2945,6 @@ fn settle_stream_carriers(
         },
         annotations,
     )?;
-    // A blend side that names a retained unresolved carrier binds here.
     attach_blend_supports(ir, pending_blend_supports, surfaces_by_xmt);
     Ok(())
 }
@@ -3074,9 +3059,6 @@ fn project_stream_topology(
         },
     )?;
     drop(emit_permit);
-    // Topology completion adds incidence and pcurve carriers, but does
-    // not change surface or model-curve geometry. Keep its successful
-    // blend-geometry certificates for support validation and attachment.
     Ok((topology_projection, intersection_starts))
 }
 
@@ -3199,8 +3181,6 @@ fn complete_stream_lanes(
             )?;
         drop(permit);
     }
-    // A lane whose chart route failed takes its opposite completed lane
-    // as the transfer source; a chart-completed lane is not transferred.
     completion_geometry_budget.clear_blend_frame_cache();
     if derive_lanes {
         let (permit, lane_workers) = acquire_lane_workers();
@@ -3226,8 +3206,6 @@ fn complete_stream_lanes(
         &mut validated_endpoint_witnesses,
         newly_validated_endpoint_witnesses,
     );
-    // A transferred lane takes its chart ends as its end witnesses, as a
-    // validated serialized lane does.
     extend_endpoint_witnesses(
         &mut validated_endpoint_witnesses,
         validated_support_uv_endpoint_witnesses(
@@ -3380,7 +3358,6 @@ fn retain_stream_record(
     let projection = pass.projection;
     let container_scope = pass.container_scope;
     let stream = pass.stream;
-    // Preserve the whole inflated stream verbatim so nothing is dropped.
     let unknown_index = unknowns.len();
     let mut unknown = unknown_stream_record(
         container_scope,
@@ -3448,8 +3425,6 @@ fn complete_model_lanes(
         ..
     } = budgets;
     IntersectionIncidenceIndex::default().complete_from_model(ir);
-    // Each source's surfaces are evaluated under the tolerances of its own
-    // stream. Consecutive sources that share tolerances share one model index.
     let mut batches = Vec::<(cadmpeg_ir::units::Tolerances, Vec<_>)>::new();
     for (si, ordinal, source_stream) in completion_streams.iter() {
         let inherited = batches
@@ -3730,8 +3705,6 @@ fn finish_decode(
         adaptive_geometry_exhausted: adaptive_geometry_budget.exhausted(),
         lane_attempts,
     };
-    // The host drops the chart a trim copies when nothing else uses it, so the
-    // copy keeps its supports here.
     let bounded_charts = bounded_chart_supports(&ir, bounded_trims);
     let mut decoded = XtDecode {
         ir,

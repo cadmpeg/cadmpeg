@@ -165,8 +165,6 @@ impl<'a> Reader<'a> {
                 .filter(|child| drawn(child));
             profile = drawn.next().copied().filter(|_| drawn.next().is_none());
         }
-        // A position reference that names the one sketch carrying the
-        // diameters of the hole names its generated profile.
         let named = position
             .filter(|named| drawn(named) && profile.is_none_or(|profile| profile.id == named.id))
             .filter(|named| {
@@ -283,7 +281,6 @@ impl<'a> Reader<'a> {
             .filter_map(|face| surfaces.get(&face.surface).copied())
             .collect::<Vec<_>>();
         let (mut points, mut drilled) = (0usize, 0usize);
-        // The points that no curve uses, and whether they are the drilled ones.
         let (mut free, mut only_free) = (Vec::new(), true);
         for (entity, point) in context.position_points(&sketch) {
             points += 1;
@@ -964,8 +961,6 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                     }
                     face.hops.first().cloned()
                 }
-                // Several stored faces are not themselves the start. The sketch's
-                // plane-face marker can still name one.
                 _ => None,
             };
             let start = context
@@ -1220,7 +1215,6 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
                 traversed.push(record.id.clone());
             }
         }
-        // A hole at several positions has a thread for each: they state one size.
         let alike = |threads: &[String]| {
             let sizes = |thread: &String| Some(&context.read.record_of_id(thread)?.parameters);
             let first = threads.first().and_then(sizes);
@@ -1236,7 +1230,6 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
     let record = context.read.record_of_id(&thread)?;
     let (diameter, blind) = thread_dimensions(record);
     let major_diameter = other_length(reader, record, diameter?)?;
-    // A thread that states no other length dimension is a through thread.
     let length = match blind {
         None => Some(ThreadLength::Full),
         Some(name) => other_length(reader, record, name).map(ThreadLength::Blind),

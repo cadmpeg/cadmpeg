@@ -62,7 +62,6 @@ fn an_edge_recipe_that_a_position_divides_is_read_with_the_assumption_reported()
         let code = F3dLossCode::FeatureEdgeOperandIntervalAssumed.kind();
         let unplaced = F3dLossCode::FeaturePositionOrderAssumed.kind();
         let losses = &result.report().losses;
-        // The timeline states the order, and does not list the Position.
         assert!(losses.iter().all(|loss| loss.code != unplaced));
         (
             native

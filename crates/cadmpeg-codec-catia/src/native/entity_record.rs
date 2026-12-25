@@ -470,7 +470,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_inline_body,
     cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,

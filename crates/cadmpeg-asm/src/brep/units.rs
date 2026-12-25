@@ -1800,7 +1800,6 @@ impl StreamUnits {
                 .update_tail(&self.records, first_old, new_len);
         }
 
-        // Ensure dense capacity (or sparse fallback) once for all inserted slots before bulk tail write.
         if let Some(&last_np) = inserted.last() {
             let last_slot = records[last_np].as_ref().index;
             let pos_u32 = u32::try_from(last_np)
@@ -1983,7 +1982,6 @@ impl StreamUnits {
                     }
                 }
                 if fallback_full {
-                    // Reset broken marks and fall back to full table comparison.
                     self.next_epoch();
                     broken_units.clear();
                     updated.clear();
@@ -2078,7 +2076,6 @@ impl StreamUnits {
             dirty_positions.extend(0..records.len());
         }
 
-        // Subtract broken units from clean-unit summaries and replay remaining clean units.
         for &label in &broken_units {
             if let Some(unit) = &self.units[label] {
                 if let Some((amounts, peak)) = unit.trace.additive_charges() {
@@ -2115,7 +2112,6 @@ impl StreamUnits {
             }
         }
 
-        // Run DSU only over `dirty_positions` (which is sorted in ascending `pos` order).
         let is_full_dirty = dirty_positions.len() == records.len();
         let mut parent: Vec<usize> = (0..dirty_positions.len()).collect();
         let mut dangling = Vec::new();
@@ -2149,7 +2145,6 @@ impl StreamUnits {
                 .push(at);
         }
 
-        // Each dirty unit decodes alone, under a label that no surviving unit holds.
         let mut next_label = self.units.len();
         let mut fresh = std::mem::take(&mut self.free);
         let mut decoded = Vec::with_capacity(members.len());
@@ -2183,8 +2178,6 @@ impl StreamUnits {
         .max(1);
         let mut pending = Vec::new();
         if workers > 1 && members.len() >= 2 && dirty_positions.len() >= 512 {
-            // Bound the number of private subtype reach tables even when
-            // the stream holds many disconnected single-record units.
             let chunks = members
                 .chunks(members.len().div_ceil(2 * workers))
                 .collect::<Vec<_>>();
@@ -2271,7 +2264,6 @@ impl StreamUnits {
             ));
             decoded.push((label, graph, order.runs));
         }
-        // Check if any decoded unit emitted rows without runs (caught inside prune_and_merge_tail).
         for (_, unit, order) in &decoded {
             let lens = lens(unit);
             for (arena_idx, (&len, runs)) in lens.iter().zip(order.iter()).enumerate() {
@@ -2282,7 +2274,6 @@ impl StreamUnits {
             }
         }
 
-        // The rows of each arena, in the order of their decode, spliced in place on dirty tails.
         let mut graph = AsmBrep::default();
         let mut origins = Origins::default();
         let mut runs: [Vec<Run>; ARENAS] = std::array::from_fn(|_| Vec::new());
@@ -2382,7 +2373,6 @@ impl StreamUnits {
         asm_arenas!(merge_arenas);
         debug_assert_eq!(arena, ARENAS);
 
-        // Update `body_native_keys` ordinals before reclaim when `body_native_keys` was dirty.
         let mut body_arena_idx = 0_usize;
         let mut idx_counter = 0_usize;
         macro_rules! find_body_idx {
@@ -2402,7 +2392,6 @@ impl StreamUnits {
             }
         }
 
-        // Reclaim equal stale rows on dirty runs only and finalize `ArenaOrigins`.
         let parallel_reclaim = workers > 1 && dirty_arenas_mask.count_ones() > 1;
         arena = 0;
         let reclaim_err: Result<(), CodecError> = std::thread::scope(|scope| {
@@ -2602,7 +2591,6 @@ impl StreamUnits {
         reclaim_err?;
         debug_assert_eq!(arena, ARENAS);
 
-        // Update chain_order in O(|broken_slots| + |decoded|).
         let mut chain_order = std::mem::take(&mut last.chain_order);
         for &label in &broken_units {
             if let Some(unit) = &self.units[label] {
@@ -2624,8 +2612,6 @@ impl StreamUnits {
         }
         graph.chain_order = chain_order;
 
-        // Update `self.free`, `self.units`, `self.open_units`, `self.clean_trace_totals`,
-        // `self.complex_units`, and `self.clean_stats`.
         self.free = fresh;
         broken_units.sort_unstable();
         for label in broken_units {

@@ -1413,7 +1413,6 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         path: Some(8),
     };
     exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
-    // The sketch is a rectangle with a circle in it.
     let sides = read.sketch_entities.iter().filter(|entity| {
         matches!(
             entity.geometry.definition(),
@@ -1436,7 +1435,6 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         else {
             panic!("sweep")
         };
-        // The rectangle is closed, so the sketch does not state the start of the path.
         let assumed = SldprtLossCode::FeatureSweepPathOrientationAssumed;
         assert_eq!(noted(&typed.operations, assumed).is_some(), chain);
         if !chain {
@@ -1452,7 +1450,6 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
             PickTarget::SketchEntity(entity) if sides.contains(entity)
         )));
 
-        // A path that the scans of the lane settle leaves the closed sketch without a loss.
         let settled = crate::design_read::SweepPath::Planar(vec![sides[0].clone()]);
         read.sweep_paths
             .insert(record_id(&native, "Sweep1"), settled);

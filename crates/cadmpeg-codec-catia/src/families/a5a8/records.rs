@@ -142,7 +142,6 @@ fn surface_tail(data: &[u8], at: usize, end: usize, owner: TailOwner) -> Option<
         && parameters[0] < parameters[1]
         && parameters[2] < parameters[3];
     if owner == TailOwner::Object {
-        // A local limit counts from the start of its patch.
         let ordered = |patches: &[u32], limits: &[f64]| {
             patches[0] >= 1
                 && (patches[0] < patches[1] || patches[0] == patches[1] && limits[0] < limits[1])
@@ -2581,8 +2580,6 @@ fn a8_surface_from_parsed(
     let Some(frame_bytes) = data.get(pos..end) else {
         return Ok(None);
     };
-    // The pole count is bounded by the record bytes only after the pole and
-    // weight lanes are read, so the knot vectors are expanded here.
     let lanes = header.expanded_knots().and_then(|knots| {
         let poles = crate::nurbs::finite_poles("a8 surface poles", control_points)?;
         let weights = if rational {

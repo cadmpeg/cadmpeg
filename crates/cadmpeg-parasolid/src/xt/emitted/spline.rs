@@ -720,8 +720,6 @@ fn curve_descriptor_link(
     attr_at: usize,
     descriptors: &HashMap<u32, CurveDescriptor>,
 ) -> Option<(u32, usize)> {
-    // The tripled frame checks five cell flags, so it goes first: a tripled
-    // record can also read as a bare one.
     if let Some((nurbs, end)) =
         tripled_b_curve_nurbs(bytes, attr_at).or_else(|| bare_b_curve_nurbs(bytes, attr_at))
     {

@@ -387,8 +387,6 @@ fn a_dimension_circle_repeating_an_earlier_one_is_construction() {
 /// circle once.
 #[test]
 fn a_dimension_circle_repeating_a_witnessed_one_is_construction() {
-    // The fixture's sketch lies in the plane y = 0 with u along x, so
-    // (u, v) is (u, 0, -v).
     let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
     push_built(&mut ir, "again", 9, [10.0, 10.0], 3.0);
     name_by_native(&mut ir, NATIVE, "again");
@@ -484,8 +482,6 @@ fn a_native_distance_keeps_a_circle_centered_on_a_stored_curve() {
 /// moves its dimension there although a cylinder lies on it.
 #[test]
 fn a_cylinder_keeps_a_circle_centered_on_a_stored_curve_but_not_a_repeat() {
-    // The fixture's sketch lies in the plane y = 0 with u along x, so
-    // (u, v) is (u, 0, -v).
     let mut ir = with_dimension_circle([30.0, 15.0], 5.0);
     ir.geometry
         .surfaces
@@ -615,8 +611,6 @@ fn a_dimension_arc_stays_as_decoded() {
 #[test]
 fn a_dimension_circle_on_a_coaxial_cylinder_stays() {
     let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
-    // The fixture's sketch lies in the plane y = 0 with u along x, so
-    // (u, v) is (u, 0, -v); the axis runs against the normal.
     ir.geometry
         .surfaces
         .push(cylinder("hole", [10.0, 5.0, -10.0], [0.0, -1.0, 0.0], 3.0));

@@ -138,8 +138,6 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             packaging.add_source_attributes(&mut attributes);
         }
         let header_attribute_losses = header::add_source_attributes(exchange, &mut attributes);
-        // The `schema` attribute above stays: it is the joined identifier list,
-        // and retiring the ad-hoc attribute keys is a later phase.
         let primary = StepDialect::classify(exchange);
         let dialect_loss = crate::dialect::dialect_loss(&primary);
         let schema_edition_loss = crate::dialect::schema_edition_loss(exchange, &primary);
@@ -457,8 +455,6 @@ fn decode_exchange_mode(
         &mut session.ir,
         session.ctx,
     )?;
-    // After `csg::decode`, so the bodies derived from CSG solids are in
-    // `body_by_root` and take their context's uncertainty too.
     topology::tolerances::carry_context_uncertainties(
         exchange,
         &mut session.ir,
@@ -539,8 +535,6 @@ fn decode_exchange_mode(
         );
     }
 
-    // Keep the established report order while every pass contributes through
-    // the same accumulator.
     session.absorb(&mut dependencies);
     session.absorb(&mut presentation);
     session.absorb(&mut product);
@@ -615,7 +609,6 @@ fn decode_exchange_mode(
     let mut unread_carrier_ids = BTreeSet::new();
     for (carrier, record) in unread_carriers(&mut session.ir) {
         if let Some(id) = source_record_id(record.as_str()) {
-            // Another stage can claim the instance for a use of its own.
             session.typed_records.remove(id);
         }
         unread_carrier_ids.insert(carrier.to_owned());
@@ -656,16 +649,11 @@ fn decode_exchange_mode(
                     .iter()
                     .any(|face| face.as_str() == unknown_id.as_str())
                 {
-                    // A source FACE can share its normal identity with the
-                    // recovered neutral Face. Give its exact source image a
-                    // separate identity; reference links still resolve both.
                     unknown_id = UnknownId::mint(format!("step:file:retained-data#{id}"))
                         .map_err(CodecError::malformed)?;
                 }
             }
             if unread_carrier_ids.contains(unknown_id.as_str()) {
-                // An instance of the entity CURVE or SURFACE derives the
-                // identity of its own carrier.
                 unknown_id = UnknownId::mint(format!("step:file:retained-data#{id}"))
                     .map_err(CodecError::malformed)?;
             }
@@ -1074,8 +1062,6 @@ fn give_up_instances(
         let &Lost::GivenUp { cause, ref error } = entry else {
             continue;
         };
-        // An instance with no DATA record is a statement the parser gave up
-        // or dropped, which its part names.
         let Some(instance) = exchange.records().get(id) else {
             continue;
         };
@@ -1097,10 +1083,6 @@ fn give_up_instances(
         losses.push(part.loss());
         parts.push(part);
     }
-    // The record that a dependent of instance `needs` needs: the stub of a
-    // given-up instance, the record of a dropped one, or the part of the
-    // statement the parser gave up. A value of no record passes the need
-    // on to the instance it needs.
     let needed = |mut needs: u64| {
         let mut visited = BTreeSet::new();
         while visited.insert(needs) {
@@ -1200,8 +1182,6 @@ fn retain_unowned_carriers(
         }
     }
     let referenced = referenced_record_ids(exchange, ir, typed_records, carrier_index, ctx)?;
-    // An opaque reference does not transfer its coordinate source. A temporary
-    // coordinate lookup does not transfer the record either.
     for (id, _) in exchange.entities("CARTESIAN_POINT") {
         let transferred = carrier_index
             .points
@@ -1746,8 +1726,6 @@ fn byte_accounting(
         )?;
     }
     let mut lexer = crate::parse::exchange_lexer(input, ctx);
-    // The exchange already owns typed admission. This pass accounts the exact
-    // spans of bounded source literals, including unreadable metadata.
     lexer.set_literal_admission(cadmpeg_ir::part21::lex::LiteralAdmission::Metadata);
     let draft = lexer.is_draft();
     let mut omitted = exchange
@@ -1755,9 +1733,6 @@ fn byte_accounting(
         .cloned()
         .collect::<Vec<_>>();
     omitted.sort_unstable_by_key(|left| left.start);
-    // Every byte of a record span is claimed above, and the record lexed
-    // under the parser's admission, which this lexer's admission contains.
-    // Its tokens and trivia would claim nothing, so the walk resumes after it.
     let mut record_spans = exchange
         .records()
         .values()

@@ -83,7 +83,6 @@ fn assert_outward_lens(patches: Vec<Patch>) {
         .value()
         .value
         .get();
-    // Each cap encloses the integral of 4 h u(1-u) v(1-v) over the square.
     assert!((volume - 8.0 * HEIGHT / 9.0).abs() < 1.0e-6, "{volume}");
 }
 

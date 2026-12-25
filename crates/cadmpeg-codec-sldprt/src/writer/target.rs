@@ -76,8 +76,6 @@ fn write(
     let preserves = resolved.preserves_source();
     let attempt = || write_first(ctx, token, input, resolved, source);
     let (first, reusable) = if preserves && input.fidelity.is_none() {
-        // A second parse of generated XML can exhaust the session. Only an
-        // empty trace lets us omit the retry without changing its charges.
         let (first, trace) = ctx.record_trace(attempt);
         let uncharged = ctx.resource_refusal().is_none() && trace.retained_bytes_estimate() == 0;
         (first, uncharged)
@@ -250,8 +248,6 @@ fn finish(
     {
         lowering.clone_from(written_lowering);
         losses.extend(written_losses.iter().cloned());
-        // An unknown carrier cannot be generated. A successful semantic write
-        // with one therefore retained or patched its native partition.
         let regenerated_brep = coverage.pcurves
             != cadmpeg_ir::codec::write::ArenaDisposition::Written
             && !super::requires_native_partition(input.ir);

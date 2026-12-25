@@ -166,8 +166,6 @@ fn split_payload(scope: &mut DesignParameterScope) -> &mut DesignSplitScope {
 /// `document`, whose first scope follows a state with the edge 31.
 fn after_edge(mut document: Document, interior: FinitePoint3) -> Document {
     let scope = &mut document.records.design_parameter_scopes[0];
-    // The extension of the fixture has no place in the frame, which an edit
-    // checks.
     let extension = split_payload(scope).extend_tool.take();
     scope
         .try_edit(|draft| {
@@ -183,7 +181,6 @@ fn after_edge(mut document: Document, interior: FinitePoint3) -> Document {
 #[test]
 fn a_number_of_a_curve_and_an_edge_is_read_as_the_curve_under_a_loss() {
     let interior = FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0)).unwrap();
-    // The state holds the edge 31 and no edge 32.
     for (edge, witness) in [(None, None), (Some(32), None), (Some(31), Some(interior))] {
         let mut document = after_edge(curve_doc(true, false), interior);
         document.records.design_entity_selection_operands[0].resolved_edge_slot = edge;
@@ -233,7 +230,6 @@ fn identity_types(document: &Document, versions: &[u32]) -> Vec<SegmentType> {
 #[test]
 fn a_tracked_identity_number_names_the_design_object_alone() {
     let interior = FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0)).unwrap();
-    // Another version, or two registrations, leave the number open.
     for (versions, tracked) in [(&[0][..], true), (&[1], false), (&[0, 0], false)] {
         for mut document in [
             after_edge(curve_doc(true, false), interior),

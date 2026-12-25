@@ -41,8 +41,6 @@ pub fn parabola_poles<const N: usize>(
     y: [f64; N],
     [first, last]: [f64; 2],
 ) -> [[f64; N]; 3] {
-    // Each vector takes one parameter at a time, so a product of a small vector
-    // and large parameters stays finite.
     let pole = |a: f64, b: f64| {
         std::array::from_fn(|axis| vertex[axis] + (x[axis] * a * b + (y[axis] * a + y[axis] * b)))
     };
@@ -232,7 +230,6 @@ impl RationalArc {
         if !self.closed {
             return [x, y];
         }
-        // The joints of a closed arc are quarter turns of the first joint.
         let sense = (self.stated[1] - self.stated[0]).signum();
         match joint % 4 {
             0 => [x, y],
@@ -245,8 +242,6 @@ impl RationalArc {
     /// The poles in parameter order: a joint, then the middle pole and the end
     /// joint of every span.
     pub fn poles(self) -> impl Iterator<Item = ArcPole> {
-        // The end tangents of a span meet at the sum of its end points over
-        // `1 + cos` or `1 + cosh` of its width.
         let width = (self.stated[1] - self.stated[0]) / f64::from(self.spans);
         let divisor = 1.0
             + match self.kind {
@@ -319,7 +314,6 @@ impl RationalArc {
         if even == start || even == end {
             return even;
         }
-        // Half values keep the width of the widest domain finite.
         let fraction = (even / 2.0 - start / 2.0) / (end / 2.0 - start / 2.0);
         let turns = if self.closed { fraction.floor() } else { 0.0 };
         let fraction = fraction - turns;

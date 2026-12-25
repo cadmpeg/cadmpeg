@@ -76,7 +76,6 @@ fn a_current_stream_admits_the_closing_run_with_or_without_the_tagged_run() {
             &bytes, modern
         ));
     }
-    // The tagged run belongs to the current serializer magic alone.
     let tagged = path_carrier_with_tail(11, &elements, translation(0.5), true);
     assert!(crate::xref::component_path_carrier(&tagged, Some(1)).is_none());
     assert!(crate::xref::component_path_carrier(&tagged, None).is_none());
@@ -92,7 +91,6 @@ fn a_mirrored_matrix_is_a_valid_placement_and_a_skewed_one_is_not() {
     let bytes = path_carrier(11, &[(159, 0), (200, 0)], mirrored);
     let carrier = crate::xref::component_path_carrier(&bytes, magic).expect("mirrored");
     assert_eq!(carrier.transform, Some(mirrored));
-    // The strict two-element parser keeps its proper-rigid admission.
     assert!(crate::xref::local_component_path_pose(&bytes, magic).is_none());
     let mut skewed = translation(0.5);
     skewed[0][1] = 0.5;
@@ -220,20 +218,17 @@ fn unread_paths_of(records: &[Vec<u8>]) -> usize {
 
 #[test]
 fn the_decoder_counts_every_component_path_record_that_no_local_form_reads() {
-    // Both closing forms are read.
     assert_eq!(unread_paths_of(&[registered_path(100, true)]), 0);
     assert_eq!(
         unread_paths_of(&[registered_path(100, true), registered_path(101, false)]),
         0
     );
-    // A record that does not parse as a path is counted.
     let mut junk = Vec::new();
     junk.extend_from_slice(&3_u32.to_le_bytes());
     junk.extend_from_slice(b"256");
     junk.extend_from_slice(&101_u64.to_le_bytes());
     junk.extend_from_slice(&[0xff; 12]);
     assert_eq!(unread_paths_of(&[registered_path(100, true), junk]), 1);
-    // A path with a cross-document first element is counted.
     let mut foreign = registered_path(101, true);
     let first = local_reference(10);
     let at = foreign
@@ -268,7 +263,6 @@ fn zero_fill_after_the_last_component_path_record_is_no_part_of_it() {
             assert_eq!(carrier.carrier_record_index, 101);
             assert_eq!(carrier.transform, Some(translation(0.5)));
             assert_eq!(carrier.frame_bytes, last);
-            // The bytes before the next record belong to the record.
             assert_eq!(unread_paths_of(&[filled(&first, &fill), last.clone()]), 1);
         }
         assert_eq!(
@@ -296,14 +290,12 @@ fn a_component_path_record_cut_before_its_closing_targets_stays_unread_in_zero_f
                 .position(|window| window == matrix)
                 .unwrap();
         if identity {
-            // The identity marker replaces the zero marker and the matrix.
             let marker = placement_end - matrix.len() - 1;
             last.splice(marker..placement_end, [1]);
             placement_end = marker + 1;
         }
         let whole = [last.as_slice(), &[0; 64]].concat();
         assert_eq!(unread_paths_of(&[first.clone(), whole]), 0);
-        // From the end of the placement to the presence byte of the second closing reference.
         for cut in placement_end..=last.len() - closing + 1 {
             let mut damaged = last[..cut].to_vec();
             damaged.resize(last.len() + 64, 0);

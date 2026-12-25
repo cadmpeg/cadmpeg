@@ -537,7 +537,6 @@ pub(crate) fn project_planar_sketches(
         let Some(scope) = native_stream(&text.id) else {
             continue;
         };
-        // A model-space sketch has no planar sketch to own a text entity.
         if spatial_owners.contains(&(scope, text.owner_reference)) {
             continue;
         }
@@ -740,8 +739,6 @@ pub(crate) fn project_spatial_sketch_design(
             .get(&(scope, curve.record_index))
             .copied()
             .flatten();
-        // A curve that has no spatial geometry is still an entity of its
-        // sketch: the error names its source form.
         let geometry = match (segment, curve.geometry.as_ref()) {
             (Some([start, end]), _) => SpatialSketchGeometry::line(
                 transform_point(placement, &start),

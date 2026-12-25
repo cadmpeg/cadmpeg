@@ -309,12 +309,9 @@ fn a_body_removal_before_the_first_item_of_a_history_needs_each_state_before_tha
     assert_eq!(run(Kind::Unresolved("unread".to_owned()), &[], &[]), none);
     assert_eq!(run(ambiguous(vec![0]), &[], &[]), none);
     assert_eq!(run(Kind::NoState, &[], &[0]), none);
-    // The second removal can hold a state that the first one precedes.
     assert_eq!(run(Kind::NoState, &[], &[]), [2]);
     assert_eq!(run(ambiguous(vec![1]), &[], &[]), [2]);
-    // A removal of bodies of another history holds no state of this one.
     assert_eq!(run(Kind::NoState, &[None, None, Some(1)], &[]), [1, 2]);
-    // The state of an earlier item of the history settles both.
     assert_eq!(run(bound(0, 3, None), &[], &[0]), [1, 2]);
 }
 

@@ -147,11 +147,6 @@ fn decode_scanned(
     if let Some(assembly) = assembly {
         assembly.apply(ctx, token, &mut decoded)?;
     }
-    // The root is stated once, after the assembly projection has added its
-    // definitions, so an assembly states its own root and no bare part root.
-    // A scoped root lists only the bodies of its current states and its
-    // unproduced bodies.
-    // Local digests are stamped after the root is complete.
     let current = if !ctx.wants(Product::ModelingHistory) && part {
         decoded
             .ir
@@ -234,8 +229,6 @@ fn decode_scan_with_workers(
         )
     });
     let classification = crate::dialect::classify_layers(&scan)?;
-    // Marker identities are admitted during scanning. Compound stream identities
-    // are admitted here before B-rep and IR construction.
     let container_entities = u64_from_index(scan.compound_streams.len());
     ctx.charge_entities(container_entities, "admit SLDPRT container entities")?;
     let mut admitted_entities = 0_u64;
@@ -1774,8 +1767,6 @@ fn try_decode_brep(
     let resolved_active_site = active_site
         .as_ref()
         .and_then(|active| decoded_sites.iter().position(|(site, _, _)| site == active));
-    // Without a resolved active site, this is only a deterministic merge
-    // accumulator. All site identities are qualified below.
     let selected_site = resolved_active_site.unwrap_or(0);
     let has_local_bodies = !all_local_body_streams(scan).is_empty();
     // Imported bodies stand in for an empty partition/deltas model, and for an
@@ -1907,9 +1898,6 @@ fn try_decode_brep(
             }
             configuration_bodies.push((index, copy_body_ids(&alternate.bodies)));
         }
-        // Keep only the selected source's bridge sequence namespace. Alternate
-        // configuration sites are qualified into the model but do not own the
-        // active SWIFT CadIdentifier lane.
         merge_brep(&mut decoded, alternate)?;
     }
     decoded.losses.extend(untaken_local_bodies_losses(
@@ -2191,8 +2179,6 @@ fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
 }
 
 fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
-    // Sequence links are source-local and belong only to the selected SWIFT
-    // source. Alternate configuration sequences must not enter its namespace.
     target
         .annotations
         .append(source.annotations)
@@ -2970,8 +2956,6 @@ fn build_ir(
         || stats.unresolved_face_colors != 0
         || stats.unclaimed_faces != 0
     {
-        // The builder withheld model content that the retained Parasolid
-        // blocks still hold.
         for block in scan
             .blocks
             .iter()
@@ -2987,8 +2971,6 @@ fn build_ir(
     let mut overlapped = overlapped.unwrap_or_default();
     let mut overlapped_active = true;
     let mut pmi_losses = Vec::new();
-    // Only records named by the neutral model carry provenance into a
-    // decode that leaves the native namespace out.
     let mut referenced_annotations = Annotations::default();
     let native_annotations = if ctx.wants_native("sldprt") {
         &mut annotations
@@ -3186,8 +3168,6 @@ fn build_ir(
         ctx, &histories, &mut lanes, linear,
     )?);
     crate::resolved_features::assembly::tag_mark_references(&mut lanes, &mark_spans);
-    // `bind_unresolved_detached_sketch_objects` binds these lanes again and
-    // reports their loss notes.
     crate::resolved_features::bindings::bind_scalar_operands_beside(
         ctx,
         &histories,
@@ -3327,8 +3307,6 @@ fn build_ir(
             )?,
         );
     }
-    // Marker-backed sketches can originate in either lane family. Their
-    // geometry and constraints must use the same complete lane set.
     lanes.extend(supplemental_config_lanes);
     let all_lanes = lanes;
     crate::resolved_features::split_body::enrich(ctx, &mut histories, &all_lanes, &mut pmi_losses)?;
@@ -3663,8 +3641,6 @@ fn build_ir(
         });
         let qualified_site = site.map_or_else(String::new, |site| format!("@{site}"));
         let face_color = owned_face_color.value;
-        // The site qualifier is admitted once here and appended as a key tail,
-        // so the colour id and its binding below share one proof.
         let site = cadmpeg_ir::ids::IdentityKeyTail::try_new(qualified_site).map_err(|error| {
             CodecError::malformed(format_args!(
                 "SLDPRT colour site qualifier is not identity key text: {error}"
@@ -4197,13 +4173,10 @@ fn build_ir(
         &stored_partitions,
         &mut pmi_losses,
     )?;
-    // A geometry decode and an assembly state none of the sketch records that
-    // the design read made.
     let sketch_records = read.sketch_record_ids();
     annotations.retain_records_of(&ir, |owner| !sketch_records.contains(owner));
     if !geometry_only {
         pmi_losses.extend(plane_bindings.note(&read.sketches));
-        // Sort arenas for the order-sensitive loss scans that follow.
         ir.finalize();
     }
     Ok(BuiltIr {
@@ -5260,8 +5233,6 @@ fn assign_configuration_bodies(
             continue;
         };
         if source_counts.get(&source_index) == Some(&1) {
-            // A native record without a decoded partition keeps its body
-            // membership unresolved instead of resolving to an empty set.
             if let Some(bodies) = partition_map.remove(&source_index) {
                 configuration.bodies =
                     Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?);
@@ -5341,10 +5312,6 @@ fn bind_active_configuration_partition(
         return None;
     }
 
-    // The container's active block and the selected configuration establish
-    // the partition identity even when that block yielded no decoded body
-    // list. Body membership remains unresolved until a decoded partition
-    // supplies its body identities.
     configurations[position].source_index = Some(active_index);
     Some((active_index, position))
 }
@@ -5689,8 +5656,6 @@ fn build_container_report(
             .count();
     let payload_sources = scan.blocks.len() + scan.compound_streams.len();
 
-    // A given-up Parasolid site, or a given-up section that the choice of
-    // the active partition needs, states the lost geometry in its give-up.
     let geometry_given_up =
         site_given_up || !container::unread_active_partition_sections(scan).is_empty();
     let mut losses = Vec::new();
@@ -5721,8 +5686,6 @@ fn build_container_report(
         )
     });
 
-    // A given-up part that holds or can hold a Parasolid stream carries its
-    // own loss; the container is not stated to lack one.
     if !parasolid_owner_unread && !container::has_parasolid_body_stream(scan) {
         losses.push(
             SldprtLossCode::ContainerNoParasolidStream.note(

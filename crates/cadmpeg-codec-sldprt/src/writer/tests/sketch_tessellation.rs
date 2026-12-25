@@ -794,9 +794,6 @@ fn semantic_writer_expands_indexed_tessellation() {
 fn semantic_writer_writes_default_channels_for_more_auxiliary_channels_than_the_table_carries() {
     use cadmpeg_ir::tessellation::Tessellation;
 
-    // The display-list table carries exactly three auxiliary channels after
-    // the strip, position and normal channels. A mesh stating a fourth is
-    // written with the table's default channels and named.
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body_and_display_list(&triangle_body())),

@@ -715,7 +715,6 @@ fn an_ownerless_tolerance_type_row_is_given_up_as_a_part_of_its_section() {
         "{message}"
     );
     assert!(message.contains(": the geometric-tolerance type attribute row names no owner"));
-    // The give-up is the one entry for the row: no count note repeats it.
     assert!(!result
         .report()
         .losses

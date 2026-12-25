@@ -32,8 +32,6 @@ fn assert_ambiguous_length_uncertainty(
         .collect::<Vec<_>>();
     assert_eq!(ambiguous.len(), 1, "{losses:#?}");
     assert_eq!(ambiguous[0].severity, cadmpeg_ir::report::Severity::Warning);
-    // The note names each distinct candidate the file declares and the
-    // substituted default.
     let listed = values
         .iter()
         .map(|value| format!("{value:?}"))
@@ -615,9 +613,6 @@ fn decode_does_not_let_a_named_context_uncertainty_mask_another_context() {
     let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('masked context uncertainty'),'2;1');FILE_NAME('masked-context-uncertainty','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));#2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'distance_accuracy_value','');#4=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#3)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('named','3D'));#5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'first_accuracy','');#6=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1,'second_accuracy','');#7=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#5,#6)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('unnamed','3D'));#8=CARTESIAN_POINT('named point',(1.,0.,0.));#9=SHAPE_REPRESENTATION('named',(#8),#4);#10=CARTESIAN_POINT('unnamed point',(2.,0.,0.));#11=SHAPE_REPRESENTATION('unnamed',(#10),#7);ENDSEC;END-ISO-10303-21;";
     let result = decode_source(source.as_bytes());
 
-    // The named measure of the first context does not answer for the second
-    // context, which has no named measure and contributes both of its length
-    // measures.
     let default_linear = cadmpeg_ir::units::Tolerances::default().linear.get();
     assert!((result.ir().tolerances.linear.get() - default_linear).abs() < EPS_LINEAR_UNCERTAINTY);
     assert_ambiguous_length_uncertainty(&result.report().losses, &[0.1, 0.2], default_linear);
@@ -830,7 +825,6 @@ fn document_length_unit_resolution_distinguishes_declared_assumed_unresolved_and
             .expect("resolve document length unit")
     };
 
-    // Unspecified: no LENGTH_UNIT at all -> assumed millimeter default + warning loss.
     let unspecified = resolve(
         "#1=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
          #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
@@ -847,7 +841,6 @@ fn document_length_unit_resolution_distinguishes_declared_assumed_unresolved_and
     assert_eq!(loss.code, StepLossCode::DocumentLengthUnitAssumed.kind());
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
 
-    // Unsupported SI unit name (SECOND as LENGTH_UNIT) -> unresolved + detail.
     let bad_si = resolve(
         "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.SECOND.));\n\
          #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
@@ -867,7 +860,6 @@ fn document_length_unit_resolution_distinguishes_declared_assumed_unresolved_and
         } if unit == "SECOND" && prefix == "MILLI"
     ));
 
-    // Cyclic conversion unit chain -> unresolved.
     let cycle = resolve(
         "#1=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.0),#2);\n\
          #2=(CONVERSION_BASED_UNIT('self',#1) LENGTH_UNIT() NAMED_UNIT(*));\n\

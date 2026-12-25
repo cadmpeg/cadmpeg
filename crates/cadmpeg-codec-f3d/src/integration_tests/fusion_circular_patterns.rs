@@ -112,8 +112,6 @@ fn angular(ir: &serde_json::Value, pattern: &serde_json::Value) -> (f64, f64, bo
 
 #[test]
 fn a_one_sided_circular_pattern_leaves_out_its_suppressed_instances() {
-    // The instances at 180 and 300 degrees of six over a full turn are
-    // suppressed.
     let (ir, _) = decoded(include_bytes!(
         "../../../../corpus/f3d/circular_suppressed.f3d"
     ));
@@ -158,7 +156,6 @@ fn a_symmetric_circular_pattern_leaves_out_its_suppressed_instances() {
     let pattern = circular_pattern(&ir);
     let (count, _, symmetric) = angular(&ir, pattern);
     assert_eq!((count, symmetric), (5.0, true), "{pattern}");
-    // The instances at -22.5 and 45 degrees.
     let skipped = rows(&pattern["instances"]["value"])
         .iter()
         .map(|instance| instance["index"].clone())

@@ -259,11 +259,6 @@ pub(super) fn infer_edge_parameter_ranges(
             continue;
         };
         let (start, end) = (start.position().get(), end.position().get());
-        // The parameter a conic inversion returns is exact for any vertex off
-        // the axis, so admit the offset the parameter cannot reduce rather than
-        // reject the parameter for carrying it. `None` leaves the document
-        // tolerance in force, which is every non-conic carrier and the axial
-        // degeneracy where no angle exists.
         let start_offset = conic_irreducible_offset(solved, start, tolerance);
         let end_offset = conic_irreducible_offset(solved, end, tolerance);
         let Some(range) = directed_curve_range(
@@ -279,17 +274,10 @@ pub(super) fn infer_edge_parameter_ranges(
         else {
             continue;
         };
-        // Report only what the document's own accuracy does not already cover:
-        // ordinary rounding is not a finding, and every accepted edge in a
-        // healthy file sits orders below this.
         let worst = start_offset
             .into_iter()
             .chain(end_offset)
             .fold(0.0f64, f64::max);
-        // The edge's curve and its vertex agree to the bound the inversion
-        // admitted them at, and to no less: that is what an edge tolerance
-        // states. Without it a consumer holds the edge to the document accuracy
-        // the inversion has already shown it misses, and refuses the body.
         let mut edge_tolerance = None;
         if worst > tolerance {
             edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance + worst);
@@ -315,8 +303,6 @@ pub(super) fn infer_edge_parameter_ranges(
             let curve = edge.curve().cloned();
             edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(curve, Some(range))
                 .map_err(CodecError::malformed)?;
-            // Only ever loosens: a tolerance the source stated stands if it is
-            // the wider of the two.
             if let Some(bound) = edge_tolerance {
                 edge.tolerance = Some(edge.tolerance.map_or(bound, |stated| {
                     if stated.get() >= bound.get() {
@@ -363,8 +349,6 @@ fn conic_irreducible_offset(
     };
     let frame = circle.frame();
     let radius = circle.radius().get();
-    // Mirrors the inversion's own frame: `transverse = axis x reference`, and
-    // the three components are raw dot products against them.
     let axis = *frame.axis().as_raw();
     let reference = *frame.reference().as_raw();
     let transverse = axis.cross(reference);
@@ -412,7 +396,6 @@ fn edge_parameter_range(
         return (parameters[1] > parameters[0]).then_some(parameters);
     };
     let [lower, upper] = period.endpoints();
-    // Half the bounds first: the difference of two finite bounds can overflow.
     let seam = (0.5 * upper - 0.5 * lower) * (2.0 * EPS_GEOMETRY_READ_GEOMETRY);
     let [start, end] = forward_range(parameters, period, seam)?;
     let turn = upper + (start - lower);
@@ -464,9 +447,6 @@ fn resolve_source_curve_parameter_scales(
     exchange: &Exchange,
     unit_scales: &UnitScales,
 ) -> BTreeMap<u64, FiniteReal> {
-    // Each curve has at most one parent, so every curve of a walk shares the
-    // scale at its end. A curve holds no scale while its walk is open, which
-    // gives a cycle none.
     let mut scales = BTreeMap::<u64, Option<FiniteReal>>::new();
     let mut walk = Vec::new();
     let curves = [
@@ -560,7 +540,6 @@ pub(super) fn decode(
     ir: &mut CadIr,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<(StageOutcome<GeometryData>, CarrierIndex), CodecError> {
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
@@ -619,8 +598,6 @@ pub(super) fn decode(
         disagreement,
     };
 
-    // The names arrive in ascending order, so each map is built in one pass
-    // from its sorted entries.
     let mut point_entries = Vec::new();
     let mut point2_entries = Vec::new();
     let mut direction_entries = Vec::new();
@@ -996,8 +973,6 @@ pub(super) fn decode(
         }
     }
     let mut pcurve_geometries = BTreeMap::<u64, (PcurveGeometry, BTreeSet<u64>)>::new();
-    // Neither a parameter curve nor a curve a drawing view draws has a
-    // three-dimensional carrier.
     let mut plane_curve_records = super::drawing::curves::plane_curves(exchange);
     for (_, record) in exchange.entities("PCURVE") {
         if record.partial("PCURVE").is_none() {
@@ -1044,8 +1019,6 @@ pub(super) fn decode(
         }
     }
     let mut curve_parameter_offsets = BTreeMap::<u64, f64>::new();
-    // For an offset that is no curve of the kind of its basis, and a replica
-    // of one, the curve whose parameter it has.
     let mut curve_parameter_sources = BTreeMap::<u64, u64>::new();
     let offset_fit_work = WorkBudget::new(
         exchange
@@ -1217,9 +1190,6 @@ pub(super) fn decode(
         }
     }
 
-    // STEP geometry is a graph, not an ordered stream. Resolve all deferred
-    // curve constructors to a fixpoint so nested or forward references do not
-    // disappear merely because their source record has a larger instance id.
     let mut carrier_index = CarrierIndex::from_ir(ir);
     let mut deferred_ids = Vec::new();
     for (id, _) in exchange
@@ -1561,7 +1531,6 @@ pub(super) fn decode(
                 )));
             }
             match fit {
-                // Attaching the construction makes a solved carrier its cache.
                 Some(OffsetFit { curve, error }) => {
                     definition.set_legacy_cache(LegacyCache::new(error))?;
                     CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))
@@ -1926,9 +1895,6 @@ pub(super) fn decode(
         }
     }
 
-    // Surface constructors form the same kind of dependency graph as curves.
-    // Resolve replicas in the same fixpoint as trims, bounded surfaces, and
-    // offsets so a forward or nested replica cannot become an opaque carrier.
     carrier_index.refresh_surfaces(ir);
     let mut deferred_surface_ids = Vec::new();
     for (id, _) in exchange.entities_any(&[
@@ -2411,11 +2377,6 @@ pub(super) fn decode(
             e.insert(surface_index);
         }
     }
-    // An invalid carrier that no edge or face retains as an unknown carrier
-    // leaves no record. It drops with a lost instance that it references, or
-    // its give-up carries why. A carrier on two-dimensional geometry outside
-    // a decoded pcurve lies in a two-dimensional context, which the reader
-    // holds no reading for.
     let planar = |reference: &u64| {
         points2.contains_key(reference)
             || directions2.contains_key(reference)
@@ -2539,9 +2500,6 @@ pub(super) fn decode(
         }
     }
 
-    // Curve-bounded surfaces resolve before the PCURVE pass because their 3D
-    // boundaries do not depend on parameter-space geometry. Remove candidate
-    // references whose pcurve carrier did not decode.
     let mut decoded_pcurve_steps = BTreeSet::new();
     for pcurve in &ir.geometry.pcurves {
         if let Some(id) = step_instance_id(pcurve.id.as_str()) {
@@ -2563,8 +2521,6 @@ pub(super) fn decode(
         });
     }
 
-    // The inner sheet of a self-intersecting torus, stated by a negative
-    // major radius smaller in magnitude than the minor radius.
     for (id, record) in exchange.entities("TOROIDAL_SURFACE") {
         if !reversed_torus_record(record)
             || !named_parameter(record, "TOROIDAL_SURFACE", 2)
@@ -2847,7 +2803,6 @@ impl<'a> TessellatedContainers<'a> {
             }
             _ => Some(Transform::identity()),
         };
-        // A container that contains itself places nothing.
         self.found.insert(id, Vec::new());
         let mut placements = Vec::new();
         for container in self.of.get(&id).cloned().unwrap_or_default() {
@@ -3738,8 +3693,6 @@ fn resolve_unit_scales(
         contexts.insert(context_id, scales);
     }
     if !needs_length_scope && !needs_angle_scope {
-        // Every declared scale is already the document default. There is no
-        // scope-specific scale or conflict to propagate through geometry.
         return Ok(UnitScales {
             default_length,
             default_angle,
@@ -3803,8 +3756,6 @@ fn add_unit_candidate(
     scale: PositiveReal,
 ) {
     if let Some(candidate) = candidates.get_mut(&id) {
-        // Every candidate is compared with the first stored scale.
-        // Conflict is final; later scales cannot make the set unambiguous.
         if candidate.is_some_and(|first| !same_scale(first, scale)) {
             *candidate = None;
         }
@@ -3956,8 +3907,6 @@ fn collect_unit_scope_members(
             continue;
         }
         if let Some(mapped) = record.partial("MAPPED_ITEM") {
-            // The mapping source keeps the units of its mapped representation.
-            // Only the mapping target belongs to this context.
             if let Some(target) = mapped.parameters.last().and_then(Value::reference) {
                 pending.push(target);
             }
@@ -4058,9 +4007,6 @@ fn plane_angle_scale(
         return Ok(unique_scale(&context_scales));
     }
 
-    // STEP assigns units to representation contexts, not to the document.
-    // This branch is CADIR salvage for an unscoped dimension: accept only a
-    // scale to which every unit occurrence in the exchange resolves.
     let mut scales = Vec::new();
     for (&id, _) in exchange
         .records()
@@ -4272,8 +4218,6 @@ fn context_length_uncertainties(
                 unresolved += 1;
                 continue;
             };
-            // The CADIR convention applies to the name attribute, not
-            // the optional description attribute.
             let named_distance_accuracy = measure
                 .partial("UNCERTAINTY_MEASURE_WITH_UNIT")
                 .and_then(|partial| partial.parameters.get(2))
@@ -4327,8 +4271,6 @@ fn linear_uncertainty(
             context_length_uncertainties(context, exchange, ctx)?;
         unresolved += context_unresolved;
         for &candidate in &context_candidates {
-            // Exact equality: the candidates come from one file, so equal
-            // declarations corroborate each other and are not a conflict.
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
             }
@@ -4370,7 +4312,6 @@ fn trim_parameter(
     context: &mut TrimParameterContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     let (parameter, cartesian) = trim_selectors(value);
-    // A point gives a parameter only on a solved curve.
     let cartesian = cartesian.filter(|_| context.geometry.is_some());
     select_trim_parameter(parameter, cartesian, context)
 }
@@ -5561,8 +5502,6 @@ struct SurfaceScaleLookup<'a> {
     index: &'a mut SurfaceScaleIndex,
 }
 
-// Both arenas only grow during deferred decoding. Keep positions, not borrows,
-// and count owners independently so a later carrier can invalidate uniqueness.
 #[derive(Default)]
 struct SurfaceScaleIndex {
     surfaces: usize,

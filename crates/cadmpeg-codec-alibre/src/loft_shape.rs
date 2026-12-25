@@ -222,8 +222,6 @@ fn outline(section: &Sketch) -> f64 {
 
 /// Whether `plane` is the plane of `section`.
 fn is_plane_of(plane: &PlaneSurface, section: &Sketch, resolution: f64) -> bool {
-    // Points one millimetre from the origin bound the angle between the
-    // planes.
     [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
         .iter()
         .all(|at| plane_distance(plane, placed(&section.frame, *at)) <= resolution)
@@ -344,8 +342,6 @@ fn clamped(knots: &[f64], degree: u32) -> Option<Clamped> {
             Some((sum / degree - start) / width)
         })
         .collect::<Option<_>>()?;
-    // The first knot after the start and the last one before the end that a
-    // pole beside the border sees.
     let first = knots.get(order)? - start;
     let last = end - knots.get(poles.checked_sub(1)?)?;
     (first > 0.0 && last > 0.0).then(|| Clamped {

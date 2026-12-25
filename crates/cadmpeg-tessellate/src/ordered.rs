@@ -54,7 +54,6 @@ mod tests {
     fn charges(schedule: Schedule) -> (Vec<Result<(), String>>, bool) {
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
-        // Items 0..=9 charge 1 + 2 + … + 10 = 55 entities; item 10 is refused.
         policy.limits.max_entities = 60;
         let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
         let items: Vec<u64> = (0..24).collect();

@@ -366,7 +366,6 @@ fn aggregate_anchor_materialization_omits_the_records_past_the_total() {
     with_service_context(b"", |_, ctx| {
         let anchors = doubling_anchor_values(3);
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        // Each copy of `a3` takes 31 value nodes, so five copies fit.
         resolver.limits.remaining_nodes = 5 * 31 + 30;
         for copy in 1..=8 {
             let mut item = [Value::Resource("#a3".into())];

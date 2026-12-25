@@ -690,8 +690,6 @@ impl AsmEditSet {
         record: &Record,
         definition: &ProceduralCurveDefinition,
     ) -> Result<(), CodecError> {
-        // The decoder states the support contexts of a reversed cache on `-t`;
-        // the record stores them on the subtype parameter.
         let mut stored;
         let definition = if crate::brep::geometry::carrier_cache_reversed(
             self.senses
@@ -1135,8 +1133,6 @@ fn patch_helix_definition(
     let apex_at = record.offset + layout.apex_factor;
     AsmEditSet::patch_f64_payload(bytes, apex_at, apex_factor.get())?;
     let axis_at = record.offset + layout.axis;
-    // A reversed record states the normal of its stored frame, which is the
-    // opposite of the normal of the definition's frame.
     let sign = if crate::brep::geometry::record_reversed(record) {
         -1.0
     } else {
@@ -1995,7 +1991,6 @@ fn patch_nurbs_pcurve_record(
                 record.index
             )));
         }
-        // Chunk space, because `payload_token` indexes value tokens.
         let suffix_start = record.chunk_len().checked_sub(6).ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "pcurve record {} lacks its native metadata suffix",

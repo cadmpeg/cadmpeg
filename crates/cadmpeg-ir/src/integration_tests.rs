@@ -82,7 +82,6 @@ fn point(id: &str) -> Point {
             z: 0.0,
         })
         .expect("a finite position is a point"),
-        // Free points are reachable only via source association (or a vertex).
         Some(free_carrier(id)),
     )
 }

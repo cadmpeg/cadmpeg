@@ -190,8 +190,6 @@ fn an_arc_that_ends_on_a_sphere_pole_takes_its_longitude_there() {
 fn an_arc_beside_a_sphere_pole_keeps_the_rate_of_its_longitude() {
     with_test_context(|ctx| {
         let surface = sphere();
-        // The arc starts at its point nearest the pole, 0.1 mm beside it, and
-        // runs along the parallel there.
         let miss = 0.1 / RADIUS;
         let through = Vector3::new(miss.sin(), 0.0, miss.cos());
         let chart = circle_through(through, eastward(FRAC_PI_2), PI / 3.0, false);
@@ -251,8 +249,6 @@ fn a_ring_on_a_cylinder_keeps_even_control_points() {
         let (nurbs, points) = nurbs_of(&refined);
         assert_eq!(nurbs.degree(), 3);
         for (index, point) in points.iter().enumerate() {
-            // The poles of a function that is linear in its parameter stand at
-            // the means of their inner knots.
             let expected = nurbs.knots()[index + 1..index + 4].iter().sum::<f64>() / 3.0;
             assert!((point.u - expected).abs() < 1.0e-9, "{index}: {point:?}");
             assert!((point.v - 2.0).abs() < 1.0e-9, "{index}: {point:?}");
@@ -263,7 +259,6 @@ fn a_ring_on_a_cylinder_keeps_even_control_points() {
 #[test]
 fn a_generator_that_starts_at_a_cone_apex_keeps_its_longitude() {
     with_test_context(|ctx| {
-        // The apex lies at v = -5, 5 mm below the cone's origin.
         let surface = SolvedSurfaceGeometry::Cone(
             ConeSurface::try_new(ORIGIN, NORTH, X_AXIS, 5.0, 1.0, FRAC_PI_4).unwrap(),
         );
@@ -299,7 +294,6 @@ fn a_generator_that_starts_at_a_cone_apex_keeps_its_longitude() {
 #[test]
 fn a_line_from_a_collapsed_patch_edge_keeps_the_parameter_along_that_edge() {
     with_test_context(|ctx| {
-        // The edge u = 0 is one point, so v has no value of its own there.
         let surface = SolvedSurfaceGeometry::Nurbs(
             NurbsSurface::new(
                 NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),

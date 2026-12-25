@@ -2025,8 +2025,6 @@ impl<'a> Reduction<'a> {
             );
             writes_alone(&alone, stage)
         };
-        // Bisect: a group that writes clears its bodies; a failing group is
-        // halved until each failing body stands alone.
         let mut unwritable = Vec::new();
         let mut pending = vec![bodies.as_slice()];
         while let Some(group) = pending.pop() {

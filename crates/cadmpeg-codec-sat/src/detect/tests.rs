@@ -44,7 +44,6 @@ fn detection_is_content_based() {
         ),
         Confidence::Medium
     );
-    // Numeric text without the four-word first line is not a stream.
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&SatCodec, b"123 456\n789"),
         Confidence::No

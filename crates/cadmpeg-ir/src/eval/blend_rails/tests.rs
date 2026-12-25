@@ -271,8 +271,6 @@ fn a_straight_edge_beside_a_cylinder_states_the_law_of_its_ball() {
 
 #[test]
 fn a_border_at_a_linear_distance_beside_a_cylinder_is_no_linear_radius() {
-    // A border on the plane at the distance `d` from the edge has the radius
-    // `d - d²/40`, 0.025 off the line midway from the distance 3 to 1.
     let radius = |t: f64| {
         let distance = 3.0 - 2.0 * t;
         distance - distance * distance / 40.0
@@ -304,7 +302,6 @@ fn a_blend_that_stops_before_the_end_of_an_edge_states_no_law() {
 
 #[test]
 fn an_arc_between_a_plane_and_a_cylinder_states_its_law_over_the_arc_length() {
-    // The second arc is the long way round its circle.
     for sweep in [FRAC_PI_2, 1.5 * PI] {
         let case = |radius: fn(f64) -> f64| along_arc(cylinder(Z), sweep, radius, in_cylinder);
         let edge = arc(sweep);
@@ -319,13 +316,11 @@ fn an_arc_between_a_plane_and_a_cylinder_states_its_law_over_the_arc_length() {
 
 #[test]
 fn an_arc_between_a_plane_and_a_cone_states_the_law_of_its_ball() {
-    // The cone widens by 0.5 for each millimetre below the plane.
     let slope = 0.5_f64;
     let size = 1.0_f64.hypot(slope);
     let down = Vector3::new(0.0, 0.0, -1.0);
     let cone = ConeSurface::try_new(ORIGIN, down, X, AROUND, 1.0, slope.atan()).unwrap();
     let contacts = |radius: f64| {
-        // The centre lies `radius` below the plane and `radius` inside the cone.
         let out = AROUND + radius * slope - radius * size;
         let on_cone = [out + radius / size, -radius + radius * slope / size];
         (out, on_cone)
@@ -341,7 +336,6 @@ fn an_arc_between_a_plane_and_a_cone_states_the_law_of_its_ball() {
 
 #[test]
 fn an_arc_beside_a_sphere_states_the_law_of_its_ball() {
-    // The plane cuts the sphere 15 above its centre.
     let around = 25.0_f64;
     let center = Point3::new(0.0, 0.0, -15.0);
     let sphere = SphereSurface::try_new(center, Z, X, around).unwrap();
@@ -388,9 +382,6 @@ const JOINT: f64 = AROUND * FRAC_PI_2 / (AROUND * FRAC_PI_2 + STRAIGHT);
 impl Chain {
     fn prove(&self, reverse_line: bool) -> Proof {
         let mut geometry = crate::examples::unit_cube().unwrap().geometry;
-        // The right face is the blend of the arc and the top face the blend of
-        // the line. The front face is the plane above both, the bottom face
-        // the cylinder, and the left face the plane that touches it.
         set_surface(&mut geometry, "#front", plane(ORIGIN, Z));
         set_surface(&mut geometry, "#bottom", cylinder(Z));
         let touching = plane(Point3::new(0.0, AROUND, 0.0), Y);
@@ -436,9 +427,7 @@ fn a_chain_states_a_linear_radius_over_its_whole_length() {
 #[test]
 fn a_chain_whose_radii_part_at_a_joint_or_turn_there_states_no_law() {
     let beyond: [fn(f64) -> f64; 2] = [
-        // The radius steps up at the joint.
         |t| 1.5 + 2.0 * (JOINT + (1.0 - JOINT) * t),
-        // The radius runs on from the joint at another rate.
         |t| 1.0 + 2.0 * JOINT + t,
     ];
     for on_line in beyond {
@@ -478,15 +467,12 @@ fn on_one_circle(spans: [[f64; 2]; 2], radius: fn(f64) -> f64) -> Topology {
 fn a_chain_of_two_arcs_of_one_circle_states_its_law() {
     let angles = [0.0, FRAC_PI_2, 1.5 * PI];
     let [first, second] = [[angles[0], angles[1]], [angles[1], angles[2]]];
-    // From 1 to 3 over both arcs.
     let geometry = on_one_circle([first, second], |angle| 1.0 + 2.0 * angle / (1.5 * PI));
     let rails = BlendRails::new(&geometry);
     let edges = [first, second].map(|ends| {
         let [start, end] = ends.map(|angle| turned(AROUND, angle, 0.0));
         BlendEdge::arc(&circle(), start, end, RESOLUTION).unwrap()
     });
-    // The rails of the other arc come first for one of the two edges in each
-    // order of the blends.
     for names in [["#right", "#top"], ["#top", "#right"]] {
         let blends = names.map(|name| named(&geometry, name));
         let proof = rails.prove_chain(&blends, &edges, RESOLUTION).unwrap();

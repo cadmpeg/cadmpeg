@@ -91,8 +91,6 @@ pub(super) fn parse_extrude_selection_group(
         if bytes.get(start + typed_group::ZERO_RUN_10..scope_reference_at)? != [0; 10] {
             return None;
         }
-        // Every reference of one group uses one spelling; the scope
-        // reference selects it.
         let typed = crate::bytes::typed_local_reference_target(bytes, scope_reference_at).is_some();
         let width = if typed {
             crate::bytes::TYPED_LOCAL_REFERENCE_LEN
@@ -106,8 +104,6 @@ pub(super) fn parse_extrude_selection_group(
         let member_count_at = scope_reference_at + width;
         let member_count = usize::try_from(View::u32_le_at(bytes, member_count_at)?).ok()?;
         let mut position = member_count_at.checked_add(4)?;
-        // A count the remaining bytes cannot supply is corrupt and must not
-        // reach the allocator.
         if member_count == 0 || member_count > bytes.len().checked_sub(position)? / width {
             return None;
         }

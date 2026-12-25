@@ -829,7 +829,6 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
             4,
             "rgb_color-st-attrib",
             5,
-            // A four-channel binary record must carry terminal f64 1.
             vec![
                 Token::Double(0.25),
                 Token::Double(0.5),
@@ -1243,8 +1242,6 @@ fn a_pcurve_interval_runs_in_the_direction_of_its_coedge() {
         )
         .unwrap()
     };
-    // Both signs lie in the first domain, one in each of the next two and
-    // neither in the last.
     for (domain, sense, wrapper_reversed, expected) in [
         ([-1.0, 1.0], Forward, false, [0.55, 0.60]),
         ([-1.0, 1.0], Forward, true, [-0.55, -0.60]),
@@ -1599,7 +1596,6 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
     let region_id = RegionId::mint(id(FORMAT, 2).as_str()).expect("identity grammar");
     let shell_id = ShellId::mint(id(FORMAT, 3).as_str()).expect("identity grammar");
     let face_id = FaceId::mint(id(FORMAT, 4).as_str()).expect("identity grammar");
-    // One full torus face: no loops, so no edges to count.
     let mut brep = AsmBrep {
         bodies: vec![Body {
             id: body_id.clone(),
@@ -1631,7 +1627,6 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
     classify_body_kinds(&mut brep, &FastSet::default());
     assert_eq!(brep.bodies[0].kind, BodyKind::Solid);
 
-    // The same face stored double-sided is a sheet.
     brep.face_sidedness.push(records::FaceSidedness {
         source_namespace: records::identity::NativeRecordNamespace::new(FORMAT),
         record_index: 4,
@@ -1671,17 +1666,12 @@ fn straight_parameter_scale_multiplies_direction_length_by_the_explicit_scale() 
         let scale = straight_parameter_scale(&record);
         assert!((scale - expected).abs() < 1e-12, "{scale} != {expected}");
     };
-    // A unit direction with no scale, and with the scale 1.
     near(with([1.0, 0.0, 0.0], Vec::new()), 1.0);
     near(with([0.0, -1.0, 0.0], vec![Token::Double(1.0)]), 1.0);
-    // A unit direction with an explicit scale: the boundary of a
-    // variable-radius blend, where 0.2 of run meets 1 of rise.
     let unit = [-0.196_116_135_138_184_1, 0.0, 0.980_580_675_690_920_5];
     let scale = (0.2f64 * 0.2 + 1.0).sqrt();
     near(with(unit, vec![Token::Double(scale)]), scale);
-    // A direction whose own length is the scale.
     near(with([3.0, 4.0, 0.0], Vec::new()), 5.0);
-    // A present range bound is not a scale.
     let bound = vec![Token::True, Token::Double(7.0), Token::False];
     near(with([1.0, 0.0, 0.0], bound), 1.0);
 }
@@ -1759,7 +1749,6 @@ fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
         .expect("scratch context")
         .expect("Unit inspect");
 
-    // Same geometric & topological skeleton across all 5 purposes.
     for other in [&neutral, &state, &history, &unit] {
         assert_eq!(model.bodies.len(), other.bodies.len());
         assert_eq!(model.faces.len(), other.faces.len());
@@ -1767,7 +1756,6 @@ fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
         assert_eq!(model.shells.len(), other.shells.len());
         assert_eq!(model.regions.len(), other.regions.len());
     }
-    // Model keeps withheld/annotation/attribute tables; Neutral/State omit annotations.
     assert!(neutral.annotation_records.is_empty());
     assert!(state.annotation_records.is_empty());
     assert!(history.withheld.is_empty());

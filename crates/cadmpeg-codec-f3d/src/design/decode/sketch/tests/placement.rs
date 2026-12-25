@@ -201,7 +201,6 @@ fn entity_genesis_placement_decodes_compact_and_explicit_frames() {
     assert_eq!(*explicit[0].transform(), transform);
     assert_eq!(explicit[0].transform_offset(), Some(66));
 
-    // A mismatched form byte fails both lengths.
     assert!(candidates(&genesis_frame(214, 213, 0, None), 206, "0_201", 214).is_empty());
     assert!(candidates(
         &genesis_frame(3060, 341, 1, Some(transform)),
@@ -211,8 +210,6 @@ fn entity_genesis_placement_decodes_compact_and_explicit_frames() {
     )
     .is_empty());
 
-    // The WorkPlane sibling of this record class carries a marked record
-    // reference inside the zero run and must not decode as a placement.
     let mut workplane_like = genesis_frame(214, 213, 1, None);
     workplane_like[57] = 1;
     workplane_like[58..62].copy_from_slice(&788u32.to_le_bytes());
@@ -288,9 +285,6 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
         )
         .unwrap();
 
-    // The `EntityGenesis`-flavor frame stores its origin in centimetres
-    // while the sketch records carry ten-times-centimetre values; the
-    // projected sketch origin scales by ten to stay commensurate.
     let (sketches, entities) = crate::test_support::with_decode_context(|decode_ctx| {
         project_sketch_design(
             decode_ctx,
@@ -325,7 +319,6 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
         crate::ids::neutral_sketch_record_id(&sketches[0].id, 21)
     );
 
-    // The explicit scope frame stores its origin in centimetres too.
     let (sketches, _) = crate::test_support::with_decode_context(|decode_ctx| {
         project_sketch_design(
             decode_ctx,
@@ -745,12 +738,10 @@ fn modern_sketch_nurbs_accepts_spare_array_capacity_and_rejects_short_or_oversiz
     assert!(matches!(geometry, SketchCurveGeometry::Nurbs { .. }));
     assert_eq!(end, bytes.len());
 
-    // Capacity below count must be rejected.
     let mut short = bytes.clone();
     short[133 + 106..133 + 110].copy_from_slice(&3u32.to_le_bytes());
     assert!(tested_decode_sketch_nurbs(&short, 17).is_none());
 
-    // Capacity above the safety cap must be rejected.
     let mut oversized = bytes;
     oversized[points_at + 4..points_at + 8].copy_from_slice(&100_001u32.to_le_bytes());
     assert!(tested_decode_sketch_nurbs(&oversized, 17).is_none());
@@ -837,7 +828,6 @@ fn typed_reference_run_sketch_nurbs_decodes_its_counted_arrays() {
         geometry.poles().points().nth(1).copied().unwrap(),
         Point3::new(5.0, 7.5, 0.0)
     );
-    // The fifth byte after the fit tolerance may be `0` or `1`, never `2`.
     let mut flag_zero = bytes.clone();
     flag_zero[133 + 94] = 0;
     assert!(tested_decode_legacy_sketch_nurbs(&flag_zero, 0)
@@ -848,7 +838,6 @@ fn typed_reference_run_sketch_nurbs_decodes_its_counted_arrays() {
     invalid_flag[133 + 94] = 2;
     assert!(tested_decode_legacy_sketch_nurbs(&invalid_flag, 0).is_none());
 
-    // The four-byte word after the fit tolerance may be `0` or `5`, never `1`.
     let mut word_five = bytes.clone();
     word_five[133 + 90..133 + 94].copy_from_slice(&5u32.to_le_bytes());
     assert!(tested_decode_legacy_sketch_nurbs(&word_five, 0)
@@ -1178,13 +1167,10 @@ fn typed_sketch_member_run_follows_the_name_and_counts_typed_references() {
     let first = 81 + 2 * "Reconstructed-Sketch1".len() + 4;
     assert_eq!(located[0].offset, u64_from_index(first + 1));
     assert_eq!(located[1].offset, u64_from_index(first + 51 + 1));
-    // The container suffix must equal the record index of the paired record.
     assert_eq!(tested_parse_sketch_member_run(&named, 0, 101), vec![]);
-    // A run that overruns the stream names no members.
     let mut short = named.clone();
     short.truncate(short.len() - 1);
     assert_eq!(values(&short), Vec::<u32>::new());
-    // A name followed by a nonzero byte is not this form.
     let mut broken = named;
     let terminator = 80 + 2 * "Reconstructed-Sketch1".len();
     broken[terminator] = 1;
@@ -1226,8 +1212,6 @@ fn sketch_member_run_backfills_relation_free_owners() {
         vec![]
     );
 
-    // Relation-free geometry named by the container's member run binds to
-    // that sketch; records the run does not name stay unowned.
     let mut points = [
         sketch_graph_point(20),
         sketch_graph_point(21),
@@ -1709,7 +1693,6 @@ fn foot_origin_test_placement() -> DesignSketchPlacement {
     use crate::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, SketchPlacementMatrix,
     };
-    // u = +x, v = -z, normal = +y; the stored translation is (5, 10, 2.5) mm.
     let rows = [
         [1.0, 0.0, 0.0, 0.5],
         [0.0, 0.0, 1.0, 1.0],

@@ -113,8 +113,6 @@ fn owned_surface_keeps_full_domain_identity_parameters_without_a_loss() {
     assert_eq!(surfaces.len(), 1);
     assert!(notes.is_empty());
 
-    // A 1-ULP IEEE-754 rounding residual on unit affine scales (0.9999999999999999)
-    // is still an identity parameter map.
     let near_one = 1.0_f64 - f64::EPSILON * 0.5;
     let near_id = tail_with_parameters([0.0, 1.0, 0.0, 1.0, near_one, 0.0, near_one, 0.0]);
     let (near_surfaces, near_notes) = read_owned_surfaces(&a5_surface_stream_with_tail(&near_id));
@@ -125,8 +123,6 @@ fn owned_surface_keeps_full_domain_identity_parameters_without_a_loss() {
 #[test]
 fn owned_surface_keeps_shifted_terminal_span_identity_parameters_without_a_loss() {
     let mut bytes = a5_surface_stream();
-    // Shift distinct U knots from [0.0, 1.0] to [10.0, 11.0]; the tail keeps
-    // local terminal-span limits [0.0, 1.0] with identity affine map.
     let u0_offset = bytes
         .windows(8)
         .position(|w| w == 0.0_f64.to_le_bytes())
@@ -141,7 +137,6 @@ fn owned_surface_keeps_shifted_terminal_span_identity_parameters_without_a_loss(
     );
     assert!(notes.is_empty());
 
-    // Genuine trimmed sub-domain inside the terminal span still reports a loss.
     let trimmed = tail_with_parameters([0.2, 0.8, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0]);
     let (_, trimmed_notes) = read_owned_surfaces(&a5_surface_stream_with_tail(&trimmed));
     assert_eq!(trimmed_notes.len(), 1);

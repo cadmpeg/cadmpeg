@@ -35,8 +35,6 @@ pub(crate) fn retained_control_losses(
         } else if kind == Family::SurfaceLoft.native_name()
             && !refused_surface_lofts.contains(&node.record)
         {
-            // A surface loft that the wrapper guard refused has its own
-            // operation loss, so it is not counted here.
             surface_lofts += 1;
         }
     }

@@ -947,9 +947,6 @@ impl Writer<'_> {
             .reference(item.result_owner)
             .u32(HEAD_STATE)
             .lp_utf16(FAMILY)?;
-        // The 78-byte item tail: family ordinal 1, no label, state bytes
-        // `00 00 00`, the preceding state, the two evaluation epochs around
-        // the duration, `s0 = s1 = 0`.
         out.u32(1)
             .u32(0)
             .u32(0)
@@ -1089,8 +1086,6 @@ impl Writer<'_> {
             out.reference(*member);
         }
 
-        // The dependency table: the input map, the context, and the
-        // dependent map of the same edges by the record read.
         let (inputs, dependents) = self.dependencies();
         out.record(&classes.dependencies, indices.dependencies)
             .zeros(10)
@@ -1100,9 +1095,6 @@ impl Writer<'_> {
         out.reference(indices.context).u32(count(dependents.len())?);
         dependency_entries(out, &dependents)?;
 
-        // The persistent-id table in the forward form: each scope with its
-        // identities, in ascending record index, then the pairs in ascending
-        // identity.
         let identities = self.identities();
         let mut forward = identities.clone();
         forward.sort_unstable_by_key(|(scope, _)| *scope);

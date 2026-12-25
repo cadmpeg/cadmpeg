@@ -484,8 +484,6 @@ fn native_namespace_retains_zero_entity_surface_support_runs() {
         ]));
     crate::test_support::assert_native_load_refuses(&invalid_oriented_endpoints);
 
-    // A support model endpoint holds an admitted point, so a non-finite
-    // coordinate is refused before a native record can hold it.
     assert!(
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(f64::NAN, 6.0, 3.0))
             .is_none()

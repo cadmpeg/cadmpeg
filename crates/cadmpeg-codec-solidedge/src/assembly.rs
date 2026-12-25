@@ -534,7 +534,6 @@ fn structure_item(
     let Some(mut next) = next.checked_add(4) else {
         return Ok(None);
     };
-    // A member takes at least the 12 bytes of a node head.
     let room = bytes
         .len()
         .checked_sub(next)
@@ -542,8 +541,6 @@ fn structure_item(
     if room.is_none_or(|room| members > room) {
         return Ok(None);
     }
-    // The members are objects of the referenced document, not of this one: a
-    // nested item states none of this document's occurrences.
     let mut nested = Vec::new();
     for _ in 0..members {
         match structure_item(ctx, bytes, next, &mut nested)? {
@@ -581,7 +578,6 @@ fn structure_flags(
             return Ok(None);
         };
         at = end;
-        // The first object is the item's own; the rest are nested members.
         let Some(&(object, entry)) = item.first() else {
             return Ok(None);
         };

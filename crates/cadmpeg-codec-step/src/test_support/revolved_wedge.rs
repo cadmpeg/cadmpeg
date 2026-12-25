@@ -218,8 +218,6 @@ fn meridian_curve(start: Meridian, piece: Piece, angle: f64) -> (SolvedCurveGeom
             let hub = on_plane(center, angle);
             let reference = from.vector_from(hub);
             let radius = reference.norm();
-            // `rho × z` is `-tangential`, so a counterclockwise profile arc
-            // turns about `-tangential`.
             let normal = if material_inside {
                 tangential(angle).scale(-1.0)
             } else {
@@ -279,13 +277,9 @@ fn swept_surface(start: Meridian, piece: Piece) -> (SolvedSurfaceGeometry, Sense
             };
             let hub = Point3::new(0.0, 0.0, center[1]);
             if center[0] == 0.0 {
-                // `Su × Sv` of a sphere points away from its center for a
-                // positive radius and toward it for a negative one.
                 let sphere = SphereSurface::try_new(hub, axis, reference, signed).expect("sphere");
                 (SolvedSurfaceGeometry::Sphere(sphere), Sense::Forward)
             } else {
-                // `Su × Sv` of a torus points away from the tube center for
-                // either sign of the minor radius.
                 let torus =
                     TorusSurface::try_new(hub, axis, reference, center[0], signed).expect("torus");
                 (SolvedSurfaceGeometry::Torus(torus), by(material_inside))

@@ -147,14 +147,12 @@ fn an_end_that_misses_a_knot_by_rounding_is_that_knot() {
         Err(RestrictionError::OutsideDomain { .. })
     ));
 
-    // An inner knot makes no span as wide as the rounding.
     let near = 1.0 + 1.0e-13;
     let part = source.restricted([0.0, near], RANGE_ROUNDING).unwrap();
     assert_clamped(&part, [0.0, near]);
     assert_eq!(part.pole_count(), 3);
     assert_eq!(source.restricted([0.0, near], 0.0).unwrap().pole_count(), 4);
 
-    // A range that is narrower than the slack keeps its own ends.
     let narrow = [1.0 - 1.0e-13, 1.0 + 1.0e-13];
     assert_clamped(&source.restricted(narrow, 1.0e-9).unwrap(), narrow);
 }
@@ -223,7 +221,6 @@ fn a_periodic_spline_is_cut_in_every_period_and_across_its_seam() {
             .map(|step| range[0] + (range[1] - range[0]) * f64::from(step) / 16.0)
             .collect::<Vec<_>>();
         assert_follows(&source, &part, &samples, |t| t.rem_euclid(5.0));
-        // The seam is a knot with fewer copies than a break has.
         let degree = usize::try_from(part.degree()).unwrap();
         assert!(part.knots()[degree + 1..part.pole_count()]
             .chunk_by(|a, b| a == b)
@@ -389,7 +386,6 @@ fn a_range_without_a_part_is_refused_by_its_cause() {
         source.restricted([-0.5, 1.0], RANGE_ROUNDING),
         Err(RestrictionError::OutsideDomain { .. })
     ));
-    // The period of this spline is wider than the finite numbers.
     let endless = curve(
         1,
         &[-1.0e308, -1.0e308, 1.0e308, 1.0e308],

@@ -270,9 +270,6 @@ fn fillet_history_adds_a_constant_radius() {
         panic!("radius");
     };
     close(amount(ir, &dimension_length(radius)), 2.0);
-    // The edge the fillet rounds is gone from the finished body, so the
-    // selection names it by the two faces beside it, and each of those
-    // faces is a face of the body in the name table.
     let Picks::Named(members) = &edges.picks else {
         panic!("named edges");
     };
@@ -543,7 +540,6 @@ fn assert_swept_circle(bytes: &[u8], diameter: f64) {
     ] {
         assert!(!kinds.contains(&code.kind()), "{code:?}");
     }
-    // The records of the sweep are not all mapped, and the decode says so.
     assert!(kinds.contains(&AlibreLossCode::HistorySweepSettingsUnmapped.kind()));
     assert_eq!(names(ir), expected_names(&["Sketch1", "Sketch2", "Sweep3"]));
     let path = sketch_curves(ir, "Sketch1");
@@ -649,7 +645,6 @@ fn a_sketch_on_a_face_resolves_the_face_of_the_body() {
         panic!("a named face");
     };
     let face = face_of_name(ir, name).expect("the name table names the face");
-    // The face is the top face of the box, in the plane of the sketch.
     let face = ir.geometry.faces.iter().find(|f| &f.id == face).unwrap();
     let surface = ir
         .geometry
@@ -662,7 +657,6 @@ fn a_sketch_on_a_face_resolves_the_face_of_the_body() {
     };
     close(plane.origin().get().z, BOX_HEIGHT);
     close(plane.frame().axis().as_raw().z.abs(), 1.0);
-    // The box has no sketch on a face.
     assert!(!has_loss(
         &decode(BOX),
         AlibreLossCode::HistoryFaceSelectionUnresolved
@@ -1240,8 +1234,6 @@ mod synthetic {
         for cut in [Some(false), Some(true)] {
             let mut h = history();
             h.features.truncate(2);
-            // A state between the sketch and the extrusion did not read: it may
-            // have made or removed the bodies that the extrusion joins or cuts.
             h.first_unread = Some(2);
             assert_eq!(appended_extrusion_boolean(h, cut), None, "cut {cut:?}");
         }
@@ -1783,9 +1775,6 @@ fn corpus_pair_constraints_use_documented_operand_classes() {
 
 #[test]
 fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
-    // The start vertex is a corner of the fillet's input body (the extrusion before the fillet), where the two
-    // side faces beside the edge meet the sketch-plane cap. The fillet consumes that corner, so the name is
-    // anchored at the input state and is not expected among the vertices of the finished body.
     for (file, bytes) in super::specimens().into_iter().filter(|(file, _)| {
         matches!(
             *file,

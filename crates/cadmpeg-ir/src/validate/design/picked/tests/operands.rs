@@ -336,8 +336,6 @@ fn a_break_corner_reads_the_sheet_of_its_state_configuration() {
     };
     with(&mut ir, |_| wall(0.1));
     assert!(ruled(&ir, rule).is_empty());
-    // The current state is the active configuration's, "base", which gives
-    // the wall a thickness longer than every edge of the cube.
     let mut thick = ir.design.features[0].definition.clone();
     thick.operation = wall(100.0);
     ir.design.configurations[0].overrides.features.insert(

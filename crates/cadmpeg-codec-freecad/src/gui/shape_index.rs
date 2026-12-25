@@ -56,8 +56,6 @@ pub(super) fn unbound_topology(
     match placed_counts(ctx, tables) {
         Ok(counts) => Ok(counts),
         Err(crate::brep::location_identity::LocationIdentityError::Decode(error)) => Err(error),
-        // The full topology transfer also withholds a shape whose placements
-        // exceed the location identity bound.
         Err(crate::brep::location_identity::LocationIdentityError::Bounded) => Ok(counts),
     }
 }

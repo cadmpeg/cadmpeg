@@ -710,7 +710,6 @@ mod tests {
                 .collect::<std::collections::BTreeMap<_, _>>()
         };
 
-        // Contradicting roster senses on two faces sharing an edge are rejected.
         graph.chart_senses.insert(first_id, Sense::Forward);
         graph.chart_senses.insert(second_id, Sense::Forward);
         let conflict = crate::test_support::with_service_context(|ctx| {
@@ -719,7 +718,6 @@ mod tests {
         .expect("bounded orientation");
         assert!(conflict.is_none());
 
-        // A constrained second face seeds the component even when the first has no roster sense.
         graph.chart_senses.remove(&first_id);
         graph.chart_senses.insert(second_id, Sense::Reversed);
         let seeded = crate::test_support::with_service_context(|ctx| {

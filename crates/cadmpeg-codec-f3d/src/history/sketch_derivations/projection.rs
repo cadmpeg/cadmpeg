@@ -349,7 +349,6 @@ mod tests {
 
     #[test]
     fn a_circle_perpendicular_to_the_sketch_projects_to_its_diameter() {
-        // A circle of radius 2 about (3, 0, 7) in the plane y = 0.
         let center = at(3.0, 0.0, 7.0);
         let seam = at(3.0, 0.0, 9.0);
         let closed = edge([seam, at(3.0, 0.0, 5.0), seam], center, Y);
@@ -368,7 +367,6 @@ mod tests {
         let half = line(at(3.0, 0.0, 0.0), high);
         assert!(!confirmed(&closed, &[ResultGeometry::Curve(&half)]));
 
-        // The quarter from the seam to (5, 0, 7), and the other three quarters.
         let diagonal = 2.0_f64.sqrt();
         let end = at(5.0, 0.0, 7.0);
         let near = at(3.0 + diagonal, 0.0, 7.0 + diagonal);
@@ -416,7 +414,6 @@ mod tests {
         let mut no_axis = known;
         no_axis.curve_axes = Vec::new().into();
         assert!(!confirmed(&no_axis, &results));
-        // A circle that is neither parallel nor perpendicular to the sketch.
         let half = 0.5_f64.sqrt();
         let tilted = edge(
             [

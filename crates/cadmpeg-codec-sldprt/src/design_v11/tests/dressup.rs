@@ -246,7 +246,6 @@ fn a_stored_edge_is_named_by_the_faces_its_hops_name() {
 
 #[test]
 fn an_edge_with_a_hop_that_joins_no_earlier_feature_keeps_its_native_name() {
-    // The document has no feature 7, and the fillet precedes the feature 12.
     for (producer, owner) in [(7, 5), (12, 5), (12, 12)] {
         let (picks, timeline) = fillet_edges(
             |id| {
@@ -306,7 +305,6 @@ fn the_lane_of_the_active_configuration_states_the_edges() {
         picked.native.clone().unwrap()
     };
     assert_ne!(native(Some(0)), native(Some(1)));
-    // The lane of the third stores no edge of the fillet.
     assert_eq!(native(Some(2)), native(Some(0)));
     assert_eq!(native(None), native(Some(0)));
 }
@@ -987,8 +985,6 @@ fn a_distance_angle_chamfer_keeps_the_stored_distance_its_display_text_rounds() 
     use crate::design_read::parameters::ParameterValue;
     use cadmpeg_ir::scalar::Length;
 
-    // The distance displays 0.03, two places of the document's unit, while its
-    // record stores 0.03125 in; the angle states its own unit.
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Chamfer Name="Edge1" id="9"><Dimension Name="D1">0.03</Dimension><Dimension Name="D2">45deg</Dimension></Chamfer></Keywords>"#,
         &[(CHAMFER.1, "Edge1", 9)],

@@ -146,7 +146,6 @@ fn finds_one_byte_and_two_byte_surface_rows() {
 
 #[test]
 fn packed_three_byte_row_fields_decode_and_link() {
-    // id 20000 = c0 4e 20, feature 17000 = c0 42 68, id 20001 = c0 4e 21.
     let payload = b"srf_array\0\xf8\x02\
         \xc0\x4e\x20\x22\xc0\x42\x68\x01\x00\xc0\x4e\x21\xe3\
         \xc0\x4e\x21\x22\xc0\x42\x68\xf6\x00\x00";
@@ -204,15 +203,12 @@ fn packed_named_row_fields_decode() {
 
 #[test]
 fn packed_row_field_requires_its_canonical_range() {
-    // c0 00 07 stores 7, which a canonical writer stores in one byte.
     let payload = b"srf_array\0\xf8\x01\x05\x22\xc0\x00\x07\x01\x00\x00";
     assert!(rows(payload).is_empty());
 }
 
 #[test]
 fn packed_id_needs_a_frame_start_or_row_close() {
-    // Row B's two-byte id 81 c5 follows row A's two-byte next pointer 81 c5,
-    // and row C's one-byte id 05 follows row B's packed next pointer c0 c5 12.
     let payload = b"srf_array\0\xf8\x03\
         \x81\x00\x22\x05\x01\x00\x81\xc5\
         \x81\xc5\x22\x05\x01\x00\xc0\xc5\x12\
@@ -228,7 +224,6 @@ fn packed_id_needs_a_frame_start_or_row_close() {
 
 #[test]
 fn packed_id_stays_inside_its_frame() {
-    // The frame count 80 c0 ends at c0; c0 81 00 would start before the frame.
     let payload = b"srf_array\0\xf8\x80\xc0\
         \x81\x00\x22\x05\x01\x00\x81\x01\
         \x81\x01\x22\x05\x01\x00\x00";
@@ -238,7 +233,6 @@ fn packed_id_stays_inside_its_frame() {
 
 #[test]
 fn row_close_anchors_the_shorter_id_before_a_packed_one() {
-    // 05 follows a row close; c5 e3 05 does not.
     let payload = b"srf_array\0\xf8\x02\
         \x10\xc5\xe3\x05\x22\x05\x01\x00\x00\
         \xe3\xc0\x4e\x20\x22\x05\x01\x00\x00";
@@ -255,7 +249,6 @@ fn unanchored_packed_bytes_add_no_row() {
 
 #[test]
 fn feature_id_keeps_the_compact_reading_when_the_packed_one_fails() {
-    // c5 01 00 is a canonical packed value, but 00 is no orientation byte.
     let payload = b"srf_array\0\xf8\x01\x05\x22\xc5\x01\x00\x00";
     let decoded = rows(payload);
     assert_eq!(decoded.len(), 1);
@@ -623,9 +616,6 @@ fn a_surface_array_frame_withholds_more_rows_than_the_slots_it_declares() {
     payload.extend_from_slice(&[8, 0x24, 5, 0x01, 0, 0]);
     payload.extend_from_slice(b"crv_array\0\xf8\x00");
 
-    // The frame declares one slot and two validated headers fall inside it.
-    // More headers than slots is structurally invalid, so the frame holds no
-    // row.
     assert!(rows(&payload).is_empty());
     assert!(counted_row_bounds(&payload).is_empty());
     assert!(complete_surface_array_bounds(&payload).is_empty());
@@ -633,10 +623,6 @@ fn a_surface_array_frame_withholds_more_rows_than_the_slots_it_declares() {
 
 #[test]
 fn overfull_frame_retires_a_row_like_header_inside_prototype_field_data() {
-    // A prototype pointer value ends at its compound close but the data before
-    // the next named prototype field still belongs to the prototype. A row
-    // header with a lone control-byte feat_id inside that data must not
-    // overfill the counted frame and discard its real row.
     let payload = b"srf_array\0\xf8\x01srf_prim_ptr(plane)\0\xe3\
         \xe0\x00next_cntr_ptr\0\xf1\xe3\x07\x22\xe1\x01\x06\x00\
         \xe0\x01topol_ref_data\0\x00\
@@ -658,9 +644,6 @@ fn prototype_close_gap_keeps_a_positional_row_before_the_next_named_header() {
 
 #[test]
 fn prototype_scalar_body_of_unknown_length_ends_at_its_compound_close() {
-    // `local_sys` declares twelve slots and stores fewer that decode, so its
-    // slots do not state where it ends. The rows after its close are the
-    // frame's, up to the next named field.
     let payload = b"srf_array\0\xf8\x02srf_prim_ptr(plane)\0\xe3\
         \xe0\x02local_sys\0\xf9\x04\x03\x18\xe4\xf1\xf7\x0f\xe3\
         \x07\x22\x04\x01\x00\x09\xe3\x09\x22\x04\x01\x00\x00\
@@ -1268,17 +1251,13 @@ fn tabulated_cylinder_frame_rejects_nonfinite_coordinates() {
 /// the slot it refuses at is the one the byte stands in.
 #[test]
 fn an_undefined_prefix_in_a_scalar_body_refuses_the_complete_body() {
-    // `0xe4` is one and `0x0f` is zero; `0x00` defines no scalar form.
     assert_eq!(
         declared_slots(&[0xe4, 0x0f, 0x0f], 3),
         Some(vec![Some(1.0), Some(0.0), Some(0.0)])
     );
-    // The same body with the undefined byte at slot 0, slot 1 and slot 2.
     assert_eq!(declared_slots(&[0x00, 0x0f, 0x0f], 3), None);
     assert_eq!(declared_slots(&[0xe4, 0x00, 0x0f], 3), None);
     assert_eq!(declared_slots(&[0xe4, 0x0f, 0x00], 3), None);
-    // The first two slots decode, so the refusal is at slot 2 and not earlier:
-    // a two-slot declaration over the same two prefixes decodes.
     assert_eq!(
         declared_slots(&[0xe4, 0x0f], 2),
         Some(vec![Some(1.0), Some(0.0)])
@@ -1323,8 +1302,6 @@ fn a_refused_scalar_body_names_the_record_the_field_and_the_slot() {
     let family = SurfacePrototypeFamily::Plane;
     let record = "creo surface prototype plane at offset 96";
 
-    // `f9 01 03` declares three scalar slots. `0xe4` is one and `0x0f` is
-    // zero; `0x00` defines no scalar form.
     let mut refusals = crate::lane_refusal::LaneRefusals::new();
     let undefined = [0xf9, 0x01, 0x03, 0xe4, 0x00, 0x0f];
     assert!(matches!(
@@ -1346,7 +1323,6 @@ fn a_refused_scalar_body_names_the_record_the_field_and_the_slot() {
         )]
     );
 
-    // The same declaration over a body that encodes two slots.
     let mut refusals = crate::lane_refusal::LaneRefusals::new();
     let short = [0xf9, 0x01, 0x03, 0xe4, 0x0f];
     assert!(matches!(
@@ -1367,7 +1343,6 @@ fn a_refused_scalar_body_names_the_record_the_field_and_the_slot() {
         )]
     );
 
-    // A two-slot declaration over the same three encoded slots.
     let mut refusals = crate::lane_refusal::LaneRefusals::new();
     let long = [0xf9, 0x01, 0x02, 0xe4, 0x0f, 0x0f];
     assert!(matches!(
@@ -1389,7 +1364,6 @@ fn a_refused_scalar_body_names_the_record_the_field_and_the_slot() {
         )]
     );
 
-    // A body every declared slot encodes states no refusal.
     let mut refusals = crate::lane_refusal::LaneRefusals::new();
     assert!(matches!(
         super::named_surface_value(
@@ -1422,13 +1396,10 @@ fn prototype_envelopes_use_the_frame_slot_lane_with_angular_literals() {
     };
     let pi = std::f64::consts::PI;
 
-    // `18` zero, `48 2e 00` and `2f 2e 00` lattice values, `11` pi.
     assert_eq!(
         envelope(&[0xf9, 0x02, 0x02, 0x18, 0x48, 0x2e, 0x00, 0x11, 0x2f, 0x2e, 0x00]),
         [Some(0.0), Some(-15.0), Some(pi), Some(15.0)]
     );
-    // `00 12 1a` replaces the low byte of pi/2; `01 13 28 a8` the two low
-    // bytes of 2*pi.
     let mut half_pi = std::f64::consts::FRAC_PI_2.to_be_bytes();
     half_pi[7] = 0x1a;
     let mut tau = std::f64::consts::TAU.to_be_bytes();
@@ -1444,7 +1415,6 @@ fn prototype_envelopes_use_the_frame_slot_lane_with_angular_literals() {
             Some(15.0)
         ]
     );
-    // `14` positive 3*pi/2, `15` negative pi, `16` negative pi/2.
     assert_eq!(
         envelope(&[0xf9, 0x02, 0x02, 0x14, 0x15, 0x16, 0x18]),
         [
@@ -1454,7 +1424,6 @@ fn prototype_envelopes_use_the_frame_slot_lane_with_angular_literals() {
             Some(0.0)
         ]
     );
-    // `e4` repeats the preceding slot, and `46` is a negative lattice value.
     assert_eq!(
         envelope(&[
             0xf9, 0x02, 0x02, 0x46, 0x2e, 0, 0, 0, 0, 0, 0, 0x48, 0x2e, 0x00, 0x2f, 0x2e, 0x00,
@@ -1471,7 +1440,6 @@ fn prototype_envelopes_use_the_frame_slot_lane_with_angular_literals() {
 fn a_spline_scalar_body_that_is_not_exactly_its_declared_slots_is_refused() {
     let cache = scalar::ScalarCache::default();
     let family = SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Spline);
-    // Three complete eight-byte `2d` world coordinates.
     let body = [
         0x2d, 1, 2, 3, 4, 5, 6, 7, 0x2d, 1, 2, 3, 4, 5, 6, 8, 0x2d, 1, 2, 3, 4, 5, 6, 9,
     ];
@@ -1485,7 +1453,6 @@ fn a_spline_scalar_body_that_is_not_exactly_its_declared_slots_is_refused() {
         &mut ScalarBodyRefusal::default()
     )
     .is_some());
-    // The same bytes under a four-slot declaration end one slot early.
     assert_eq!(
         crate::surface::named_spline_scalar_slots(
             &family,
@@ -1497,7 +1464,6 @@ fn a_spline_scalar_body_that_is_not_exactly_its_declared_slots_is_refused() {
         ),
         None
     );
-    // The same bytes under a two-slot declaration leave eight bytes over.
     assert_eq!(
         crate::surface::named_spline_scalar_slots(
             &family,
@@ -1568,7 +1534,6 @@ fn terminal_scalar_frame_keeps_gaps_and_opaque_end_distinct() {
 
 #[test]
 fn compact_reading_keeps_a_frame_the_packed_reading_overfills() {
-    // c5 10 20 is a packed feat_id that makes a second header in a one-slot frame.
     let payload = b"srf_array\0\xf8\x01\x07\x22\x04\x01\x00\x00\x05\x22\xc5\x10\x20\x01\x00\x00";
     let ids = rows(payload).iter().map(|row| row.id).collect::<Vec<_>>();
     assert_eq!(ids, vec![7]);
@@ -1579,7 +1544,6 @@ fn compact_reading_keeps_a_frame_the_packed_reading_overfills() {
 
 #[test]
 fn packed_reading_over_a_compact_row_is_reported() {
-    // feat_id c5 01 00 gives next 00; feat_id c5 gives next 01.
     let payload = b"srf_array\0\xf8\x01\x05\x22\xc5\x01\x00\x01\x00\x00";
     let (decoded, readings) = crate::surface::rows_with_packed_readings(payload);
     assert_eq!(decoded.len(), 1);
@@ -1625,7 +1589,6 @@ fn named_packed_field_stops_at_a_named_record_header() {
 
 #[test]
 fn packed_reading_that_loses_rows_to_duplicate_ids_keeps_the_compact_rows() {
-    // The packed feat_id c5 10 20 makes a second id 5, and both ids 5 drop.
     let payload = b"srf_array\0\xf8\x01\x05\x22\x04\x01\x00\x00\x05\x22\xc5\x10\x20\x01\x00\x00";
     let (decoded, readings) = crate::surface::rows_with_packed_readings(payload);
     assert_eq!(
@@ -1651,7 +1614,6 @@ fn one_overfilled_frame_keeps_the_compact_reading_of_every_frame() {
             .collect::<Vec<_>>(),
         vec![(5, 14)]
     );
-    // The second frame's packed feat_id row is the passed-over packed reading.
     assert_eq!(
         readings,
         vec![crate::surface::PackedRowReading {
@@ -1664,8 +1626,6 @@ fn one_overfilled_frame_keeps_the_compact_reading_of_every_frame() {
 
 #[test]
 fn cross_section_rows_and_frame_completeness_share_one_reading() {
-    // The packed reading forms two boundary-01 rows; the compact one forms one
-    // boundary-00 row, which the cross-section filter keeps.
     let payload = b"srf_array\0\xf8\x02\
         \x05\x22\xc5\x01\x00\x01\x01\x00\
         \xe3\xc0\x4e\x85\x22\x04\x01\x01\x00";
@@ -1755,7 +1715,6 @@ fn packed_id_outside_every_frame_is_no_row() {
 
 #[test]
 fn packed_next_pointer_does_not_cross_a_row_close() {
-    // c5 e3 07 would join row A's next pointer to row B's id.
     let payload = b"srf_array\0\xf8\x02\
         \x05\x22\x04\x01\x00\xc5\xe3\
         \x07\x22\x04\x01\x00\x00\xe4\xe3";

@@ -430,7 +430,6 @@ fn two_covering_blends_that_consume_one_edge_conflict() {
 #[test]
 fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds() {
     let proven = || history_between("f3d:proven", input(z()), output());
-    // History rows are kept in slot order.
     let covering = |id: &str| {
         let mut input = two_along([0.0, 4.0], [2.0, 4.0]);
         input.curve_axes.sort_by_key(|axis| axis.curve);
@@ -447,8 +446,6 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
             .collect::<Vec<_>>()
     };
 
-    // One history binds by a shared edge and the other through the covering
-    // reading: the shared-edge history ranks first and binds.
     let (edges, bindings) = bind_unbound(&mut [proven(), covering("f3d:covering")]);
     assert_eq!(historical_slots(&edges), ["17"]);
     assert_eq!(

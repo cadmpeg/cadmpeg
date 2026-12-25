@@ -252,9 +252,6 @@ pub(super) fn tolerant_coedge_extension(
             if !matches!(record.chunk(base + 3), Some(Token::SubtypeOpen)) {
                 return None;
             }
-            // Raw index of the subtype open: the payload identifiers inside
-            // the embedded scope are not chunks, and the serialized token
-            // count below is defined over the value tokens alone.
             let open = record
                 .tokens
                 .iter()
@@ -278,9 +275,6 @@ pub(super) fn tolerant_coedge_extension(
                 }
             }
             let close = close?;
-            // Suffix in chunk space: a record can end with payload
-            // identifiers (`null_curve` placeholders for absent curve slots),
-            // which are not fields of the extension.
             let mut suffix = record
                 .tokens
                 .get(close + 1..)?
@@ -548,9 +542,6 @@ pub(super) fn sense_at(rec: &Record, i: usize) -> Sense {
 /// negates the cache parameterization (`C(t) = cache(-t)`), and a reversed
 /// spline surface flips the cache normal.
 pub fn record_reversed(rec: &Record) -> bool {
-    // Adjacency in chunk space: a freestanding payload identifier (e.g. the
-    // embedded curve's type name) can sit between value tokens without
-    // separating the sense bit from the scope it precedes.
     let mut previous: Option<&Token> = None;
     rec.chunks()
         .find_map(|token| {
@@ -564,11 +555,7 @@ pub fn record_reversed(rec: &Record) -> bool {
             previous = Some(token);
             result
         })
-        .or_else(|| {
-            // A plain `intcurve` companion has no subtype scope after its
-            // base header; its sense remains the fourth payload value.
-            (rec.head() == "intcurve").then(|| matches!(rec.chunk(3), Some(Token::True)))
-        })
+        .or_else(|| (rec.head() == "intcurve").then(|| matches!(rec.chunk(3), Some(Token::True))))
         .unwrap_or(false)
 }
 
@@ -600,8 +587,6 @@ pub(super) fn double_at(rec: &Record, i: usize) -> Option<f64> {
 }
 
 pub(super) fn pcurve_uv_offset(rec: &Record) -> Option<[f64; 2]> {
-    // The final two value tokens; a record may end with payload identifiers
-    // (e.g. `null_curve` placeholders), which are not fields.
     let mut values = rec.chunks().rev();
     match (values.next(), values.next()) {
         (Some(Token::Double(dv)), Some(Token::Double(du))) => Some([*du, *dv]),
@@ -613,8 +598,6 @@ pub(super) fn pcurve_inline_tail_flags(rec: &Record) -> Option<[bool; 4]> {
     if !matches!(rec.chunk(3), Some(Token::Long(0))) {
         return None;
     }
-    // End-relative in chunk space: the four booleans precede the final two
-    // value tokens, and trailing payload identifiers are not fields.
     let start = rec.chunks().count().checked_sub(6)?;
     let mut flags = [false; 4];
     for (slot, token) in flags.iter_mut().zip(rec.chunks().skip(start)) {
@@ -650,8 +633,6 @@ pub(super) fn procedural_surface_definition_is_exact_carrier(
             construction.shape,
             EmbeddedScaledCompoundLoftShape::None { .. }
         ),
-        // Tail form `2` stores no solved cache, so every surface block a blend
-        // record holds is a support of its construction.
         DecodedProceduralSurfaceDefinition::Blend {
             native: Some(construction),
             ..
@@ -864,7 +845,6 @@ fn linear_nurbs_spine(
         return None;
     }
     let axis = UnitVector3::normalized(point_vector(origin.get(), farthest.get()))?;
-    // This admits an analytic replacement, not a model-length approximation.
     if curve.control_points().iter().any(|point| {
         let relative = point_vector(origin.get(), point.get());
         let relative = Vector3::new(

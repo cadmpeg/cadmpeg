@@ -1054,8 +1054,6 @@ impl<'a> Projector<'a> {
                 self.rejected.insert(carrier.id.as_str());
                 continue;
             }
-            // The root occurrence is the identity, so a root-contained
-            // occurrence takes its component-path pose as its own placement.
             let current_pose = self.current_pose(carrier);
             let transform = match current_pose {
                 Some(pose) => {
@@ -1463,9 +1461,6 @@ impl<'a> Projector<'a> {
                 .chain_findings
                 .unresolved_chains
                 .contains(&(stream, path.carrier_record_index));
-            // A root-contained current pose is applied by its own route, but
-            // only to a carrier that was placed; a path that names an
-            // unplaced carrier resolves to nothing and blocks its stream.
             if root_contained
                 && carriers
                     .get(&(stream, *target))
@@ -1591,8 +1586,6 @@ impl<'a> Projector<'a> {
                 .push((path, candidates));
         }
         for (index, carriers) in groups.values().enumerate() {
-            // A candidate's world pose depends on every ancestor above it,
-            // so the group waits for the deepest candidate's ancestors.
             let depth = carriers
                 .iter()
                 .flat_map(|(_, candidates)| candidates)
@@ -1671,7 +1664,6 @@ impl<'a> Projector<'a> {
         claimed: &BTreeSet<usize>,
         rows_of: &dyn Fn(&DesignComponentPath) -> [[f64; 4]; 4],
     ) -> Result<(), cadmpeg_core::CodecError> {
-        // Per carrier, the candidates with their definition-local poses.
         let mut options = Vec::new();
         for (path, candidates) in carriers {
             let mut row = Vec::new();
@@ -1702,7 +1694,6 @@ impl<'a> Projector<'a> {
         ) {
             (false, [assignment]) => {
                 for (&carrier, &ordinal) in order.iter().zip(assignment) {
-                    // An inferred assignment names no one occurrence.
                     self.path_poses
                         .blocked_streams
                         .insert(instances[ordinal].stream.clone());
@@ -3271,9 +3262,6 @@ mod tests {
         let poses = crate::tree::world_poses(&stated);
         let parent =
             crate::record_ids::neutral_component_occurrence_id(&carriers[0].occurrence_guid);
-        // A placement matrix is relative to the component that holds it; the
-        // holder, rotated a quarter turn at 30 mm and 40 mm, carries each
-        // placement to its own place.
         for placement in 0..4_u32 {
             let id = crate::ids::neutral_xref_occurrence_id(0, placement);
             let row = stated.occurrences.iter().find(|o| o.id == id).unwrap();
@@ -3610,7 +3598,6 @@ mod tests {
     fn root_contained_carriers_are_placed_in_the_root_occurrence_at_their_transform() {
         const FIRST: &str = "9d257e32-3a1f-45da-bbec-cfc658b575dc";
         const SECOND: &str = "d8ea5386-bc3f-4eb1-93af-09024e6db29a";
-        // A quarter turn about z followed by a centimetre translation.
         let transform = [
             [0.0, -1.0, 0.0, 0.42],
             [1.0, 0.0, 0.0, 0.98],
@@ -3648,7 +3635,6 @@ mod tests {
             [BodyId::mint(COMPONENT_BODY).unwrap()]
         );
         assert_eq!(definition(&root).bodies, [BodyId::mint(ROOT_BODY).unwrap()]);
-        // The component's stored name is its definition's source name.
         assert_eq!(
             definition(&component).source_name.as_deref(),
             Some("Bracket")
@@ -3896,9 +3882,6 @@ mod tests {
 
     #[test]
     fn a_root_contained_carrier_takes_its_component_path_pose() {
-        // The module's carrier stores a quarter turn at (3, 4) cm, and its
-        // component-path carrier the identity turn at 0.5 cm along x: the
-        // module is placed 5 mm along x. Its child's carrier pose stays native.
         let (mut carriers, components) = nested_fixture();
         let pose = |x: f64| {
             let mut rows = super::IDENTITY;
@@ -4239,8 +4222,6 @@ mod tests {
         let first = paths.resolve(STREAM, &key).unwrap().0;
         let second = paths.resolve(OTHER_STREAM, &key).unwrap().0;
         assert_ne!(first, second);
-        // Both streams' root components are the one definition of their
-        // shared naming space, below the document root; it owns both.
         let root = crate::record_ids::neutral_component_id(&guid(ROOT_CONTEXT));
         for occurrence in [&first, &second] {
             assert_eq!(

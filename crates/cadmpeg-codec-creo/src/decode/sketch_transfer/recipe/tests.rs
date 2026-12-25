@@ -44,11 +44,6 @@ fn feature_schema_classes_keep_distinct_sorted_values() {
 #[test]
 fn indexed_feature_schema_classes_match_the_per_feature_scan() {
     let mut scan = crate::test_support::empty_container_scan();
-    // 1: conflicting current and operation classes abstain; 2: duplicate operations
-    // fall back to the rows; 3: operation without a class falls back to the
-    // rows; 4: conflicting rows fall back to a legacy round; 5: agreeing rows
-    // across both row lists; 6: classless rows only; 7: legacy round only;
-    // 8: conflicting rows with no fallback.
     scan.features.operations.extend([
         operation(1, Some(SchemaClass::Protrusion)),
         operation(2, Some(SchemaClass::Cut)),

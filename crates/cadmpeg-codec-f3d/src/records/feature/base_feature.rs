@@ -765,7 +765,6 @@ enum DesignBaseFeatureBodyReferenceFormWire {
 
 /// Typed construction data carried by a Fusion direct-modeling Base Feature.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-// Untagged: required field sets are disjoint across variants.
 #[serde(untagged)]
 enum DesignBaseFeatureConstructionWire {
     /// Counted body, passive-reference, metadata, and result runs.
@@ -1000,7 +999,6 @@ fn entry_rows(
 
 impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstruction {
     type Error = String;
-    // Output cardinalities are bounded by already-materialized input vectors.
     fn try_from(wire: DesignBaseFeatureConstructionWire) -> Result<Self, Self::Error> {
         Ok(match wire {
             DesignBaseFeatureConstructionWire::ResultBodies {
@@ -1391,7 +1389,6 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
 
 #[cfg(test)]
 impl From<DesignBaseFeatureConstruction> for DesignBaseFeatureConstructionWire {
-    // Output cardinalities are bounded by already-materialized input vectors.
     #[allow(clippy::disallowed_methods)]
     fn from(value: DesignBaseFeatureConstruction) -> Self {
         match value {

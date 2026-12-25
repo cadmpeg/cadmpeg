@@ -27,7 +27,6 @@ fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns(
             &feature_ids,
             &mut Vec::new(),
         );
-        // Two parameters of one name share one option key.
         let name = projected[0].name.clone();
         projected[1].name = name;
         let mut losses = Vec::new();
@@ -259,7 +258,6 @@ fn a_built_item_after_a_rolled_back_item_leaves_the_marker_unread() {
 /// and charges a loss.
 #[test]
 fn an_item_without_an_order_takes_its_suppression_from_its_scope_tail_state_bytes() {
-    // Two timelines of one stream that list items state no shared order.
     let timelines = [timeline(STREAM, 0, &[7]), timeline(STREAM, 1, &[8])];
     for (suppression, no_result, suppressed, assumed) in [
         ([true, false], true, true, false),

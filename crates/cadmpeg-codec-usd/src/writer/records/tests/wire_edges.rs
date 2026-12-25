@@ -118,8 +118,6 @@ fn a_circle_edge_with_no_range_runs_between_its_vertices() {
     let points = read_back(&ir);
     assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
     assert!(near(points[8], [1.0, 0.0, 0.0]), "{points:?}");
-    // Counterclockwise from (0, 1) to (1, 0), the arc stays out of the first
-    // quadrant.
     assert!(
         points[1..8]
             .iter()
@@ -194,7 +192,6 @@ fn a_periodic_spline_edge_across_the_seam_keeps_its_part() {
         PlacedCurve::try_new(Box::new(periodic.clone()), lift()).expect("placement"),
     );
     for (geometry, z) in [(periodic, 0.0), (placed, 5.0)] {
-        // The edge runs from the last side of the square to the first.
         let ir = wire_edge(
             geometry,
             &[Point3::new(0.0, 2.0, z), Point3::new(2.0, 0.0, z)],

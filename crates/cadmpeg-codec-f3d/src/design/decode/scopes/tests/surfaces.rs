@@ -198,8 +198,6 @@ fn base_feature_scope_decodes_parallel_result_body_runs() {
         construction
     );
 
-    // The ordinary form is sized by its kind offset, so a shorter scope
-    // tail admits the same construction; a moved kind does not.
     let mut short_tail_scope = scope.clone();
     short_tail_scope
         .try_edit(|draft| {

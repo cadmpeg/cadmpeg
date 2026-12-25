@@ -16,8 +16,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Cache-first shared-context fields absent from the context-first layout.
-// A source states raw scalars; a curve construction holds the admitted form,
-// whose scalars are `FiniteReal` values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

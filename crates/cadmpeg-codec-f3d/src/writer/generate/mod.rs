@@ -85,8 +85,6 @@ pub(super) fn write_new(
         None => rebased_features(target),
     };
     let target = features.as_ref().unwrap_or(target);
-    // The history-true form writes the state at its timeline marker, which
-    // an evaluation can hold in place of the current state.
     let staged = match missing_states {
         MissingStateForm::HistoryTrue => {
             design::state_at_marker(token, target, &ctx.policy().limits)?
@@ -267,8 +265,6 @@ fn attempt(
     } else {
         None
     };
-    // On the design scope's path no native record is written, so a Design
-    // stream failure is the scope's.
     let design_failure: fn(CodecError) -> Failure = if neutral.is_some() {
         Failure::neutral_design
     } else {
@@ -277,7 +273,6 @@ fn attempt(
     let loaded_native = f3d_native(ctx, token, target).map_err(Failure::design)?;
     let has_native = loaded_native.is_some();
     let mut native = loaded_native.unwrap_or_default();
-    // A record index that a written record still holds names that record.
     let held = typed_sketch_indices(&native);
     let gone = dropped
         .sketch_records
@@ -302,8 +297,6 @@ fn attempt(
     let timeline = neutral
         .as_ref()
         .is_some_and(design::NeutralDesign::writes_timeline);
-    // The history-true design whose state at the timeline marker holds no
-    // body writes no B-rep stream.
     let body_less = timeline && !stamped;
     if let Some(neutral) = neutral.as_mut() {
         let mark = StampMark::of(&native);
@@ -315,8 +308,6 @@ fn attempt(
         }
     }
     let attributes = attributes::AttributeIndex::new(target, &native);
-    // A Base Feature design keys its history stream's bodies, and the body
-    // visibilities that name them, from `0`.
     let attributes = if stamped {
         attributes.with_body_keys(target, |ordinal| ordinal)
     } else {
@@ -348,8 +339,6 @@ fn attempt(
     };
     let smbh = match brep {
         Ok(smbh) => smbh,
-        // The design scope's names fail the B-rep stream when it writes
-        // without them.
         Err(error) if stamped && writes_alone(ctx, token, target, Stage::Brep) => {
             return Err(Failure::neutral_design(error));
         }
@@ -430,8 +419,6 @@ fn attempt(
         }
         let mut coverage = coverage(false, true, ArenaDisposition::Reported);
         coverage.design.configurations = ArenaDisposition::Reported;
-        // The written `Sketch` items carry the design's sketches; the plan
-        // charges each sketch, entity and relation it does not write.
         if design.writes_sketches() {
             coverage.design.sketches = ArenaDisposition::Reported;
             coverage.design.sketch_entities = ArenaDisposition::Reported;
@@ -610,8 +597,6 @@ fn attempt(
                 .map_err(design_failure)?,
         );
     }
-    // The MetaStream indexes the records of its sibling BulkStream, so the
-    // segment holds both files.
     if !design_registry.types.is_empty() {
         design_bulk.get_or_insert_with(Default::default);
     }
@@ -865,7 +850,6 @@ fn write_archive<W: Write + Seek>(
 ) -> Result<(), CodecError> {
     let mut archive = zip::ZipWriter::new(staged);
     let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
-    // A name ending in `/` is a directory entry.
     let mut entry = |name: String, bytes: &[u8]| -> Result<(), CodecError> {
         let created = if name.ends_with('/') {
             archive.add_directory(name.as_str(), options)

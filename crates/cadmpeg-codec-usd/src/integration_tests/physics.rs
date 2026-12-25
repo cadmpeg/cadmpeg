@@ -542,7 +542,6 @@ fn physics_records_decode_in_ir_units() {
     assert!(close(mass.mass.unwrap().get(), 6.0));
     let center = mass.center_of_mass.unwrap().get();
     assert!(close(center.z, 10.0));
-    // kilograms per unit times squared millimetres per unit.
     let moments = mass.inertia.as_ref().unwrap().moments;
     assert!(close(moments[2].get(), 3.0 * 2.0 * 100.0));
     assert!(mass.inertia.as_ref().unwrap().axes.is_none());
@@ -688,7 +687,6 @@ fn real(value: Option<cadmpeg_ir::physics::solver::SolverValue>) -> f64 {
 fn physx_settings_decode_in_ir_units() {
     let result = decode(&physx_fixture());
     let ir = result.ir();
-    // Square centimetres per square second to square millimetres.
     assert!(close(
         real(solver_value(
             ir,
@@ -697,7 +695,6 @@ fn physx_settings_decode_in_ir_units() {
         )),
         50.0
     ));
-    // Degrees per second to radians per second.
     assert!(close(
         real(solver_value(
             ir,
@@ -710,7 +707,6 @@ fn physx_settings_decode_in_ir_units() {
         solver_value(ir, "PhysxRigidBodyAPI", "physxRigidBody:maxLinearVelocity"),
         Some(cadmpeg_ir::physics::solver::SolverValue::Unbounded { negative: false })
     ));
-    // A revolute armature is a moment of inertia; a prismatic one a mass.
     let armatures: Vec<f64> = ir
         .model
         .solver_settings
@@ -1026,7 +1022,6 @@ fn coupling(ir: &cadmpeg_ir::CadIr, gear: bool) -> (f64, Vec<String>) {
 fn gear_and_rack_joints_couple_their_joints_and_survive_a_write() {
     let first = decode(COUPLINGS);
     let model = first.ir();
-    // PhysX turns B the other way at twice A's angle: a ratio of -2.
     let (gear_ratio, gear_joints) = coupling(model, true);
     assert!(close(gear_ratio, -2.0));
     assert_eq!(
@@ -1037,7 +1032,6 @@ fn gear_and_rack_joints_couple_their_joints_and_survive_a_write() {
         ]
         .map(|id| id.to_string())
     );
-    // 36 degrees per centimetre is π / 50 radians per millimetre.
     let (rack_ratio, rack_joints) = coupling(model, false);
     assert!(close(rack_ratio, std::f64::consts::PI / 50.0));
     assert_eq!(

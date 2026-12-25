@@ -396,8 +396,6 @@ fn item_names_select_the_class_of_each_quantity() {
             .map(|item| format!("geometric validation property #1000 has unsupported item #{item}"))
             .collect::<Vec<_>>()
     );
-    // Each unsupported item is dropped: the measures are not stated and the
-    // points are not model points.
     assert_eq!(
         given_up_errors(&result),
         (first + 3..first + 7)

@@ -174,9 +174,6 @@ pub(super) fn append_consolidated_revolutions(
             center_offset.z - axis.z * axis_coordinate,
         );
         let major_radius = radial.x.hypot(radial.y).hypot(radial.z);
-        // The profile plane contains the axis: the record's right-handed
-        // frame admission holds the profile-circle normal perpendicular to
-        // the axis within 2e-12.
         let radial_follows_profile_reference = major_radius > 0.0
             && ((radial.x * direction_y.x + radial.y * direction_y.y + radial.z * direction_y.z)
                 .abs()
@@ -790,8 +787,6 @@ pub(super) fn try_decode_freeform_surfaces(
         };
         let mut topology_ir = CadIr::empty();
         let mut topology_annotations = admitted!(payload_annotations());
-        // The graph is released before model validation. Keep the record identities the
-        // topology loss notes must name.
         let (placed_faces, mut gauged_faces) = b5_graph
             .as_ref()
             .map(|graph| (graph.placed_faces(), graph.gauged_faces()))
@@ -925,7 +920,6 @@ pub(super) fn try_decode_freeform_surfaces(
             },
         };
         let topology_transferred = !b5_faces.transferred.is_empty();
-        // Without body groups, one unclosed face gives up the whole graph.
         let unclosed_faces = if body_groups.is_empty() && !topology_transferred {
             &census_face_object_ids
         } else {
@@ -974,8 +968,6 @@ pub(super) fn try_decode_freeform_surfaces(
                 });
             }
         }
-        // The bindings this call returns are read by the standard-family route
-        // alone; here the call is made for the curves and surfaces it appends.
         if let Err(error) = append_consolidated_revolutions(
             &mut ir,
             &mut annotations,
@@ -1350,10 +1342,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     identity_statement(unclosed_faces)
                 )));
             } else {
-                // Owned-patch faces are keyed by roster position, not by b5
-                // face record, so the b5 face records are given up only where
-                // the route states no face. Each give-up names its face and
-                // the unclosed graph, so no note repeats them.
                 losses.extend(unclosed_face_losses(unclosed_faces));
             }
         }
@@ -2006,7 +1994,6 @@ fn standard_carrier_endpoint_loci(
         Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
         Err(_) => return Ok(None),
     };
-    // A non-finite locus is kept as the evaluation reached it.
     let locus = |uv: cadmpeg_ir::units::FinitePoint2| -> Result<_, cadmpeg_core::CodecError> {
         match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
             ctx, surface, uv.u, uv.v,
@@ -3681,10 +3668,6 @@ fn append_resolved_consolidated_surface_curves(
                         let partner_pcurve = match &sides[partner].pcurve {
                             Some(pcurve) => pcurve.geometry.clone(),
                             None => {
-                                // The free side stores its jet in its own carrier's
-                                // chart, which is not the standard partner face's
-                                // chart. Recover the isometry between them from the
-                                // block's shared 3D loci.
                                 let partner_points = resolved.block.pcurves[partner]
                                     .sites
                                     .iter()
@@ -3699,8 +3682,6 @@ fn append_resolved_consolidated_surface_curves(
                                     )?,
                                     None => None,
                                 }) else {
-                                    // The free side has no defined chart relation
-                                    // to a non-planar or unresolved partner.
                                     return Ok(Some((identity, None)));
                                 };
                                 let Some(mut pcurve) = consolidated_jet_pcurve(
@@ -3760,9 +3741,6 @@ fn append_resolved_consolidated_surface_curves(
                                 .end()
                                 .and_then(|vertex| vertex_positions.get(vertex))),
                         ];
-                        // The shared coincidence bound, widened by whatever the
-                        // topology itself declares. A binding accepted here is one
-                        // the endpoint-incidence contract also accepts.
                         let edge_allowance = [
                             edge.tolerance,
                             edge.start()
@@ -3812,10 +3790,6 @@ fn append_resolved_consolidated_surface_curves(
                                 };
                                 geometry = reversed_geometry;
                             }
-                            // A pcurve binds to a face only when it lifts onto
-                            // the edge through that face's carrier. Without the
-                            // witness the side's chart is not this face's
-                            // chart, and the pcurve does not describe the edge.
                             let Some(surface_geometry) = ir
                                 .geometry
                                 .surfaces
@@ -3898,8 +3872,6 @@ fn append_resolved_consolidated_surface_curves(
             }
         }
         if bound_new_standard_surface {
-            // The new carrier can make both coedge pcurves resolvable. Replay this
-            // block after mutating the face geometry and emit only on that replay.
             pending.push_back(resolved);
             continue;
         }
@@ -3929,7 +3901,6 @@ fn append_resolved_consolidated_surface_curves(
                     binding_counts.partner_face_pcurve_pairs += 1;
                 }
                 binding_counts.standard_face_pcurves += partner_pcurves.coedges.len();
-                // Each geometry already runs in the direction of its coedge.
                 for (coedge_index, geometry) in partner_pcurves.coedges {
                     let pcurve_id = crate::resource::compose_index_id(
                         &cadmpeg_ir::identity_namespace!(
@@ -4057,8 +4028,6 @@ fn solve_planar_chart_rechart(
     {
         return Ok(None);
     }
-    // Target-chart image of each locus. A locus off the plane has no image,
-    // because the plane inverse discards the normal component.
     let images = loci
         .iter()
         .map(|locus| -> Result<_, cadmpeg_core::decode::ResourceLimit> {
@@ -4172,8 +4141,6 @@ fn solve_planar_chart_rechart(
             continue;
         }
         let (cosine, sine) = (dot / norm, cross / norm);
-        // A reflection about the target chart's first axis follows the
-        // rotation, so its second column changes sign.
         let linear = [[cosine, -sine * determinant], [sine, cosine * determinant]];
         let offset = [
             image_center[0] - (linear[0][0] * stored_center[0] + linear[0][1] * stored_center[1]),
@@ -4814,8 +4781,6 @@ mod tests {
     #[test]
     fn incidental_face_header_bytes_in_float_stream_are_not_valid_face_roots() {
         let topology = crate::test_support::test_b5::b5_closed_triangle_stream();
-        // Two IEEE-754 f32 values whose byte representation starts with `b5 03 5f`,
-        // followed by arbitrary float coordinates of the implied byte length.
         let mut float_stream = vec![0xb5, 0x03, 0x5f, 0x10];
         float_stream.extend_from_slice(&(-123.456_f32).to_le_bytes());
         for value in [1.25_f32, -2.5_f32, 3.75_f32, -4.125_f32] {
@@ -6139,8 +6104,6 @@ mod tests {
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin, normal, u_axis)
                 .expect("valid PlaneSurface fixture"),
         );
-        // Sites in the target chart, deliberately not collinear so the
-        // isometry between the charts is uniquely determined.
         let target_sites = [[0.0, 0.0], [3.0, 1.0], [5.0, -2.0], [8.0, 4.0]];
         let loci = target_sites
             .iter()

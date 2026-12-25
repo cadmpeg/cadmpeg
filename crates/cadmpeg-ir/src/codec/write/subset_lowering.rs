@@ -151,7 +151,6 @@ pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Subset
             index.uses.entry(&use_curve.curve).or_default().push(i);
         }
     }
-    // Preserve first-match lookup, but update every matching construction.
     for (i, curve) in ir.geometry.curves.iter().enumerate() {
         index.curves.entry(&curve.id).or_insert(i);
         index.index_segments(i, &curve.geometry);
@@ -390,7 +389,6 @@ fn apply(ir: &mut CadIr, lowering: Lowering, index: &mut SubsetIndex<'_>) {
             else {
                 continue;
             };
-            // A later cache replacement can invalidate an earlier segment entry.
             if let Some(segment) = segments.get_mut(i).filter(|segment| segment.curve == curve) {
                 segment.same_sense = !segment.same_sense;
             }

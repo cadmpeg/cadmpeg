@@ -128,9 +128,6 @@ pub(crate) fn scan<'a>(
     }
     let mut losses = Vec::new();
     let mut persistence = None;
-    // Opening the entry is the part; a Part refusal while admitting its tree
-    // gives the part up too. A declaration that does not admit refuses the
-    // file.
     let opened = ctx.run_part(|| {
         let view = archive.open(ctx, "Document.xml")?;
         Ok(admit_persistence(ctx, view))
@@ -213,10 +210,6 @@ pub(crate) fn scan<'a>(
             Err(error) => error,
         };
         let stored = file.stored(root)?;
-        // The ledger span of the stored payload names the entry; an empty
-        // payload has no span and belongs to the document, or with no
-        // document, to the span of its name. A decode that does not store
-        // the ledger has only the document.
         let span_of = |payload: bool| {
             ledger
                 .iter()
@@ -388,7 +381,6 @@ pub(crate) fn entry_records<'a>(
         for (index, property) in properties.iter().enumerate() {
             for name in property.side_entries() {
                 let owners = references.entry(name.as_str()).or_default();
-                // Repeated side-entry markers in one property yield one owner.
                 if owners.last() != Some(&index) {
                     owners.push(index);
                 }
@@ -408,7 +400,6 @@ pub(crate) fn entry_records<'a>(
             .or_else(|| scan.data.get(&entry.name).map(|view| view.window()))
         else {
             if scan.unreadable_names.contains(&entry.name) {
-                // Stored source-only bytes have no expanded-byte coverage.
                 continue;
             }
             stop = Some(CodecError::malformed(format_args!(
@@ -620,14 +611,9 @@ pub(crate) fn unique_section<'a, 'input>(
     }
 }
 
-// This allocation-free lexical pass admits the XML tree and direct object
-// declarations before roxmltree constructs any nodes. Syntax errors remain
-// owned by the complete XML parser.
 pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
     let mut offset = 0;
     let mut depth = 0_usize;
-    // Include the document node. Count lexical text and markup nodes as an upper
-    // bound because roxmltree can merge adjacent text into one stored node.
     let mut nodes = 1_u64;
     let mut objects = 0_u64;
     let mut envelope = None;

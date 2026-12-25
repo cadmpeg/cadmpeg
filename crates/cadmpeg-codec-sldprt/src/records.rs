@@ -81,7 +81,6 @@ mod pmi_display_text_wire {
         display_text_offset: Option<u64>,
     }
 
-    // Serde passes the field by reference to this adapter.
     pub(super) fn serialize<S: Serializer>(
         display: &impl Borrow<Option<(String, u64)>>,
         serializer: S,
@@ -108,7 +107,6 @@ mod pmi_display_text_wire {
         }
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_display_text, String, "display_text");
     cadmpeg_core::named_optional_field!(
         deserialize_display_text_offset,
@@ -121,7 +119,6 @@ fn default_pmi_item_count() -> NonZeroU32 {
     NonZeroU32::MIN
 }
 
-// Serde's `skip_serializing_if` contract passes the field by reference.
 fn is_one(value: impl std::borrow::Borrow<NonZeroU32>) -> bool {
     value.borrow().get() == 1
 }
@@ -287,7 +284,6 @@ mod tree_parent_wire {
         parent_source_id: Option<super::FeatureSource>,
     }
 
-    // Serde's field adapter borrows the complete optional parent field.
     pub(super) fn serialize<S: Serializer>(
         parent: &impl Borrow<Option<TreeParent>>,
         serializer: S,
@@ -319,7 +315,6 @@ mod tree_parent_wire {
         })
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_tree_parent, String, "tree_parent");
     cadmpeg_core::named_optional_field!(
         deserialize_parent_source_id,
@@ -915,7 +910,6 @@ mod surface_selection_kind_wire {
         endpoint_selector: Option<u32>,
     }
 
-    // Serde field adapters borrow the field even when its type is Copy.
     pub(super) fn serialize<S: Serializer>(
         kind: &impl Borrow<FeatureInputSurfaceSelectionKind>,
         serializer: S,
@@ -940,7 +934,6 @@ mod surface_selection_kind_wire {
         })
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_endpoint_selector, u32, "endpoint_selector");
 }
 
@@ -1394,7 +1387,6 @@ mod scalar_operands_wire {
         Ok(wire.operands)
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_entity_indices, Vec<u16>, "entity_indices");
 }
 
@@ -1498,7 +1490,6 @@ mod feature_class_wire {
         Ok(wire.name)
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_role, FeatureInputClassRole, "role");
 }
 
@@ -1650,7 +1641,6 @@ pub(crate) struct SketchInputEntityWire {
     links: Option<SketchInputLinks>,
 }
 
-// The optional key names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_line_sides, LineSides, "line_sides");
 
 fn sketch_entities_from_wire(
@@ -1714,7 +1704,6 @@ mod sketch_input_links_wire {
         link_selector: Option<u16>,
     }
 
-    // Serde field adapters borrow the complete optional links field.
     pub(super) fn serialize<S: Serializer>(
         links: &impl Borrow<Option<SketchInputLinks>>,
         serializer: S,
@@ -1741,7 +1730,6 @@ mod sketch_input_links_wire {
         }
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_link_selector, u16, "link_selector");
 }
 
@@ -3101,7 +3089,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_source_index, u32, "source_index");
 cadmpeg_core::named_optional_field!(deserialize_material, String, "material");
 cadmpeg_core::named_optional_field!(deserialize_source_id, FeatureSource, "source_id");

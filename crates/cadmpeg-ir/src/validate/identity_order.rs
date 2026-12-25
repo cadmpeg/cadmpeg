@@ -158,10 +158,6 @@ pub(super) fn check_identity_and_order(
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let view = ids.native_view();
-    // Build the complete identity table once. Ordered insertion for each visit
-    // would shift the existing slots quadratically on large models. Every
-    // occurrence of an identity updates the same last slot, preserving which
-    // visit first reports a duplicate and the original finding order.
     let distinct = ids.entity_identities_distinct();
     let workers = cadmpeg_core::parallelism();
     if distinct && workers > 1 {

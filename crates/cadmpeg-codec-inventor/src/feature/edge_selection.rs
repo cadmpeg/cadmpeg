@@ -1238,7 +1238,6 @@ fn empty_item_losses(
             let Some(Some(expected_family)) = native.get(source_id.as_str()) else {
                 return false;
             };
-            // A corner round or corner chamfer reports its own operand loss.
             if labels
                 .get(&(
                     source.identity.segment_token.as_str(),
@@ -1347,8 +1346,6 @@ fn empty_set_losses(
     let sets = projected_sources()
         .filter(|source| super::fillet::empty_sets(source, property_of(source)) > 0)
         .count();
-    // The omission is real only for a set whose typed selection is the
-    // resolved listed items; a native selection keeps every item.
     let items = projected_sources()
         .filter(|source| {
             let Some(Operation::Fillet { sets }) = operations.get(&source.id()) else {

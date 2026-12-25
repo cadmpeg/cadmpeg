@@ -83,7 +83,6 @@ fn a_chamfer_takes_the_ruled_surface_of_its_guide_jet() {
         .get();
         assert!(point.distance(Point3::new(0.75, 0.5, 0.0)) <= 1e-9);
     }
-    // A cone control does not admit a guide jet.
     for surface in surfaces(&chamfer_stream(&guide, 0x05)) {
         assert!(!matches!(surface, Some(B5Surface::Nurbs(_))));
     }
@@ -119,7 +118,6 @@ fn a_ruled_surface_is_linear_between_the_v_values_of_its_guides() {
             let Some(B5Surface::Nurbs(surface)) = surface else {
                 panic!("the ruled surface is a NURBS surface");
             };
-            // The surface keeps the poles of the one guide span.
             assert_eq!([surface.u_count(), surface.v_count()], [6, 2]);
             for u in [0.0, 0.75, 2.0] {
                 for v in limits {

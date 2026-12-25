@@ -210,7 +210,6 @@ fn a_sketch_with_either_normal_places_a_plane_last() {
     near(vector(&placed["resolved"]["normal"]), [0.0, 0.0, 1.0]);
     assert!(!assumed(&both) && !unplaced(&both));
 
-    // The equation of the plane is a source before the sketch.
     let (ratios, mut records) = coordinates(20, "Real", &[0.0, 0.0, 1.0]);
     records.extend([
         element("GSMPlane"),

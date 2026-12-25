@@ -48,8 +48,6 @@ fn tessellation_error(message: impl Into<String>) -> TessellationError {
 }
 
 /// One mesh vertex carrying its shading normal.
-// A source states raw coordinates; a `Tessellation` holds the admitted row,
-// whose position is a `FinitePoint3` and whose normal is a `FiniteVector3`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -61,8 +59,6 @@ pub struct ShadedVertex<P = Point3, N = Vector3> {
 }
 
 /// One triangle carrying a shading normal at each of its corners.
-// A source states raw normals; a `Tessellation` holds the admitted row, whose
-// normals are `FiniteVector3` values.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -222,9 +218,6 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strips<V> {
 /// per-corner normals and never both, and never a normal run that does not
 /// cover the mesh. A strip owns the vertices it spans, so a strip mesh states
 /// neither a triangle list nor a vertex total: both are derived.
-// A source states raw positions and normals. A `Tessellation` holds the
-// admitted mesh, whose positions are `FinitePoint3` values and whose normals
-// are `FiniteVector3` values.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -271,9 +264,6 @@ fn strip_triangles<V>(strips: &Strips<V>) -> Vec<[u32; 3]> {
     let mut triangles = Vec::new();
     let mut base: u32 = 0;
     for strip in strips.as_slice() {
-        // The walk counts in the `u32` the proof is stated in, so no in-memory
-        // count is narrowed here. A strip holds two more vertices than it has
-        // triangles, so `index` ends at the strip's vertex count less two.
         let mut index: u32 = 0;
         for _ in 0..strip.triangle_count() {
             let a = base + index;
@@ -1795,8 +1785,6 @@ impl TessellationChannel {
             ));
         }
         let element_count = match std::num::NonZeroUsize::new(item_size_usize) {
-            // A zero item size is admitted only with empty data, checked
-            // above, so the channel holds no element.
             None => 0,
             Some(item_size) => data.len() / item_size,
         };
@@ -1950,7 +1938,6 @@ impl JsonSchema for TessellationChannel {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_name, NonBlankString, "name");
 cadmpeg_core::named_optional_field!(deserialize_color, Color, "color");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");

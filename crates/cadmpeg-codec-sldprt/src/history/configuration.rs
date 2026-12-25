@@ -277,9 +277,6 @@ fn project_configuration_design_states_within(
         }
         let scoped_lanes = &lanes[lane_index..=lane_index];
         let mut projection = histories.to_vec();
-        // Seed PMI types before lane enrichment so dimension semantics reject
-        // incompatible native scalar candidates. Reapply afterward to add PMI
-        // parameters that the lane does not carry without replacing overrides.
         crate::pmi::enrich_history_parameters_with_nodes(&mut projection, pmi_dimensions, nodes);
         let mut observations = HashMap::<String, std::collections::BTreeSet<String>>::new();
         let mut observe = |feature: &str, name: &str| {
@@ -772,7 +769,6 @@ fn configuration_surface_carriers(
     bodies: Option<&[cadmpeg_ir::ids::BodyId]>,
 ) -> Vec<cadmpeg_ir::geometry::Surface> {
     let Some(body_ids) = bodies else {
-        // Unresolved membership uses every neutral surface carrier.
         let mut surfaces = Vec::new();
         for surface in &ir.geometry.surfaces {
             surfaces.push(surface.clone());
@@ -868,8 +864,6 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
         let Some(canonical) = parameter_kinds.get(parameter) else {
             continue;
         };
-        // The canonical parameter definition declares the kind of each
-        // override, and so the quantity family of an untyped real override.
         let aligned = match (&**canonical, &*value) {
             (ParameterValue::Length(_), ParameterValue::Integer(integer)) => {
                 exact_integer_f64(*integer)
@@ -899,8 +893,6 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
                         .then_some(ParameterValue::Integer(integer))
                 })
             }
-            // Configuration lanes can provisionally classify an untyped scalar
-            // as a length. The canonical integer wins only when the values agree.
             (ParameterValue::Integer(expected), ParameterValue::Length(candidate)) => {
                 let candidate = candidate.get();
 

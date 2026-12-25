@@ -26,7 +26,6 @@ pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
     let (before_frame, reach): (&[&str], usize) = if class == "moPPGordonFeature_c" {
         (&["moCompFace_c"], GORDON_FRAME_REACH)
     } else if class == "moDome_c" {
-        // The dome's faces.
         (&["suObList"], FRAME_REACH)
     } else {
         (&[], FRAME_REACH)

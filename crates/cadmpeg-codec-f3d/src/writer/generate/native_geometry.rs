@@ -36,8 +36,6 @@ const UNSET_VARIABLE_BLEND_TANGENT: f64 = 1.0e37;
 
 pub(super) fn native_smbh_header(target: &CadIr) -> Result<Vec<u8>, CodecError> {
     let mut bytes = b"ASM BinaryFile8".to_vec();
-    // Release word matching the product string, the zero region, then the
-    // entity-count and flags words (bit 0: history partition present).
     bytes.extend_from_slice(&23100u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 12]);
     bytes.extend_from_slice(&7u64.to_le_bytes());
@@ -592,8 +590,6 @@ fn native_procedural_surface_definition(
                     {
                         native_f64(bytes, bound.get());
                     }
-                    // The Fusion record requires this integer. Zero is the
-                    // record of a source that states no ASM record.
                     native_i64(
                         bytes,
                         match &asm {
@@ -741,8 +737,6 @@ fn native_procedural_surface_definition(
                     native_optional_support_pcurve(bytes, &support.geometry, pcurve.as_ref())?;
                     native_f64(bytes, parameter.get());
                     native_revision_surface_tail(bytes, "taper surface", form, Some(solved_cache))?;
-                    // Orthogonal sense is the record's own trailing logical, written
-                    // after the shared tail's illegal-region flag.
                     if let cadmpeg_ir::geometry::procedural_surfaces::TaperSurfaceKind::Orthogonal { sense } = taper {
                         bytes.push(native_bool(*sense));
                     }
@@ -1228,7 +1222,6 @@ fn native_procedural_surface_definition(
                             &form.support_bounds,
                         )?;
                         native_f64(bytes, distance.get() / LEN_TO_MM);
-                        // Leading sense pair, then the two-boolean ASM extension prefix.
                         for flag in form.flags {
                             bytes.push(native_bool(flag));
                         }
@@ -1247,10 +1240,6 @@ fn native_procedural_surface_definition(
                         flags,
                         ..
                     }) => (*u_sense, *v_sense, legacy_extension_flag_run(*flags)),
-                    // The record displaces along the cross product of the
-                    // embedded support's partial derivatives, and the support
-                    // ends at its knot rectangle. Zero senses and no extension
-                    // are that record.
                     None => {
                         if matches!(
                             support.geometry.solved(),
@@ -2359,8 +2348,6 @@ fn native_cacheless_procedural_surface_definition(
             }
         }
     }
-    // Tail form `2` stores the parameterization in place of a solved cache, so
-    // a blend record carrying it regenerates without one.
     if let ProceduralSurfaceDefinition::Blend(definition_payload) = procedural.definition() {
         if let (Some(construction),) = (definition_payload.native(),) {
             if construction.cache.parameterization().is_some() {
@@ -2573,9 +2560,6 @@ fn native_sweep_law(
     use cadmpeg_ir::geometry::laws::LawExpression;
     use SweepLawSlot::{LegacyFirst, RevisionFirst, Second};
 
-    // A string in a sweep slot is text, including recursive operator names.
-    // The first slot also selects the layout: legacy excludes integers,
-    // while the revision form requires a string.
     match (slot, expression) {
         (_, LawExpression::Text { value }) => native_string(bytes, value.as_str())?,
         (Second, LawExpression::Integer { value }) => native_i64(bytes, *value),
@@ -2610,9 +2594,6 @@ fn native_law_formula(
     target: &CadIr,
     formula: &cadmpeg_ir::geometry::laws::LawFormula,
 ) -> Result<(), CodecError> {
-    // The native stream spells the null law with its own token; the IR states
-    // the variant and knows no such text. The match is exhaustive so a third
-    // variant is a compile error here, not a silently written token.
     let (name, variables) = match formula {
         cadmpeg_ir::geometry::laws::LawFormula::Null {} => {
             native_length_prefixed_string(bytes, NULL_LAW_TOKEN)?;
@@ -3559,10 +3540,6 @@ fn encode_native_extrusion(
         native_position.z / LEN_TO_MM,
     ];
     if let Some(form) = revision_form {
-        // Revision-gated layout: revision integer, the directrix as a nested
-        // `intcurve` scope behind its sense flag, the directrix parameter
-        // interval in the optional bool-gated encoding, the sweep direction and
-        // model-space position, then the shared surface tail.
         if form.flags.len() != 1 {
             return Err(CodecError::Malformed(
                 "revision-gated cyl_spl_sur requires one directrix sense flag".into(),
@@ -3811,8 +3788,6 @@ fn native_vertex_blend_boundary(
         native_string(bytes, kind)?;
     }
     bytes.push(native_bool(boundary.boundary_type));
-    // The magic item is a unit direction or the zero vector, not a
-    // length-bearing location, so it takes no unit conversion.
     if revision {
         native_vector(
             bytes,
@@ -5280,7 +5255,6 @@ pub(crate) fn native_procedural_curve(
         bytes.push(0x0f);
         native_ident(bytes, "int_int_cur")?;
         native_intcurve_support_context(bytes, target, context)?;
-        // The Fusion record always carries the boolean. An unstated ASM form is that record with false.
         bytes.push(native_bool(asm.is_some_and(|form| form.discontinuity_flag)));
         native_nurbs_curve(bytes, solved_cache)?;
         write_cache_fit_tolerance(bytes);
@@ -5340,12 +5314,6 @@ pub(crate) fn native_procedural_curve(
                 flag,
                 second_flag,
             )),
-            // The context-first record can hold a null slot, but this codec's
-            // reader refuses one there. A curve on one support takes the
-            // cache-first layout, whose other members are the writer's:
-            // revision 1, no bounds, extension 0 and a false flag. A parametric
-            // curve has two flags: the first is true where slot 1 holds the
-            // pcurve, and the second, false, does not promote the cache.
             None if context
                 .sides()
                 .iter()
@@ -6062,9 +6030,6 @@ fn native_support_pcurve_for_range(
     range: [f64; 2],
 ) -> Result<PcurveNurbs, CodecError> {
     let native = native_pcurve_geometry(pcurve, range)?;
-    // The chart of the native support fields `native_embedded_surface` writes:
-    // the neutral frame with a unit plane reference vector, forward senses,
-    // and `u_scale` equal to the radius.
     let chart = match geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => Some(NativeChart::Plane {
             reverse_v: false,

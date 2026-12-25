@@ -529,8 +529,6 @@ fn binary(
             _ => Kind::Unknown,
         },
     };
-    // A power of a quantity by a dimensionless value the file does not store
-    // takes its unit at run time.
     let deferred = op == Operator::Power && exponent.is_none() && right.kind == REAL;
     let python = match kind {
         Kind::Text => Python::Object,
@@ -733,8 +731,6 @@ fn call(name: &str, args: &[Argument<'_>], scope: &mut dyn Scope) -> Value {
     };
     if NUMERIC.contains(&name) {
         let checked = &values[..values.len().min(3)];
-        // A power of a quantity by a dimensionless value the file does not
-        // store takes its unit at run time.
         let deferred = name == "pow"
             && value(1).kind == REAL
             && matches!(args.get(1), Some(Argument::Value(node)) if node.constant().is_none());

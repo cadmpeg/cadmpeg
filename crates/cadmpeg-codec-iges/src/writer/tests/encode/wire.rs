@@ -14,8 +14,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
     let decoded = decode(composite_curve_with_join_gap(0.001_001));
     let mut decoded = EditableDecodeResult::from(decoded);
-    // Add an independently owned use of the retained child carrier. The source
-    // composite still declares its constituents physically dependent.
     {
         use cadmpeg_ir::{
             ids::{EdgeId, PointId, VertexId},

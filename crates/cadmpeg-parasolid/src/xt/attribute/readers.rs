@@ -377,7 +377,6 @@ pub fn field_names_record_at(bytes: &[u8], offset: usize) -> Option<FieldNamesRe
     let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
     at += 4;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    // Each reference requires at least two source bytes.
     (count <= bytes.len().checked_sub(at)? / 2).then_some(())?;
     let mut name_xmts = Vec::new();
     for _ in 0..count {

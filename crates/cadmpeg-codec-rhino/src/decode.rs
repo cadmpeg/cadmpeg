@@ -604,7 +604,6 @@ impl<'a> DecodeContext<'a> {
             ctx.retain_bytes(u64_from_index(link.len()), "Rhino source record link")?;
         }
         links.extend(added.iter().map(|link| (*link).to_owned()));
-        // Two sorted runs: the stable sort merges them in linear time.
         links.sort();
         if let Some(undo) = &mut self.expansion_undo {
             undo.links.extend(
@@ -777,7 +776,6 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         }
         let objects = self.scan.objects.len();
-        // An instance member decode visits only the selected object.
         let orders = match &self.instance_selection {
             Some(selected) if selected.source_order < objects => {
                 selected.source_order..selected.source_order + 1
@@ -1585,7 +1583,6 @@ impl<'a> DecodeContext<'a> {
         let parent = Transform::identity();
         let outcome = self.expand_reference_inner(source_order, parent, &mut traversal, &mut stack);
         self.instance_selection = original_selection;
-        // Mesh buffers stay charged in the session arena even on rollback.
         let rejection_warning = match outcome {
             Ok(links) => {
                 let validation = self
@@ -1716,8 +1713,6 @@ impl<'a> DecodeContext<'a> {
         let _nested = self.expand.ctx().enter_nested("rhino_instance_nesting")?;
         self.expansion_budget.reference()?;
 
-        // Session recursion depth refuses through `enter_nested`; the local
-        // nesting cap retains this one reference.
         if stack.len() >= MAX_INSTANCE_DEPTH {
             return Err(ReferenceFailure::Semantic(
                 "instance nesting exceeds 64 levels".to_owned(),
@@ -1991,9 +1986,6 @@ impl<'a> DecodeContext<'a> {
         if ir.geometry.procedural_curves.len() > procedural_curve_start
             || ir.geometry.procedural_surfaces.len() > procedural_surface_start
         {
-            // A rigid placement keeps revolution and sum surfaces what they are: move their
-            // axis or base point and re-attach them. Other constructions are not re-derived;
-            // their exact solved carrier is retained instead.
             let kept = if transform.is_proper_rigid() {
                 let mut kept = Vec::new();
                 for procedure in &ir.geometry.procedural_surfaces[procedural_surface_start..] {
@@ -2495,7 +2487,6 @@ impl<'a> DecodeContext<'a> {
             .iter()
             .map(|record| record.id().clone())
             .collect::<Vec<_>>();
-        // The records are the file's own bytes, so their owner is the root.
         source_fidelity.retain_unknown_records("", self.opaque_records)?;
         for id in untyped {
             source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
@@ -2508,8 +2499,6 @@ impl<'a> DecodeContext<'a> {
             given_up,
         )?);
         let primary = crate::container::dialect_match(self.scan);
-        // Charged from the admission the source records, so the document-level
-        // residual admission and its loss cannot be reported apart.
         if let Some(loss) = crate::dialect::admission_loss(&primary) {
             losses.push(loss);
         }
@@ -3546,7 +3535,6 @@ impl<'a> DecodeContext<'a> {
                 failed_framed: Vec::new(),
                 first_object: object,
             });
-            // Keep the first framed source, or the last degraded source if none was framed.
             if outcome.first_object.is_degraded() {
                 outcome.first_object = object;
             }
@@ -4576,8 +4564,6 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                     .then(index),
             ))
         }?;
-        // The face's non-loop fields are held until its loops resolve, so the
-        // face is constructed once with its complete boundary.
         pending_faces.push((
             id.clone(),
             {
@@ -5373,7 +5359,6 @@ fn region_shell_groups(
     }
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep region face groups")?;
-    // Temporarily store the unique bounded region until shell IDs are assigned.
     face_groups.fill(usize::MAX);
     for side in &resolved.face_sides {
         let Some(region) = side.region.filter(|&index| {

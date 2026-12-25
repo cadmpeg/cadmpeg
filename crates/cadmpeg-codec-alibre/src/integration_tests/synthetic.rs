@@ -220,7 +220,6 @@ impl Synth {
         for _ in &self.configurations {
             config_ids.push(id());
         }
-        // Inclusion ids are reserved first so a configuration can list them.
         let reserved: Vec<u32> = self.inclusions.iter().map(|_| id()).collect();
         for (at, config) in self.configurations.iter().enumerate() {
             let suppressed = if at == 0 {
@@ -232,7 +231,6 @@ impl Synth {
             } else {
                 String::new()
             };
-            // Attributes 11 to 26 are null, then the flexible list.
             let tail = match &self.flexible_listed {
                 Some(listed) => {
                     let listed = if at == 0 {
@@ -578,7 +576,6 @@ fn a_synthetic_assembly_decodes_like_the_specimens() {
     let rows = occurrence.transform.unwrap().affine_rows();
     assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [10.0, 20.0, 30.0]);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    // One configuration of the default name loses nothing.
     for code in [
         AlibreLossCode::AssemblyConfigurationUnmapped,
         AlibreLossCode::AssemblyRecordUnreadable,
@@ -652,7 +649,6 @@ fn a_record_that_does_not_read_is_reported_and_the_rest_decodes() {
     );
     assert!(losses[0].contains("is not a DESIGNMATING"), "{}", losses[0]);
     assert_eq!(result.ir().model.occurrences.len(), 1);
-    // The active configuration is the first, which still reads.
     assert_eq!(named(result.ir(), "asm_box<1>").suppressed, Some(false));
 }
 
@@ -717,8 +713,6 @@ fn a_flexible_flag_is_stated_on_the_occurrence_and_checked_against_the_list() {
         0
     );
 
-    // A list that names another inclusion than the flags is reported, and the
-    // flag decides.
     synth.flexible_listed = Some(vec![1]);
     let result = decode_synth(&synth, &Beside::parts());
     let losses = losses_of(&result, AlibreLossCode::AssemblyRecordUnreadable);
@@ -744,7 +738,6 @@ fn an_entity_of_an_unknown_name_is_reported_as_unread() {
 
 #[test]
 fn the_configuration_loss_names_only_what_is_lost() {
-    // A component configuration other than the default.
     let mut other = Inc::new("a/asm_box", BOX_GUID);
     other.configuration = "Config<2>".to_owned();
     let synth = Synth::new(vec![other]);
@@ -757,8 +750,6 @@ fn the_configuration_loss_names_only_what_is_lost() {
         losses[0]
     );
 
-    // Configurations are read when one of them is active, and counted when
-    // none is.
     let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
     synth.configurations.push(Config {
         name: "Config<2>".to_owned(),
@@ -807,7 +798,6 @@ fn used_configuration(
 #[test]
 fn an_occurrence_states_a_configuration_of_its_subassembly_that_is_not_active() {
     use cadmpeg_ir::design::refs::ConfigurationRef;
-    // `M05a` holds the configurations `Config<1>`, the active one, and `Alt`.
     let mut files = Beside::with(vec![("P01a.AD_PRT".to_owned(), P01A.to_vec())]);
     files.files.push(("M05a.AD_ASM".to_owned(), M05A.to_vec()));
     let place = |name: &str| {
@@ -858,7 +848,6 @@ fn an_occurrence_states_a_configuration_of_its_subassembly_that_is_not_active() 
 
 #[test]
 fn the_default_configuration_of_a_part_is_reported_where_another_one_is_active() {
-    // The box calls its one configuration by another name.
     let turned = swap(ASM_BOX, "'Config<1>'", "'Config<9>'");
     let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), turned)]);
     let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
@@ -892,7 +881,6 @@ fn an_external_component_keeps_the_configuration_that_its_inclusion_names() {
 
 #[test]
 fn a_configuration_that_hides_a_record_that_is_no_member_is_reported() {
-    // The list names the inclusion #103 in the place of its member #100.
     let patched = swap(super::assembly::TOP_NESTED_HIDDEN, "(#100)", "(#103)");
     let result = decode_with(&patched, &super::assembly::Files::corpus());
     let losses = losses_of(&result, AlibreLossCode::AssemblyConfigurationUnmapped);
@@ -923,8 +911,6 @@ fn a_configuration_takes_its_position_from_attribute_1_not_its_place_in_the_list
 
 #[test]
 fn a_configuration_states_the_occurrences_that_differ_from_the_active_one() {
-    // The first configuration suppresses the second inclusion; the second
-    // configuration is active and suppresses nothing.
     let mut synth = Synth::new(vec![
         Inc::new("a/asm_box", BOX_GUID),
         Inc::new("a/asm_box", BOX_GUID),
@@ -1010,7 +996,6 @@ fn a_hostile_component_path_is_not_looked_up() {
     let result = decode_synth(&synth, &files);
     assert!(files.asked.borrow().is_empty(), "{:?}", files.asked);
     assert_eq!(result.ir().model.occurrences.len(), hostile.len());
-    // One loss for each distinct name.
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyMemberUnavailable),
         hostile.len()
@@ -1021,8 +1006,6 @@ fn a_hostile_component_path_is_not_looked_up() {
 #[test]
 fn a_file_of_another_document_is_not_merged_under_the_name() {
     let other = swap(ASM_BOX, BOX_GUID, "00000000-AAAA-BBBB-CCCC-000000000000");
-    // The same file name, two documents: the file beside the assembly is the
-    // second document.
     let synth = Synth::new(vec![
         Inc::new("a/asm_box", BOX_GUID),
         Inc::new("b/asm_box", "00000000-AAAA-BBBB-CCCC-000000000000"),
@@ -1039,7 +1022,6 @@ fn a_file_of_another_document_is_not_merged_under_the_name() {
         1
     );
     assert_eq!(ir.geometry.bodies.len(), 1);
-    // The file matches the second inclusion only.
     assert!(matches!(
         super::assembly::definition(ir, second).storage,
         cadmpeg_ir::products::Storage::File { .. }
@@ -1073,7 +1055,6 @@ fn the_unavailable_reason_names_the_attempts() {
         "{}",
         losses[0]
     );
-    // The missing document, by which a renamed file can be found.
     assert!(losses[0].contains(BOX_GUID), "{}", losses[0]);
     assert_eq!(files.asked.borrow().len(), 6);
 }
@@ -1112,7 +1093,6 @@ fn a_file_of_the_name_that_is_another_document_does_not_hide_the_one_after_it() 
         super::assembly::definition(result.ir(), named(result.ir(), "asm_box<1>")).storage,
         cadmpeg_ir::products::Storage::File { .. }
     ));
-    // Without it, the report names the first file that is another document.
     let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), ASM_CYLINDER.to_vec())]);
     let losses = losses_of(
         &decode_synth(&synth, &files),
@@ -1142,7 +1122,6 @@ fn the_kind_that_a_reference_states_picks_the_first_file_to_open() {
 
 #[test]
 fn a_file_of_other_integers_than_its_reference_is_placed_and_reported_once() {
-    // The synthetic references state a part, and `sub3` is an assembly.
     let guid = super::mate_operands::document(SUB3);
     let synth = Synth::new(vec![Inc::new("a/sub3", &guid), Inc::new("a/sub3", &guid)]);
     let result = decode_synth(&synth, &with_sub3());
@@ -1167,7 +1146,6 @@ fn a_file_of_other_integers_than_its_reference_is_placed_and_reported_once() {
 
 #[test]
 fn a_constituents_stream_that_names_other_components_is_reported() {
-    // The container is that of `asm_two`, which places a box and a cylinder.
     let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
     let losses = losses_of(
         &decode_synth(&synth, &Beside::parts()),
@@ -1184,7 +1162,6 @@ fn a_constituents_stream_that_names_other_components_is_reported() {
 
 #[test]
 fn an_assembly_that_includes_its_own_file_is_cut_at_once() {
-    // The companion named asm_box is the assembly that requests it.
     let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
     let bytes = synth.file();
     let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), bytes.clone())]);
@@ -1195,7 +1172,6 @@ fn an_assembly_that_includes_its_own_file_is_cut_at_once() {
 #[test]
 fn an_assembly_beside_a_part_of_its_own_name_is_no_cycle() {
     let bytes = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]).file();
-    // The reference states a part, and the part opens after the assembly.
     let files = Beside::with(vec![
         ("asm_box.AD_PRT".to_owned(), bytes.clone()),
         ("asm_box.ad_prt".to_owned(), ASM_BOX.to_vec()),
@@ -1203,8 +1179,6 @@ fn an_assembly_beside_a_part_of_its_own_name_is_no_cycle() {
     let result = decode_with(&bytes, &files);
     assert_eq!(count_loss(&result, AlibreLossCode::AssemblyMemberCycle), 0);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    // Without the part, the loss names the file that opened and the document
-    // that is missing.
     let files = Beside::with(vec![("asm_box.AD_ASM".to_owned(), bytes.clone())]);
     let result = decode_with(&bytes, &files);
     let losses = losses_of(&result, AlibreLossCode::AssemblyMemberCycle);
@@ -1240,7 +1214,6 @@ fn the_occurrence_carries_the_guid_of_its_inclusion() {
         ]
         .map(|guid| Some(guid.to_owned()))
     );
-    // Nothing the specimen states at the attributes of an inclusion is lost.
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyInclusionUnmapped),
         0
@@ -1342,7 +1315,6 @@ fn the_assembly_states_the_tolerances_of_its_components() {
         Inc::new("a/asm_box", BOX_GUID),
     ]);
     let result = decode_synth(&synth, &Beside::parts());
-    // The SAB_DATA header of the part states `resabs` 1e-6 cm.
     assert!((result.ir().tolerances.linear.get() - 1.0e-5).abs() <= 1.0e-18);
     assert!(losses_of(&result, AlibreLossCode::AssemblyMemberToleranceUnmerged).is_empty());
 }
@@ -1584,13 +1556,11 @@ fn a_part_under_several_mates_keeps_what_no_mate_holds() {
     let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     for (mates, freedom, what) in [
         (vec![plane(z)], 3, "one plane"),
-        // The same mate stated twice holds no more than once.
         (vec![plane(z), plane(z)], 3, "one plane twice"),
         (vec![plane(z), plane(x)], 1, "two planes"),
         (vec![plane(z), plane(x), plane(y)], 0, "three planes"),
         (vec![axis(z)], 2, "one axis"),
         (vec![axis(z), plane(z)], 1, "an insert"),
-        // A plane through the axis holds the turn about it and not the shift.
         (vec![axis(z), plane(x)], 1, "an axis and a plane along it"),
         (vec![axis(z), axis(x)], 0, "two axes"),
     ] {
@@ -1693,13 +1663,11 @@ fn a_mate_on_a_component_of_a_subassembly_states_a_joint_through_both_occurrence
         }
     }
     assert_eq!(joints, 2);
-    // The subassembly moves as one part: the insert leaves it one turn.
     assert_eq!(super::freedom::remaining(ir)["sub3<1>"], 1);
 }
 
 #[test]
 fn a_mate_below_a_subassembly_is_checked_against_both_placements() {
-    // The box stands off the axis of the cylinder.
     let synth = mated_below([2.0, 0.0, 0.0], SUB3_SECOND_CYLINDER);
     let losses = losses_of(
         &decode_synth(&synth, &with_sub3()),
@@ -1712,7 +1680,6 @@ fn a_mate_below_a_subassembly_is_checked_against_both_placements() {
         "{}",
         losses[0]
     );
-    // A member that no component of the subassembly answers.
     let synth = mated_below([3.0, 0.0, 0.0], "A1B2C3D4-0000-4000-8000-000000000001");
     let losses = losses_of(
         &decode_synth(&synth, &with_sub3()),

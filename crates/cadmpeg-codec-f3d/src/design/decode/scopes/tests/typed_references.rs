@@ -51,12 +51,10 @@ fn a_typed_base_feature_tail_can_end_with_a_reference_to_its_paste_object() {
     let flags = scope.tail_flags.expect("the timeline state");
     assert!(!flags.no_result && !flags.rolled_back);
 
-    // The tail ends with a zero byte after the reference.
     let mut open = frame.clone();
     let last = open.len() - 11 - 1;
     open[last] = 1;
     assert!(parse(&open).is_none());
-    // A tail of this length without a typed reference in the slot.
     let mut untyped = frame;
     let slot = untyped.len() - 11 - 1 - 51;
     untyped[slot] = 0;
@@ -153,7 +151,6 @@ fn typed_extrude_prologue_reads_operation_at_22_and_wide_extent_slots() {
         assert!(parse_prologue(&different).is_none());
     }
 
-    // The shifted form stores four more bytes before the operation.
     let mut shifted = opaque.clone();
     shifted.splice(20..22, [1, 0, 0, 0, 0, 0]);
     let prologue = parse_prologue(&shifted).expect("shifted typed distance with an opaque word");
@@ -173,7 +170,6 @@ fn typed_extrude_prologue_reads_operation_at_22_and_wide_extent_slots() {
         assert!(parse_prologue(&different).is_none());
     }
 
-    // A plain eleven-byte slot reference is not admitted in the typed form.
     let mut plain_slot = bytes.clone();
     plain_slot[66 + 9] = 0;
     assert!(
@@ -186,8 +182,6 @@ fn typed_extrude_prologue_reads_operation_at_22_and_wide_extent_slots() {
         .is_none()
     );
 
-    // The shifted typed form stores u32 1 at offset 20 and moves the
-    // operation fields to offset 26.
     let mut shifted = bytes[..20].to_vec();
     shifted.extend_from_slice(&1u32.to_le_bytes());
     shifted.extend_from_slice(&[0, 0]);
@@ -280,7 +274,6 @@ fn typed_zero_body_base_feature_reads_its_typed_metadata_reference() {
     assert_eq!(metadata_record, 342);
     assert_eq!(bodies.iter().count(), 0);
 
-    // A nonzero byte before the null GUID is not the zero-body form.
     let mut padded = bytes.clone();
     padded[90] = 1;
     let scope = parse(&padded).expect("typed Base Feature scope");
@@ -439,7 +432,6 @@ fn a_typed_two_sided_distance_keeps_a_nonzero_target_option_or_last_word() {
         assert!(prologue.distance_tail().is_none());
         let word = prologue.opaque_distance_word().expect("target option 2");
         assert_eq!(word.value.get(), 2);
-        // Second-side value, six zeros, taper reference, and one zero.
         let target_option_offset = last_offset - (4 + 4 + 6 + 51 + 1);
         assert_eq!(
             word.byte_offset,
@@ -515,7 +507,6 @@ fn a_typed_one_sided_distance_keeps_a_nonzero_target_option_or_last_word() {
                 prologue.extent(),
                 Some(DesignExtrudeExtent::OneSidedDistance)
             );
-            // Second-side value, six zeros, an absent taper slot, and one zero.
             let target_option_offset = last_offset - (4 + 4 + 6 + 1 + 1);
             assert_eq!(
                 prologue

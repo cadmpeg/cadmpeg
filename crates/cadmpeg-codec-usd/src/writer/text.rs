@@ -656,8 +656,6 @@ impl Emitter {
                 },
             );
         } else if !checked {
-            // Write clean numeric/token rows directly into `self.text` without
-            // a scratch line buffer or marker scans.
             for (index, values) in items.chunks(VALUES_PER_LINE).enumerate() {
                 self.reserve(indent + values.len() * 24 + 2);
                 push_spaces(&mut self.text, indent);
@@ -1095,7 +1093,6 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
         owners.push(pending.or_else(|| stack.iter().rev().find_map(|block| *block)));
     }
     let mut gone: BTreeSet<_> = left_out.iter().map(String::as_str).collect();
-    // The lines through which their prim needs each target.
     let mut needs: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (at, (line, owner)) in lines.iter().zip(&owners).enumerate() {
         if owner.is_some_and(|index| prims[index].joint || composes(line.trim())) {
@@ -1304,7 +1301,6 @@ pub(super) fn real(value: f64) -> String {
 
 /// Appends `arguments` formatted to `out`.
 pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_>) {
-    // A `String` accepts every write.
     std::fmt::Write::write_fmt(out, arguments).unwrap_or(());
 }
 

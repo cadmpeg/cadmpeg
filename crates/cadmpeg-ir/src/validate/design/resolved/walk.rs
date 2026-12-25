@@ -288,8 +288,6 @@ impl<'a> Forest<'a> {
                     entering += children[at].len();
                     steps.extend(children[at].iter().rev().map(|&child| Step::Enter(child)));
                 }
-                // Restore a shared bottom at a batch boundary just as a single
-                // walk would, including the cost of visiting its references.
                 Step::Leave(_) if entering == 0 && (last_batch || independent) => break,
                 Step::Leave(0) if independent => state = state.emptied(),
                 Step::Leave(mark) => state.undo(mark),

@@ -137,9 +137,6 @@ fn fixtures_survive_the_semantic_write_path() {
         }
         if name == "body_history" {
             assert_legacy_history_preconditions(&bytes);
-            // The source's lone configuration is active and owns partition 0.
-            // The writer writes it active without assuming one, and generates
-            // the envelope that states it; the history is the source's.
             let history = |ir: &cadmpeg_ir::CadIr| {
                 let native = crate::test_support::native::sldprt_native(ir);
                 native
@@ -196,8 +193,6 @@ fn fixtures_survive_the_semantic_write_path() {
             continue;
         }
         if name == "written_history_summary" {
-            // The part states no active configuration, so its partition is
-            // written from the document.
             let source = decode_container(&bytes);
             let fixture = bytes.as_slice();
             semantic_roundtrip(&SldprtCodec, &name, &bytes, |outcome| match outcome {
@@ -217,8 +212,6 @@ fn fixtures_survive_the_semantic_write_path() {
             continue;
         }
         if name == "document_envelope" {
-            // The part keeps its `SWObjects` member, and with it
-            // every metadata record.
             let values = |ir: &cadmpeg_ir::CadIr| {
                 ir.model
                     .attributes
@@ -570,8 +563,6 @@ fn frozen_invalid_cache_fixture(name: &str, bytes: &[u8]) -> bool {
     assert_eq!(u32_at(152 + 10), 180);
     assert_eq!(u32_at(152 + 14), 45);
     assert_eq!(u32_at(152 + 18), 90);
-    // L/stride must be positive for every admitted stride; the actual
-    // displacement here is zero, independent of the chosen stride.
     assert_eq!(152 - preceding_block_end, 0);
     let error = SldprtCodec
         .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
@@ -607,10 +598,6 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
             .windows(3)
             .any(|bytes| bytes == [0, class, 0xff]));
     }
-    // The three legacy VERTEX records are only 26 bytes including their tag.
-    // The would-be trailing owner is the next VERTEX/POINT class tag, not a
-    // verified entity reference. These offsets were checked from retained raw
-    // partition bytes independently of topology projection.
     for at in [0x15a, 0x174, 0x18e] {
         assert_eq!(&partition.payload[at..at + 2], &[0, 0x12]);
     }
@@ -630,8 +617,6 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
         native.feature_histories[0].configurations[0].partition_index(),
         Some(0)
     );
-    // The FACE names a loop whose VERTEX records do not resolve, so the face
-    // stays in partial form under a derived body hierarchy.
     let [face] = result.ir().geometry.faces.as_slice() else {
         panic!("the one partial face");
     };
@@ -775,7 +760,6 @@ fn a_planar_face_loop_runs_counter_clockwise_about_its_normal() {
             .unwrap();
         point.position().get()
     };
-    // The face is forward on the plane z = 0 with normal +z.
     let mut twice_area = 0.0;
     for id in geometry.loops[0].coedges() {
         let coedge = geometry.coedges.iter().find(|c| &c.id == id).unwrap();
@@ -1077,9 +1061,6 @@ impl cadmpeg_ir::document::EntityRewrite for DeclaredSectionIdentityRewrite<'_, 
             let target = if cadmpeg_ir::ids::Identity::new(source).is_ok() {
                 normalize_identifier(source, self.sections).unwrap_or_else(|| source.to_owned())
             } else {
-                // Full-fidelity reference fields can carry codec-qualified native
-                // wire references which are not neutral Identity values. Admit a
-                // temporary injective identity only at this typed owner callback.
                 let key = hex_reference(source);
                 let token = format!("sldprt:golden-opaque:reference#{key}");
                 self.opaque_references
@@ -1124,8 +1105,6 @@ fn restore_typed_opaque_references(
                 "typed rewrite preserves field roster"
             );
             for (key, source) in before {
-                // Typed identity-keyed maps can rename a key. Ordinary map keys
-                // are retained, even when their spelling also names an identity.
                 let target_key = if after.contains_key(key) {
                     key
                 } else {

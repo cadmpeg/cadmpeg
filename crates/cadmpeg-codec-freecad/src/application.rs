@@ -44,8 +44,6 @@ pub(crate) fn matches_native<E: EntryFacts>(
     Ok(actual.next().is_none())
 }
 
-// Census records refer to authoritative bytes through identities, ranges and digests.
-// Absent object data uses zero offsets and the empty-byte digest.
 #[derive(Serialize)]
 struct ApplicationRecordWire<'a> {
     id: String,

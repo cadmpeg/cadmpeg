@@ -41,8 +41,6 @@ fn rmfastload_physical_boundaries_cross_logical_records() {
 #[test]
 fn rmfastload_storage_rejects_incomplete_or_inconsistent_framing() {
     let source = payload();
-    // Envelope, marker, reserved word, class count, row count, terminal offset,
-    // first/non-monotone boundary, count word, token leader and row terminator.
     for offset in [8, 12, 49, 53, 57, 73, 77, 85, 93, 146, 152] {
         let mut bytes = source.clone();
         bytes[offset] ^= 0xff;

@@ -309,8 +309,6 @@ pub(crate) fn state(
         homes.insert(key.to_owned(), (home, payload));
     }
 
-    // The `Tip`'s shape becomes its Body's current state where the Body's
-    // own shape holds none.
     for (key, (home, _)) in &homes {
         if let (Home::Current(body), Some(design)) = (home, &design) {
             let Some(current) = design.bodies[*body].current else {
@@ -394,10 +392,7 @@ pub(crate) fn state(
     }
 
     let mut evaluations = Vec::new();
-    // Each body, face, edge, and vertex a state holds, by its id in the
-    // payload: its id in the state and the state.
     let mut rebound = HashMap::<String, (String, StateRef)>::default();
-    // The payloads whose shapes are states.
     let mut payload_states = HashSet::<String>::default();
     if let Some(design) = &design {
         let states = homes
@@ -430,7 +425,6 @@ pub(crate) fn state(
             .into_iter()
             .map(std::sync::Mutex::new)
             .collect::<Vec<_>>();
-        // One index of the current geometry serves every Body.
         let extents = OnceLock::new();
         let run = |ctx: &DecodeContext<'_>, index: usize| {
             let mut drained = std::mem::take(
@@ -554,8 +548,6 @@ pub(crate) fn state(
             }
             Ok::<_, CodecError>((evaluations, rebound, payload_states, selections))
         };
-        // Rewriting consumes each topology. Start workers only if all their
-        // entity charges fit, so a refusal needs no copy of the input.
         let schedule = cadmpeg_core::parallelism::Schedule {
             serial_span: std::time::Duration::ZERO,
             ..Default::default()
@@ -644,7 +636,6 @@ pub(crate) fn state(
             });
         }
     }
-    // Every payload not stated as a state is kept by its native record.
     let native = moving
         .iter()
         .filter(|key| !payload_states.contains(**key))
@@ -1247,8 +1238,6 @@ fn missing_carriers(
     carriers: &HashMap<&str, &Topology>,
     owners: &Owners,
 ) -> Result<Topology, CodecError> {
-    // A record is eligible only when its carrier belongs to another
-    // partition. Both lookups use the same borrowed index.
     let external = |id: &str| {
         carriers
             .get(id)
@@ -1402,10 +1391,6 @@ fn snapshot(
         .map(|id| (id.to_owned(), in_state(id)))
         .collect();
 
-    // The state: every record under its id in the state; a record equal to
-    // the base's record of that id but for `source_object` is shared and
-    // keeps the base's `source_object`, every other is in the delta. What
-    // remains of the base is removed.
     let mut state = Topology::default();
     let mut stated = Topology::default();
     let mut keys = base.keys;
@@ -1826,8 +1811,6 @@ impl BaseKeyCache {
             };
         }
         with_arenas!(invalidate);
-        // A carrier key embeds its construction, whose own key names
-        // that carrier. Invalidate both ends of a changed association.
         for records in [old, new] {
             macro_rules! linked {
                 ($rows:ident) => {
@@ -1890,7 +1873,6 @@ fn by_content<'a, T: Carrier>(
     for row in rows {
         let id = row.record_identity();
         if !used.contains(id) {
-            // A unique key needs no candidate allocation.
             by_content
                 .entry(keys.0[id].as_slice())
                 .and_modify(|(_, more)| more.push_back(id))
@@ -1922,9 +1904,6 @@ fn pair_by_content<'a, T: Carrier + Sync>(
                 .as_ref()
                 .is_none_or(|names| names.iter().any(|name| map.contains_key(name)))
     };
-    // Each row due before this pass pairs anything is keyed under the map as
-    // it stands; a row stays keyed so until the pass pairs a row its key
-    // found no image for.
     unpaired.retain(|&index| !map.contains_key(rows[index].record_identity()));
     let due_now = unpaired
         .iter()
@@ -1995,7 +1974,6 @@ fn matches(topology: &Topology, base: &mut Resolved) -> Result<IdMap, CodecError
     let mut map = IdMap::with_capacity_and_hasher(records, FastBuildHasher::default());
     let mut used = RecordIds::with_capacity_and_hasher(records, FastBuildHasher::default());
 
-    // Bodies, their regions, and those regions' shells, by position.
     for (body, base_body) in topology
         .bodies
         .iter()
@@ -2025,8 +2003,6 @@ fn matches(topology: &Topology, base: &mut Resolved) -> Result<IdMap, CodecError
         }
     }
 
-    // Carriers, vertices, and edges, by content, until no further match. A
-    // carrier's content holds the constructions that produce it.
     let new = Side::of(topology);
     let old = Side::of(&base.records);
     base.keys.fill(&old)?;
@@ -2064,7 +2040,6 @@ fn matches(topology: &Topology, base: &mut Resolved) -> Result<IdMap, CodecError
         edges
     );
 
-    // Loops, coedges, and faces together.
     for (new, old) in couple(&coupled(topology), &coupled(&base.records), &map, &used)? {
         pair(&mut map, &mut used, new, old);
     }
@@ -2133,8 +2108,6 @@ fn couple<'a>(
         .enumerate()
         .map(|(index, &(_, id, _, new))| ((new, id), index))
         .collect::<HashMap<_, _>>();
-    // A reference to no record of its side resolves to that side's sink,
-    // which is in no class with any record.
     let sinks = [nodes.len(), nodes.len() + 1];
     let mut colors = Vec::with_capacity(nodes.len() + 2);
     let mut successors = Vec::with_capacity(nodes.len() + 2);
@@ -2247,9 +2220,6 @@ fn restate_references(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let dropped = |id: &str| payload_of(id, |key| native.contains(key)).is_some();
-    // The presentation records of a moved shape stay in the GUI document and
-    // the shape's side entry: the validator resolves a model-class record's
-    // target in the current geometry.
     let away = |id: &str| {
         payload_of(id, |key| {
             native.contains(key) || payload_states.contains(key)
@@ -2289,8 +2259,6 @@ fn restate_references(
         )));
     }
 
-    // A stored-geometry feature names the bodies of the state after it: an
-    // evaluation's, or the current state's where it is the `Tip`.
     let tip_repeats = homes
         .iter()
         .filter(|(_, (home, payload))| {

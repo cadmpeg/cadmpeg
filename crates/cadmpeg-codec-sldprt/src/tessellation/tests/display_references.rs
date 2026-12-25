@@ -10,9 +10,6 @@ use crate::test_support::cstring;
 
 #[test]
 fn overlapping_display_face_tables_narrow_to_an_empty_metadata_range() {
-    // Display-face metadata is narrowed to where the following table starts. Two
-    // overlapping tables put that end below the metadata start; the range then
-    // collapses at its own start instead of inverting and silently reading nothing.
     assert!(ByteRange::new(64, 32).is_none());
     let metadata = ByteRange::new(64, 128).expect("ordered range");
     let overlapped = metadata.truncated(32);

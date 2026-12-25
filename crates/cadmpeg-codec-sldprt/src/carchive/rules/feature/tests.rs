@@ -1546,7 +1546,6 @@ fn the_next_named_object_after_a_bend_skips_parameter_objects() {
         with_known_reader(&bytes, |r| named_object_within(r, 0, 60, true)),
         Ok(None)
     );
-    // The earlier form accepts the parameter object's known class tag and skips the declaration.
     assert_eq!(
         with_known_reader(&bytes, |r| named_object_within(r, 0, 1024, false)),
         Ok(Some(7))
@@ -1639,7 +1638,6 @@ fn the_flange_displays_of_a_bend_are_read_across_the_view_blocks_between_them() 
         (bend_later_tail(r, &mut dims), (r.p, dims.len()))
     });
     assert_eq!(end, Ok(wanted));
-    // The three flange display objects were read, and the read stood after the third.
     assert_eq!(read_at.1, 3);
     assert_eq!(read_at.0, wanted - 590);
 }
@@ -1886,10 +1884,8 @@ fn extrusion_block(lead: [u8; 4]) -> Vec<u8> {
 fn an_extrusion_block_can_follow_four_zero_bytes() {
     let zeros = extrusion_block([0; 4]);
     assert!(with_reader(&zeros, block_after_zero_word));
-    // Polarity control: four nonzero bytes in front of the block are not the later form.
     let nonzero = extrusion_block([1, 2, 3, 4]);
     assert!(!with_reader(&nonzero, block_after_zero_word));
-    // The block at the reader itself is the ordinary form.
     let mut plain = extrusion_block([0; 4]);
     plain.drain(..4);
     plain.extend([0; 8]);

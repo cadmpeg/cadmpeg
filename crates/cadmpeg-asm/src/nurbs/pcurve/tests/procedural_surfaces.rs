@@ -899,12 +899,10 @@ fn surface_cache_resolves_width4_subtype_ref() {
         &cadmpeg_core::decode::DecodePolicy::default(),
     )
     .expect("test decode context");
-    // Active slice: one named subtype span holding the surface cache.
     let mut active = vec![0x0f, 0x0d, 0x07];
     active.extend_from_slice(b"spl_sur");
     active.extend_from_slice(&surface_block(RefWidth::Four));
     active.push(0x10);
-    // Record: `ref 0` into the subtype table, 4-byte index payload.
     let mut record = vec![0x0f, 0x0d, 0x03];
     record.extend_from_slice(b"ref");
     put_int(&mut record, RefWidth::Four, 0x04, 0);
@@ -1324,10 +1322,6 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
         &cadmpeg_core::decode::DecodePolicy::default(),
     )
     .expect("test decode context");
-    // `flag1 = F` mirrors the support onto the second serialized slot:
-    // surface slot 1 and pcurve slot 1 are null, while slot 2 carries the
-    // parametric support surface and its bs2 pcurve. `par_int_cur`
-    // terminates on two booleans, so `flag2` is read after `flag1`.
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut record = vec![0x0f];
         push_ident(&mut record, "par_int_cur");
@@ -1335,7 +1329,6 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
         put_int(&mut record, int_width, 0x15, 0);
         record.extend_from_slice(&curve_block(int_width));
         push_f64(&mut record, 1.0e-6);
-        // Surface slot 1: null; slot 2: reference into the support table.
         push_ident(&mut record, "null_surface");
         push_ident(&mut record, "spline");
         record.push(0x0b);
@@ -1344,7 +1337,6 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
         put_int(&mut record, int_width, 0x04, 0);
         record.push(0x10);
         record.extend_from_slice(&[0x0b; 4]);
-        // Pcurve slot 1: null; slot 2: populated bs2 pcurve.
         push_ident(&mut record, "nullbs");
         record.extend_from_slice(&pcurve_block(int_width));
         record.extend_from_slice(&[0x0b, 0x0b]);
@@ -1651,8 +1643,6 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
             surface: None,
             pcurve: None,
         };
-        // The edit moves the last discontinuity, stated on `-t` when the
-        // cache is reversed once.
         let reversed_once = record_reversed != edge_reversed;
         let context = if reversed_once {
             IntcurveSupportContext::try_new(

@@ -425,8 +425,6 @@ fn take_version_context(bytes: &[u8], at: &mut usize) -> Result<(), ParseFailure
         *at = token_end;
         take_version_asset(bytes, at)?;
 
-        // Legacy full contexts omit the separate revision GUID and place the
-        // version URN directly after the asset GUID.
         let legacy_full_at = *at;
         if take_version_urn(bytes, at).is_ok() {
             take_version_guid(bytes, at, "version-context asset revision GUID", true)?;
@@ -503,9 +501,6 @@ pub(crate) fn serializer_magic(bytes: &[u8], stream: &str) -> Result<u32, CodecE
 }
 
 fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
-    // Header: short segment type name, segment id, asset GUID, serializer
-    // magic and its magic-gated integer group, full segment type name, add-in
-    // name, and the segment type code.
     let (_, at) = parse_segment_header(bytes)?;
     let (_, at) = require(lp_graphic(bytes, at, 1..=256), "full segment type name", at)?;
     let (_, at) = require(lp_graphic(bytes, at, 0..=256), "add-in name", at)?;
@@ -611,7 +606,6 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
         });
     }
 
-    // Named entities, the primary record index, and the secondary index.
     let named_entities_at = at;
     require(
         take_counted_run(bytes, &mut at, 8),
@@ -631,8 +625,6 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
         secondary_index_at,
     )?;
 
-    // A legacy segment can end after the secondary index, after the
-    // next-entity counter, or after the version-context/property suffix.
     if at < bytes.len() {
         let end = require(at.checked_add(8), "next-entity counter", at)?;
         require(bytes.get(at..end), "next-entity counter", at)?;
@@ -1312,8 +1304,6 @@ mod tests {
         let second = "22222222-2222-2222-2222-222222222222";
         let third = "33333333-3333-3333-3333-333333333333";
         let base = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-        // The middle entry is a root type: its base GUID is the empty string, so
-        // its length prefix is a four-byte zero run rather than a GUID.
         let bytes = design_metastream(&[
             (first, base, 3, "Fusion", &[10, 11]),
             (second, "", 7, "MSketch", &[20]),
@@ -1324,7 +1314,6 @@ mod tests {
             .types;
         assert_eq!(types.len(), 3);
 
-        // Every field of an entry belongs to that entry, not to its successor.
         assert_eq!(types[0].type_guid.as_str(), first);
         assert_eq!(
             types[0]
@@ -1374,7 +1363,6 @@ mod tests {
             [30, 31, 32]
         );
 
-        // Every reported offset addresses the field it names.
         let string_at = |offset: u64, length: usize| {
             std::str::from_utf8(
                 &bytes[usize::try_from(offset).expect("fixture offset fits address space")

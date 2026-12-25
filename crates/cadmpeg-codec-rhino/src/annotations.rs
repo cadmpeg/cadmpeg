@@ -1225,7 +1225,6 @@ mod tests {
         for coordinate in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
             arrow.extend(coordinate.to_le_bytes());
         }
-        // Enumerate source UUIDs independently of AnnotationClass::from_uuid.
         let fixtures = [
             (
                 super::TEXT,
@@ -1552,7 +1551,6 @@ mod tests {
             ("one line", 2, Some((Center, Baseline))),
             ("one line", 1 << 16 | 4, Some((Right, Baseline))),
             ("one line", 1 << 17, Some((Left, Middle))),
-            // No justification is top left.
             ("one line", 0, Some((Left, Top))),
             ("two\nlines", 1 << 18 | 1, Some((Left, Top))),
             ("two\nlines", 1 << 16 | 1, None),

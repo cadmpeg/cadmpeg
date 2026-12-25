@@ -114,7 +114,6 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
     assert_eq!(bind(&[binding(80, "second")])[&scope.id], histories[1].id);
     assert!(!bind(&[binding(90, "second")]).contains_key(&scope.id));
 
-    // A partial suffix match (suffix 80 resolves, suffix 81 does not) must not bind.
     let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() else {
         panic!("Base Feature payload");
     };

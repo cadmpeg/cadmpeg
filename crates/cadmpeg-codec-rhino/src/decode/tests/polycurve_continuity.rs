@@ -32,8 +32,6 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
     use crate::test_support::test_archive as support;
     use cadmpeg_ir::geometry::CompositeCurveTransition;
 
-    // In inches the pieces meet 2^-33 apart, within the 2^-32 absolute
-    // coincidence tolerance; in millimetres they are 25.4 times as far.
     let join = 1.0 + 2.0_f64.powi(-33);
     let children = [
         line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),

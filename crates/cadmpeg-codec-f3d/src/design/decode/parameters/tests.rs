@@ -742,8 +742,6 @@ fn legacy_parameter_owner_68_requires_its_admitted_class_and_shape() {
     )
     .is_none());
 
-    // Class tags are dynamic: a frame of the parameter-owner type is admitted
-    // under any class tag, and keeps the shape requirements.
     let evaluated = crate::records::identity::Located {
         value: 1.0,
         offset: 700,
@@ -786,8 +784,6 @@ fn legacy_parameter_owner_68_scalar_lane_stores_the_parameter_value_and_two_flag
     for flags in [[0, 0], [0, 1], [1, 0]] {
         assert!(lane(0.06, 0, flags).is_some(), "{flags:?}");
     }
-    // The lane value is the linked parameter's value, and the lane opens with
-    // its zero marker; each flag byte is zero or one.
     assert!(lane(0.5, 0, [1, 1]).is_none());
     assert!(lane(0.06, 1, [1, 1]).is_none());
     assert!(lane(0.06, 0, [2, 1]).is_none());
@@ -1137,7 +1133,6 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     assert!(owners.unparsed.is_empty());
     assert_eq!(owner.evaluated_value_offset(), 40);
 
-    // The owner of a text parameter stores the text in its scalar envelope.
     let text = parameter
         .clone()
         .with_text_value(Some(crate::records::identity::RecordedValue {
@@ -1344,7 +1339,6 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
         22,
         21,
         std::num::NonZeroU64::new(1).unwrap(),
-        // The timestamp sits 42 bytes into the plain companion prefix.
         52,
     );
     let recipe = |record_index, byte_offset| ConstructionRecipe {
@@ -1583,7 +1577,6 @@ fn typed_compact_parameters_read_owned_and_document_forms() {
         u64::try_from(owned.len() - 60).unwrap()
     );
 
-    // The owner reference can omit its inline type GUID.
     let mut plain = owned[..30].to_vec();
     plain.push(1);
     plain.extend_from_slice(&536u64.to_le_bytes());
@@ -1605,8 +1598,6 @@ fn typed_compact_parameters_read_owned_and_document_forms() {
     );
     assert_eq!(parameter.expression_offset(), 35);
 
-    // Owner presence must agree with the document source kind, and the tail
-    // must name the typed parameter-tail type.
     assert!(
         parse_design_parameter_record(&typed_parameter_record(537, None, "AlongDistance"))
             .is_none()
@@ -1667,7 +1658,6 @@ fn typed_owner_frame_widens_every_reference_and_keeps_the_scalar_envelope() {
     assert_eq!(parsed.variant, Some(0));
     assert!(parsed.into_record("Design1", 0).is_some());
 
-    // One plain reference among typed ones is not an owner frame.
     let mut mixed = frame;
     mixed.truncate(mixed.len() - 51);
     mixed.push(1);
@@ -1698,7 +1688,6 @@ fn wide_discriminated_parameter_stores_four_zero_bytes_before_its_discriminator(
     let discriminator = parameter.family_discriminator().expect("discriminator");
     assert_eq!((discriminator.value.code(), discriminator.offset), (6, 26));
 
-    // The four bytes before the discriminator are zero.
     let mut nonzero = wide.clone();
     nonzero[24] = 1;
     assert!(parse_design_parameter_record(&nonzero).is_none());
@@ -1726,7 +1715,6 @@ fn typed_companion_prefix_moves_the_timestamp_after_the_wide_owner_reference() {
     assert_eq!(record.timestamp_micros_offset(), 1082);
     assert_eq!(record.payload_byte_offset(), Some(1098));
 
-    // A nonzero byte in the zero run after the timestamp is not a prefix.
     frame[95] = 1;
     assert!(parse_parameter_companion(&frame).is_none());
 }
@@ -1772,8 +1760,6 @@ fn document_parameter_admits_the_ten_byte_expression_trailer() {
     assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 1, 0, 1])).is_some());
     assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 2, 0, 1])).is_none());
     assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 1, 0, 0, 0, 0, 1])).is_none());
-    // The last flag byte selects a document parameter; without it the
-    // parameter is owned, here with the null owner.
     let owned = parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 0, 1, 0]))
         .expect("null-owner parameter without the document flag");
     assert_ne!(owned.kind(), DesignParameterKind::User);

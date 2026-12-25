@@ -133,7 +133,6 @@ fn next_entry(bytes: &[u8], mut from: usize) -> Option<(usize, Form)> {
 fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
     let word =
         |offset: usize| -> Option<u32> { View::u32_le_at(bytes, start.checked_add(offset)?) };
-    // The feature name, with its NUL code unit, that starts at `len`.
     let feature_name_end = |count_at: usize, len: usize| -> Option<usize> {
         let count = usize::try_from(word(count_at)?).ok()?;
         let name_at = start.checked_add(len)?;

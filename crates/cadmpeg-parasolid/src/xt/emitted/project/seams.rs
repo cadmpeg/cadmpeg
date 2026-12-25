@@ -765,7 +765,6 @@ pub fn synthesize_sphere_seams(
         .map(|curve| (&curve.id, &curve.geometry))
         .collect::<HashMap<_, _>>();
     let mut seams = SphereSeams::default();
-    // Phase one writes from a private copy so phase two sees its effect.
     let mut edges_local = edges.to_vec();
     let mut curves_local = curves.to_vec();
     let vertex_point_ids: HashMap<_, _> =
@@ -953,8 +952,6 @@ pub fn synthesize_sphere_seams(
             continue;
         }
         let axis = *sphere_surface.frame().axis().as_raw();
-        // The seam lies at the pole that is a vertex of the ring; the north
-        // pole takes precedence.
         let pole = [true, false].into_iter().find_map(|upper| {
             let side: f64 = if upper { 1.0 } else { -1.0 };
             let point = cadmpeg_ir::math::Point3::new(
@@ -982,8 +979,6 @@ pub fn synthesize_sphere_seams(
         let Some((seam_point, upper, pole_vertex)) = pole else {
             continue;
         };
-        // The coedge at a position of the ring, as the vertex it starts from,
-        // the vertex it ends at, and its direction of travel at the pole.
         let through = |position: usize| {
             let coedge = coedges.get(&lp.coedges()[position % lp.coedges().len()])?;
             let edge = edges.get(&coedge.edge)?;
@@ -1002,7 +997,6 @@ pub fn synthesize_sphere_seams(
                 Sense::Reversed => (edge.end(), edge.start(), along.scale(-1.0)),
             })
         };
-        // The seam follows the one coedge that arrives at the pole.
         let mut arrivals = (0..lp.coedges().len()).filter_map(|position| {
             let (_, end, along) = through(position)?;
             (end == Some(&pole_vertex)).then_some((position, along))
@@ -1029,8 +1023,6 @@ pub fn synthesize_sphere_seams(
             upper,
             face.sense == Sense::Reversed,
         );
-        // Two meridians at one angle are the two sides of a cut from pole to
-        // ring, so the face goes the whole way around the pole.
         let amount = if amount <= POLE_ANGLE_RESOLUTION
             || std::f64::consts::TAU - amount <= POLE_ANGLE_RESOLUTION
         {

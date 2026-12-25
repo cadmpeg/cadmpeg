@@ -614,7 +614,6 @@ fn full_torus_and_elbow_with_seams_round_trip_and_measure() {
         "torus volume",
     );
 
-    // Torus elbow: u in [0, π/2] (partial), v in [0, 2π] (full turn with seam).
     let mut elbow = IrBuilder::new(BodyKind::Sheet, "Elbow");
     elbow.vertex("a", Point3::new(major + minor, 0.0, 0.0));
     elbow.vertex("b", Point3::new(0.0, major + minor, 0.0));

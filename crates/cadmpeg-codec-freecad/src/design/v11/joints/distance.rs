@@ -273,7 +273,6 @@ pub(super) fn restatement(
     parameter: Option<&ParameterId>,
 ) -> Result<Restatement, FreecadLossCode> {
     let exact = Cell::new(false);
-    // `stored` states that `value` is the distance with no radius added.
     let length = |value: f64, stored: bool| {
         let length = Length::new(value).ok_or(FreecadLossCode::FeatureJointDistanceUnresolved)?;
         if !stored || value != distance {

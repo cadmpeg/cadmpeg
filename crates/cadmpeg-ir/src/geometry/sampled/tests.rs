@@ -62,9 +62,6 @@ fn sampled_carriers_admit_finite_numeric_payloads_and_preserve_failed_edits() {
         json::from_value::<PolylineCurve>(wire.clone()).unwrap(),
         polyline
     );
-    // A parameter travels in its own sample row, so a parameter list that does
-    // not match the sample count has no spelling; a repeated parameter is still
-    // refused by the monotonic mint.
     wire["samples"]["vertices"][1]["parameter"] = cadmpeg_core::json!(2.0);
     assert!(json::from_value::<PolylineCurve>(wire.clone()).is_err());
     wire["samples"]["parameters"] = cadmpeg_core::json!([1.0, 1.0]);
@@ -420,7 +417,6 @@ fn a_polyline_holds_its_admitted_samples() {
             .map(|parameters| parameters.map(FiniteReal::get).collect::<Vec<_>>()),
         Some(vec![2.0, 1.0])
     );
-    // A refused edit keeps the admitted samples.
     let error = polyline
         .edit_samples(|samples| {
             samples.edit_points(|point| {

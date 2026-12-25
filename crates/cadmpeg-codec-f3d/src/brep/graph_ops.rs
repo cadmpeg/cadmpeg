@@ -396,8 +396,6 @@ impl Brep {
             let source = adjacency.held(owner);
             add_dependencies(ctx, &mut adjacency, source, owner, row)?;
         }
-        // Definitions are attached to carriers even when the carrier has a solved cache.
-        // A tuple is an association, not an unowned row to retain indiscriminately.
         for (carrier, definition) in &self.asm.procedural_surfaces {
             let source = adjacency.held(carrier.as_str());
             add_dependencies(ctx, &mut adjacency, source, carrier.as_str(), definition)?;

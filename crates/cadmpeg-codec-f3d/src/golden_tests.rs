@@ -1023,8 +1023,6 @@ fn an_edit_survives_the_patch_writer() {
                             "fixture `{name}`: the patched container decodes to a different document: {mismatch}"
                         );
                     }
-                    // The decode states each opened gap as its vertex's
-                    // tolerance, which enters the measures' model tolerance.
                     if let Some(report) =
                         measures_decide(name, &expected).expect("the fixture is measured")
                     {

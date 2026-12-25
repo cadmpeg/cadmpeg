@@ -357,8 +357,6 @@ fn an_unwritable_output_format_refuses_before_reading_input() {
                 .and(predicate::str::contains("not an output format").not()),
         );
 
-    // A bare value that names neither a format nor an inferable one: there is
-    // no output path to read a format from, so nothing can be resolved.
     assert_refused(
         &["convert", path, "--to", "ap242e3"],
         &["no output path to read a format from"],
@@ -442,8 +440,6 @@ fn an_unknown_dialect_is_refused_with_the_encoder_catalog() {
     assert!(value["decode_report"]["identity"]["dialects"].is_object());
     assert!(value["check_report"].is_object());
 
-    // Destination safety is checked before input work or planning. An existing
-    // report path therefore wins before dialect admission.
     cadmpeg()
         .args([
             "convert",
@@ -462,8 +458,6 @@ fn an_unknown_dialect_is_refused_with_the_encoder_catalog() {
                 .and(predicate::str::contains("iges cannot write 8.8").not()),
         );
 
-    // Dialect admission follows input loading because the encoder plan is its
-    // only owner. A missing input therefore fails before dialect resolution.
     let missing_input = dir.path().join("missing.cadir.json");
     cadmpeg()
         .args([
@@ -482,8 +476,6 @@ fn an_unknown_dialect_is_refused_with_the_encoder_catalog() {
                 .and(predicate::str::contains("iges cannot write 9.9").not()),
         );
 
-    // A format-qualified token outside the catalog is the same refusal. The
-    // encoder receives the token after the colon unchanged.
     cadmpeg()
         .args(["convert", input.to_str().unwrap(), "-f", "step:ap999"])
         .assert()
@@ -571,8 +563,6 @@ fn reject_lossy_scopes_select_which_losses_refuse() {
     assert_eq!(report["refusal"]["stage"], "export");
     assert!(report["export"].is_object());
     assert_eq!(report["export"]["identity"]["kind"], "native");
-    // The decode's one native record is a `creo` `unknowns` stub, which
-    // incurs no omission loss (Rule W3).
     let losses = report["export"]["losses"].as_array().unwrap();
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0]["code"]["value"]["code"], "output.empty");
@@ -701,8 +691,6 @@ fn closed_stdout_pipe_exits_on_sigpipe_without_panic() {
     use std::os::unix::process::ExitStatusExt;
     use std::process::{Command as ProcessCommand, Stdio};
 
-    // Hex of 64 KiB exceeds the typical pipe buffer, so the writer is still
-    // printing when the reader closes.
     let dir = tempdir().unwrap();
     let input = dir.path().join("zeros.bin");
     fs::write(&input, vec![0u8; 64 * 1024]).unwrap();

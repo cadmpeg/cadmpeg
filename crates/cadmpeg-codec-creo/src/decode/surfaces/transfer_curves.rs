@@ -79,8 +79,6 @@ fn resolve_carrier_intersection_curve(
         None => (candidates.len() == 1).then_some(0),
     };
     let selected = selected.or_else(|| {
-        // A one-sided pcurve on an unresolved adjacent face supplies only a
-        // finite-edge witness. It does not veto the exact infinite plane line.
         (tag == "plane_intersection_line"
             && (points.is_none() || allow_unresolved_endpoint_witness))
             .then_some(())

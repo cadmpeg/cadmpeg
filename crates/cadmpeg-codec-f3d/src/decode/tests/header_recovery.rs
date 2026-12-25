@@ -153,7 +153,6 @@ fn invalid_binary_kernel_tolerances_keep_independent_geometry() {
     };
     let expected = decode(&original);
     assert!(!expected.ir().geometry.faces.is_empty());
-    // The header builder ends with three tagged doubles; each payload is 8 bytes.
     let header_end = smbh_header_prefix().len();
     for (offset, values) in [
         (

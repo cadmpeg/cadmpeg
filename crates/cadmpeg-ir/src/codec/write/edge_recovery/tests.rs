@@ -809,7 +809,6 @@ fn curved_pcurves_on_a_nurbs_surface_recover_within_the_edge_tolerance() {
         vec![1.0, 0.8, 1.0],
     ];
     assert_certified(&surface(2, quadratic, Some(weights)), &pcurve, [0.0, 1.0]);
-    // Degree one with an interior knot creases the surface under the pcurve.
     assert_certified(
         &surface(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], None),
         &pcurve,

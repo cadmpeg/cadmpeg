@@ -371,7 +371,6 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
     else {
         return Surface::Other;
     };
-    // A non-finite ratio stays a cone, and `assumption_losses` names it.
     if ratio.is_finite() && (ratio - 1.0).abs() > EPS_CONE_RATIO {
         return Surface::Other;
     }
@@ -717,7 +716,6 @@ pub(crate) fn selection_sources<'a>(
             else {
                 return None;
             };
-            // An item with an empty index list selects no face.
             for source in index_references.values() {
                 if sources.iter().any(|(_, previous)| previous == source) {
                     return None;

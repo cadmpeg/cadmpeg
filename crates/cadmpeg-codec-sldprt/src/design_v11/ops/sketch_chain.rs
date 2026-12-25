@@ -140,7 +140,6 @@ mod tests {
     fn the_curves_of_a_chain_stand_in_its_order() {
         let first = line([0.0, 0.0], [0.0, -5.0]);
         let last = line([3.0, 0.0], [2.0, 0.0]);
-        // A quarter turn about (1, 0) from (2, 0) to (1, 1), and a line to the origin.
         let arc = PlanarCurve::Arc {
             center: point(1.0, 0.0),
             radius: PositiveLength::new(1.0).unwrap(),
@@ -149,7 +148,6 @@ mod tests {
         };
         let bridge = line([1.0, 1.0], [0.0, 0.0]);
         let curves = [bridge, first, arc, last];
-        // The last line, the arc and the bridge run towards the first line.
         assert_eq!(chain(&curves), Some(vec![3, 2, 0, 1]));
         assert_eq!(chain(&curves[..2]), Some(vec![0, 1]));
     }
@@ -170,7 +168,6 @@ mod tests {
         let corners = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0]];
         let sides = [0, 1, 2].map(|at| line(corners[at], corners[(at + 1) % 3]));
         assert_eq!(chain(&sides), Some(vec![0, 1, 2]));
-        // No end is free, so the curves do not state the start.
         let sides = sides.iter().collect::<Vec<_>>();
         assert_eq!(order(&sides), Some((vec![0, 1, 2], false)));
         assert_eq!(order(&sides[..1]), Some((vec![0], true)));

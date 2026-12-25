@@ -862,10 +862,6 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
     let index = match singular.as_slice() {
         [index] => *index,
         multiple => {
-            // Multiple singular jumps at a pole (for example a chain junction
-            // inside the pole ball followed by a pole apex junction) can each
-            // turn positively and wrap an extra full turn together. Shorten the
-            // jump that shrinks the most toward a sub-period step.
             let mut best = None;
             for &candidate in multiple {
                 let Some(piece::Source::Segment { from, to, .. }) =

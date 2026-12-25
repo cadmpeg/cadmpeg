@@ -292,7 +292,6 @@ pub(crate) fn emit_topology(
         parts,
         part_stream,
     } = topology_losses;
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
@@ -363,8 +362,6 @@ pub(crate) fn emit_topology(
         }
         valid_face_xmts.extend(graph.faces_naming_shell(shell.xmt()));
     }
-    // Where no SHELL record names a face, the faces with a null SHELL still
-    // state the model; they join the derived hierarchy.
     if valid_face_xmts.is_empty() {
         valid_face_xmts.extend(graph.faces_naming_shell(0));
     }
@@ -377,8 +374,6 @@ pub(crate) fn emit_topology(
                 face_loop_rings.insert(*face_xmt, rings);
             }
             Err(failure) => {
-                // A LOOP whose ring does not resolve leaves the other loops of
-                // its face stated.
                 let mut omitted = BTreeSet::new();
                 let mut next = failure;
                 let mut completed = false;
@@ -512,8 +507,6 @@ pub(crate) fn emit_topology(
         else {
             continue;
         };
-        // A face on a stored carrier that the decode does not type keeps its
-        // topology: nothing says that the carrier has a boundary.
         let untyped_stored = face_fields.surface.is_some_and(|xmt| {
             framed.contains(&u32::from(xmt))
                 && surface_geometries.get(surface).is_some_and(|geometry| {
@@ -644,7 +637,6 @@ pub(crate) fn emit_topology(
         });
     }
 
-    // Each region with its owner and its position in the region arena.
     let mut regions: BTreeMap<u32, (RegionId, BodyId, usize)> = BTreeMap::new();
     let mut shells: BTreeMap<u32, ShellId> = BTreeMap::new();
     let mut hierarchy_shells: Vec<HierarchyShell> = Vec::new();
@@ -898,8 +890,6 @@ pub(crate) fn emit_topology(
         }
     }
     let mut curve_point_cache = CurvePointCache::default();
-    // A vertex that projection builds for a record it may later leave out,
-    // with that record.
     let mut vertex_needs: BTreeMap<VertexId, (NodeKind, u32)> = BTreeMap::new();
     let mut reanchored_edge_intervals = 0_usize;
     let mut off_chart_edge_intervals: Option<(usize, f64)> = None;
@@ -909,7 +899,6 @@ pub(crate) fn emit_topology(
     let mut edges_against_source: BTreeSet<u32> = BTreeSet::new();
     let mut prepared_edges = Vec::new();
     let mut range_jobs = Vec::new();
-    // Resolve lifts against the source carriers before adding synthetic edge curves.
     let mut ring_vertices = None;
     let mut first_fins = None;
     let source_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
@@ -927,8 +916,6 @@ pub(crate) fn emit_topology(
             continue;
         };
         let edge_id = left_out_id(XtIdentityKind::Edge, node.xmt())?;
-        // An EDGE with a null FIN reference is read through the first FIN
-        // that names it.
         let fin = graph.get_target(NodeKind::Fin, fields.fin).or_else(|| {
             fields
                 .fin
@@ -985,8 +972,6 @@ pub(crate) fn emit_topology(
         let curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
         let param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
         let closed_edge = graph.closed_null_fin_edge(fin.xmt());
-        // A closed edge takes a synthesized vertex, unless the edge is refused
-        // as a ring.
         let synthesizes_start = closed_edge
             && (host.ring_partners == RingPartners::Optional
                 || ring_partner_refusal(graph, fin.xmt(), &fin_fields).is_none());
@@ -1600,8 +1585,6 @@ pub(crate) fn emit_topology(
                 }
             }
         }
-        // The stored senses order an edge without a range only relative to its curve record, so
-        // its vertices can still sit on an open spline in the reverse order.
         if param_range.is_none() && start != end {
             let runs_against_curve = curve
                 .as_ref()
@@ -1804,8 +1787,6 @@ pub(crate) fn emit_topology(
             continue;
         };
         let ring = valid_loop_rings[&loop_xmt];
-        // The first FIN of the ring that does not resolve, with the record it
-        // names and projection left out.
         let unresolved_fin = if let [fin_xmt] = ring {
             graph.isolated_fin_vertex(*fin_xmt).map(|vertex| {
                 (!vertices.contains_key(&vertex)).then_some(Some((NodeKind::Vertex, vertex)))
@@ -1886,9 +1867,6 @@ pub(crate) fn emit_topology(
             }
         }
     }
-    // Preserve the endpoint proof only when the admitted carrier is the exact
-    // intersection candidate consumed by the later attachment pass. A valid
-    // unrelated coedge pcurve must not become a general admission shortcut.
     let mut endpoint_witnesses = EndpointWitnesses::new();
     let mut intersection_pcurves = IntersectionPcurveIndex::new();
     let owners = ir.geometry.procedural_curve_owners();
@@ -2366,9 +2344,6 @@ pub(crate) fn emit_topology(
         } else {
             false
         };
-        // A cut the chain of this FACE reaches stays reported beside the give-up
-        // of the LOOP it stops at: the two issues name different records, and
-        // the FACE loses the loops after the cut either way.
         if let Some(cut @ FaceLoopFailure::LoopChainCut { .. }) = later_cuts.remove(&pending.xmt) {
             projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
                 stream: stream_index,
@@ -3222,8 +3197,6 @@ fn closed_edge_curve_point(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
     let parameter = range.map_or_else(
-        // A procedural curve evaluates through its solved cache, in the
-        // cache's parameter.
         || match geometry.solved() {
             Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
                 nurbs.knots().first().copied().unwrap_or(0.0)
@@ -3574,8 +3547,6 @@ impl CurvePointCache {
                     cadmpeg_ir::eval::decode::curve_point(admission, geometry, parameter)
                 }),
         )?;
-        // A point that an exhausted budget did not reach stays uncached, so a
-        // later evaluation in a slice of its own can reach it.
         if self.len < MAX_CURVE_POINT_CACHE_ENTRIES
             && (point.is_some() || !geometry_budget.exhausted())
         {
@@ -4682,7 +4653,6 @@ fn open_spline_runs_from_end_to_start(
         .windows(2)
         .map(|pair| pair[0].distance(pair[1]))
         .sum::<f64>();
-    // A curve that closes on itself has a seam, so the order of two positions says nothing.
     if first.distance(*last) <= length * CLOSED_POLYGON_GAP {
         return false;
     }

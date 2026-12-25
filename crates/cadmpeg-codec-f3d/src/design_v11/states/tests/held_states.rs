@@ -96,7 +96,6 @@ fn assumes_poses(names: &[&str]) -> bool {
 fn an_item_that_only_creates_the_occurrences_it_places_assumes_no_pose_before_it() {
     assert!(!assumes_poses(&["a", "place1", "c"]));
     assert!(!assumes_poses(&["a", "place1", "place2", "c"]));
-    // The second item places an occurrence that the first one creates.
     assert!(assumes_poses(&["place1", "a", "place1.again", "c"]));
     assert!(assumes_poses(&["a", "place1", "joint", "c"]));
 }

@@ -359,8 +359,6 @@ pub(in crate::families) fn transfer_groups(
         for body in &mut plan.ownership.bodies {
             body.group = Some(group.object_id);
             body.hidden = !group.shown;
-            // The ownership chain states a volume. Each edge of a volume has an
-            // even number of uses, also more than two.
             if !group.solid && body.kind == BodyKind::Solid {
                 body.kind = BodyKind::Sheet;
             } else if group.solid && each_edge_has_even_uses(graph) {
@@ -1523,8 +1521,6 @@ pub(in crate::families) fn resolved_offset_surface(
     if offset.carrier_kind == super::graph::B5OffsetCarrierKind::Cone {
         return Ok(None);
     }
-    // An offset of an offset is the offset of the first support by the sum of
-    // the distances.
     let mut layer = offset;
     let mut layers = BTreeSet::from([construction_id]);
     let mut distance = offset.distance;

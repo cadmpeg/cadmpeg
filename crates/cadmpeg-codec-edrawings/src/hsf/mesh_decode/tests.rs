@@ -332,14 +332,12 @@ fn append_shell_data_transforms_normals_and_clears_when_missing() {
     .unwrap();
     let normals = mesh.normals.as_ref().unwrap();
     assert_eq!(normals.len(), 3);
-    // Mirrored world flips winding, so outward normal flips to -Z.
     assert!((normals[0][2] + 1.0).abs() < 1e-12);
     assert_eq!(mesh.triangles, [[0, 2, 1]]);
     let n_scaled = transform_normal(&scale_x, [1.0, 1.0, 0.0], false);
     assert!((n_scaled[0] - (1.0 / 5.0_f64.sqrt())).abs() < 1e-12);
     assert!((n_scaled[1] - (2.0 / 5.0_f64.sqrt())).abs() < 1e-12);
 
-    // Appending a shell without normals clears the aligned normal buffer.
     let without_normals = Shell {
         normals: None,
         ..with_normals
@@ -409,7 +407,6 @@ fn append_shell_data_keeps_geometry_when_normals_fail() {
         Some(ShellError::UnsupportedNormals)
     );
 
-    // A later shell with valid normals must not restore stored normals on the body.
     append_shell_data(
         &valid_normals,
         None,

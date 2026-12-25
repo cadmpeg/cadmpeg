@@ -47,8 +47,6 @@ fn an_axis_context_lead_is_u16_zero_and_zero_or_one_before_a_context_component()
 
 #[test]
 fn a_zero_byte_before_an_object_tag_is_no_context_component() {
-    // `00 81` reads as the context component's tag, and `81 83` is the from-end
-    // specification's.
     let mut bytes = vec![0];
     bytes.extend(tag(FROM_END));
     bytes.extend([0; 8]);

@@ -130,8 +130,6 @@ fn an_occurrence_of_a_missing_product_is_left_out_of_the_root_and_nested_definit
         product(&mut ir);
         let missing: cadmpeg_ir::ids::OccurrenceId =
             "test:model:occurrence#missing".try_into().unwrap();
-        // The definition that owns the dangling occurrence is the root, or
-        // a definition the root places.
         let owner = &mut ir.model.product_definitions[0];
         owner.occurrences.push(missing.clone());
         if nested {

@@ -105,7 +105,6 @@ impl ProperRigidTransform {
     pub fn quaternion(&self) -> [f64; 4] {
         let rows = self.affine_rows();
         let trace = rows[0][0] + rows[1][1] + rows[2][2];
-        // Each branch divides by a component of at least one half.
         let mut quaternion = [0.0; 4];
         if trace > 0.0 {
             let divisor = (trace + 1.0).sqrt() * 2.0;

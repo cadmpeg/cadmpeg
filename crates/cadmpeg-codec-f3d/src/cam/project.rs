@@ -193,7 +193,6 @@ fn scope_inner(
     }
     super::scope_member(&mut cam, member, losses)?;
     let mut projection = Projection::default();
-    // `admit` charged the losses of this projection.
     project(ctx, &mut projection, &cam, &mut Vec::new())?;
     projection.store(ctx, token, ir)?;
     store(ctx, token, ir, &cam)

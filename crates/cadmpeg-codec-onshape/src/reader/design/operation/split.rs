@@ -274,7 +274,6 @@ pub(super) fn project(
             {
                 let front = crate::reader::features::parameter(source.record, "keepFront").is_ok()
                     && source.flag("keepFront")?;
-                // The Onshape Front plane has the normal -Y, and `XzPlane` has +Y.
                 let opposite = plane.as_deref() == Some("Front");
                 Kept::Side {
                     side: super::Dimension::Literal(front == opposite),

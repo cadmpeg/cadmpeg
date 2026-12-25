@@ -775,9 +775,6 @@ fn real_polynomial_roots(
             .map(|coefficient| coefficient.value.abs() + coefficient.bound)
             .fold(0.0, f64::max)
             / leading;
-    // Each derivative root partitions the polynomial into monotone intervals.
-    // Its reported location interval, rather than its approximate value, is
-    // removed from those intervals before their endpoint signs are compared.
     let mut derivative_roots = real_polynomial_roots(ctx, &derivative)?;
     derivative_roots
         .retain(|root| root.value.is_finite() && root.value > -bound && root.value < bound);
@@ -873,11 +870,6 @@ fn real_polynomial_roots(
         let value = 0.5 * (lower + upper);
         let derivative_value = polynomial_value(&derivative_values, value).abs();
         let derivative_error = polynomial_value_bound(&derivative, value);
-        // The value bound divided by the derivative magnitude outside its own
-        // bound is the displacement that coefficient and evaluation error can
-        // give this simple root. If the derivative does not state a nonzero
-        // slope, the complete gap between derivative-station intervals is the
-        // location statement.
         let coefficient_error = if derivative_value > derivative_error {
             polynomial_value_bound(&scaled, value) / (derivative_value - derivative_error)
         } else {
@@ -1385,11 +1377,6 @@ pub(super) fn common_plane_conic_parameters(
         let first_v_roots = conic_v_roots(first, u);
         let second_v_roots = conic_v_roots(second, u);
         for v in first_v_roots.into_iter().chain(second_v_roots) {
-            // A derivative-station candidate can be two intersections that are
-            // close in u or one point where the conics touch. Ordinary
-            // intersection refinement separates a chord. If it does not
-            // converge, tangency refinement supplies another candidate. The
-            // residual checks below admit the result of either refinement.
             let mut refined = if root.multiple {
                 refine_plane_conic_tangency(first, second, u, v)
             } else {
@@ -1530,16 +1517,6 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
     let mut points = Vec::new();
     for root in real_polynomial_roots(ctx, &polynomial)? {
         let point = std::array::from_fn(|index| {
-            // The coordinate is the two-term sum `origin + parameter *
-            // direction`. Its distance from the coordinate at the exact
-            // root is the root's own error scaled by the direction cosine,
-            // plus the rounding of the product and the sum over the two
-            // terms' magnitudes. A coordinate inside that distance states
-            // the zero the exact root gives it; one outside states its own
-            // value. The torus is a surface of revolution about its axis
-            // and its intersection with a line carries no coordinate
-            // exactly, so nothing here rounds a coordinate to a tidier
-            // value that the arithmetic does not already hold.
             let offset = root.value * direction[index];
             let coordinate = line_origin[index] + offset;
             let coordinate_bound = direction[index].abs() * root.error
@@ -1582,14 +1559,7 @@ pub(in crate::decode) fn intersect_plane_with_circle(
             .cross(cadmpeg_ir::math::Vector3::from(direction)),
     );
     let relative = std::array::from_fn(|index| plane.origin[index] - center[index]);
-    // `radial_direction` and `direction` are an orthonormal frame of the circle
-    // plane, and `plane_normal` projects on `radial_direction` with length
-    // `sine`, so the cut line is `radial_direction = distance` in that frame.
     let distance = dot(plane_normal, relative) / sine;
-    // The chord, and with it the tangency decision, belongs to the owner of the
-    // line-circle error band. Its parameter runs from the foot of the radial
-    // offset over one radius along `direction`, so a tangent states the same
-    // parameter twice and collapses below.
     let Some(parameters) = line_circle_intersections(
         Point2::new(distance, 0.0),
         Point2::new(distance, radius),
@@ -1971,12 +1941,6 @@ mod tests {
 
     #[test]
     fn numerical_followup_torus_line_keeps_a_coordinate_the_plane_pair_states() {
-        // The plane x = 1e-15 meets the equatorial plane in a line along y
-        // whose x coordinate is that offset exactly: the direction has no x
-        // component, so no error of the polynomial root reaches it and the only
-        // distance it carries is the rounding of a one-term sum, which is
-        // 1e-31. A rule that states zero below a fixed fraction of the torus
-        // radii replaces the offset the plane pair carries by a tidier value.
         const OFFSET: f64 = 1.0e-15;
         const EPS_TEST_TORUS_POINT: f64 = 1.0e-9;
         let offset_plane = PlaneEquation {
@@ -2088,8 +2052,6 @@ mod tests {
     const TANGENT_CIRCLE_RADIUS: f64 = 4.0;
     #[test]
     fn a_plane_inside_the_tangency_band_states_one_point() {
-        // The offsets are exact multiples of the last bit of the radius, and the
-        // plane normal reaches the radial offset without rounding it.
         let cut = |offset: f64| {
             {
                 super::intersect_plane_with_circle(

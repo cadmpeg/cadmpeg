@@ -542,7 +542,6 @@ impl<'a> DesignRecords<'a> {
             let mut scopes = FastMap::default();
             for &scope in self.scopes.keys() {
                 for &definition in self.spanned_definitions(scope).iter() {
-                    // Keep the first scope in key order for overlapping spans.
                     scopes.entry(definition).or_insert(scope);
                 }
             }

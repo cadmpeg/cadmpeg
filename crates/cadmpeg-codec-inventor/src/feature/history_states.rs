@@ -685,9 +685,6 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             .iter()
             .map(|result| (&result.output_of, result)),
     );
-    // The body key that a feature's own result wrappers state, joined through
-    // the current-model join. A feature states a key when every wrapper its
-    // result records name joins, and all of them join to one distinct key.
     let mut by_feature = HashMap::<&FeatureId, Vec<&super::result::FeatureResult>>::new();
     for result in inputs.results {
         by_feature
@@ -815,10 +812,6 @@ fn bind(
     });
     record.state_before = after.checked_sub(1);
     if check == Check::None {
-        // The result wrappers state one body key. That key states the result
-        // when a body record live in the state after the feature holds it.
-        // Other body keys in the same state do not erase it. A key that no
-        // live body record has states nothing.
         record.body_key = key;
         if let Some(key) = stated.filter(|key| state.body_keys.binary_search(key).is_ok()) {
             record.result_key = Some(key);

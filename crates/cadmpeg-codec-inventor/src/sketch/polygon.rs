@@ -214,7 +214,6 @@ fn regular_sides(
         .map(|index| vertices[*index])
         .collect::<Vec<_>>();
     let count = ordered.len();
-    // Angles compare as arc length at the circumradius.
     let radius = radii[0];
     let mut edges = Vec::with_capacity(count);
     let mut steps = Vec::with_capacity(count);

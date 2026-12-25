@@ -281,7 +281,6 @@ fn the_timeline_item_of_a_derive_takes_the_label_of_its_scope_before_the_record_
             Some("f3d:Design/BulkStream.dat:design-feature-timeline#1"),
         );
         item.id = FeatureId::mint("f3d:design:timeline-item#1:5").unwrap();
-        // The scope of the derive has no feature of its own.
         ir.design.features = vec![item];
         apply(
             &ctx,

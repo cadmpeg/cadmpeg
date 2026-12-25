@@ -1219,8 +1219,6 @@ fn check_replay_with_held_head(
 
 #[test]
 fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
-    // With workers=4, capacity=8 while done_cap=24. Holding head mark (marks[1]) until
-    // marks[10] (index 9 >= capacity 8) completes proves WaitStep::Refill unblocks HoL stalls.
     check_replay_with_held_head(
         "F",
         20,

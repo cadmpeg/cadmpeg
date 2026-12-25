@@ -132,8 +132,6 @@ fn spindle_strip() -> (CadIr, FaceId) {
     .unwrap();
     push_surface(&mut ir, "spindle", SolvedSurfaceGeometry::Torus(torus));
     push_vertex(&mut ir, "ring", Point3::new(ring.abs(), 0.0, height));
-    // On the inner sheet `ring` is negative: `u` sits across the axis, and
-    // the circle's parameter rises with `u`, starting at `u = π`.
     let circle = CircleCurve::try_new(
         Point3::new(0.0, 0.0, height),
         Vector3::new(0.0, 0.0, 1.0),
@@ -217,8 +215,6 @@ fn long_quarter_cylinder() -> (CadIr, FaceId) {
         SolvedSurfaceGeometry::Cylinder(cylinder),
     );
     push_corners(&mut ir, &corners);
-    // Each side runs from corner `index` to the next, counterclockwise
-    // about the outward normal.
     let circle = |height: f64| {
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
@@ -344,7 +340,6 @@ fn tube_patch(big: f64, small: f64, latitude: f64) -> (CadIr, FaceId) {
             .unwrap(),
         )
     };
-    // The meridian at longitude `u` has its parameter equal to `v`.
     let meridian = |u: f64| {
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
@@ -665,9 +660,6 @@ fn notched_band(sense: Sense) -> (CadIr, FaceId) {
             [0.0, chord.norm()],
         )
     };
-    // The plane meets the base circle at angles `π + θ` and `2π - θ`; the
-    // hyperbola `c + (offset / tan α) cosh t (-z) + offset sinh t x` meets
-    // it at `cosh t = radius / offset`.
     let low = (offset / radius).asin();
     let reach = (radius / offset).acosh();
     let rise = line(corners[3], corners[4]);
@@ -764,8 +756,6 @@ fn accordion_strip(folds: u16, first: u16, last: u16) -> (CadIr, FaceId, Vec<Poi
     knots.extend((0..=spans).map(|step| f64::from(step) / f64::from(spans)));
     knots.extend([1.0, 1.0]);
     let lifted = |point: Point3, z: f64| Point3::new(point.x, point.y, z);
-    // A quadratic B-spline with these knots passes through the midpoint of
-    // poles `k` and `k + 1` at the knot `k / spans`.
     let at_knot = |k: u16, z: f64| {
         let (a, b) = (poles[usize::from(k)], poles[usize::from(k) + 1]);
         Point3::new(f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y), z)
@@ -917,8 +907,6 @@ fn circular_segment() -> (CadIr, FaceId) {
     .unwrap();
     push_surface(&mut ir, "plane", SolvedSurfaceGeometry::Plane(plane));
     push_corners(&mut ir, &ends);
-    // The arc rises from end 0 to end 1 and the chord falls back, so the
-    // loop runs counterclockwise about `+z`.
     let sides = [
         (
             SolvedCurveGeometry::Circle(

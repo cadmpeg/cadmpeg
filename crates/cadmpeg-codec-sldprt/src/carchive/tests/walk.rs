@@ -1111,7 +1111,6 @@ fn a_jump_gives_declarations_and_tagged_objects_in_the_skipped_bytes_their_indic
     let mut reader = jump_reader(&ctx, &bytes);
     reader.jump(bytes.len()).expect("the jump counts");
     assert_eq!(reader.p, bytes.len());
-    // The declaration takes two indices, and each of the three tags that a small number or a tag follows takes one.
     assert_eq!(reader.counter, START_COUNTER + 5);
     assert_eq!(
         reader.known.get(&START_COUNTER).map(|class| &**class),
@@ -1226,8 +1225,6 @@ fn a_jump_to_or_before_the_read_position_counts_nothing() {
 fn a_declared_class_of_a_skipped_span_names_the_tags_that_follow_the_jump() {
     let mut bytes = declaration("mxDeclared_c");
     let after = bytes.len();
-    // The declaration took indices START_COUNTER and START_COUNTER + 1; a later tag of the class is
-    // a pointer to an object of the declared class.
     let tag = (0x8000 | u16::try_from(START_COUNTER).unwrap()).to_le_bytes();
     bytes.extend_from_slice(&tag);
     let arena = DecodeArena::new();
@@ -1245,13 +1242,11 @@ fn a_declared_class_of_a_skipped_span_names_the_tags_that_follow_the_jump() {
 
 #[test]
 fn a_jump_does_not_count_a_tag_that_a_word_naming_no_class_follows() {
-    // A word with bit 15 set that names a class the map lacks cannot follow the tag of an object: the pair is data.
     let unknown = (0x8000_u16 | 0x2000).to_le_bytes();
     assert_eq!(
         counter_after_jump(&tag_then(&unknown), START_COUNTER),
         START_COUNTER
     );
-    // The tag of a class the map holds does follow it: a nested object, and the object it opens.
     assert_eq!(
         counter_after_jump(&tag_then(&tagged_word()), START_COUNTER),
         START_COUNTER + 2
@@ -1264,7 +1259,6 @@ fn a_jump_counts_a_tag_that_a_string_or_a_declaration_follows() {
         counter_after_jump(&tag_then(&[0xff, 0xfe, 0xff, 0x00]), START_COUNTER),
         START_COUNTER + 1
     );
-    // The declaration takes two indices and the tag one.
     let mut declared = tagged_word().to_vec();
     declared.extend(declaration("mxNested_c"));
     declared.extend_from_slice(&[0x11; 4]);
@@ -1272,7 +1266,6 @@ fn a_jump_counts_a_tag_that_a_string_or_a_declaration_follows() {
         counter_after_jump(&declared, START_COUNTER),
         START_COUNTER + 3
     );
-    // A head that is no declaration (its name is not an identifier) leaves the tag as data.
     let mut odd = tagged_word().to_vec();
     odd.extend_from_slice(&[0xff, 0xff, 0x01, 0x00, 0x03, 0x00]);
     odd.extend_from_slice(b"a-c");
@@ -1284,13 +1277,10 @@ fn a_jump_counts_a_tag_that_a_string_or_a_declaration_follows() {
 fn a_jump_counts_a_tag_that_a_back_reference_or_a_field_follows_and_not_a_larger_word() {
     let word = |value: u16| tag_then(&value.to_le_bytes());
     let counter = 0x400;
-    // A word below the counter names an object that exists.
     assert_eq!(counter_after_jump(&word(0x0200), counter), counter + 1);
     assert_eq!(counter_after_jump(&word(0x03ff), counter), counter + 1);
-    // A word of the counter or above, up to the data floor, names no object.
     assert_eq!(counter_after_jump(&word(0x0400), counter), counter);
     assert_eq!(counter_after_jump(&word(0x0b80), counter), counter);
-    // A word below 0x100 is a count, a flag or a null pointer, and opens an object whatever the counter.
     assert_eq!(counter_after_jump(&word(0x0000), 0x20), 0x21);
     assert_eq!(counter_after_jump(&word(0x00ff), 0x20), 0x21);
     assert_eq!(counter_after_jump(&word(0x0100), 0x20), 0x20);
@@ -1300,7 +1290,6 @@ fn a_jump_counts_a_tag_that_a_back_reference_or_a_field_follows_and_not_a_larger
 fn a_jump_counts_the_tag_of_a_mark_record_whatever_number_its_mark_is() {
     let mark = |value: u16| tag_then(&value.to_le_bytes());
     let counter = 0x200;
-    // The mark is a partition mark number, not an object index: it can be above the counter.
     assert_eq!(
         counter_after_jump_of(&mark(0x0235), counter, "moPMarkRecord_c"),
         counter + 1
@@ -1309,13 +1298,11 @@ fn a_jump_counts_the_tag_of_a_mark_record_whatever_number_its_mark_is() {
         counter_after_jump_of(&mark(0x0b80), counter, "moPMarkRecord_c"),
         counter + 1
     );
-    // A word with bit 15 set that names no class is data after the tag of any class.
     let unknown = (0x8000_u16 | 0x2000).to_le_bytes();
     assert_eq!(
         counter_after_jump_of(&tag_then(&unknown), counter, "moPMarkRecord_c"),
         counter
     );
-    // The same word follows the tag of another class only below the counter.
     assert_eq!(
         counter_after_jump_of(&mark(0x0235), counter, "mxTagged_c"),
         counter
@@ -1337,7 +1324,6 @@ fn a_tagged_object_takes_one_index_whatever_word_follows_its_tag() {
         reader.objs.get(&START_COUNTER).map(|class| &**class),
         Some("mxTagged_c")
     );
-    // The word that follows is no class tag: nothing is counted and the reader stays.
     assert!(reader.take_tagged_object().is_err());
     assert_eq!(reader.p, 2);
     assert_eq!(reader.counter, START_COUNTER + 1);
@@ -1439,7 +1425,6 @@ fn in_place_plane(lead: usize, tail: usize, data: &[u8]) -> Vec<u8> {
     object.extend_from_slice(&[0xff, 0xff, 0, 0]);
     object.extend_from_slice(&u16::try_from(COMPONENT.len()).unwrap().to_le_bytes());
     object.extend_from_slice(COMPONENT.as_bytes());
-    // The part root word, the flags word and the component's 39 bytes.
     object.extend_from_slice(&2_u16.to_le_bytes());
     object.extend_from_slice(&0_u16.to_le_bytes());
     object.extend_from_slice(&[0; 39]);
@@ -1615,8 +1600,6 @@ fn a_class_tag_above_its_declaration_index_names_the_class_and_moves_the_counter
     assert_eq!(walk.status, Status::End);
     let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
     assert_eq!(classes, [NODE_NAME, NODE_NAME]);
-    // The tag states the index after its declaration, so the class takes 41 and
-    // every index from 41 moves up by one; the tag's object then takes 43.
     assert_eq!(walk.counter, 44);
     assert_eq!(walk.layout_assumptions.len(), 1);
     assert!(

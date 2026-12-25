@@ -182,7 +182,6 @@ fn a_bends_proxy_with_a_zero_or_full_turn_angle_states_no_bend() {
 #[test]
 fn a_bends_proxy_with_different_arc_spans_states_no_bend() {
     let mut proxy = proxy_with_frame(&bends_proxy(&BendSpec::default()));
-    // End angle of the first arc of the second group: 695 + 10 + 89.
     let at = 695 + 10 + 89;
     proxy[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
     assert!(bend_faces(&proxy).is_none());
@@ -231,7 +230,6 @@ fn a_bends_proxy_of_another_size_states_no_bend() {
 #[test]
 fn a_bends_proxy_with_a_straight_edge_in_place_of_an_arc_states_no_bend() {
     let mut proxy = proxy_with_frame(&bends_proxy(&BendSpec::default()));
-    // The kind byte of the first record of the first group.
     proxy[247] = 3;
     assert!(bend_faces(&proxy).is_none());
 }

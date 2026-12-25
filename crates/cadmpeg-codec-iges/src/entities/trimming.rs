@@ -447,9 +447,6 @@ fn source_parameter_map_to_neutral(
     (u_factor, u_offset, v_factor, v_offset): (f64, f64, f64, f64),
     length_factor_mm: f64,
 ) -> Option<(f64, f64, f64, f64)> {
-    // A generic projected curve is length-scaled, but a procedural pcurve
-    // stores source surface parameters. Remove that conversion before the
-    // procedural map evaluates those parameters on the neutral surface.
     if !length_factor_mm.is_finite() || length_factor_mm <= 0.0 {
         return None;
     }
@@ -937,9 +934,6 @@ fn parameter_interval_reaches_bounds(
     lower: Option<DeclaredInterval>,
     upper: Option<DeclaredInterval>,
 ) -> bool {
-    // A source real that reaches a support bound can represent the boundary
-    // value. This is representation uncertainty, not a receiver tolerance;
-    // an interval separated from either finite bound remains invalid.
     value.is_finite()
         && lower.is_none_or(|bound| bound.is_finite() && value.upper_bound() >= bound.lower_bound())
         && upper.is_none_or(|bound| bound.is_finite() && value.lower_bound() <= bound.upper_bound())
@@ -1782,7 +1776,6 @@ fn select_boundary_edge_from_resolved(
             agreeing = agreeing_in(Sense::Forward);
             direction = PcurveDirection::ModelCurve;
         } else if let [(edge, start, end)] = agreeing.as_slice() {
-            // The ends of a closed edge agree with both directions.
             if order(*start, *end) == Some(EndOrder::Either)
                 && closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, ctx)
                     .map_err(BoundaryEdgeSelectionError::Resource)?
@@ -2227,8 +2220,6 @@ fn stage_trimmed_entry<'entry>(
             });
         };
         let mut sequences = Vec::new();
-        // The outer boundary is stated in its own PTO field, so it travels
-        // as its own value and is never recovered from a list position.
         let mut explicit_outer_sequence = None;
         if has_explicit_outer {
             let Some(outer) = pointer(record, 4) else {
@@ -3197,8 +3188,6 @@ fn stage_trimmed_entry<'entry>(
             staged: None,
         });
     }
-    // At most one space has a leading candidate, so this sum counts the
-    // points of the one ring set `linear_boundary_rings` validates.
     let ring_points =
         linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Parameter)
             + linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Model);
@@ -3263,9 +3252,6 @@ fn stage_trimmed_entry<'entry>(
             staged: None,
         });
     }
-    // A face with no loop lies on the support itself; read its stated
-    // geometry, not the solved copy above, so a procedural support keeps
-    // the domain its construction gives it.
     let face_support = if implicit_outer_domain || !loop_ids.is_empty() {
         None
     } else {

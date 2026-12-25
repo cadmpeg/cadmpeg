@@ -201,7 +201,6 @@ pub(crate) fn contactdata(r: &mut Reader<'_>) -> Res<V> {
     }
     if face.obj_class() == Some("moDirectionSpec_c") {
         if let Some(end) = (r.p..r.p + CONTACT_DIRECTION_REACH).find(|&q| objat(r, q)) {
-            // A direction contact: values up to the next object.
             let values = r.slice(r.p, end - r.p).to_vec();
             r.p = end;
             return Ok(V::map([

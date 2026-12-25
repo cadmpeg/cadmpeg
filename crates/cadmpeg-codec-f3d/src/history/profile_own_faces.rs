@@ -84,8 +84,6 @@ pub(crate) fn bind(
         let Some(topology) = history.topology(previous) else {
             continue;
         };
-        // A Join or a Cut from the profile plane replaces its profile face.
-        // Another Extrude can keep the profile face and delete another piece.
         let replaces_profile = matches!(
             extrusion.travel.operation,
             DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut
@@ -170,7 +168,6 @@ fn name_faces(
                 continue;
             }
         };
-        // A profile face is planar and borders the faces of each prefix operand.
         if super::selection::unique_face_plane(topology, face).is_some()
             && OperandLanes::of(operand, topology, &mut queries)
                 .is_some_and(|lanes| lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches)

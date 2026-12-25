@@ -1445,7 +1445,6 @@ impl Graph {
             if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53)) {
                 continue;
             }
-            // The index of a complete node can have the same bytes as the tag.
             let is_node_index = pos.checked_sub(2).is_some_and(|start| {
                 stream[start] == 0
                     && !interior[start]
@@ -1463,8 +1462,6 @@ impl Graph {
             let Some(end) = crate::xt::attribute::attribute_record_end(stream, pos) else {
                 continue;
             };
-            // Schema text and node fields can read as a tag with a huge count. Masking that span
-            // would hide every real node inside it.
             if end - pos > MAX_MASKED_ATTRIBUTE_RECORD_BYTES {
                 continue;
             }
@@ -1539,16 +1536,11 @@ impl Graph {
                     }
                     admit(pos, None);
                 }
-                // Counted lane values can spell a BODY or REGION type and identity.
                 let inside = within_any(crate::xt::lane::counted_lane_extents(stream));
                 ownership_candidates.retain(|candidate| !inside(candidate.pos()));
             }
         }
 
-        // Resolve physical overlap before identity uniqueness. A candidate
-        // that is wholly contained in a selected record is payload data, not
-        // a second serialized node. Counting it first can invalidate the real
-        // node and make otherwise stable identities depend on unrelated bytes.
         let non_overlapping = Self::select_non_overlapping_candidates(stream, candidates, layout);
         let resolved = Self::without_unbounded_duplicates(stream, non_overlapping, layout);
         let mut selected = Self::select_unique_candidates(resolved);
@@ -1560,12 +1552,6 @@ impl Graph {
                     .filter_map(|frame| Self::primary_edge_candidate(stream, frame)),
             );
         }
-        // BODY and REGION carry ownership identity only. Their opaque fixed
-        // payloads can contain complete-looking typed tags, so they are
-        // admitted after typed topology/carrier selection and never veto a
-        // typed candidate. An ownership node that shares bytes with a typed
-        // node is ambiguous and is omitted; shells retain the identity even
-        // when the optional BODY or REGION record is absent.
         let non_overlapping_ownership =
             Self::select_non_overlapping_candidates(stream, ownership_candidates, layout);
         let ownership = Self::select_unique_candidates(non_overlapping_ownership);
@@ -1615,7 +1601,6 @@ impl Graph {
             .map(|candidate| (candidate.pos(), candidate.end()))
             .collect::<Vec<_>>();
         spans.sort_unstable();
-        // `reaches[i]` is the furthest end of the first `i + 1` spans by start.
         let mut reach = 0;
         let reaches = spans
             .iter()
@@ -1705,8 +1690,6 @@ impl Graph {
                 }
             }
         }
-        // Reuse the admitted input storage. The tree already supplies key order
-        // and invalidates every ambiguous identity, including identical rows.
         let mut selected = 0;
         for candidate in by_key.into_values().flatten() {
             candidates[selected] = candidate;
@@ -2511,7 +2494,6 @@ impl Graph {
             let current = u32::from(target);
             count = count.checked_add(1)?;
             (count <= face_limit).then_some(())?;
-            // A chain that revisits a face never reaches the null reference.
             walked.insert(current).then_some(())?;
             let face = self
                 .get(NodeKind::Face, current)
@@ -2526,7 +2508,6 @@ impl Graph {
 
     /// Face identities owned by a validated body-shape shell.
     pub(crate) fn shell_face_xmts(&self, shell: &Node) -> Option<Vec<u32>> {
-        // The face census validates the chain walked below.
         self.shell_face_count(shell)?;
         let mut faces = Vec::new();
         let fields = shell.shell_fields()?;
@@ -2653,9 +2634,6 @@ impl FixedRecordSelection {
         if self.typed.len() != other.typed.len() || self.ownership.len() != other.ownership.len() {
             return false;
         }
-        // Identity selection sorts each family by kind and XMT. Equal spans
-        // and framing shifts therefore establish equal nodes without copying
-        // payload bytes or constructing graph indices.
         for (left, right) in self
             .typed
             .iter()
@@ -2727,9 +2705,6 @@ fn candidate_has_valid_family_framing(
     schema_framed: bool,
 ) -> Option<()> {
     let bytes = stream.get(pos..end)?;
-    // A complete topology graph is the positive witness for the full u32
-    // identity domain. The baseline excludes high-entropy payload matches so
-    // they cannot displace framed records before that graph proof exists.
     if matches!(
         kind,
         NodeKind::Shell
@@ -2819,7 +2794,6 @@ fn candidate_has_valid_family_framing(
 /// Whether an offset lies inside one of `extents`.
 fn within_any(mut extents: Vec<std::ops::Range<usize>>) -> impl Fn(usize) -> bool {
     extents.sort_unstable_by_key(|extent| extent.start);
-    // `reaches[i]` is the furthest end of the first `i + 1` extents by start.
     let mut reach = 0;
     let reaches = extents
         .iter()

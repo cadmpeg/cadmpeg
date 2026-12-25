@@ -220,7 +220,6 @@ mod tests {
 
     #[test]
     fn each_negative_sense_of_a_trimmed_chain_reverses_the_direction_once() {
-        // Node 9 trims node 8, which trims the intersection node 2.
         for (negative, expected) in [
             (vec![], [false, false, false]),
             (vec![2], [true, true, true]),

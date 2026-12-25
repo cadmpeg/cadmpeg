@@ -140,7 +140,6 @@ fn a_face_keeps_its_ring_loop_when_its_vertex_loop_is_unresolved() {
         .map(cadmpeg_ir::ids::LoopId::as_str)
         .collect::<Vec<_>>();
     assert!(loops.len() == 1 && loops[0].ends_with("#5"), "{loops:?}");
-    // The face keeps the loop it read and states that one is not stated.
     assert!(model.faces[0].loops.is_partial());
     assert!(model
         .bodies
@@ -163,9 +162,6 @@ fn a_face_keeps_its_ring_loop_when_its_vertex_loop_is_unresolved() {
 
 #[test]
 fn a_withheld_face_leaves_no_loss_that_states_it_partial() {
-    // FACE 4's vertex loop names an unresolved VERTEX, and the face has no
-    // surface, so its shell stays in the partial form without the face: no
-    // loss states the face partial.
     let mut stream = vertex_loop_topology_partition_stream(99);
     let face = parse(&stream).get(NodeKind::Face, 4).expect("face").pos();
     put_ref(&mut stream, face + 26, 1);

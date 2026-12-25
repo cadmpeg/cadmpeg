@@ -293,8 +293,6 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
         .clear();
     assert_held(&ir);
 
-    // A state based on it holds the body too, and the entry of the nearest
-    // layer decides.
     let base = ir.design.evaluations[last].id.clone();
     let mut derived = ir.design.evaluations[last].clone();
     derived.id = id("evaluation", "derived");
@@ -346,7 +344,6 @@ fn an_override_is_checked_against_the_prototype_in_force() {
     assert_eq!(found(&ir, FRAGMENT), error_on("derived", "configuration"));
     ir.design.configurations.remove(last);
 
-    // Which configuration is in force with an arrangement is not stated.
     let mut arrangement = fixture::arrangement(
         "shown",
         crate::design::configuration::ArrangementKind::Display,
@@ -527,7 +524,6 @@ fn a_return_through_other_definitions_is_one_error() {
         found(&pair, FRAGMENT),
         error_on("generated-000000", "definition")
     );
-    // 0 and 1 lead into the cycle of 2, 3, and 4. 5 leads into it later.
     let tails = generated(6, |index| Some([1, 2, 3, 4, 2, 4][index]));
     assert_eq!(
         found(&tails, FRAGMENT),
@@ -542,8 +538,6 @@ fn a_long_chain_and_a_shared_factory_return_nowhere() {
     const FRAGMENT: &str = "generated from itself";
     let shared = generated(4, |index| [None, Some(0), Some(0), Some(1)][index]);
     assert!(found(&shared, FRAGMENT).is_empty());
-    // Each definition's chain is walked once, so a chain of `count` takes
-    // `count` steps and not their square.
     let count = 20_000;
     let chain = generated(count, |index| (index + 1 < count).then_some(index + 1));
     assert!(found(&chain, FRAGMENT).is_empty());

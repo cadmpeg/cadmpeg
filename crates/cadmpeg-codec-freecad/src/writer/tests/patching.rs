@@ -436,8 +436,6 @@ fn retained_value_attributes_count_against_the_entity_ceiling() {
     let edited = with_label_value(format!(r#"<String value="wide"{attributes}/>"#));
     let mut probe = ResourceLimits::desktop();
     probe.max_entities = u64::MAX;
-    // Each retained value parse is one charge; the wide one holds `value`
-    // and the 257 added attributes.
     let found = (0..persisted_values(&edited))
         .map(|skip| {
             at_charge(

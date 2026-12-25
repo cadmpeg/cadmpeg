@@ -233,7 +233,6 @@ impl Projection<'_, '_, '_> {
         } else {
             PmiQuantity::Length
         };
-        // A page length states a model length where the two have one unit.
         let one_unit = angular
             || self.site.space == Space::Model
             || self.site.one_unit

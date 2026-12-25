@@ -788,7 +788,6 @@ fn parse_short_occurrence_body(
         0,
         "occurrence block trailer",
     )?;
-    // The member has no settled role.
     let _member = cursor.u32("occurrence block member")?;
     let end_len = if section_version < 20 { 2 } else { 3 };
     let end = cursor.take(end_len, "occurrence block end")?;
@@ -1506,7 +1505,6 @@ mod tests {
 
     #[test]
     fn malformed_ufrx_remains_an_inventory_state() {
-        // Schema 15 with a section-version table shorter than five entries.
         let bytes = crate::test_support::test_fixtures::fixture_with_ufrx(&[15, 0, 3, 0]);
         let arena = DecodeArena::new();
         let (setup, root) =
@@ -1886,8 +1884,6 @@ mod tests {
             push_utf16(&mut bytes, "References");
             push_u32(&mut bytes, 0);
             push_u32(&mut bytes, 0);
-            // Occurrence count 0. Before section version 28 there is no
-            // reserved word when the table has no block.
             push_u32(&mut bytes, 0);
             bytes.extend_from_slice(b"tail");
             let arena = DecodeArena::new();
@@ -2163,7 +2159,6 @@ mod tests {
             );
         });
 
-        // Section version 20 admits a flag of 1.
         let mut flagged = Vec::new();
         push_u32(&mut flagged, 1);
         let flag_at = push_short_block(&mut flagged, 20, 3, 9, None, true, false)
@@ -2173,7 +2168,6 @@ mod tests {
             assert_eq!(table.occurrences.len(), 1);
         });
 
-        // A kind other than 0 ends the table at that block.
         let mut rejected = Vec::new();
         push_u32(&mut rejected, 1);
         let kind_at = rejected.len();
@@ -2192,7 +2186,6 @@ mod tests {
         assert!(stop.detail.contains("occurrence block kind"));
         assert_eq!(cursor.position(), kind_at);
 
-        // A nonzero tail byte ends the table at that block.
         {
             let mut dirty = Vec::new();
             push_u32(&mut dirty, 1);
@@ -2280,7 +2273,6 @@ mod tests {
         assert_eq!(occurrences[0].occurrence_id, 9);
         assert_eq!(cursor.position(), bytes.len());
 
-        // Schema 11 reads the second entry's name as a linked-name count.
         let mut cursor = Cursor::new(root);
         let table = parse_occurrences(&ctx, root, &mut cursor, 28, 2009, 11)
             .expect("a record that does not parse ends the table");
@@ -2537,7 +2529,6 @@ mod tests {
             assert_eq!(document.occurrences.len(), 1);
             assert_eq!(document.unparsed_tail.window(), b"tail");
 
-            // Inserting the entry-2-version-16 extension shifts the invariant word to 0.
             let mut with_extension = bytes;
             with_extension.splice(invariant_offset..invariant_offset, 0_u32.to_le_bytes());
             let (ctx, root) =
@@ -2700,7 +2691,6 @@ mod tests {
             assert_eq!(occurrences.len(), 1);
             assert_eq!(cursor.position(), bytes.len());
 
-            // The 2021 layout reads the padding byte where the 2022+ sentinel starts.
             let mut cursor = Cursor::new(root);
             assert!(parse_occurrences(&ctx, root, &mut cursor, 28, 2021, 15)
                 .map_or(true, |_| cursor.position() != bytes.len()));
@@ -2906,7 +2896,6 @@ mod tests {
             .position(|pair| pair == [0x80, 0x20])
             .expect("marker present");
         let block = marker + 2 + 12 + 6;
-        // The name length, after the `1, 2, 2, 1` words.
         let length = block + 13 + 16;
         bytes[length..length + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         let table = parse_table(&bytes, 2025).expect("a bad record ends the table");
@@ -2948,9 +2937,6 @@ mod tests {
     #[test]
     fn an_empty_trailer_before_a_zero_reference_id_ends_the_record() {
         let mut bytes = trailer_record(2, 0, "");
-        // The next record has `reference_id` 0 and the words `1, 2, 2, 1`, so
-        // the trailer and that record's first twenty bytes match a name block
-        // through its state words.
         let next = bytes.len();
         push_named_occurrence(&mut bytes, 28, 2023, (1, 2, "A"), None);
         bytes[next..next + 4].copy_from_slice(&0_u32.to_le_bytes());

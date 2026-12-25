@@ -152,8 +152,6 @@ fn a_material_skipped_beside_retained_swobjects_is_named() {
     };
     assert_eq!(members(&written), members(&source));
 
-    // Clearing the colour of the retained material is an edit the retained
-    // records drop, named once as dropped and not as omitted.
     decoded.ir_mut().model.appearances[0].base_color = None;
     let report = SldprtCodec
         .plan(EncodeInput::new(
@@ -196,14 +194,11 @@ fn encoder_writes_authored_with_retained_native_envelope_ir() {
     )
     .and_then(|plan| plan.write_to(&mut encoded))
     .unwrap();
-    // Geometry is authored in the explicit retained envelope.
     assert!(matches!(
         report.write_path(),
         cadmpeg_ir::report::export::WritePath::Patched { .. }
     ));
     let scan = crate::test_support::container::scan(&encoded);
-    // The fixture's source image holds one token member, which the write
-    // carries as stored.
     assert_eq!(scan.blocks.len(), 2);
     assert_eq!(scan.directory.len(), 2);
     let names: std::collections::BTreeSet<_> = scan
@@ -814,8 +809,6 @@ fn configuration_manager_edits_keep_the_retained_tuple_at_the_writer_entry() {
             &original[manager_at..manager_at + 145]
         );
     }
-    // With no retained record every metadata record is generated, and the
-    // manager tuple has no generator.
     let output = crate::test_support::write_records(
         &baseline,
         &fidelity,

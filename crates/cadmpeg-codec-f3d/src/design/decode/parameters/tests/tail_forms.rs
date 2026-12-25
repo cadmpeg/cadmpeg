@@ -56,13 +56,10 @@ fn parameter_tail_names_any_collection_record() {
         );
     }
 
-    // A marked reference names a record, so its index is not zero.
     assert!(parse_design_parameter_record(&compact(0)).is_none());
-    // The reference occupies eleven bytes: six zero bytes follow its index.
     let mut trailing = compact(175);
     *trailing.last_mut().unwrap() = 1;
     assert!(parse_design_parameter_record(&trailing).is_none());
-    // Twelve bytes end the frame.
     let mut longer = compact(175);
     longer.push(0);
     assert!(parse_design_parameter_record(&longer).is_none());
@@ -131,8 +128,6 @@ fn wide_parameter_with_discriminator_0_reads_after_the_narrow_form_fails() {
     assert_eq!(parameter.owner_record_index(), None);
     assert_eq!(parameter.source_kind(), "User Parameter");
 
-    // The document flag of the eleven-byte trailer selects a document
-    // parameter whatever its source kind.
     let kind_at = 40 + 4 + 2 * "3 mm".len() + 11;
     let localize = |frame: &[u8], kind: &str| {
         let mut localized = frame.to_vec();
@@ -151,7 +146,6 @@ fn wide_parameter_with_discriminator_0_reads_after_the_narrow_form_fails() {
     assert_eq!(unlisted.kind(), DesignParameterKind::User);
     assert_eq!(unlisted.source_kind(), "Expression");
 
-    // Discriminators 4, 5 and 6 also store the eleven-byte document trailer.
     let mut other = document;
     for discriminator in [4u64, 5, 6] {
         other[26..34].copy_from_slice(&discriminator.to_le_bytes());
@@ -167,7 +161,6 @@ fn wide_parameter_with_discriminator_0_reads_after_the_narrow_form_fails() {
     other[26..34].copy_from_slice(&3u64.to_le_bytes());
     assert!(parse_design_parameter_record(&other).is_none());
 
-    // The narrow reading wins when it closes.
     let mut narrow = parameter_record(Some(229), "t", "AlongDistance", Some("mm"), "d4", 0.6);
     narrow[22..30].copy_from_slice(&0u64.to_le_bytes());
     let parameter = parse_design_parameter_record(&narrow).expect("narrow parameter");
@@ -191,14 +184,11 @@ fn decode_reports_frames_that_name_a_parameter_collection_and_match_no_grammar()
     let tail = other_target.len() - 10;
     other_target[tail] = 20;
     bulk.extend_from_slice(&other_target);
-    // An owner with the document flag matches no grammar.
     let mut owned_document =
         parameter_record(Some(50), "12 mm", "Expression", Some("mm"), "o", 1.2);
     owned_document[7] = 51;
     owned_document[46 + 4 + 2 * "12 mm".len() + 8] = 1;
     bulk.extend_from_slice(&owned_document);
-    // A non-finite value closes the grammar and defines no record; the decode
-    // continues.
     let mut non_finite = parameter_record(
         Some(54),
         "12 mm",

@@ -369,8 +369,6 @@ pub(crate) fn write_semantic_with_records(
     content_losses.extend(reduce::unwritable_carriers(&mut normalized, false)?);
     let mut fit_tolerances = HashMap::new();
     if crate::writer_transform::places_bodies(&normalized) {
-        // A body whose placement cannot be baked into its geometry is left
-        // out with the records it owns.
         let baked = body_drop::encode_without_unwritable_bodies(&normalized, None, |ir| {
             let mut baked = ir.clone();
             let restated = crate::writer_transform::bake(ctx, &mut baked)?;
@@ -417,7 +415,6 @@ pub(crate) fn write_semantic_with_records(
     let mut unwritten = UnwrittenAttributes::default();
     let mut losses = edit_losses;
     losses.extend(content_losses);
-    // `export:value.unwritable` entries: texts cut to their field's width.
     let mut cut = Vec::new();
     fit_feature_input_renames(&mut renames, &mut cut);
     let saved_properties = default_properties::PropertyReads::default();
@@ -434,7 +431,6 @@ pub(crate) fn write_semantic_with_records(
         ctx,
     )?;
     let linear_resolution = precision::written_linear_resolution(normalized.tolerances.linear);
-    // The IR stores canonical millimetres; Parasolid stores metres.
     let length_scale = 0.001;
     let patched_partition = if retained_partition.is_none()
         && crate::codec_digests::baseline(digests, LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE)
@@ -486,7 +482,6 @@ pub(crate) fn write_semantic_with_records(
         if source_scan
             .is_some_and(|scan| crate::container::select_active_parasolid_site(scan).is_none())
         {
-            // The source holds no partition either.
             Vec::new()
         } else {
             let generated =
@@ -942,7 +937,6 @@ fn native_skeleton(
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Part1".to_owned());
     let features = plan.features.as_slice();
-    // The body a native extrusion makes is not also written as a stored body.
     let extruded = features
         .iter()
         .any(|feature| matches!(feature, native::Feature::Extrusion(_)));
@@ -1960,7 +1954,6 @@ fn opaque_blocks(
             )?);
         }
         if let Some(active_name) = active_name {
-            // The patch writes no edit that a document refuses.
             if let Ok(Some(patched)) =
                 patch_active_configuration_xml(patches.ctx, &payload, active_name)?
             {
@@ -2074,7 +2067,6 @@ fn patch_retained_swobjects_metadata(
         }
         let provenance = annotations.provenance.get(attribute.id.as_str());
         if let Some(reason) = unwritable(attribute) {
-            // The retained bytes stay only where the output holds the member.
             let held = provenance.map_or(Held::Nothing, |provenance| {
                 owners
                     .unpatched(provenance.stream())
@@ -2084,7 +2076,6 @@ fn patch_retained_swobjects_metadata(
             continue;
         }
         let Some(provenance) = provenance else {
-            // No retained record holds it, and none can be inserted.
             let reason = MetadataRecord::project(attribute, length_scale, |_| Ok(()))
                 .err()
                 .unwrap_or(Unwritten::NoSerializer);
@@ -2130,7 +2121,6 @@ fn patch_retained_swobjects_metadata(
         }
     }
 
-    // A record the document no longer states keeps its retained bytes.
     let stated = metadata_attributes(ir)
         .into_iter()
         .map(|attribute| attribute.id.as_str())
@@ -2166,8 +2156,6 @@ fn patch_retained_record(
     {
         return Ok(());
     }
-    // The retained record's token and unit-name marker are checked once
-    // the values have the record's shape and before they are admitted.
     let retained = |token: &'static [u8]| {
         require_token(payload, offset, token)?;
         if token == UNIT_NAME_TOKEN {
@@ -2261,14 +2249,11 @@ fn patch_retained_record(
             else {
                 return Err(Unwritten::NoSerializer);
             };
-            // The Part edit cannot change root ownership or scalar form.
             if offset != resident.token_offset
                 || trailing_word.is_some() != resident.trailing_word.is_some()
             {
                 return Err(Unwritten::NoSerializer);
             }
-            // The trailing word lies past the first, so a truncated record
-            // fails before anything is written.
             if let Some(word) = trailing_word {
                 overwrite_bytes(
                     payload,
@@ -2291,7 +2276,6 @@ fn patch_retained_record(
             let marker = offset + UNIT_NAME_TOKEN.len();
             let old_len = resident_unit_name_len(payload, marker).map_err(mismatch)?;
             if usize::from(byte_len) != old_len {
-                // The writer cannot resize a retained unit name.
                 return Err(Unwritten::NoSerializer);
             }
             let end = marker
@@ -2320,8 +2304,6 @@ fn patch_retained_metadata_reals(
             "invalid retained metadata real fields".into(),
         ));
     }
-    // Every field is read before any is written, so a refused record is
-    // left as it was.
     let mut writes = Vec::with_capacity(values.len());
     for (index, (&value, &current)) in values.iter().zip(current).enumerate() {
         let offset = index
@@ -2554,8 +2536,6 @@ fn resolved_feature_payload(
             lane.id
         )));
     }
-    // Every field of an object-name record, the value included, states the
-    // payload bytes at `offset`.
     let expected_names =
         crate::resolved_features::names::object_names(ctx, &lane.native_payload, &lane.id)?;
     if lane.names.len() != expected_names.len()
@@ -2589,8 +2569,6 @@ fn resolved_feature_payload(
         )));
     }
     let mut expected_lane = lane.clone();
-    // Reconstruct marker identities from bytes before binding history ownership.
-    // Cloning the supplied markers would make the comparison below circular.
     expected_lane.sketch_entities = crate::resolved_features::markers::admit_sketch_input_entities(
         &lane.native_payload,
         &lane.id,
@@ -2678,8 +2656,6 @@ fn resolved_feature_payload(
         .iter()
         .zip(&expected_lane.sketch_entities)
     {
-        // All decoder-supported layouts can replay an unchanged marker. Writing
-        // current-family offsets into legacy markers would alter unrelated bytes.
         if !marker_fields_edited(entity, expected_entity) {
             continue;
         }
@@ -2713,13 +2689,6 @@ fn resolved_feature_payload(
             CodecError::Malformed("feature-input type field exceeds retained payload".into())
         })?;
         let code = entity.kind().native_code().to_le_bytes();
-        // The scanned kind of a marker is not always the kind whose code is
-        // stored (the scan's code-to-kind reading is not `native_code`'s
-        // inverse), and decode reclassifies some markers from their
-        // neighbourhood (`bindings.rs`), only ever into `Point` or
-        // `LineOrCircle`. Where the marker's kind is the scanned one or such a
-        // reclassification, the payload keeps its own code. A marker's kind is
-        // not edited by any writer path, so this reads no edit as unchanged.
         if field != code {
             let scanned = match &mut scanned {
                 Some(scanned) => scanned,
@@ -2820,8 +2789,6 @@ fn splice_renamed_names(
             Ok((name, rename))
         })
         .collect::<Result<Vec<_>, CodecError>>()?;
-    // Descending offset order: a spliced name changes the length of the payload
-    // after it, and every remaining name sits before the one just written.
     lane_renames.sort_by_key(|(name, _)| std::cmp::Reverse(name.offset));
     let name_marker = crate::resolved_features::names::name_marker(&lane.native_payload);
     for (name, rename) in lane_renames {
@@ -2992,9 +2959,6 @@ impl MetadataRecord {
                         .map_err(|_| Unwritten::TooWide)?,
                 }
             }
-            // No serializer owns the version-specific manager fields or
-            // their scalar roles, so the record is neither edited nor
-            // generated.
             "configuration_manager" => return Err(Unwritten::NoSerializer),
             "source_linear_unit_code" => {
                 let [Some(AttributeValue::Integer(code))] = values else {
@@ -3012,7 +2976,6 @@ impl MetadataRecord {
                     return Err(invalid);
                 }
                 let units = fitted.text.encode_utf16().collect::<Vec<_>>();
-                // The resident u16 vector occupies two bytes per unit.
                 let byte_len = u8::try_from(units.len() * 2).map_err(|_| Unwritten::TooWide)?;
                 Self::SourceLinearUnitName {
                     units,
@@ -3113,8 +3076,6 @@ fn metadata_payloads(
                     objects.extend_from_slice(&value.to_le_bytes());
                 }
             }
-            // The enclosure's opaque serializer prologue and the Part root
-            // serializer exist only as retained bytes.
             Ok(
                 MetadataRecord::TransformedReferenceEnclosure { .. }
                 | MetadataRecord::PartRecord { .. },
@@ -3229,9 +3190,6 @@ fn retained_history_sections<'a>(
     baseline: &'a RetainedSource,
     scan: &crate::container::ContainerScan<'_>,
 ) -> Result<Vec<crate::history::write::keywords::RetainedHistory<'a>>, CodecError> {
-    // Compare the same source-only decode stage that supplied the caller's
-    // native records. In particular, decoding infers configuration source
-    // indices from the active partition after parsing the Keywords XML.
     let Some(native) = &baseline.native else {
         return Ok(Vec::new());
     };
@@ -3301,7 +3259,6 @@ pub(crate) fn validate_feature_graph(
                     let source = link.source_id().ok_or_else(|| {
                         CodecError::Malformed("feature references missing parent".into())
                     })?;
-                    // The reserved marker names no object, so no chain runs through it.
                     if source == crate::records::FeatureSource::Reserved {
                         break;
                     }
@@ -3423,11 +3380,6 @@ fn display_list_table(
         }
     }
     descriptor(out, 12, 100, 2, mesh.vertex_normals().len(), &normals)?;
-    // `has_core_tessellation_channels` matches at least three channels, so
-    // the remainder after the core three is the complete auxiliary run.
-    // The display-list table carries exactly three auxiliary channels; a
-    // run of another shape is left out whole and the table's defaults are
-    // written.
     let auxiliary_start = usize::from(has_core_tessellation_channels(mesh.channels())) * 3;
     let auxiliary = &mesh.channels()[auxiliary_start..];
     let strip_lengths = mesh
@@ -3493,8 +3445,6 @@ fn display_list_table(
         },
         |out, _| descriptor(out, 1, 8, 2, 0, &[]),
     ];
-    // The run is empty or the exact three the table carries, so the
-    // synthesized defaults fill in only for a mesh that states none.
     for append in append.iter().skip(auxiliary.len()) {
         append(out, &list_c)?;
     }
@@ -3602,8 +3552,6 @@ fn sequential_tessellation(
             |strips| cadmpeg_ir::tessellation::TessellationMesh::ShadedStrips { strips },
         )
     };
-    // The display list holds no face grouping, texture, colour or
-    // feature-edge record; the export accounting charges each.
     mesh.clone()
         .with_triangle_groups(Vec::new())
         .and_then(|mesh| mesh.with_texture_assignments(Vec::new()))
@@ -3744,7 +3692,6 @@ mod nurbs_write_tests {
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
         assert_eq!(ir.model.pmi.len(), 1);
 
-        // Without the retained SWIFT block, no PMI is written.
         let mut unretained = ir.clone();
         let losses = super::reduce::unwritable_content(&mut unretained, held(false, &digests))
             .expect("PMI digest");

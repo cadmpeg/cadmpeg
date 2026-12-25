@@ -69,7 +69,6 @@ pub(super) fn exact_solid_primitive(
     parameters: &[DesignParameter],
 ) -> Option<DesignSolidPrimitive> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    // A frame that the shifted reader accepts keeps the shifted reading.
     let cylinder_prologue = (scope.kind_name() == "CylinderPrimitive"
         && exact_shifted_cylinder_primitive_prologue(bytes, scope, start).is_none())
     .then(|| cylinder::read_extended_prologue(bytes, scope, start))
@@ -365,7 +364,6 @@ fn exact_marked_reference_box_prologue(
         }
         _ => None,
     };
-    // The body runs before the GUID move it and the fields after it.
     let (guid, zeros) = match fixed {
         Some(offsets) => offsets,
         None => (

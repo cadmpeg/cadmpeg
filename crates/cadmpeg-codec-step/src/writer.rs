@@ -434,8 +434,6 @@ impl Emitter {
         if est_lines > self.lines.capacity() {
             self.lines.reserve(est_lines - self.lines.len());
         }
-        // In parallel deferred mode B-rep entities live in `deferred_chunks`,
-        // not `arena`, so avoid pre-allocating up to 512 MiB of unused memory.
         let est_arena = if deferred_parallel {
             64 * 1024
         } else {
@@ -1033,8 +1031,6 @@ impl Emitter {
             }
             format!("{entity}({}{rest}", string(name))
         };
-        // An interned instance is `tally(parameters)` under the key that
-        // `emit_interned` gave it.
         let interned = body
             .strip_prefix(tally)
             .and_then(|rest| rest.strip_prefix('('))
@@ -1133,7 +1129,6 @@ impl Emitter {
         }
         self.materialize_all_deferred();
         let all = self.non_finite.iter().map(|(index, _)| *index);
-        // A separate reporting cascade is needed only for mixed seeds.
         let report_all = self.non_finite.iter().all(|(_, answered)| !*answered);
         let reported = (!report_all && self.non_finite.iter().any(|(_, answered)| !*answered))
             .then(|| {
@@ -1249,7 +1244,6 @@ impl Emitter {
             overflow_names,
             ..
         } = self;
-        // Release emitter tables only needed during build before formatting output.
         drop(coordinates);
         drop(interned);
         drop(record_runs);
@@ -1510,8 +1504,6 @@ fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
     let mut out = String::with_capacity(line.len());
     out.push_str(name);
     out.push('=');
-    // The position in `out` of each open parenthesis, with whether a member
-    // left its aggregate.
     let mut open: Vec<(usize, bool)> = Vec::new();
     let mut quoted = false;
     let mut characters = parameters.char_indices().peekable();
@@ -1546,8 +1538,6 @@ fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
                     out.push(character);
                     continue;
                 }
-                // The entity's own parameter list is the first parenthesis;
-                // an aggregate parameter is nested in it.
                 if open.len() < 2 {
                     return None;
                 }
@@ -1645,7 +1635,6 @@ pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
     }
     let start = out.len();
     if write!(out, "{v}").is_err() {
-        // Writing to a `String` cannot fail.
         out.truncate(start);
         return false;
     }

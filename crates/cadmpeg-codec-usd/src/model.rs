@@ -707,8 +707,6 @@ impl Builder<'_, '_, '_, '_> {
             physics::PhysicsOwner::Occurrence
         };
         self.physics_apis(prim, &definition, owner)?;
-        // A definition another instance already wrote states its prototype's
-        // descendants once, in it.
         if !first {
             return Ok(true);
         }
@@ -1035,7 +1033,6 @@ impl Builder<'_, '_, '_, '_> {
             .iter()
             .map(|set| set.values.len())
             .sum();
-        // A color space that no conversion reaches leaves the mesh uncolored.
         let space = match self.display_color_space(prim) {
             crate::color::ColorSpace::Unsupported => None,
             space => Some(space),
@@ -1186,8 +1183,6 @@ impl Builder<'_, '_, '_, '_> {
             })
             .collect();
         if !groups.is_empty() {
-            // The triangles no subset claims are one unnamed group, so that
-            // the groups partition the mesh.
             let claimed: BTreeSet<u32> = groups
                 .iter()
                 .flat_map(|group| group.triangles.iter().copied())

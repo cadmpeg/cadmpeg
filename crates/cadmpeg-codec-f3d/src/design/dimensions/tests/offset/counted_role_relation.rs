@@ -57,7 +57,6 @@ fn horizontal_and_vertical_owner_roles_match_two_aligned_points() {
         })
     );
 
-    // Reject mismatched axis, diagonal pairs, duplicate entity, and mixed types.
     assert!(counted_role_relation(&[&a, &b], 0x80).is_none());
     assert!(counted_role_relation(&[&a, &c], 0x40).is_none());
     assert!(counted_role_relation(&[&a, &d], 0x40).is_none());
@@ -252,7 +251,6 @@ fn tangent_owner_role_matches_line_circle_and_interior_line_arc() {
         })
     );
 
-    // Reject secant line and arc whose sweep excludes the tangency foot.
     assert!(counted_role_relation_at_tolerance(
         &[&circle, &secant_line],
         &[SketchConstraintKind::Tangent],

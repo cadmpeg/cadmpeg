@@ -1358,7 +1358,6 @@ fn twin_circles_with_adjacent_pieces_canceling_pi_resolve_with_assumption() {
         crate::loss::F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.kind()
     );
 
-    // Order invariance: reversing member list resolves identically.
     let mut reversed = program;
     reversed.reverse();
     let (rev_regions, rev_losses) = run(reversed, true);
@@ -1388,10 +1387,8 @@ fn twin_circle_pi_cancellation_rejects_unprovable_and_exact_cases() {
         .unwrap()
     };
 
-    // Exact pass (assume_twin_circles = false) stays unresolved.
     assert!(run(&sketch, &entities, &program, false).is_none());
 
-    // Dropping piece [3, 3] leaves piece [2, 3] bounded by pi -> stays unresolved.
     let only_two: Vec<_> = program
         .iter()
         .filter(|(_, words)| *words != [3, 3])
@@ -1399,11 +1396,9 @@ fn twin_circle_pi_cancellation_rejects_unprovable_and_exact_cases() {
         .collect();
     assert!(run(&sketch, &entities, &only_two, true).is_none());
 
-    // Without a coincident twin circle, extra piece count stays unresolved.
     let (solo_sketch, solo_entities, solo_program) = twin_circle_lens(false, -6.0);
     assert!(run(&solo_sketch, &solo_entities, &solo_program, true).is_none());
 
-    // Real cut at angle pi in the member list leaves no room for an assumed node at pi -> stays unresolved.
     let (pi_sketch, mut pi_entities, mut pi_program) = twin_circle_lens(true, -6.0);
     let pi_cutter = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#pi-cutter").unwrap(),
@@ -1489,7 +1484,6 @@ fn coincident_overlapping_line_split_by_interior_curve_resolves_independently_of
         assert!(losses.is_empty(), "{losses:?}");
     }
 
-    // Negative case: omitting the non-coincident piece [2, 3] leaves the ring uncovered.
     let (sketch, entities, mut incomplete) = build("neg", false);
     incomplete.retain(|(use_, words)| !(use_.entity == *entities[0].id() && *words == [2, 3]));
     let work = ProfileGeometryWork::new();

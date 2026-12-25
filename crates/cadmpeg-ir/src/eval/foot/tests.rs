@@ -54,7 +54,6 @@ fn a_curve_foot_is_perpendicular_to_the_tangent() {
     let foot = foot_on(on_parabola, &search([FootAxis::Free]), target, 0.0);
     assert!(foot.settled);
     let t = foot.parameters[0].get();
-    // The distance alone would leave an error near the root of its rounding.
     let gap = foot.point.get().vector_from(target);
     let along = gap.dot(Vector3::new(1.0, 2.0 * t, 0.0));
     assert!(along.abs() < 1.0e-12, "{t} {along}");

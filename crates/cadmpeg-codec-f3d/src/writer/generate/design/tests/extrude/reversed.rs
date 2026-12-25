@@ -107,8 +107,6 @@ fn a_prism_against_its_sketch_normal_is_a_reversed_extrude() {
         .as_ref()
         .is_some_and(|name| name.as_str() == "D1")
         && parameter.owner.is_none()));
-    // The walk starts on c3, the curve written last, as for travel along
-    // the normal, and then runs clockwise.
     sides_follow_curves(
         &decoded,
         &[

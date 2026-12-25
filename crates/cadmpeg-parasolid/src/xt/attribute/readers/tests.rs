@@ -73,9 +73,6 @@ fn a_plain_reference_lane_with_a_high_byte_of_one_can_end_the_stream() {
 
 #[test]
 fn a_plain_reference_lane_with_a_high_byte_of_one_can_precede_a_record() {
-    // The prefixed form of the first lane meets the pointer `86 01 92 00`,
-    // whose quotient is negative. The prefixed form of the second lane reads
-    // to its end, inside the next record.
     let lanes: [&[u32]; 2] = [
         &[353, 1, 395, 390, 402, 1, 1, 403, 404],
         &[333, 1, 1, 304, 1, 300],
@@ -113,7 +110,6 @@ fn the_transmit_description_selects_the_form_of_a_lane_that_fits_both() {
     ] {
         let mut bytes = transmit_header_of(description, b"SCH_999_13006", None);
         bytes.extend(record(700, 4, 16, &references, false));
-        // Both ends are at the bytes `00 52`: the tag, and the identity.
         bytes.extend(counted_node(0x52, 5, 0x52, &payload));
 
         let records = entity_51_records(&bytes);

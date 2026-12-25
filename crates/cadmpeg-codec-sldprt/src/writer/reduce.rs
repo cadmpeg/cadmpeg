@@ -170,7 +170,6 @@ fn range_stated_by_vertices(
     ) else {
         return Ok(false);
     };
-    // A point the carrier states no finite value for fixes no range end.
     let at = |parameter| match curve_point_solved(
         EvaluationAdmission::Write(ctx),
         geometry,

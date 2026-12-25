@@ -305,9 +305,6 @@ const COLOR_TABLE_DEFINITION_PREAMBLE: [u8; 21] = [
     0x01, 0x80, 0xd9, 0x80, 0xc8,
 ];
 
-// Validate a complete palette through borrowed names, component widths, and
-// index tokens. The owning color vectors are materialized only after this
-// self-framed candidate has passed every check.
 fn color_table_end(bytes: &[u8], start: usize) -> Option<usize> {
     if bytes.get(start..start + COLOR_TABLE_NAME_HEADER.len()) != Some(&COLOR_TABLE_NAME_HEADER) {
         return None;
@@ -464,7 +461,6 @@ pub(crate) fn offset_store_named_point<'a>(
     let mut bytes = Vec::new();
     let mut candidate = None;
     for (block_ordinal, block) in blocks.into_iter().enumerate() {
-        // A later type-free name starts the next bounded data-block object.
         if !bytes.is_empty()
             && name_field::scan(block)
                 .first()
@@ -1904,10 +1900,6 @@ pub(crate) fn multi_instance_output_payload_lane(
         (record.payload().get(at..at + REFERENCE_PREFIX.len()) == Some(&REFERENCE_PREFIX))
             .then_some(())?;
         at += REFERENCE_PREFIX.len();
-        // The row ordinals state the instance count. One trailing reference
-        // follows for every instance after the first, so the ordinal domain
-        // states how many references the lane carries; `MultiInstanceOutputs`
-        // refuses a lane whose reference count does not cover every instance.
         let trailing_instances = 1..instance_count;
         let mut trailing_references = Vec::new();
         for _ in trailing_instances {
@@ -4265,10 +4257,6 @@ pub(crate) fn indexed_sections<'a>(
             {
                 continue;
             }
-            // The first two data ranges contain the sole product marker. Reject
-            // random count words before allocating and walking the full offset
-            // table; malformed payloads commonly satisfy the cheap monotonicity
-            // checks while carrying no self-framed NX record at all.
             let product_record_count =
                 product_record_count_within(&product_record_ranges, first, second).checked_add(
                     product_record_count_within(&product_record_ranges, second, third),

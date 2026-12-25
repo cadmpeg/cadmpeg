@@ -751,7 +751,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     })
     .unwrap();
 
-    // Order 1: [square, sketch-point], Order 2: [sketch-point, square]
     for (order, expect_start) in [(&[99, 109][..], false), (&[109, 99][..], true)] {
         let mut loft_scope = scope(DesignFeatureKind::Loft);
         if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
@@ -831,7 +830,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         }
     }
 
-    // Spatial sketch point & WorkPoint also resolve to world 3D coordinates.
     for (operand, expected) in [
         (make_point_operand(111, 173, Some(1)), spatial_point_pos),
         (make_point_operand(111, 49, None), work_point_pos),

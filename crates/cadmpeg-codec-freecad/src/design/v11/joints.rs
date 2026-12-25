@@ -437,8 +437,6 @@ fn joint(
                 });
             match restated {
                 Ok(restatement) => {
-                    // A restated value other than the stored one leaves the
-                    // stored one a source setting.
                     if restatement.exact {
                         read.used.insert("Distance");
                         if bindings.contains_key("Distance") {
@@ -815,8 +813,6 @@ impl<'a> Products<'a> {
                 }
             }
         }
-        // A joint that names an array names its own occurrence, not a copy
-        // its definition places.
         let mut copies = BTreeSet::new();
         for d in &ir.model.product_definitions {
             definitions.entry(&d.id).or_insert(d);

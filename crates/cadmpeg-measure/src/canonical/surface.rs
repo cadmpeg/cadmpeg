@@ -240,8 +240,6 @@ impl<'ir> NurbsChart<'ir> {
             control_hull: None,
         };
         chart.collapsed_v = chart.collapsed_v_sides(0.0);
-        // A clamped axis whose two boundary curves are one curve closes at a
-        // seam, and its parameter repeats there as a periodic one does.
         let base_hull = chart.compute_control_hull();
         let size = base_hull
             .as_ref()
@@ -1693,7 +1691,6 @@ mod tests {
         use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
         use cadmpeg_ir::topology::{BodyKind, Sense};
 
-        // The bilinear patch `(x, y) = (2u, 2v)` on `[0, 1]²` at `z = 0`.
         let mut builder = Builder::new();
         let patch = builder.nurbs(
             (1, vec![0.0, 0.0, 1.0, 1.0]),
@@ -1749,7 +1746,6 @@ mod tests {
         use crate::reason::UnavailableReason;
         use crate::test_support::builders::{service_context, Builder};
 
-        // The bilinear patch `(x, y) = (2u, 2v)` on `[0, 1]²` at `z = 0`.
         let mut builder = Builder::new();
         let patch = builder.nurbs(
             (1, vec![0.0, 0.0, 1.0, 1.0]),

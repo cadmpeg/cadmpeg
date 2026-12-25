@@ -438,9 +438,6 @@ fn written_document(
     };
     let mut writable = properties.to_vec();
     let mut kept = BTreeSet::new();
-    // Each property goes from its record to its stored record to as stored
-    // at most once each, so four passes settle properties that do not change
-    // how another reads back.
     for _ in 0..4 {
         let patch = patch_document(ctx, source, &writable, &kept)?;
         if fall_back(&mut writable, &mut stored, &mut kept, patch.unwritten) {

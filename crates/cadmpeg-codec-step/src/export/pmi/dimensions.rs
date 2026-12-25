@@ -172,7 +172,6 @@ impl<'a> Writer<'_, 'a> {
         path: Option<Ref>,
     ) -> Ref {
         let kind = &dimension.dimension;
-        // The reader names a kind that its entity alone gives by that entity.
         let entity = match kind {
             PmiDimensionKind::Native(name) if name.codec.as_str() == "step" => {
                 pmi_words::free_text(name, |_| false)
@@ -183,7 +182,6 @@ impl<'a> Writer<'_, 'a> {
         let angular =
             kind.is_angular() || native && dimension.quantity() == Some(PmiQuantity::Angle);
         let own = Self::name(annotation);
-        // The name of a size states its category.
         let name = match (kind, ends) {
             (PmiDimensionKind::Diameter, _) => "diameter",
             (PmiDimensionKind::Radius, _) => "radius",
@@ -272,7 +270,6 @@ impl<'a> Writer<'_, 'a> {
         }
         let mut notes = Vec::new();
         let mut principle = "";
-        // The reader takes the note of a dimension with no other tolerance as basic.
         let toleranced = match dimension.tolerance {
             Some(Tolerance::Fit { .. }) => true,
             Some(Tolerance::Deviations(_)) => quantity.is_some(),

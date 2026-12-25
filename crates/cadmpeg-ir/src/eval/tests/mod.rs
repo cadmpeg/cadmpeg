@@ -1008,8 +1008,6 @@ fn degenerate_curve_inverse_preserves_the_selected_parameter() {
 
 #[test]
 fn a_surface_isoline_reproduces_the_surface_along_its_free_parameter() {
-    // Rational, quadratic in u and linear in v, so the blend across the
-    // fixed direction has to carry weights to stay exact.
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(1, vec![-2.0, -2.0, 3.0, 3.0], false),
@@ -1218,8 +1216,6 @@ fn linear_offset_support_extension_continues_the_end_span_polynomial() {
     .expect("linearly extended offset")
     .get();
 
-    // The support continues its end span outside the knot rectangle: the
-    // quadratic span in v is (y, z) = (v, v²), so v = 1.2 gives z = 1.44.
     let epsilon = 64.0 * f64::EPSILON;
     assert!((point.x - 0.25).abs() <= epsilon);
     assert!((point.y - 1.2).abs() <= epsilon);

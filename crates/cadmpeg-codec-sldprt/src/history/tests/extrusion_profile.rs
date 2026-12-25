@@ -840,9 +840,6 @@ fn decode_projects_feature_input_extrusion_operations() {
         );
     }
 
-    // The Keywords type token outranks form code 6, which states no
-    // operation, and form codes 1 and 5, whose subtraction is only their likely
-    // reading.
     for (code, kind, expected) in [
         (
             6,

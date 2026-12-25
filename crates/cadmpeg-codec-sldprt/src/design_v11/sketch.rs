@@ -543,7 +543,6 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             source_settings: NativeOptions::new(),
             native_ref: native_record_id(block.node.native_ref.clone()),
         };
-        // A mirrored instance is no rotation and scale; its placement alone states it.
         let turn = block.placed.filter(|placed| !placed.mirrored);
         out.entities.push(entity(
             block.id.clone(),
@@ -857,8 +856,6 @@ fn timeline_sketch<'a>(feature: &Feature, records: &Records<'a>) -> TimelineSket
             let Some(node) = records.node(&feature.id) else {
                 return TimelineSketch::Unread("the sketch feature has no decoded record");
             };
-            // A sketch feature whose points lie in model space is read as a
-            // spatial sketch.
             if let Some(record) = node
                 .spatial_sketch()
                 .and_then(|id| records.spatial(id)?.record)
@@ -1626,7 +1623,6 @@ impl RelationNames {
             }
         }
         let Ok(value) = cadmpeg_core::serde_erase::to_json_value(relation) else {
-            // Unserializable relations may name any entity.
             self.unknown.insert(at);
             return;
         };
@@ -2154,7 +2150,6 @@ mod tests {
                 if matches!(&**form, EntityForm::BlockInstance(BlockInstance { angle: None, scale: None, .. }))),
             "a mirrored instance states no rotation and scale"
         );
-        // The stated placement of each instance maps the definition onto the copies.
         for (key, orientation) in [("a", 1.0), ("b", 1.0), ("mirror", -1.0)] {
             let id = out
                 .block_instances
@@ -2403,7 +2398,6 @@ mod tests {
         );
         assert!(reason(&out, &read.nodes[2])
             .is_some_and(|text| text.ends_with("the placement is unresolved.")));
-        // A placement that leaves the host plane is not stated.
         let mut placed_read = read.clone();
         placed_read.sketch_entities.clear();
         for (rows, expected) in [

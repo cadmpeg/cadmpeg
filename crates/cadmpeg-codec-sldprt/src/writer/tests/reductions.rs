@@ -232,7 +232,6 @@ fn invalid_records(losses: &[LossNote]) -> Vec<&str> {
 #[test]
 fn each_error_of_the_given_document_is_charged_once() {
     let mut ir = written_cube();
-    // A vertex 1 mm off the lines of its edges.
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(

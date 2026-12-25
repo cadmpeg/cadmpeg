@@ -65,8 +65,6 @@ pub(super) fn tube_band(
         return undecided("the torus has no outward normal to state the side of its loops");
     }
     let middle = |ring: &LoopTrace| 0.5 * (ring.v_span[0] + ring.v_span[1]);
-    // The face lies above a loop that runs toward +u where it lies to the
-    // left of its loops.
     let above = |ring: &LoopTrace| Some((travel(ring)[0] > 0.0) == record.same_sense);
     let RingBand::Above { lower, turns: lift } = ring_band(
         [middle(first), middle(second)],

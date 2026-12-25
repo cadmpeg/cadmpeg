@@ -1048,7 +1048,6 @@ fn restated_support(
             if let Some([low, high]) = heights.0 {
                 v_extent.include(low);
                 v_extent.include(high);
-                // The face reaches the apex where its edges lie on one side.
                 for apex in poles(form) {
                     if low >= apex || high <= apex {
                         v_extent.include(apex);
@@ -1600,7 +1599,6 @@ impl Polynomial {
         let step = Self(vec![sign * w[0], sign * w[1]]);
         let (mut real, mut imaginary) = (Self(vec![1.0]), Self(vec![0.0]));
         for _ in 0..n.unsigned_abs() {
-            // (a + i b)(1 + i c) = (a - b c) + i (b + a c)
             let next_real = real.plus(&imaginary.times(&step).scaled(-1.0));
             imaginary = imaginary.plus(&real.times(&step));
             real = next_real;

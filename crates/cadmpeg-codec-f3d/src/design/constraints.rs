@@ -754,8 +754,6 @@ fn exact_circular_pattern(
             .then(|| f64::from(evaluated_count.get() - 1))
             .filter(|second| !scalar_close(first_divisor, *second));
         for divisor in [Some(first_divisor), second_divisor].into_iter().flatten() {
-            // The seed is the first chunk; it is not an instance, and the
-            // instances carry only their nonzero rotations.
             let mut instances = Vec::new();
             let mut valid = true;
             for (index, instance) in patterned.chunks_exact(arity).enumerate().skip(1) {

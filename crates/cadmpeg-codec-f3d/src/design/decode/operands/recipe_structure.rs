@@ -418,8 +418,6 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
     let Some(mut remaining) = words.get(2..).and_then(recipe_ordinal_tag) else {
         return Vec::new();
     };
-    // Each scalar consumes at least one remaining word; a larger count is
-    // corrupt and must not reach the allocator.
     if scalar_count > remaining.len() {
         return Vec::new();
     }
@@ -439,7 +437,6 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
         RecipeSideGrammar::Face => face_recipe_payload_prefix_ends(budget, remaining),
         RecipeSideGrammar::Edge => (0..remaining.len())
             .filter(|&entry_count_at| {
-                // The prefix check scans `entry_count_at` words.
                 budget.charge_by(entry_count_at + 1)
                     && complete_recipe_payload_prefix(budget, &remaining[..entry_count_at])
             })

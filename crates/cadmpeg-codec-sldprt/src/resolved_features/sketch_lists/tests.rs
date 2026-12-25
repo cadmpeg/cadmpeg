@@ -208,7 +208,6 @@ fn a_mirroring_map_keeps_the_arc_on_its_own_side() {
     let sample = sample();
     let (_, _, start_angle, end_angle) =
         arc_parts(listed_geometry(&sample.payload, sample.arc, &mirrored));
-    // The mirrored quarter arc runs from -pi/2 to 0.
     assert!((start_angle + FRAC_PI_2).abs() < EPS_TEST);
     assert!(end_angle.abs() < EPS_TEST);
 }
@@ -507,8 +506,6 @@ fn a_curve_after_a_projected_or_unread_record_belongs_to_the_preceding_sketch() 
             matches!(lists.record(separator), Some(ListedRecord::Curve { .. })),
             external
         );
-        // After a projected record the curve stays in the first curve list;
-        // after an unread record it belongs to a later one.
         assert_eq!(lists.listed_curve(&payload, later).is_some(), external);
         assert_eq!(
             listed_geometry(&payload, later, &millimetres),
@@ -533,7 +530,6 @@ fn a_curve_names_its_endpoint_point_records_from_its_start() {
     let forward = Some(Some([sample.points[1], sample.points[2]]));
     assert_eq!(endpoints(sample.line, &millimetres), forward);
     assert_eq!(endpoints(sample.arc, &millimetres), forward);
-    // The mirrored quarter arc starts at the mirrored second point record.
     assert_eq!(
         endpoints(sample.arc, &mirrored),
         Some(Some([sample.points[2], sample.points[1]]))

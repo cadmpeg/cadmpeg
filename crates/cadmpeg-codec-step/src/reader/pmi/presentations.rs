@@ -566,7 +566,6 @@ impl Reader<'_, '_> {
                 }
                 self.carriers(inner, placement.or(within), visited, &mut inside, ctx)?;
             }
-            // A symbol lies at its own target. Its text does not move it.
             let symbol = record.partial("ANNOTATION_SYMBOL").is_some();
             if symbol {
                 for carrier in &mut inside {

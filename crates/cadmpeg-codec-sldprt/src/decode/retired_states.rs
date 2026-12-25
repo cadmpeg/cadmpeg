@@ -125,11 +125,7 @@ pub(super) fn drop_unstated(
                     .flat_map(|entry| &entry.bodies),
             )
         })
-        .chain(
-            // The root definition lists the unproduced bodies of a design
-            // scope once the design is final, so such a body stays.
-            ir.design.scopes.iter().flat_map(|scope| &scope.unproduced),
-        )
+        .chain(ir.design.scopes.iter().flat_map(|scope| &scope.unproduced))
         .collect::<HashSet<_>>();
     let stated = ir
         .design
@@ -250,8 +246,6 @@ fn remove<V: Ord>(
             .iter()
             .map(|appearance| (&appearance.id, appearance.base_color))
             .collect::<HashMap<_, _>>();
-        // Per owner: the bindings, and the face bindings whose colour the
-        // face record states.
         let mut bindings = BTreeMap::<&V, (usize, usize)>::new();
         for binding in &ir.model.appearance_bindings {
             if binding.target.state.is_some() {

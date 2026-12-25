@@ -45,7 +45,6 @@ fn loss_messages(result: &EditableDecodeResult, code: CreoLossCode) -> Vec<Strin
 fn component_rows_place_external_children_under_the_root() {
     let result = decode(build_asm());
     let model = &result.ir().model;
-    // The root and one external definition per distinct child file.
     assert_eq!(model.product_definitions.len(), 3);
     let root = model
         .product_definitions
@@ -293,8 +292,6 @@ fn placements(result: &EditableDecodeResult) -> Vec<(Option<String>, [[f64; 4]; 
 
 #[test]
 fn saved_rows_without_tha_ref_or_element_repeat_place_the_same_components() {
-    // The saved form: no named `tha_ref`, no null reference in positional
-    // rows, and the element repeat on a positional row instead of the first.
     let mut saved = members_table();
     replace_bytes(&mut saved, b"\xe0\x00tha_ref\0\xe1", b"");
     replace_bytes(&mut saved, b"\xf1\xf7\x44\xe3", b"\xe3");
@@ -348,7 +345,6 @@ fn a_frame_that_is_not_rigid_drops_its_occurrence() {
     let mut table = members_table();
     replace_once(&mut table, b"\x18\x10\x18\x2d", b"\x18\x0f\x18\x2d");
     let result = decode(build_asm_with(table));
-    // The root definition owns the two component rows that stay.
     assert_eq!(result.ir().model.occurrences.len(), 2);
     let dropped = "creo:model:occurrence#member-2575";
     assert_eq!(unreadable_records(&result), [dropped.to_owned()]);
@@ -714,8 +710,6 @@ fn an_unframed_table_beside_the_transferred_one_is_given_up() {
 
 #[test]
 fn a_table_whose_next_row_would_start_at_the_section_end_gives_up_nothing() {
-    // The last row's terminator says another row follows, and the section
-    // ends there: no row bytes are left unread.
     let mut table = members_table();
     let last = table.len() - 1;
     assert_eq!(table[last], 0xf4);

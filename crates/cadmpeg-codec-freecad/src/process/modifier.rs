@@ -77,7 +77,6 @@ fn ramp(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         Some("RampMethod1" | "RampMethod2" | "RampMethod3") => Some(PlungeKind::Ramp),
         _ => None,
     };
-    // The stored angle is measured from the tool axis.
     let angle = fields.derived(
         &["Angle"],
         "90[deg] - {0}",

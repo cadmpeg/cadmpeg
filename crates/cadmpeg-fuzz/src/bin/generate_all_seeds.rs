@@ -22,10 +22,6 @@ fn main() -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// F3D seeds
-// ============================================================================
-
 fn generate_f3d_seeds() -> Result<(), SeedError> {
     write_container_seeds("f3d", || {
         Ok(vec![
@@ -188,10 +184,6 @@ mod f3d {
     }
 }
 
-// ============================================================================
-// SLDPRT seeds
-// ============================================================================
-
 fn generate_sldprt_seeds() -> Result<(), SeedError> {
     write_container_seeds("sldprt", || {
         Ok(vec![
@@ -210,10 +202,6 @@ fn generate_sldprt_seeds() -> Result<(), SeedError> {
     })
 }
 
-// ============================================================================
-// CATIA seeds
-// ============================================================================
-
 fn generate_catia_seeds() -> Result<(), SeedError> {
     write_container_seeds("catia", || {
         Ok(vec![
@@ -224,10 +212,6 @@ fn generate_catia_seeds() -> Result<(), SeedError> {
         ])
     })
 }
-
-// ============================================================================
-// CREO seeds
-// ============================================================================
 
 fn generate_creo_seeds() -> Result<(), SeedError> {
     write_container_seeds("creo", || {
@@ -240,10 +224,6 @@ fn generate_creo_seeds() -> Result<(), SeedError> {
     })
 }
 
-// ============================================================================
-// NX seeds
-// ============================================================================
-
 fn generate_nx_seeds() -> Result<(), SeedError> {
     write_container_seeds("nx", || {
         Ok(vec![
@@ -254,10 +234,6 @@ fn generate_nx_seeds() -> Result<(), SeedError> {
         ])
     })
 }
-
-// ============================================================================
-// IR seeds
-// ============================================================================
 
 fn generate_ir_seeds() -> Result<(), SeedError> {
     let minimal = cadmpeg_ir::CadIr::empty().to_canonical_json()?;
@@ -364,10 +340,6 @@ fn replace_seed_directory(directory: &Path) -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// Mutated seeds: deterministic corruptions of every structurally valid seed
-// ============================================================================
-
 const MUTANT_SUFFIXES: [&str; 3] = [".mut_trunc", ".mut_flip", ".mut_lenmax"];
 
 /// For each seed emitted above, write three deterministic corruptions:
@@ -402,8 +374,6 @@ fn generate_mutated_seeds() -> Result<(), SeedError> {
         entries.sort();
         for path in entries {
             let data = fs::read(&path)?;
-            // Too small to have structure past the magic; corruptions would
-            // duplicate the existing bad-magic/truncation seeds.
             if data.len() < 32 {
                 continue;
             }

@@ -25,7 +25,6 @@ fn plane3d_record(kind: u32, point: bool) -> Vec<u8> {
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&0_u16.to_le_bytes());
     bytes.extend_from_slice(&[0, 0, 0x80, 0xbf]);
-    // The `sgExtEnt_c` object holds the plane's nine frame values.
     bytes.extend_from_slice(&[0xff, 0xff, 0, 0]);
     bytes.extend_from_slice(&u16::try_from("sgExtEnt_c".len()).unwrap().to_le_bytes());
     bytes.extend_from_slice(b"sgExtEnt_c");
@@ -39,14 +38,12 @@ fn plane3d_record(kind: u32, point: bool) -> Vec<u8> {
     for _ in 0..9 {
         bytes.extend_from_slice(&0.0_f64.to_le_bytes());
     }
-    // The record: u32 4, seven zero bytes, f64 1, two nine-f64 frames.
     bytes.extend_from_slice(&4_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 7]);
     bytes.extend_from_slice(&1.0_f64.to_le_bytes());
     for _ in 0..18 {
         bytes.extend_from_slice(&0.0_f64.to_le_bytes());
     }
-    // The plane's selector, name and closing fields.
     bytes.extend_from_slice(&0x0100_u16.to_le_bytes());
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 5]);
     for c in ['P', 'l', 'a', 'n', '5'] {
@@ -205,8 +202,6 @@ fn a_sketch_tail_after_a_block_list_starts_with_its_references() {
 
 #[test]
 fn a_text_writes_a_baseline_normal_per_character() {
-    // Two characters: three f64 and a u32 each, then a unit vector at right
-    // angles to each baseline (three f64), then the flags and u32 0.
     let mut bytes = text_head_of(&TEXT_AB, 2);
     put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     put_u32(&mut bytes, 1);
@@ -340,7 +335,6 @@ fn a_text_that_refers_back_to_a_format_records_that_format() {
     bytes.extend_from_slice(&TEXT);
     put_f64s(&mut bytes, &[0.03, 0.04, 0.0]);
     put_u32(&mut bytes, 1);
-    // A back-reference to the first text's format, map index 1.
     bytes.extend_from_slice(&[1, 0]);
     for _ in 0..3 {
         put_u32(&mut bytes, 0);
@@ -393,8 +387,6 @@ fn assert_path_text(bytes: &[u8], case: &str) {
 
 #[test]
 fn a_text_on_a_path_finds_its_body_after_the_path_geometry() {
-    // A line reference's u32 0, and bytes the path's references hold past
-    // what their reader reads.
     for gap in [0, 4, 300] {
         let fill = if gap > 4 { 7 } else { 0 };
         let mut bytes = path_text_head(&vec![fill; gap]);
@@ -409,8 +401,6 @@ fn a_text_on_a_path_finds_its_body_after_the_path_geometry() {
 
 #[test]
 fn a_line_reference_frame_is_read_before_a_body_header_inside_it() {
-    // The six f64 open with bytes that read as a body header; the line form
-    // places the body after them.
     let mut frame = vec![0, 20, 0, 0, 0, 0, 15, 0, 0, 0];
     frame.resize(6 * 8, 0x3f);
     let mut bytes = path_text_head(&frame);
@@ -423,8 +413,6 @@ fn a_line_reference_frame_is_read_before_a_body_header_inside_it() {
 
 #[test]
 fn a_searched_path_body_header_is_not_read_as_a_class_tag() {
-    // A body whose size has a low byte of `0x81`: the header's first two
-    // bytes read as a tag of class index 256.
     let body = (1..400)
         .map(|len| compressed_body(&vec![b'x'; len], flate2::Compression::none(), [0; 16], 0))
         .find(|body| body[1] == 0x81)
@@ -451,8 +439,6 @@ fn a_searched_path_body_header_is_not_read_as_a_class_tag() {
 
 #[test]
 fn a_path_body_search_stops_at_the_next_class_tag() {
-    // No body before the next object's declaration; a later object's body
-    // after it is not the path's.
     let mut bytes = path_text_head(&[0xee; 100]);
     bytes.extend_from_slice(&[0xff, 0xff, 1, 0]);
     bytes.extend_from_slice(

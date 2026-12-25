@@ -255,7 +255,6 @@ fn a_face_group_does_not_take_the_place_of_an_unclosed_start_group() {
             true,
             Start,
         ),
-        // The group that does not close can be the body or the profile group.
         ((Cut, &[PROFILE][..]), to_face, true, Start),
         ((Cut, &[BODIES][..]), to_face, true, Start),
     ] {

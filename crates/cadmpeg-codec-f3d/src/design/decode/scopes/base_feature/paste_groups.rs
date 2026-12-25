@@ -68,8 +68,6 @@ fn node_source(bytes: &[u8], node: PrimaryRecordFrame) -> Option<DesignPasteSour
 /// The member of the operand group at `frame`, when it stores exactly one.
 fn only_member(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
     let bytes = bytes.get(..frame.member_end)?;
-    // The u64 record index of the indexed header and the empty record name
-    // end eight bytes after the u32 index.
     let prologue_at = frame.start.checked_add(header::ZERO_RUN_9)? + size_of::<u64>();
     if bytes.get(frame.start + header::ZERO_RUN_9..prologue_at)? != [0; 8] {
         return None;

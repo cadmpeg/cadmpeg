@@ -219,8 +219,6 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
                         nesting,
                     },
                 }));
-                // A transfer that does not fit exhausts the parent; a child
-                // that ran out leaves the parent exhausted as well.
                 if parent.consume_child(&child).is_ok() && child.exhausted() {
                     parent.exhaust();
                 }
@@ -443,8 +441,6 @@ impl ModelEvaluationPass {
         let full = slice.remaining() == self.evaluation_cap;
         let result = admission.within_work_slice(&slice, run);
         let ran_out = slice.exhausted();
-        // The slice is no larger than the allowance's remainder, so the
-        // transfer fits; an allowance it empties refuses the next slice.
         let transferred = self.allowance.consume_child(&slice).is_ok();
         if ran_out || !transferred {
             let count = if full { &self.capped } else { &self.starved };
@@ -538,7 +534,6 @@ mod tests {
 
     #[test]
     fn model_text_comparison_exhausts_only_its_local_slice() {
-        // equal("alpha", "alpha") takes one length step and five byte steps.
         for allowance in 0..=6_usize {
             let arena = DecodeArena::new();
             let policy = DecodePolicy::service();
@@ -556,7 +551,6 @@ mod tests {
                 });
             assert_eq!(parent.consumed(), allowance);
             if allowance < 6 {
-                // The exhausted slice is local: the session keeps running.
                 assert_eq!(result, Err(EvaluationFailure::WorkExhausted));
                 assert!(parent.exhausted());
                 assert_eq!(ctx.resource_refusal(), None);
@@ -738,7 +732,6 @@ mod tests {
             let policy = DecodePolicy::service();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
             let result = capped_doubling_point(EvaluationAdmission::Decode(&ctx), levels, work);
-            // Exhausting the cap skips the evaluation; the session continues.
             assert_eq!(ctx.resource_refusal(), None);
             assert!(ctx.finish_session().is_ok());
             result.map(|_| ())
@@ -755,7 +748,6 @@ mod tests {
     #[test]
     fn validation_pass_evaluations_share_one_allowance() {
         const EVALUATIONS: usize = 1 << 12;
-        // The top curve reads at least 2^18 carriers, each for one step.
         const EVALUATION_CAP: usize = 64;
         let (ir, curve) = doubling_model(18);
         let index = crate::index::ModelIndex::build(&ir);
@@ -767,8 +759,6 @@ mod tests {
                 crate::eval::model_curve_point_by_id(admission, index, curve, 0.5)
             })
         };
-        // One evaluation uses up a full slice, the next a slice of one step;
-        // the rest find the allowance empty and stop at their first step.
         let pass = super::ModelEvaluationPass::with_caps(EVALUATION_CAP, EVALUATION_CAP + 1);
         for _ in 0..EVALUATIONS {
             assert_eq!(
@@ -806,7 +796,6 @@ mod tests {
                 ),
             ]
         );
-        // A fresh pass evaluates the cheap carrier and reports nothing.
         let fresh = super::ModelEvaluationPass::new();
         assert!(evaluate(&fresh, &cheap_index, &cheap_curve).is_ok());
         let mut findings = Vec::new();
@@ -824,9 +813,6 @@ mod tests {
             finding.severity == crate::report::Severity::Warning
                 && finding.message.contains("MAX_MODEL_EVALUATION_WORK")
         }));
-        // The intersection below the top one evaluates and is checked; the
-        // capped top intersection is skipped, not reported as a carrier
-        // that does not evaluate.
         let names = |entity: &str| {
             report
                 .findings
@@ -850,7 +836,6 @@ mod tests {
         assert_eq!(result, Err(EvaluationFailure::WorkExhausted));
         assert!(parent.exhausted());
         assert_eq!(ctx.resource_refusal(), None);
-        // The next evaluation runs; its own slice is the exhausted remainder.
         let called = std::cell::Cell::new(false);
         let repeated: Result<(), EvaluationFailure<()>> = EvaluationAdmission::Decode(&ctx)
             .within_work_slice(&parent, |admission| {

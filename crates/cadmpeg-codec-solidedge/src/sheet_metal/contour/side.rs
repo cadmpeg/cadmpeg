@@ -132,7 +132,6 @@ pub(super) fn thickness_side(
                 .find(|(_, (member, _))| *member == first)
         })
         .ok_or("the sketch of the profile states no curve")?;
-    // The sketch states a clockwise arc in the counterclockwise direction.
     let turned = matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
         && clockwise.contains(member);
     let Walk { against, assumed } = walk(&chain, target)?;

@@ -993,7 +993,6 @@ pub(in crate::native) fn feature_operation_body_operands(
         if member_store.is_some() && operand_data_block.is_none() {
             continue;
         }
-        // Without a store, the member's operation has no inputs either.
         let same_namespace_reference =
             reference_stores.contains(&(member_store.is_some(), member_store));
         let mut segment_body_bindings = Vec::new();

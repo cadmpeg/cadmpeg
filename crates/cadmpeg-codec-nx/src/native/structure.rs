@@ -465,13 +465,6 @@ pub(super) fn fast_load_component_roster(
         return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
     };
 
-    // Every admitted roster has one of three structural anchors before the
-    // complete counted lanes. Search for them before invoking the parser;
-    // trying the parser at every byte makes a large opaque structure stream
-    // quadratic in its candidate count. A MODEL roster can match several anchors;
-    // repeated starts produce the same parse and do not alter span selection.
-    // The lane-state anchor is searched only when the other two locate no
-    // complete roster, so it cannot make an anchored roster ambiguous.
     let mut anchored = payload
         .windows(ROSTER_ANCHOR.len())
         .enumerate()

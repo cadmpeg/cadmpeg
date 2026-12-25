@@ -207,7 +207,6 @@ macro_rules! declare_arena_dispositions {
                     let label = crate::document::arena_label!($field, $home);
                     let kind = arena_kind(&ir.$home.$field);
                     if disposition!(self, $field, $home) == ArenaDisposition::Omitted {
-                        // The document root is the written document itself.
                         let count = if kind == EntityKind::ProductDefinition {
                             crate::products::stated_definitions(&ir.model.product_definitions).count()
                         } else {

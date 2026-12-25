@@ -299,9 +299,6 @@ pub(crate) fn parse_meta_tables<'a>(
     let prefix =
         crate::reader::u16_array::<{ meta_prefix::LEN / 2 }>(&mut view, "metadata prefix")?;
 
-    // The terminal id is the last 16 bytes of the body and bounds the reverse
-    // section walk, so it is read before the forward sections claim the span
-    // between them.
     let terminal_position = body
         .end()
         .checked_sub(TERMINAL_ID_LEN)
@@ -667,10 +664,6 @@ fn counted_section<'a>(
     let payload_len = count
         .checked_mul(item_size)
         .ok_or_else(|| CodecError::truncated(view.location(), name))?;
-    // The take states the payload's window: a `payload_len` the section does
-    // not hold is the located truncation, and the window it returns is exactly
-    // the bytes it advanced over. It advances by `payload_len` on success, so
-    // the window offset it reached is the payload's exclusive end.
     let payload = crate::reader::take_child(view, payload_len, name)?;
     let footer = view.read_len();
     let span = usize::try_from(crate::reader::u32(view, name)?)
@@ -957,9 +950,6 @@ impl<'a> Cursor<'a> {
     }
 
     fn view(&mut self, len: usize, name: &'static str) -> Result<View<'a>, CodecError> {
-        // The take proves the range with no arithmetic: a `len` the window does
-        // not hold is the located truncation it states, on every target, and
-        // the window it returns is exactly the bytes it advanced over.
         crate::reader::take_child(&mut self.source, len, name)
     }
 
@@ -1055,8 +1045,6 @@ mod tests {
     #[test]
     fn a_page_two_selector_frames_the_record_with_its_paged_type() {
         let mut meta = super::synthetic_meta_table_body_with_types(300);
-        // Forward sections 1 to 3 and the section 4 count precede the type
-        // descriptors.
         let descriptors = meta_prefix::LEN + (4 + 2 * 4 + 4) + 8 + 8 + 4;
         for (index, id) in [(0_usize, 0x10_u8), (0x2c, 0x30), (256, 0x20)] {
             let at = descriptors + index * super::type_desc::LEN;
@@ -1335,9 +1323,6 @@ mod tests {
 
     #[test]
     fn a_reverse_section_the_forward_sections_leave_no_room_for_underflows() {
-        // Fourteen prefix bytes, four empty counted sections and the terminal
-        // id. Section 11 declares a 0x48-byte payload, which the 46 bytes
-        // before the terminal id cannot hold behind its 8-byte header.
         let mut body = vec![0_u8; meta_prefix::LEN];
         for _ in 0..4 {
             push_u32(&mut body, 0);
@@ -1358,10 +1343,6 @@ mod tests {
 
     #[test]
     fn a_record_trailer_byte_array_longer_than_its_window_is_located() {
-        // One property of type 14, whose byte-array length is the largest
-        // `u32`. The window holds 19 bytes and none of them follow the length,
-        // so the take states the truncation at the offset already read. The
-        // outcome is the same on every target.
         let mut trailer = vec![1_u8];
         push_u32(&mut trailer, 1);
         push_u32(&mut trailer, 0);

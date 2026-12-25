@@ -530,7 +530,6 @@ fn the_law_curve_admission_refuses_every_non_finite_formula_constant() {
         vec![FiniteLawFormula::try_new(LawFormula::Null {}).expect("finite additional law")],
     );
 
-    // The carrier is transparent: the wire states the formula itself.
     let wire = json::to_value(&admitted).expect("serializes");
     assert_eq!(wire["kind"], "law");
     assert_eq!(wire["extension"], cadmpeg_core::json!(3));
@@ -557,9 +556,6 @@ fn the_law_curve_admission_refuses_every_non_finite_formula_constant() {
         }
     }
 
-    // The wire route. The reader is the derived `Deserialize`, which reads a
-    // `LawFormula` and admits it through `TryFrom`, so the admission is
-    // exercised on the value that reader hands it.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for expression in degenerate_law_expressions(value) {
             assert!(FiniteLawFormula::try_from(named_law(expression)).is_err());
@@ -568,9 +564,6 @@ fn the_law_curve_admission_refuses_every_non_finite_formula_constant() {
     let deep = nested_algebraic_law(LAW_EXPRESSION_DEPTH_LIMIT_FOR_TEST + 1);
     assert!(FiniteLawFormula::try_from(deep.clone()).is_err());
 
-    // No CADIR document states either refused value. JSON spells neither NaN
-    // nor an infinity, and a formula past the depth bound nests deeper than the
-    // reader's own recursion limit.
     for literal in ["1e400", "-1e400"] {
         let error = serde_json::from_str::<f64>(literal)
             .expect_err("JSON states no infinity")

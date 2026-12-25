@@ -150,8 +150,6 @@ fn placed(
              transform is singular, so the geometry has no image of its dimension"
         ))));
     }
-    // A record of the separated document may be a copy for one body, so a
-    // failure names the faces that use it, else its body.
     let failure = |record: &str, body: &str, reason: String| {
         let faces = face_users(ir, record);
         Unwritten {
@@ -382,8 +380,6 @@ fn placed(
         .procedural_surfaces
         .retain(|procedural| !reduced.contains(procedural.id.as_str()));
 
-    // A reflection turns each loop against its face's placed normal, so the
-    // writer reverses the loops of a reflected face.
     let mut reflected_loops = BTreeMap::new();
     let mut pcurve_maps = BTreeMap::<String, (UvMap, &str)>::new();
     for face in &mut placed.geometry.faces {
@@ -1065,8 +1061,6 @@ fn placed_solved_surface(
 ) -> Result<(SolvedSurfaceGeometry, UvMap), String> {
     let linear = Linear::of(transform);
     let invalid = |error: &str| format!("has no valid placed form: {error}");
-    // A circular carrier keeps its parameters under a similarity of scale
-    // `s`; a reflection turns the azimuth.
     let revolved = |frame: &cadmpeg_ir::units::OrthonormalFrame3| {
         let scale = linear.similarity.ok_or(
             "a cylinder, cone, sphere or torus under a transform that is not a similarity is \
@@ -1193,8 +1187,6 @@ fn placed_solved_surface(
                     Ok(())
                 })
                 .map_err(failure)?;
-            // The image of a deviation is at most the largest singular value
-            // of the map times as long.
             let stretch = linear
                 .similarity
                 .unwrap_or_else(|| transform.largest_stretch());

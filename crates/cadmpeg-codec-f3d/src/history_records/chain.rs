@@ -953,8 +953,6 @@ fn replace_key_runs_shared<'a, R: Clone + 'a>(
         return Ok(());
     }
 
-    // Pass 1: locate touched page range per edit and validate all `remove`
-    // targets BEFORE mutating any page so errors leave `family` untouched.
     let mut windows: Vec<(usize, usize, usize, usize)> = Vec::new();
     {
         let pages = family.pages();
@@ -1002,7 +1000,6 @@ fn replace_key_runs_shared<'a, R: Clone + 'a>(
         }
     }
 
-    // Pass 2: apply each window; untouched pages move or Arc::clone with zero element copy.
     let mut old_pages = family.take_pages_for_edit().into_iter();
     let mut old_pos = 0usize;
     let mut new_pages: Vec<Arc<Vec<R>>> = Vec::new();
@@ -2948,9 +2945,6 @@ impl AsmHistory {
                     Ok(Err(pair)) => pair,
                 }
             };
-            // Serialize only long cold-start replays that span more than one
-            // checkpoint interval so parallel callers reuse populated
-            // checkpoints without blocking short concurrent replays.
             if older.checked_sub(position).is_some_and(|gap| gap > spacing) {
                 let guard = self
                     .materialized

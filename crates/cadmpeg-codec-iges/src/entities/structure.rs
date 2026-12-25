@@ -882,10 +882,6 @@ fn property_fields_valid(
     end: usize,
     entries: &BTreeMap<u32, &DirectoryEntry>,
 ) -> bool {
-    // The property count is stated in `u64`: every caller derives it from an
-    // in-memory token count, and the record's own declaration is compared in
-    // that width. A declaration a `u64` cannot state — a negative one — equals
-    // no count, so it is refused by the comparison rather than folded.
     let exact = |count: u64| {
         record
             .integer(1)
@@ -1242,9 +1238,6 @@ fn predefined_associativity_valid(
                         )
                     })
             };
-            // The legacy bounded-plane face gives up the slot of a child
-            // pointer that names no entry, and of a Type 108 child without
-            // its back pointer, and keeps its other holes.
             let plane_parent = existing_pointer(record, 3, entries)
                 .and_then(|parent| entries.get(&parent))
                 .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1);
@@ -1957,8 +1950,6 @@ fn legacy_single_parent_face(
         .ok_or("legacy single-parent parent plane was not projected")?;
     let mut boundary_edges = vec![boundary_edge(0, parent_sequence, parent_plane)?];
     let mut planes = vec![parent_sequence];
-    // Each child bounds its own hole: one that does not leaves the holes of
-    // the others stated (§3.3).
     let mut lost = Vec::new();
     for (offset, (pointer, child)) in children.into_iter().enumerate().filter(|(_, (_, child))| {
         !child
@@ -2442,8 +2433,6 @@ pub(super) fn project(
     let mut legacy_plane_sequences = BTreeSet::new();
     let mut failed_holes = Vec::<(&DirectoryEntry, u32, cadmpeg_ir::report::loss::LossNote)>::new();
     let mut lost_holes = Vec::<(&DirectoryEntry, FaceId, LostHole)>::new();
-    // The Type 402 Form 9 relation that names each Type 108 child of a
-    // Type 108 Form 1 parent.
     let mut hole_relations = BTreeMap::<u32, u32>::new();
     let mut flows = BTreeMap::new();
     for entry in directory
@@ -3755,10 +3744,7 @@ pub(super) fn project(
 
     let mut instances = BTreeMap::new();
     let mut instance_fields_valid = BTreeSet::new();
-    // The placement failure of each parsed Type 408 or Type 420 instance.
     let mut placement_failures = BTreeMap::<u32, PlacementFailure>::new();
-    // The parsed Type 420 instances whose own fields or connect-point list
-    // break their rules.
     let mut network_instance_fields_damaged = BTreeSet::new();
     for entry in directory
         .iter()
@@ -4006,7 +3992,6 @@ pub(super) fn project(
         }
     }
 
-    // How a definition of depth `depth` holds its member `member`.
     let member = |member: u32, depth: usize| {
         let Some(member_entry) = entries.get(&member) else {
             return Member::Needed(member);

@@ -136,7 +136,6 @@ pub(crate) fn transfer(
         drawing.native_ref =
             Some(Identity::try_from(record.object.as_str()).map_err(CodecError::malformed)?);
         reader.facts.rest(|name, key, value| {
-            // The scale in force is another record's.
             let unused = name == "Scale" && matches!(role, Role::View | Role::Group);
             let map = if unused || SETTINGS.contains(&name) {
                 &mut drawing.source_settings
@@ -300,8 +299,6 @@ pub(crate) fn resolve_targets(
                 frames.insert(None);
             }
         }
-        // Entries of one container alone are in its frame, which is the
-        // view's.
         let one_frame = frames.len() <= 1;
         let mut unplaced = Vec::new();
         let mut shows = drawing.shows_mut();
@@ -771,7 +768,6 @@ impl Reader<'_, '_> {
                     normal: self.normal("SectionNormal")?,
                 })
             }
-            // A complex section cuts along a profile, not a plane.
             "TechDraw::DrawComplexSection" | "TechDraw::DrawComplexSectionPython" => {
                 Some(ViewDerivation::Section {
                     of: self.link("BaseView", targets, Role::View),

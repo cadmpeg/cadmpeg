@@ -608,8 +608,6 @@ pub(crate) mod tests {
 
     #[test]
     fn preset_systems_do_not_supply_the_document_unit() {
-        // Every preset holds a different fixed name; only `Custom` carries the
-        // document's active setting.
         let bytes = stream(["centimeter", "millimeter", "meter", "foot", "foot", "inch"]);
         assert_eq!(decode_modeling_length_unit(&bytes).as_deref(), Some("inch"));
     }

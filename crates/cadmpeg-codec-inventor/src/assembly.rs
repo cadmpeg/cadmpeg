@@ -562,8 +562,6 @@ pub(crate) fn project_component_instances(
             .iter()
             .filter_map(|state| state.placement_key.map(|key| (key, state))),
     );
-    // The flags of each state that selects a placement, with the number of
-    // placements that carry its key.
     let mut linked_states = std::collections::HashMap::new();
     for (key, state) in grounding_keys {
         if let Some(state) = state {
@@ -2067,9 +2065,6 @@ mod tests {
             Some("a\\Part.ipt")
         );
 
-        // A reference whose document identifier differs from the occurrence's
-        // first-section identifier, or no reference with the `reference_id`,
-        // leaves the occurrence unresolved.
         for references in [
             vec![external_reference_with_document_id(
                 4,
@@ -2903,8 +2898,6 @@ mod tests {
 
     #[test]
     fn two_representations_with_the_active_name_leave_no_active_view() {
-        // Mirrors the specification: a name that selects no single record
-        // hides no occurrence, including when the hide is a member of both.
         let projection = project_one(
             assembly_occurrence(7),
             super::OccurrenceStates {
@@ -3179,7 +3172,6 @@ mod tests {
         assert_eq!(placement.object_reference, 0x8000_000b);
         assert_eq!(placement.occurrence_id, 3);
         assert_eq!(placement.suffix.window(), 12_u32.to_le_bytes());
-        // The labelled form of version 13 does not frame these bytes.
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic placement fits policy");

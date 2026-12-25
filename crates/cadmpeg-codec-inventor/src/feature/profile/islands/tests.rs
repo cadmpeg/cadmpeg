@@ -121,7 +121,6 @@ fn unselected_loops_in_the_material_become_faces_after_the_exterior() {
         ((30.0, 30.0), 2.0),
         ((20.0, 20.0), 1.0),
     ];
-    // The square selects its material with the first circle as a hole.
     assert_eq!(
         faces(&circles, Vec::new(), &[0, 1], &[(0, vec![1])]),
         Some(vec![region(0, &[1, 2, 3]), region(2, &[]), region(3, &[])])
@@ -160,8 +159,6 @@ fn a_loop_outside_the_material_is_no_face() {
 
 #[test]
 fn a_selected_island_in_a_hole_keeps_its_own_unselected_loops() {
-    // Hole radius 12, island radius 8 inside it, one unselected loop in the
-    // island and one in the material around the hole.
     let circles = [
         ((20.0, 20.0), 12.0),
         ((20.0, 20.0), 8.0),
@@ -196,7 +193,6 @@ fn a_curve_outside_the_loops_leaves_the_selected_rings_to_state_the_material() {
         faces(&circles, open.clone(), &[0], &[(0, Vec::new())]),
         None
     );
-    // Without an unselected loop in the material the open curve changes nothing.
     assert_eq!(faces(&circles, open, &[0, 1], &[(0, vec![1])]), None);
 }
 
@@ -297,7 +293,6 @@ fn a_line_meets_a_circle_where_it_crosses_or_touches_it() {
     assert!(curves_meet(circle, segment((2.0, -5.0), (2.0, 5.0))));
     assert!(!curves_meet(segment((-5.0, 3.0), (5.0, 3.0)), circle));
     assert!(!curves_meet(segment((-1.0, 0.0), (1.0, 0.0)), circle));
-    // The line stops short of the circle.
     assert!(!curves_meet(segment((3.0, 0.0), (6.0, 0.0)), circle));
 }
 

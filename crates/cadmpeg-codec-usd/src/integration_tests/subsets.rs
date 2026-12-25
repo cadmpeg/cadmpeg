@@ -161,7 +161,6 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
         .iter()
         .map(|face| face.id.clone())
         .collect();
-    // Face 0 gets a material of its own.
     let mut other = ir.model.appearances[0].clone();
     other.id = cadmpeg_ir::ids::AppearanceId::try_from("test:usd:appearance#other".to_owned())
         .expect("an id");
@@ -185,7 +184,6 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
         .with_triangle_groups(groups)
         .expect("a partition");
     let (written, report) = encode(&ir);
-    // The mesh's subsets: the BrepArray before it has face subsets of the same names.
     let mesh_prim = &written[written.find("def Mesh").expect("the mesh")..];
     let indices = |name: &str| -> Vec<u32> {
         let at = mesh_prim

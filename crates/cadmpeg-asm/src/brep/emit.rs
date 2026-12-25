@@ -248,8 +248,6 @@ fn emit_carrier_surface_dense(
         procedural_curve_child_sources,
         ..
     } = &mut *carriers;
-    // A record index appears at most once in `records`; a duplicate
-    // would have consumed the entry already, so skip rather than panic.
     let Some(geometry) = surface_geo.remove(&i) else {
         return Ok((None, false));
     };
@@ -1534,10 +1532,6 @@ fn map_law_expression(
             endpoints,
             parameters,
         } => {
-            // `prefix` ends on the `law` component and `path` starts a new
-            // one, so the two are joined by a colon. `then` concatenates, and
-            // using it here read `law` and `primary` as the single component
-            // `lawprimary`, which two different component pairs can spell.
             let id = {
                 {
                     Ok::<_, cadmpeg_core::CodecError>(match scope {
@@ -3250,8 +3244,6 @@ fn emit_carrier_curve_dense(
             parsed_domain: solved_domain,
             reversed: record_reversed,
         }) => {
-            // The cache runs against the stored parameter once for a reversed
-            // record and once more for an edge use that reverses it.
             let edge_reversed = has_reversed_use && !has_forward_use;
             let cache_reversed = record_reversed != edge_reversed;
             let definition = (|| -> Result<_, CarrierCurveError> {
@@ -3538,13 +3530,9 @@ fn emit_carrier_curve_dense(
                 })
             })();
             definition.and_then(|mut definition| {
-                // The pcurves follow each reversal of the cache.
                 if cache_reversed {
                     let _unreversed = definition.reverse_support_contexts();
                 }
-                // A construction that owns a revision-gated cache form states
-                // the tolerance inside it; the native legacy value is that same
-                // tolerance and is not written a second time.
                 if !definition.owns_revision_cache() {
                     if let Some(tolerance) = cache_fit_tolerance {
                         let cache =
@@ -4626,8 +4614,6 @@ pub(super) fn emit_coedges_dense(
                         Some(_) => Some(TolerantCoedgeExtension::None {}),
                         None => None,
                     };
-                    // A record whose extension fields are not read keeps its
-                    // parsed interval and reports the unread tail.
                     let row = match extension {
                         Some(extension) => (parameter_range, extension),
                         None => {

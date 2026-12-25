@@ -195,13 +195,11 @@ fn the_object_in_a_corner_relief_tail_takes_one_map_index() {
     let (_, _, feature_only) = read(&bytes, 17000, false);
     let (ok, _, with_tail) = read(&bytes, 17000, true);
     assert!(ok);
-    // The tail's object and the display object read after it take one index each.
     assert_eq!(with_tail, feature_only + 2);
 }
 
 #[test]
 fn the_ids_of_the_tail_object_are_not_read_as_class_tags() {
-    // Identifiers whose low words look like the tags of known classes take no map index.
     let ids = [0x0041, 0x8001_8006, 0x8021_8001];
     let bytes = relief(17000, &tail(58, OBJECT_CLASS, ids));
     let (_, _, feature_only) = read(&bytes, 17000, false);
@@ -233,7 +231,6 @@ fn a_corner_relief_tail_needs_a_display_object_after_it() {
     bytes.extend(tail(58, OBJECT_CLASS, [51, 1, 1]));
     bytes.extend([0x11; 40]);
     assert!(matches!(refusal(&bytes, 17000), Some(Stop::Bad(_))));
-    // A display object cut short by the end of the stream.
     let mut bytes = relief(17000, &tail(58, OBJECT_CLASS, [51, 1, 1]));
     bytes.truncate(feature_bytes(17000).len() + 4 + TAIL_LEN + 10);
     assert!(matches!(refusal(&bytes, 17000), Some(Stop::Bad(_))));

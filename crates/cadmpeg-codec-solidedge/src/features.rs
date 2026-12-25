@@ -759,7 +759,6 @@ fn entries(bytes: &[u8]) -> Option<Entries> {
         .then(|| sections(bytes, at, count))
         .flatten()
         .filter(|read| {
-            // Each section has a known kind, and no kind occurs twice.
             let mut kinds = BTreeSet::new();
             read.sections.iter().all(|section| {
                 matches!(
@@ -793,7 +792,6 @@ fn section_list(
     mut sections: Vec<Section>,
 ) -> SectionList {
     let mut list = SectionList::default();
-    // Each object apart from the items, with the number of items before it.
     let mut skipped = Vec::new();
     let mut planes = BASE_PLANES;
     if let [section] = sections.as_mut_slice() {
@@ -1376,7 +1374,6 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     };
     let mut unproduced = ir.unproduced_bodies(&scopes[index]);
     if scopes[index].unstated.is_some() {
-        // A feature that the scope leaves out can have made them.
         for body in &bodies {
             unproduced.remove(body);
         }

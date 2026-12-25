@@ -133,7 +133,6 @@ fn record_placement(view: &mut View<'_>) -> Option<Transform> {
             }
         }
         1 => {
-            // Each stored triple is the image of one local axis: one column.
             for column in 0..3 {
                 for row in &mut rows {
                     *row.get_mut(column)? = view.f64_le()?;
@@ -265,7 +264,6 @@ impl<'a> Solver<'_, '_, 'a> {
         let _depth = self
             .ctx
             .enter_nested("find SolidWorks flexible instances")?;
-        // A model that is being searched holds nothing new through a cycle.
         self.holds_flexible.insert(model, false);
         let references = self
             .model(model)
@@ -340,15 +338,12 @@ impl<'a> Solver<'_, '_, 'a> {
                     return Ok(unchanged);
                 };
                 if !flexible {
-                    // The search follows the display records, which bound it.
                     if !self.display.reaches_below(&self.path) {
                         self.unsolved.insert(name);
                         return Ok(unchanged);
                     }
                     return self.below(child, Frame::Saved(world), None);
                 }
-                // The assembly does not solve the flexible instance itself, so
-                // its two readings agree when the record places this instance.
                 match self.display.get(&self.path) {
                     Some(shown) if same_placement(shown, world) => self.below(
                         child,

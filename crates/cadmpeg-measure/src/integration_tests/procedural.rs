@@ -960,9 +960,6 @@ fn the_area_of_a_round_between_crossed_rods_is_its_closed_form_quadrature() {
 #[test]
 fn a_round_whose_spine_lies_off_its_ball_centres_where_its_contacts_turn_parallel_measures_its_closed_form_area(
 ) {
-    // The ball centres, and so the surface and the edges, do not depend on
-    // the spine. Toward the apex the contact directions turn parallel while
-    // the spine point stays off the ball centre.
     let ir = crossed_rod_round(1.0e-3);
     let report = measure(&ir, &faces());
     assert_measured(
@@ -1102,9 +1099,6 @@ fn spine_partial_gap(ir: &CadIr, spine: &[f64], h: f64) -> f64 {
 
 #[test]
 fn the_spine_partial_of_a_canal_is_the_derivative_of_its_point() {
-    // A central difference with step `h` is within `h²·|B_ttt|/6` of the
-    // derivative; the points it differences are exact to the centre
-    // resolution.
     let quarter = std::f64::consts::FRAC_PI_2;
     for (ir, spine, h) in [
         (plane_fillet(), vec![0.1, 0.5, 0.9], 1.0e-4),

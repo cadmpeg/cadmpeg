@@ -60,7 +60,6 @@ fn refusal(bytes: &[u8], files: &Files, what: &str) -> (usize, String) {
 
 #[test]
 fn a_mate_on_a_cone_states_no_joint_and_names_the_cone() {
-    // The cone part stands in for the pin, under the document GUID of the pin.
     let cone = swap(CONE, &document(CONE), &document(P16A));
     let files = Files::corpus().replacing("P16a.AD_PRT", cone);
     let assembly = swap(M02B, PIN_WALL, "[{512,0,1,0,5,LF,2}]");
@@ -75,7 +74,6 @@ fn a_mate_on_a_cone_states_no_joint_and_names_the_cone() {
 fn a_mate_on_an_edge_states_no_joint_and_names_the_edge() {
     let assembly = swap(M02B, PIN_WALL, "[{513,0,0[#0][#12]}]");
     let (joints, loss) = refusal(&assembly, &Files::corpus(), "edge");
-    // The other constraint of the insert keeps its joint.
     assert_eq!(joints, 1);
     assert!(loss.starts_with("1 of 2 constraint(s)"), "{loss}");
     assert!(loss.contains("names an edge of P16a"), "{loss}");
@@ -91,7 +89,6 @@ fn a_mate_on_a_fillet_face_states_no_joint_and_names_the_fillet_face() {
 
 #[test]
 fn a_concentric_mate_on_a_datum_that_is_no_axis_names_its_kind() {
-    // The origin point and an origin plane of the pin, for its Z axis.
     for (datum, words) in [
         (
             "76DB99F7-A2D4-4FF2-9868-E33FF2AE4CFA",

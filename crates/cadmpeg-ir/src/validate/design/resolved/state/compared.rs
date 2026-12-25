@@ -172,9 +172,6 @@ impl<'a> State<'a> {
         let graph = self.graph;
         let mut ids = Marks::new(graph.len());
         let mut geometry: Vec<u32> = Vec::new();
-        // Keeps the geometry `located` references for the closure below, and
-        // adds its references of the arena `follow`, returning those not
-        // added before.
         let read = |ids: &mut Marks,
                     geometry: &mut Vec<u32>,
                     located: Located<'a>,

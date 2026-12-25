@@ -842,7 +842,6 @@ fn extrude(
     } else if is(kind, KIND_KEY_POINT) {
         let limit = key_point_limit(cluster, types, object, end)?;
         if both {
-            // One stored point, and its mirror image on the other side.
             Span::Symmetric {
                 amount: None,
                 measure: None,
@@ -886,7 +885,6 @@ pub(crate) fn finite_span(
     }
     let amount = length(depth)?;
     Ok(if both {
-        // The stored depth is the total extent of both sides.
         Span::symmetric(amount, SymmetricMeasure::Total)
     } else {
         Span::one_side(Limit::Amount(amount))
@@ -1026,7 +1024,6 @@ fn revolve(
         return Err(format!("the sweep angle {angle} is not in (0, 2*pi]"));
     }
     let (span, sense_assumed) = if is(side, SIDE_BOTH) {
-        // The stored angle is the total sweep of both sides.
         let total = Dimension::Literal(
             Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
         );
@@ -1465,7 +1462,6 @@ pub(crate) fn project(
                             let side =
                                 open_side::read(ir, cluster, types, &object, end, profiles, &run);
                             let target = &mut definition.native_options;
-                            // Several chains are settled for extruded cutouts only.
                             open_side::state(side, object.id, true, target, losses);
                         }
                         operation

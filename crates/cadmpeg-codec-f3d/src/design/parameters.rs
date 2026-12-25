@@ -385,7 +385,6 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
                         created_together: created_together.contains(joint_key),
                     })
                 });
-            // The legacy 68-byte owner form names no scope.
             let scopeless = owner_record.is_some_and(DesignParameterOwner::is_unscoped);
             let owner = match (record.owner_record_index(), bound) {
                 (_, Some((_, feature))) => Owner::Feature(feature.clone()),

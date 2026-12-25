@@ -24,9 +24,6 @@ fn relation_header(record_index: u32) -> crate::records::decal::DesignRecordHead
 fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_sibling() {
     use crate::design::decode::sketch::{decode_sketch_relation_or_give_up, RELATION_TYPE_GUID};
 
-    // A truncated frame and a frame with nonzero padding of a known class
-    // admit no relation and each give up its frame; the readable relation
-    // is admitted.
     let mut padded = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
     padded.push(1);
     let padded_len = padded.len();
@@ -180,8 +177,6 @@ fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
     use std::io::{Cursor, Write};
 
     const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    // An offset relation read through its record header and a tangency
-    // relation read through its primary frame, each ending in `1`.
     let mut bulk = relation_record(&[(300, 0), (301, 0)], &[], 201, 0x20_0000_0000, &[300, 301]);
     *bulk.last_mut().unwrap() = 1;
     let tangent_at = bulk.len();
@@ -520,8 +515,6 @@ fn plain_relation_reads_parent_node_without_class_members() {
 
 #[test]
 fn tangent_relation_reads_its_three_flags() {
-    // The middle flag is `1`, which the reference-marker walk reads as the
-    // presence byte of a reference and steps into the flags.
     let record = relation_record(&[(300, 1), (301, 0)], &[0, 1, 0], 201, 0x100, &[300, 301]);
     let parsed = tested_parse_classed_sketch_relation(&record, SketchRelationClass::Tangent)
         .expect("the classed parse reads the record");
@@ -584,7 +577,6 @@ fn circular_pattern_relation_reads_populated_tables_and_absent_parameters() {
     push_absent_reference(&mut class_members);
     class_members.extend_from_slice(&std::f64::consts::TAU.to_le_bytes());
     class_members.extend_from_slice(&6u32.to_le_bytes());
-    // One map entry keyed `1` holding two values, then a two-entry u32 run.
     class_members.extend_from_slice(&1u32.to_le_bytes());
     class_members.extend_from_slice(&1u64.to_le_bytes());
     class_members.extend_from_slice(&2u32.to_le_bytes());
@@ -768,9 +760,6 @@ fn rectangular_pattern_retains_nonempty_count_with_an_absent_reference() {
 fn rectangular_pattern_withholds_an_invalid_count_beside_a_null_parameter() {
     let mut class_members = vec![0, 0, 0];
     class_members.extend_from_slice(&2u32.to_le_bytes());
-    // The first counted-run reference uses the segment form. Its trailing
-    // segment value is a plausible count if a reader starts one reference
-    // early.
     class_members.push(1);
     class_members.extend_from_slice(&900u64.to_le_bytes());
     class_members.extend_from_slice(&[0, 1]);
@@ -780,8 +769,6 @@ fn rectangular_pattern_withholds_an_invalid_count_beside_a_null_parameter() {
 
     class_members.extend_from_slice(&0u32.to_le_bytes());
     push_absent_reference(&mut class_members);
-    // Together with the empty table counts and absent-reference marker,
-    // these bytes form a shifted unit vector `[0, 1, 0]`.
     class_members.extend_from_slice(&[0x00, 0xf0, 0x3f, 0, 0, 0, 0, 0]);
     class_members.extend_from_slice(&0.0f64.to_le_bytes());
     class_members.extend_from_slice(&0.0f64.to_le_bytes());
@@ -907,8 +894,6 @@ fn text_path_relation_reads_its_glyph_run_at_both_versions() {
         };
         assert_eq!(text_reference, 2);
         assert_eq!(glyph_transforms[0].rows()[0][3], 5.0);
-        // The version-0 layout has no leading byte, so reading one steps
-        // into the text reference and the run no longer closes.
         assert!(tested_parse_classed_sketch_relation(
             &record,
             SketchRelationClass::TextPath {

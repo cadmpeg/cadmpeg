@@ -559,8 +559,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
         }
         let _depth = ctx.enter_nested("identity rewrite sequence")?;
 
-        // The consuming, same-type map keeps Vec's allocation through the
-        // standard library's in-place collection path, including fallible walks.
         self.into_iter()
             .map(|value| value.rewrite_identities(ctx, map))
             .collect()

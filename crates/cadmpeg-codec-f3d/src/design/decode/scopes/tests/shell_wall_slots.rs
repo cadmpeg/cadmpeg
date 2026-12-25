@@ -215,9 +215,6 @@ fn typed_references_read_as_the_plain_slots_group_and_table() {
             DesignParameterScope::empty("f3d:test:scope#90", DesignFeatureKind::Shell, 90);
         scope
             .try_edit(|draft| {
-                // The table stores its references at the stride of their
-                // spelling; the kind follows the last reference, and the
-                // fixed tail closes the frame.
                 let (stride, tail_length) = if typed {
                     (
                         crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
@@ -448,7 +445,6 @@ fn a_scope_keeps_its_auxiliary_references() {
         }
     }
 
-    // The count at 38, its reference at 42 and the zero run at 53.
     for (offset, value) in [(38, 2), (42, 2), (53, 1), (56, 1)] {
         let mut fixture = Fixture::version_two(Some(INSIDE), None).with_empty_property_block();
         fixture.auxiliary = vec![95];

@@ -211,8 +211,6 @@ fn an_unread_profile_and_an_unresolved_operation_are_not_checked() {
     assert_no_design_finding(&fixture::document());
 }
 
-// ----------------------------------------------------------------- shared option types
-
 #[test]
 fn a_profile_holds_a_pick_of_what_profiles_are_made_of() {
     assert_finding(
@@ -308,8 +306,6 @@ fn spans_have_distinct_ends_and_nonzero_amounts() {
         "symmetric span of zero",
     );
 }
-
-// ----------------------------------------------------------------- swept solids and the loft
 
 #[test]
 fn an_extrude_draft_states_an_angle_where_its_span_allows() {
@@ -420,8 +416,6 @@ fn a_loft_has_two_stations_and_no_lone_cross_section() {
         "it needs at least 2",
     );
 }
-
-// ----------------------------------------------------------------- dress-up and holes
 
 fn fillet(sets: Vec<FilletSet>, transitions: Vec<Transition>) -> FeatureOperation {
     FeatureOperation::Fillet(Box::new(Fillet {
@@ -595,8 +589,6 @@ fn a_hole_has_a_wider_head_and_a_series_only_in_an_assembly_feature() {
     assert_finding(&with(hole(None, true)), "which is no Hole feature");
 }
 
-// ----------------------------------------------------------------- patterns and body operations
-
 fn linear(sides: Option<RunSides<Length>>, count: u32) -> PatternLayout {
     PatternLayout::Linear(linear_layout(sides, count))
 }
@@ -756,8 +748,6 @@ fn a_transformation_has_steps_and_counts_of_one_or_more() {
     assert_finding(&with(transform(vec![step], Some(copy))), "it is at least 1");
 }
 
-// ----------------------------------------------------------------- surfacing, sheet metal, meshes
-
 #[test]
 fn a_knit_joins_two_elements_and_heals_with_a_tolerance() {
     let knit = |elements, healing| {
@@ -892,8 +882,6 @@ fn a_flange_states_one_width_per_edge() {
         "has 1 widths for 2 edges",
     );
 }
-
-// ----------------------------------------------------------------- assembly operations
 
 /// Adds occurrence `key` of `prototype`, owned by `owner`.
 fn add_occurrence(ir: &mut CadIr, key: &str, prototype: &str, owner: &str) {
@@ -1149,8 +1137,6 @@ fn a_component_names_a_definition_its_scope_spans() {
     assert!(names("external"));
 }
 
-// ----------------------------------------------------------------- sketches
-
 fn point(x: f64, y: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(x, y)).unwrap()
 }
@@ -1326,8 +1312,6 @@ fn a_profile_region_has_boundaries_of_curves() {
     assert_finding(&ir, "which is no non-construction curve of the sketch");
     assert_finding(&ir, "a SketchRegion's hole boundary is empty");
 }
-
-// ----------------------------------------------------------------- stated content only
 
 fn sweep(extent: PathExtent) -> FeatureOperation {
     FeatureOperation::Sweep(Box::new(Sweep {

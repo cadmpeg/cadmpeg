@@ -275,13 +275,10 @@ fn feature_mut<'d>(ir: &'d mut CadIr, key: &str) -> &'d mut crate::design::featu
 fn rules_applied_that_are_never_in_force_together_govern_no_body_together() {
     let mut ir = grouped(apply("a", Some(0)), apply("b", Some(0)));
     assert_eq!(ruled(&ir, GOVERN), 1);
-    // "first" is suppressed in the base and in force in "large", where
-    // "second" is suppressed.
     feature_mut(&mut ir, "first").suppressed = Some(Dimension::Literal(true));
     suppressed_in_large(&mut ir, "first", false);
     suppressed_in_large(&mut ir, "second", true);
     assert_eq!(ruled(&ir, GOVERN), 0);
-    // In force in "large" too, the two govern one body there.
     suppressed_in_large(&mut ir, "second", false);
     assert_eq!(ruled(&ir, GOVERN), 1);
 }
@@ -346,10 +343,8 @@ fn a_suppressed_feature_makes_no_sheet_and_cuts_none() {
     assert_eq!(ruled(&ir, rule), 0);
     ir.design.features[0].suppressed = Some(Dimension::Literal(true));
     assert_eq!(ruled(&ir, rule), 1);
-    // The cut is suppressed wherever the sheet is.
     ir.design.features[1].suppressed = Some(Dimension::Literal(true));
     assert_eq!(ruled(&ir, rule), 0);
-    // In "large" the cut is in force and the sheet is not.
     suppressed_in_large(&mut ir, "fillet", false);
     assert_eq!(ruled(&ir, rule), 1);
 }
@@ -414,7 +409,6 @@ fn a_narrowed_delete_removes_no_sheet_whole() {
 #[test]
 fn a_feature_after_the_delete_keeps_no_sheet() {
     let rule = "design.sheet-cut-no-sheet-metal-body";
-    // wall, `then`, `last`, cut.
     let document = |then: FeatureOperation, last: FeatureOperation| {
         let mut ir = fixture::document();
         ir.design.features[0].definition.operation = wall();

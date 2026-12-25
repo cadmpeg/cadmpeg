@@ -192,12 +192,10 @@ fn assert_nodes(bytes: &[u8], expected: &[[f64; 3]]) {
 
 #[test]
 fn each_clause_lists_the_faces_around_one_end_against_their_loops() {
-    // Three edges in one set that meet at the corner (40, 0, 10).
     assert_nodes(
         include_bytes!("../../../../corpus/f3d/fillet_three_edges_at_corner.f3d"),
         &[[20.0, 0.0, 10.0], [40.0, 15.0, 10.0], [40.0, 0.0, 5.0]],
     );
-    // Three vertical edges in three sets.
     assert_nodes(
         include_bytes!("../../../../corpus/f3d/chamfer_mixed_sets.f3d"),
         &[[0.0, 0.0, 5.0], [40.0, 0.0, 5.0], [40.0, 30.0, 5.0]],

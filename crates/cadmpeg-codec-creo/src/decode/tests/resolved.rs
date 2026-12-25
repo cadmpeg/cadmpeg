@@ -198,8 +198,6 @@ fn missing_section_segment_rows_are_given_up_as_undecoded_and_a_pinned_decode_ke
     payload.extend_from_slice(&[2, 0, 0, 0, 7, 8, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2, 0xe3]);
     payload.extend_from_slice(b"dimtab_ptr\0");
     let data = build_prt("c", &[("FeatDefs", payload)]);
-    // The unread row starts after the terminator of the decoded row, and the
-    // part runs from it to the end of the definition.
     let dimensions = data
         .windows(b"dimtab_ptr\0".len())
         .position(|window| window == b"dimtab_ptr\0")

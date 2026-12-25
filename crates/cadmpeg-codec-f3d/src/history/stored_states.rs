@@ -272,8 +272,6 @@ fn compared_since(
     let archive = &cached.archive;
     let mut walker = EntityVersionWalker::new(&states, cached.active_count, &cached.archived_ids);
     let mut head = FastMap::<i64, Option<i64>>::default();
-    // The slots that the state visited last changes. With `each`, every other
-    // slot of `head` was compared at its present revision.
     let mut changed = FastSet::default();
     while let Some(index) = walker.next_step() {
         let versions = walker.versions();
@@ -732,7 +730,6 @@ impl StateReader {
         }
         let mut revisions = FastSet::default();
         let mut before_revs: FastMap<i64, Option<i64>> = FastMap::default();
-        // The state that `before_revs` holds revisions of.
         let mut anchor = None::<i64>;
         let mut walked = None::<i64>;
         let mut head = None::<Result<HeadState<'_>, String>>;
@@ -817,7 +814,6 @@ impl StateReader {
                 let at = (versions, &ambiguous);
                 let mut records = decoder.step(ctx, sink, head, at, read, &mut refusals)?;
                 if let Some(changed) = delta_changed.take() {
-                    // The candidates compare with the state walked before.
                     if walked == anchor {
                         if let (Ok(rec), Some(patch)) =
                             (&mut records, decoder.patch.borrow().as_ref())
@@ -969,7 +965,6 @@ impl StateReader {
         let mut post_stop: Vec<PostStop> = Vec::new();
         let mut walker_exhausted = false;
         let mut fell_back_to_serial = false;
-        // The plan of a wave runs ahead of the commit of its states.
         let mut plan = Refusals {
             stopped: refusals.stopped.clone(),
             unread: None,
@@ -1041,9 +1036,6 @@ impl StateReader {
                            drop_last_records: bool,
                            kept: &std::sync::atomic::AtomicUsize|
          -> Option<SegmentOutput> {
-            // The states that the sink keeps and those that the segments of a
-            // wave hold until their commit fit together in what the decode has
-            // left.
             let holds = |state: &StateRecords| {
                 let count = state.records.entity_count();
                 let before = kept.fetch_add(count, std::sync::atomic::Ordering::Relaxed);

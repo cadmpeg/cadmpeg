@@ -377,8 +377,6 @@ pub(super) fn validate_operand_group_carriers<'a>(
                                 .eq([profile.record_index])
                         })
                 });
-        // A profile group of several sketch-profile operands: each member is an
-        // operand that the scope retains as a native profile.
         let has_exact_native_profile_members = group.extrude_role()
             == Some(records::topology::extrude_selection::DesignExtrudeOperandRole::Profile)
             && ctx

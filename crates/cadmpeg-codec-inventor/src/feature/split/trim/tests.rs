@@ -161,7 +161,6 @@ fn surface_trim_refuses_unmeasured_booleans_and_body_forms() {
                 value: false,
             },
         ] {
-            // A true slot-6 Boolean is the kept side.
             if position == 4 && kind == boolean(true) {
                 continue;
             }

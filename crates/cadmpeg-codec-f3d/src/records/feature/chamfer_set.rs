@@ -222,10 +222,7 @@ impl ChamferSetLayout {
     /// The length of the frame of `set` in this layout.
     pub(crate) fn frame_length(self, set: &DesignChamferSet) -> u64 {
         const REFERENCE: u64 = 11;
-        // The first owner, the auxiliary record and the scope.
         const REQUIRED: u64 = 3 * REFERENCE;
-        // The specification kind, a zero byte, the set number, the two flags
-        // and a zero byte.
         const VALUES: u64 = 4 + 1 + 4 + 2 + 1;
         let (angle, second) = match set.spec {
             DesignChamferSetSpec::EqualDistance { .. } => (false, false),

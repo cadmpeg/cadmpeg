@@ -42,7 +42,6 @@ fn target_extents(prologue: DesignExtrudePrologue) -> [Option<u64>; 2] {
     let second = if extents[1] == TO_TARGET {
         Some(offsets[1])
     } else {
-        // The second extent of the prologue is the terminal extent word here.
         first
             .filter(|_| direction == TWO_SIDED && extents[1] == 0)
             .and_then(|first| first.checked_add(u64_from_index(payload::SECOND_SIDE_EXTENT)))

@@ -269,7 +269,6 @@ pub(crate) fn plan(
         let members = writer.package.take().unwrap_or_default();
         drop(writer);
         let body = {
-            // A USD layer holds no native record of any format.
             let mut body = ExportBody::new(
                 text.map_or_else(Vec::new, String::into_bytes),
                 cadmpeg_ir::report::export::EntityCensus {
@@ -812,8 +811,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .product_definitions
             .iter()
             .filter(|definition| {
-                // A definition nothing places, other than the root, is a
-                // top-level definition the layer holds unplaced.
                 let placements = uses.get(&definition.id).copied().unwrap_or_default();
                 let unplaced = placements == 0
                     && !definition.is_root()
@@ -856,12 +853,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 }
             }
         }
-        // The document root's bodies are the layer's own.
         let owned = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
             .flat_map(|definition| definition.bodies.iter().cloned())
             .collect();
-        // A definition is above parts when an occurrence it owns places a
-        // part, or places a definition above parts.
         let mut placers: BTreeMap<&ProductDefinitionId, Vec<&ProductDefinitionId>> =
             BTreeMap::new();
         for definition in &ir.model.product_definitions {
@@ -1048,9 +1042,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         spool: Option<&'spool dyn cadmpeg_core::decode::Spool>,
         allow_live_stream: bool,
     ) -> LayerOutcome {
-        // A root definition the source names, or one that owns bodies beside
-        // stating structure, is written as the root prim; an unnamed one is
-        // the layer itself, and its occurrences are the root prims.
         let root_definition = self
             .ir
             .model
@@ -1104,8 +1095,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let physics = !self.physics.joints.is_empty()
             || !self.ir.model.physical_materials.is_empty()
             || !self.ir.model.physics_scenes.is_empty();
-        // Write the header before any geometry. Resolve the first root name
-        // with the same reserved scopes as the scene traversal.
         let first = match roots.as_slice() {
             [root] if !orphans && !self.is_leaf(root) => {
                 Some(text::identifier(root.name.as_deref().unwrap_or(ROOT)))
@@ -1291,7 +1280,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     holds_prims,
                 };
             }
-            // Rare fallback: reassemble when placeholders or dropped prims require rewrites.
             let total: usize = chunked.chunks.iter().map(String::len).sum();
             let mut prims = String::with_capacity(total);
             for chunk in chunked.chunks {
@@ -1368,7 +1356,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             !self.unwritten.past_range_prims.contains(&path) && !cut.needing.contains(&path)
         });
         if actual != first || kilograms != (physics || !self.physics.is_empty()) {
-            // A missing or out-of-range root can change the default prim.
             let corrected = self.header(actual.as_deref(), physics || !self.physics.is_empty());
             prims.replace_range(..initial.text.len(), &corrected.text);
         }
@@ -1473,8 +1460,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     ) -> (std::borrow::Cow<'a, Occurrence>, bool, Vec<&'a Occurrence>) {
         let mut path = ancestors.to_vec();
         path.push(occurrence);
-        // An override of an instance below this one gives it its own copy of
-        // the definition.
         let expand = !occurrence.overrides.is_empty()
             || ancestors.iter().enumerate().any(|(at, ancestor)| {
                 ancestor.overrides.iter().any(|nested| {
@@ -1507,9 +1492,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .collect()
     }
 
-    // Follow the same expansion, collapse, and reference rules as occurrence().
-    // Each queued body carries its exact enclosing parent depth so parallel
-    // formatting hits Emitter::append's O(1) move path without re-indenting.
     fn queue_occurrence(
         &self,
         occurrence: &Occurrence,
@@ -1614,7 +1596,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     ) {
         let (mut effective, expand, path) = Self::effective(occurrence, ancestors);
         let definition = self.definitions.get(&occurrence.prototype).copied();
-        // The root prim stands for the root definition, which nothing places.
         if definition
             .is_some_and(|prototype| prototype.active == Some(false) && !prototype.is_root())
             || self.rolled_back_occurrences.contains(&occurrence.id)
@@ -1692,7 +1673,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }
         let shared = !expand
             && definition.is_some_and(|definition| self.shared.contains_key(&definition.id));
-        // A shared definition's occurrences are written in its prototype.
         let mut children: Vec<&'ir Occurrence> = if shared {
             Vec::new()
         } else {
@@ -2144,8 +2124,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             }
             return;
         }
-        // The body's own physics goes on the group prim, whose space is the
-        // body's when the body has no transform of its own.
         let (schemas, physics) = self.physics.body(&body.id, placement.turn);
         let mut metadata = placement.metadata.clone();
         let mut properties = placement.properties.clone();
@@ -2684,9 +2662,6 @@ impl<'ir> Writer<'ir, '_> {
                     .and_then(|id| self.group_binding_path(&tessellation_id_str, id))
             })
             .collect();
-        // The triangles of the faces that each material binds: the faces of a
-        // mesh the writer made, and the faces that triangle groups name. A
-        // group bound itself keeps its own material.
         let mut face_materials: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (face, triangles) in faces {
             if let Some(path) = self.face_binding_path(face) {
@@ -2722,8 +2697,6 @@ impl<'ir> Writer<'ir, '_> {
             if group.face.is_some() {
                 self.unwritten.group_faces += 1;
             }
-            // A group with no source identity holds the triangles that the
-            // named groups do not; it needs no subset.
             let Some(source) = group.source_id.as_deref() else {
                 continue;
             };
@@ -3164,8 +3137,6 @@ impl<'ir> Writer<'ir, '_> {
                 let meshes = self.definition_meshes(&definition.id);
                 let mut names = Names::default();
                 let primitives = self.physics.has_primitives(None, Some(id));
-                // A body named other than its prototype keeps its name on its
-                // own prim inside the prototype prim.
                 match (bodies.as_slice(), occurrences.as_slice(), meshes.as_slice()) {
                     _ if primitives => {}
                     ([body], [], []) if named_as(body, name) => {
@@ -3504,8 +3475,6 @@ impl<'ir> Writer<'ir, '_> {
                  instance or state, or behind another binding were not written"
             )));
         }
-        // The colour that a face takes from a binding goes with the material,
-        // whose losses are counted above.
         let face_colors = geometry
             .faces
             .iter()

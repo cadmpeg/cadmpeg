@@ -263,7 +263,6 @@ impl Zip64Records {
                 self.found.entry(end).or_insert(position);
             }
         }
-        // A record whose size field the window cuts is whole in the next one.
         self.scan_end =
             (start != 0).then_some(start + u64_from_index(zip64_end::PRODUCER_VERSION - 1));
         Ok(())

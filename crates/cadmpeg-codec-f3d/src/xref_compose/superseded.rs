@@ -34,7 +34,6 @@ pub(crate) fn mark(
         .iter()
         .map(|carrier| (carrier.id.as_str(), carrier))
         .collect::<BTreeMap<_, _>>();
-    // The components that the document instantiates.
     let instantiated = local
         .iter()
         .filter_map(|occurrence| {
@@ -76,7 +75,6 @@ pub(crate) fn mark(
                 !at_root && crate::xref::own_path_chain_is_placement(&pose.frame_bytes);
         }
         for pose in &mut reference.owned_poses {
-            // An element list can omit outer owners, so it can start anywhere.
             let container =
                 crate::xref::owned_path_states_chain(&pose.frame_bytes).then_some(root.root_entity);
             let owners = pose.owner_record_indices.iter().rev().copied();

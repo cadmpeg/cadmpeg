@@ -340,7 +340,6 @@ fn fit_bezier_lanes_seeded<const N: usize>(
     tolerance: f64,
 ) -> Option<(Vec<f64>, Vec<[f64; N]>)> {
     let evaluate = memoize(evaluate);
-    // A split leaves the poles of the other spans as they are.
     let mut spans = initial_spans
         .iter()
         .map(|&span| (span, None))

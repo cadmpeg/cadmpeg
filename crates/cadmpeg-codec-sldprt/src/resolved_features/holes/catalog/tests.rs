@@ -101,10 +101,8 @@ fn an_end_condition_against_the_hole_type_stays_unread() {
         record([230, 0], 2).checked().end,
         Field::Stated(EndCondition::UpToNext)
     );
-    // A blind and a through record of one through type.
     let merged = record([210, 0], 0).merge(record([210, 0], 1)).checked();
     assert_eq!(merged.end, Field::Conflicting);
-    // A through record of an unlisted type and a second form that stops.
     let merged = record([260, 0], 1)
         .merge(read(&second_form([243, 3], 0, true)))
         .checked();

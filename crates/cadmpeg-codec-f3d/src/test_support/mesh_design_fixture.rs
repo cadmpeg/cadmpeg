@@ -337,7 +337,6 @@ fn container(ordinal: u32, size: f32) -> Vec<u8> {
     let mut property = field(1, b"fusion_uuid");
     property.extend(field(3, state_guid(ordinal).as_bytes()));
     let mut registry = field(8, &property);
-    // Field 9: no face groups.
     registry.extend_from_slice(&[9 << 3, 0]);
     registry.extend(field(12, b"f14c5fd0-4831-41dc-802d-145a4a5fb6bd"));
     registry.extend(field(21, b"v"));

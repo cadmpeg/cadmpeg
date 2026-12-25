@@ -262,7 +262,6 @@ pub(crate) fn material(stage: &Stage<'_>, path: &str, issues: &mut Issues) -> Bo
         module: own.module.clone(),
     };
     read_inputs(stage, shader, &own, "", &mut surface, issues);
-    // The other contexts' shaders keep their inputs under their own name.
     for (shader, identified) in shaders {
         if surface.module.is_none() {
             surface.module.clone_from(&identified.module);
@@ -312,7 +311,6 @@ fn read_inputs(
                 surface.inputs.push((format!("{prefix}{input}"), value));
             }
             InputValue::Connected(fallback) => {
-                // A connected input's own value is its fallback.
                 if let Some(value) = fallback {
                     surface.inputs.push((format!("{prefix}{input}"), value));
                 }

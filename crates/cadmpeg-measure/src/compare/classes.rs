@@ -41,8 +41,6 @@ pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usiz
             disjoint_set::union_to_least(&mut parent, first, second);
         }
     }
-    // Every two of `n` members are compatible where their pairs number
-    // n(n - 1)/2.
     let mut pairs: BTreeMap<usize, usize> = BTreeMap::new();
     for &(first, second) in edges {
         if measurable[first] && measurable[second] {

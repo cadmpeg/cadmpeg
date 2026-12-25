@@ -85,8 +85,6 @@ pub(crate) fn project_occurrences(
             ));
         }
     }
-    // An occurrence at the document root takes its current pose: the world
-    // transform its component-path carrier stores.
     let mut current_poses = BTreeSet::new();
     let mut native_poses = 0usize;
     let place_at = |mut occurrence: Occurrence,
@@ -101,7 +99,6 @@ pub(crate) fn project_occurrences(
     };
     for (reference, occurrence) in table.references.iter().zip(root_occurrences(table)?) {
         if !has_decoded_placement(reference) {
-            // Mixed tables have no earlier placement to keep: main refused the complete table.
             if !table.derived_references.is_empty() {
                 projection.losses.push(F3dLossCode::XrefOccurrenceUnplaced.note(format!(
                     "xref {}: member {} stays native because its occurrence placement did not decode; its occurrence and member subtree are omitted",
@@ -119,7 +116,6 @@ pub(crate) fn project_occurrences(
             .as_ref()
             .and_then(|source| source.owner.as_ref().map(|owner| (source, owner)));
         let Some((source, owner)) = owner else {
-            // Several placement-alone chains select none and are already reported.
             let ambiguous = reference.placement_source.as_ref().is_some_and(|source| {
                 table
                     .ambiguous_current_poses
@@ -279,7 +275,6 @@ fn selected_root_pose(
         return current_pose(reference);
     };
     let current = reference.current_pose.as_ref();
-    // A stated owner excludes the chain of the placement alone.
     if chains.next().is_none() && (owner == RootOwner::Unresolved || current.is_none()) {
         return Some(pose_rows(first.transform));
     }
@@ -918,7 +913,6 @@ pub(crate) mod operation_pose {
                     .and_then(|id| occ_records.get(id.as_str()))
                     .filter(|(parent_stream, _)| *parent_stream == stream);
                 let Some(&(_, parent_rec)) = record else {
-                    // The root occurrence has no record.
                     if parent.native_ref.is_some() || parents.contains_key(parent_id) {
                         selection.incomplete.insert(ref_id);
                     }
@@ -980,8 +974,6 @@ pub(crate) mod operation_pose {
                 continue;
             }
             if let Some(source) = &r.placement_source {
-                // A superseded own path shows that the occurrence moved, so a table of
-                // another chain can state the pose from before the move.
                 if let Some(pose) = selection.pose(
                     &r.id,
                     (&source.stream, source.carrier_record_index),
@@ -1428,11 +1420,8 @@ pub(crate) mod operation_pose {
         };
         let mut groups = BTreeMap::<&str, Vec<usize>>::new();
         let mut unbound = BTreeSet::new();
-        // The frame of each table pose, and the poses whose container stands at a
-        // component-path record that no usable direct table of the container states.
         let mut frames = BTreeMap::new();
         let mut unconfirmed = BTreeSet::new();
-        // The container whose later move carries each table pose.
         let mut carried = BTreeMap::new();
         for (i, o) in placement.occurrences.iter().enumerate() {
             let Some(key) = o
@@ -1512,8 +1501,6 @@ pub(crate) mod operation_pose {
                         placement.world(container, true)?,
                         placement.in_frame(boundary, captured)?,
                     ) {
-                        // Both tables state the captured position. The later move of the
-                        // container carries what it contains.
                         candidate = (Some(container), pose_below(captured, matrix)?);
                         carried.insert(i, container);
                         unconfirmed.insert(i);
@@ -1624,7 +1611,6 @@ pub(crate) mod operation_pose {
             for &i in instances {
                 placed.push((i, local));
                 if own_paths.contains(key) {
-                    // A carried pose stands in the frame of the container that carries it.
                     let frame = match carried.get(&i) {
                         Some(&container) => Some(container),
                         None => placement.insertion(i, instance_scopes)?,
@@ -1822,14 +1808,12 @@ pub(crate) mod operation_pose {
             let below: &[&[u64]] = &[&[12, 13, 10]];
             assert!(places(&reference(&[&[12, 13, 10]], false), below, false));
             assert!(!places(&reference(&[&[13, 10]], false), below, false));
-            // The chain of the instance is not known.
             assert!(places(&reference(&[&[13, 10]], false), below, true));
             assert!(places(
                 &reference(&[&[14, 10]], false),
                 &[&[13, 10], &[14, 10]],
                 false
             ));
-            // A chain that names the placement alone is a pose at the root.
             assert!(!places(&reference(&[], true), below, false));
         }
 
@@ -1862,7 +1846,6 @@ pub(crate) mod operation_pose {
             let one = || vec![(&left[..], Some(&first))];
             assert_eq!(select(one(), &[], false), (Some(20), 0));
             assert_eq!(select(one(), &[&right], false), (Some(20), 0));
-            // Beside a superseded own path, only a table of the present chain.
             assert_eq!(select(one(), &[&left], true), (Some(20), 0));
             assert_eq!(select(one(), &[&right], true), (None, 1));
             assert_eq!(select(one(), &[&left, &right], true), (None, 1));
@@ -1874,7 +1857,6 @@ pub(crate) mod operation_pose {
                 ),
                 (None, 1)
             );
-            // `read` and `bind_source_roots` charge a table without a pose.
             assert_eq!(select(vec![(&left[..], None)], &[&left], false), (None, 0));
         }
 

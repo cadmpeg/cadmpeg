@@ -3150,7 +3150,6 @@ pub(super) fn parasolid_attribute_field_uses(
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_region_type,
     cadmpeg_parasolid::deltas::region::RegionType,

@@ -93,8 +93,6 @@ fn a_plate_with_aligned_holes_is_written_as_an_extrude() {
         "{:#?}",
         report.losses
     );
-    // The exterior from its last line; each hole clockwise from its last
-    // line, in the order of its first curve.
     sides_follow_curves(
         &decoded,
         &[

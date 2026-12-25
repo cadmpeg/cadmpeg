@@ -182,10 +182,6 @@ pub(crate) fn solve(
     let Some(extent) = SpineExtent::spanned(&parameters, spine.period()) else {
         return Ok(None);
     };
-    // Boundary points are projected onto the stored spine, which can stop
-    // short of where a narrowing face ends on the exact centre locus. The
-    // widened stretch covers that end; it falls back to the projected
-    // stretch where the ball does not reach both supports beyond it.
     let widened = spine.widen(extent);
     for stretch in [widened, extent] {
         if let Some(cache) = fit_stretch(stretch, &|| solve_over(ctx, inputs, &spine, stretch))? {
@@ -602,8 +598,6 @@ impl<'a> Spine<'a> {
             high = high.min(last);
         }
         let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
-        // One probe survives each golden-section step. Recompute both
-        // parameters as before, since rounding can move the surviving one.
         let mut kept = None;
         for _ in 0..PROJECTION_STEPS {
             let left = high - ratio * (high - low);
@@ -716,7 +710,6 @@ impl Solver<'_, '_> {
     /// plane normal to the spine, to the point at the radius from both
     /// supports (Newton steps on the two support distances).
     fn solve_section(&self, parameter: f64) -> Result<Option<Section>, CodecError> {
-        // Bits are monotone within each sign; include the opposite sign nearest zero.
         let key = parameter.to_bits();
         let sign = 1_u64 << 63;
         let opposite = if key < sign {

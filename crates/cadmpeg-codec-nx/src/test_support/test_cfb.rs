@@ -73,7 +73,6 @@ pub(crate) fn legacy_cfb_with_ug_payload(ug_payload: &[u8]) -> Vec<u8> {
     );
 
     assert!(ug_payload.len() <= STREAM_SECTORS * SECTOR);
-    // Stream sector 1 follows the header sector, and sectors 1 through 10 are contiguous.
     let start = 2 * SECTOR;
     file[start..start + ug_payload.len()].copy_from_slice(ug_payload);
 

@@ -80,8 +80,6 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
     if normals != 0 && normals != triangles {
         return Err(malformed("the corner normals do not cover the triangles"));
     }
-    // The counts must account for every byte, so nothing is allocated for
-    // data that is not there.
     let expected = positions
         .checked_mul(POSITION_BYTES)
         .and_then(|bytes| bytes.checked_add(triangles.checked_mul(TRIANGLE_BYTES)?))

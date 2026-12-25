@@ -206,7 +206,6 @@ fn separate_states_its_flags_and_type_where_its_other_settings_are_zero() {
             registration: Ok(0),
         },
     });
-    // The last word of the fixture's settings is not zero.
     assert!(parsed.operation().is_none());
     for (settings, expected) in [
         (&[0; 12], (0, 0, 0)),

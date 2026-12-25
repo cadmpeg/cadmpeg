@@ -212,8 +212,6 @@ impl DecodedProceduralSurface {
                         angles,
                         (parameters != angles).then_some(parameters),
                         None,
-                        // The source turns along the first parameter unless it
-                        // is transposed, and the construction along the second.
                         !transposed,
                         None,
                     )

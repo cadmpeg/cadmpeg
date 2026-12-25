@@ -44,8 +44,6 @@ fn a_mirrored_map_is_a_similarity_that_states_its_mirror() {
 
 #[test]
 fn the_deviation_counts_unequal_lengths_and_skew() {
-    // Column lengths 1 and 1 + 2e-6: the squares differ from their mean by
-    // 8e-6 / 3 at most.
     let stretched = map([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0 + 2.0e-6]]);
     let deviation = 8.0e-6 / 3.0;
     assert!(stretched.similarity(0.99 * deviation).is_none());
@@ -69,7 +67,6 @@ fn a_flat_map_has_a_best_scale_and_a_zero_map_has_none() {
 
 #[test]
 fn the_largest_stretch_is_the_largest_singular_value() {
-    // The shear [[1, 1], [0, 1]] stretches by the golden ratio.
     let golden = f64::midpoint(1.0, 5.0_f64.sqrt());
     let shear = map([[1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
     assert!((shear.largest_stretch() - golden).abs() <= EPS_ROUNDING);
@@ -96,7 +93,6 @@ fn a_proper_rigid_transform_is_its_own_nearest_rigid_transform() {
 
 #[test]
 fn a_rounded_rotation_becomes_the_nearest_rotation() {
-    // Each coefficient to four decimals, as a text file states it.
     let exact = turned(1.0);
     let rounded = map(exact.map(|row| row.map(|value| (value * 1.0e4).round() / 1.0e4)));
     assert!(!rounded.is_proper_rigid());
@@ -113,8 +109,6 @@ fn a_rounded_rotation_becomes_the_nearest_rotation() {
 
 #[test]
 fn the_nearest_rotation_of_a_symmetric_stretch_is_the_identity() {
-    // The polar factor of a symmetric positive definite matrix is the
-    // identity.
     let stretch = map([[1.03, 0.01, 0.0], [0.01, 0.98, -0.02], [0.0, -0.02, 1.01]]);
     let rigid = stretch.nearest_rigid(0.1).expect("a small stretch");
     let identity = Transform::identity().with_translation(stretch.translation());

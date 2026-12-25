@@ -266,7 +266,6 @@ fn forks_draw_their_charges_from_one_pool() {
     let committed = ctx.fork_prefix(16, &items, |ctx, &item| {
         ctx.charge_entities(item + 1, "item entities").ok()
     });
-    // Items 0..=3 keep 1 + 2 + 3 + 4 = 10 entities; item 4 cannot.
     assert!(committed.len() <= 4);
     assert_eq!(
         ctx.budget.state().entities,
@@ -837,8 +836,6 @@ fn both_tiers_stop_at_the_earliest_uncommitted_item() {
 
 #[test]
 fn concurrent_heavy_items_run_beside_normal_items_and_nested_forks() {
-    // Each heavy item waits for a normal item to start, and each normal
-    // item for a heavy item: neither tier can wait for the other to end.
     let started = Mutex::new((0, 0));
     let changed = std::sync::Condvar::new();
     let meet = |heavy: bool| {
@@ -956,7 +953,6 @@ fn a_nested_wait_does_not_block_on_its_own_admission_window() {
     pool.join(4, &mark, || {
         started.wait();
     });
-    // One worker passes the hook and three stay in it.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while parked::ARRIVED.load(Ordering::SeqCst) < 4 {
         assert!(std::time::Instant::now() < deadline, "workers never idled");
@@ -985,15 +981,12 @@ fn a_nested_wait_does_not_block_on_its_own_admission_window() {
                         std::thread::sleep(Duration::from_millis(500));
                     };
                     pool.join(1, &task, || {
-                        // The released worker steals the nested copy, so this
-                        // worker waits and takes a queued item copy.
                         parked::release(1);
                         nested.recv().unwrap();
                     });
                 }
                 Some(item)
             },
-            // The calling thread takes no item before the only free worker.
             Some(|_: &DecodeContext<'_>| {
                 inside.recv().unwrap();
                 Some(())

@@ -176,8 +176,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
         ring_kind,
         Ring::CurvelessOnItsVertex | Ring::CurvelessWithLength
     ) {
-        // The plane is moved to have its origin at the corner, so the pcurve
-        // point (0, 0) lifts to the corner.
         let face_id = source.geometry.loops[loop_index].face.clone();
         let surface_id = source
             .geometry
@@ -314,7 +312,6 @@ fn writer_leaves_an_edge_collapsed_to_one_vertex_out_of_its_loop() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
     assert_eq!((plain.faces, plain.vertex_loops), (6, 0));
     assert!(plain.losses.is_empty(), "{:?}", plain.losses);
-    // The collapsed edge and its carrier are left out without a loss.
     assert_eq!(written(&cube_with_a_collapsed_edge(Ring::Beside)), plain);
     let kept = written(&cube_with_a_collapsed_edge(Ring::BetweenVertices));
     assert_ne!(

@@ -20,7 +20,6 @@ fn other_frames_outside_the_map_stay_unread() {
         class_tag: *b"388",
     };
     for (carrier, relation_length, form, frame_length) in [
-        // Marked-shifted matrix with the 76-byte tail.
         (
             compact.clone(),
             57,
@@ -30,7 +29,6 @@ fn other_frames_outside_the_map_stay_unread() {
             },
             392,
         ),
-        // Fourteen-zero and marked matrix with the 76-byte tail.
         (
             compact.clone(),
             57,
@@ -51,7 +49,6 @@ fn other_frames_outside_the_map_stay_unread() {
             },
             388,
         ),
-        // Fourteen-zero matrix with the 77- and 78-byte tails.
         (
             compact.clone(),
             57,
@@ -72,7 +69,6 @@ fn other_frames_outside_the_map_stay_unread() {
             },
             390,
         ),
-        // Identity prologues with other tails.
         (identity_carrier(), 57, identity, 260),
         (
             identity_carrier(),
@@ -155,7 +151,6 @@ fn each_tail_form_charges_a_note_naming_its_stored_length_and_frame() {
         assert!(losses[0].message.contains(text), "{}", losses[0].message);
         assert!(losses[0].message.contains("(DR-4360)."));
     }
-    // A mapped frame decodes without the note.
     let (bytes, scope, _) = fixture(
         &compact_carrier(2, TRANSFORM),
         57,
@@ -181,9 +176,6 @@ fn each_tail_form_charges_a_note_naming_its_stored_length_and_frame() {
 
 #[test]
 fn tail_form_frames_name_the_relation_of_the_frame_they_are_read_as() {
-    // The 394-byte frame is read as the 404-byte frame, whose relation is 58
-    // bytes; the 403-byte frame is read as the 393-byte frame, whose relation
-    // is 57 bytes.
     let (bytes, scope, _) = fixture(
         &compact_carrier(2, TRANSFORM),
         57,
@@ -202,10 +194,6 @@ fn tail_form_prologue_reads_from_its_bytes() {
     let carrier = compact_carrier(2, TRANSFORM);
     let (bytes, scope, scope_at) = fixture(&carrier, 57, SHIFTED_MATRIX);
     assert!(tail_form(&bytes, &scope).is_some());
-    // Prologue offsets of the shifted matrix head: the head bytes, the zero
-    // bytes after the identity, the relation marker and target, its zero
-    // tail, the matrix markers, the null GUID, and the three zero bytes
-    // before the reference table.
     for (offset, value) in [
         (11, 1),
         (20, 0),
@@ -224,11 +212,9 @@ fn tail_form_prologue_reads_from_its_bytes() {
         changed[scope_at + offset] = value;
         assert!(tail_form(&changed, &scope).is_none(), "byte {offset}");
     }
-    // A matrix that is not a rigid transform.
     let mut changed = bytes.clone();
     changed[scope_at + 54..scope_at + 62].copy_from_slice(&2.0_f64.to_le_bytes());
     assert!(tail_form(&changed, &scope).is_none());
-    // A truncated frame.
     for end in [scope_at + 30, scope_at + 100, scope_at + 250] {
         assert!(tail_form(&bytes[..end], &scope).is_none(), "end {end}");
     }
@@ -236,10 +222,8 @@ fn tail_form_prologue_reads_from_its_bytes() {
 
 #[test]
 fn typed_prologue_variants_need_the_typed_relation_of_the_scope() {
-    // The relation names another scope.
     let (bytes, scope) = typed_fixture(true, true, Some(TRANSFORM), 31);
     assert!(tail_form(&bytes, &scope).is_none());
-    // The relation reference of the prologue names another type.
     let (mut bytes, scope) = typed_fixture(true, true, Some(TRANSFORM), 30);
     let scope_at = usize::try_from(scope.byte_offset()).unwrap();
     bytes[scope_at + 50] ^= 2;
@@ -291,7 +275,6 @@ fn only_a_one_reference_component_insert_scope_is_read_as_a_mapped_frame() {
     let mut reference = vec![1];
     reference.extend_from_slice(&20_u32.to_le_bytes());
     reference.extend_from_slice(&[0; 6]);
-    // Another family.
     let mut other = carrier.clone();
     let relation = &bytes[carrier.len()..usize::try_from(scope.byte_offset()).unwrap()];
     other.extend_from_slice(relation);
@@ -305,7 +288,6 @@ fn only_a_one_reference_component_insert_scope_is_read_as_a_mapped_frame() {
         87,
     );
     assert!(tail_form(&other, &scope).is_none());
-    // Two references.
     let mut second = vec![1];
     second.extend_from_slice(&21_u32.to_le_bytes());
     second.extend_from_slice(&[0; 6]);
@@ -328,8 +310,6 @@ fn a_404_byte_reading_with_two_carrier_placements_has_no_construction() {
         tail: 78,
         ..SHIFTED_MATRIX
     };
-    // Two equal transforms before one role, and one transform before many
-    // roles: each gives more than one placement.
     let mut two_transforms = Vec::new();
     indexed_header(&mut two_transforms, *b"298", 10);
     for _ in 0..2 {
@@ -396,8 +376,6 @@ fn class_334_carrier() -> Vec<u8> {
 
 #[test]
 fn a_393_reading_needs_a_carrier_matrix_before_the_role() {
-    // A legacy carrier with identity flag `1` stores no matrix; the scope
-    // stores the identity matrix that the carrier implies.
     let (mut bytes, scope, scope_at) = fixture(&identity_carrier(), 57, SHIFTED_MATRIX);
     let translation_z_at = scope_at
         + crate::layout::component_insert_matrix_scope_404_prefix::TRANSFORM
@@ -411,8 +389,6 @@ fn a_393_reading_needs_a_carrier_matrix_before_the_role() {
 
 #[test]
 fn a_395_reading_needs_a_carrier_matrix_after_the_role() {
-    // Under the class pair `283` / `262` the carrier is a class-`334`
-    // record, which stores no matrix.
     let (bytes, mut scope, _) = fixture(
         &class_334_carrier(),
         57,
@@ -436,8 +412,6 @@ fn typed_frames_with_the_fourteen_zero_head_are_not_read() {
     {
         let (mut bytes, scope) = typed_fixture(true, matrix, carrier_matrix, 30);
         assert!(tail_form(&bytes, &scope).is_some());
-        // The `01` of the marked head becomes zero: fourteen zero bytes with
-        // the same stored lengths.
         let marker_at = usize::try_from(scope.byte_offset()).unwrap()
             + crate::layout::component_insert_typed_matrix_scope_584_prefix::ZERO_PREFIX
             + 9;

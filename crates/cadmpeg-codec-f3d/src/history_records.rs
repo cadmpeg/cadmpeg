@@ -153,7 +153,6 @@ impl AsmHistory {
                         AsmHistoryRecordFraming::Framed { index, .. } => *index,
                         AsmHistoryRecordFraming::Opaque { .. } => 0,
                     };
-                    // Non-edges also disqualify a duplicate index.
                     let revision = record
                         .revision_id
                         .filter(|_| record.name() == "edge")
@@ -2802,7 +2801,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_stream_size, i64, "stream_size");
 cadmpeg_core::named_optional_field!(deserialize_edge_sample_tangent, Vector3, "tangent");
 cadmpeg_core::named_optional_field!(deserialize_edge_sample_bounds, [Point3; 2], "bounds");

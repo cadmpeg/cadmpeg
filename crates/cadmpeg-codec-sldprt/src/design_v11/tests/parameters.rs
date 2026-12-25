@@ -853,8 +853,6 @@ fn a_contested_bound_scalar_gives_no_value() {
     use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
     use cadmpeg_ir::scalar::{Angle, Length};
 
-    // D1's earlier reading is an angle and D2's archive walk types its
-    // scalar a length; the class token of each bound scalar is contested.
     let (_, parameters, notes) = parameters_with_scalars(
         br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
@@ -915,8 +913,6 @@ fn an_archive_class_that_differs_from_the_stated_class_gives_no_value() {
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
     use cadmpeg_ir::scalar::Length;
 
-    // The archive walk types both bound scalars as lengths. D1's record
-    // states an angle; D2's states a length.
     let (_, parameters, notes) = parameters_with_scalars(
         br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
@@ -1050,7 +1046,6 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
     };
     let angle = Some((Quantity::ANGLE, 30.4f64.to_radians()));
 
-    // Two places: `6` is 6.00, which 6.4183 mm does not show; `6.42` is.
     let (_, parameters, notes) = read(Some(2));
     for (name, want) in [
         ("D1", None),
@@ -1075,12 +1070,10 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
         note.message
     );
 
-    // Four places: `6.42` is 6.4200, which 6.4183 mm does not show.
     let (_, parameters, _) = read(Some(4));
     assert!(close(value(&parameters, "D2"), None));
     assert!(close(value(&parameters, "D3"), length(8.0)));
 
-    // No places, or none stated: the display's own last place.
     for places in [Some(0), None] {
         let (_, parameters, _) = read(places);
         assert!(
@@ -1107,8 +1100,6 @@ fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
                 <Dimension Name="D2">6.42</Dimension>
             </Feature>
         </Keywords>"#;
-    // The decoder's values carry no length, so only the bound scalars'
-    // records can make the dimensions lengths.
     let real = || Stored::Real(0.006_418_3.try_into().unwrap());
     let bound = [
         ("Sketch1", "D1", real(), Some("scalar-d1")),
@@ -1160,12 +1151,10 @@ fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
         }
     };
 
-    // Two places: `6` is 6.00, which 6.4183 mm does not show; `6.42` is.
     let parameters = read(Some(2));
     assert!(!reading(&parameters, "D1"), "{parameters:#?}");
     assert!(reading(&parameters, "D2"), "{parameters:#?}");
 
-    // None stated: the display's own last place, which 6.4183 mm shows.
     let parameters = read(None);
     assert!(reading(&parameters, "D1"), "{parameters:#?}");
     assert!(reading(&parameters, "D2"), "{parameters:#?}");
@@ -1319,8 +1308,6 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         listed(&parameters, "D5").definition,
         text("\"wall\"", "wall")
     );
-    // A global set to a count is one reference, stated with no value to test
-    // it against, as an equation-manager line that is one reference is.
     assert_eq!(
         listed(&parameters, "count").kind,
         Some(ValueKind::Quantity(Quantity::REAL))
@@ -1330,7 +1317,6 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         listed(&parameters, "count").definition,
         neutral_definition("$0", &[&listed(&parameters, "D6").id])
     );
-    // Two dimensions of the one unread kind, one set to the other.
     assert!(
         matches!(&listed(&parameters, "D7").kind, Some(ValueKind::Native(_))),
         "{:?}",
@@ -1344,7 +1330,6 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         listed(&parameters, "D8").definition,
         text("\"D7@Pattern\"", "D7")
     );
-    // D7's bare number holds no value, which its own note names.
     let as_text = losses
         .iter()
         .filter(|loss| {
@@ -1416,8 +1401,6 @@ fn a_reference_in_an_inch_document_states_its_product_in_inches() {
         &[],
         Some(UnitSymbol::In),
     );
-    // 5 inches is the stored 127 mm; the same text read in millimetres
-    // would disagree with it.
     assert_eq!(
         listed(&parameters, "D1").definition,
         neutral_definition("$0 * 1[in]", &[&listed(&parameters, "wall").id])
@@ -1444,8 +1427,6 @@ fn scalars_one_number_apart_state_one_length_and_further_apart_none() {
         value: None,
         class: None,
     };
-    // D1's scalars differ in the last bit; D2's by 5e-6 relative, though
-    // the display shows both.
     let next = f64::from_bits(0.0375f64.to_bits() + 1);
     let named = [
         ("Sketch1", "D1", shown(0.0375)),

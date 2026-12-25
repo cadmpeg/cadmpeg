@@ -155,8 +155,6 @@ pub(crate) fn project(
             )?,
             None => own_placement,
         };
-        // A mesh whose model-space placement is unknown is stated at its own
-        // placement, or at its stored coordinates where that is unknown too.
         if transform.is_none() {
             unplaced_loss(ctx, losses, mesh.id.as_str())?;
         }
@@ -182,8 +180,6 @@ pub(crate) fn project(
         else {
             continue;
         };
-        // The copies of an array place its meshes; its own occurrence repeats
-        // them.
         let Some(prototype) = scene
             .prototype(occurrence)
             .filter(|prototype| *prototype != record.object)

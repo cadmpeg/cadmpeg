@@ -72,8 +72,6 @@ fn a_canvas_states_its_image_and_its_frame_in_millimetres() {
             NonBlankString::new(ASSET).unwrap()
         )))
     );
-    // The origin corner lies at (-2, -1) cm of the plane at (1, 2, 3) cm,
-    // whose axes are x and z.
     for (name, expected) in [
         ("origin_x", -10.0),
         ("origin_y", 20.0),
@@ -192,7 +190,6 @@ fn a_decal_states_its_image_its_faces_and_its_size() {
             _ => panic!("expected a literal"),
         };
         let placement = placement(&stated);
-        // The larger side of the image is 200 pixels.
         assert!(near(extent(&placement.width), root_two * 20.0));
         assert!(near(extent(&placement.height), root_two * 10.0 * 0.5));
     }

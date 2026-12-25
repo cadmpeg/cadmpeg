@@ -229,8 +229,6 @@ fn a_face_that_a_later_feature_trims_stays_one_face() {
     let ir = result.ir();
     no_unresolved_selection(&result);
     assert_fillet_edges(ir, "Fillet3", &[[PLUS_X, PLUS_Y]]);
-    // The cut takes the corner of the top face and leaves one face, which the
-    // signature of both sketches still names.
     assert_eq!(faces_at(ir, TOP).len(), 1);
     assert_sketch_on(ir, "Sketch4", TOP);
     assert_sketch_on(ir, "Sketch6", TOP);
@@ -243,8 +241,6 @@ fn a_face_that_a_later_feature_splits_is_not_one_of_its_pieces() {
     assert_fillet_edges(ir, "Fillet3", &[[PLUS_X, PLUS_Y]]);
     let pieces = faces_at(ir, TOP);
     assert_eq!(pieces.len(), 2);
-    // Neither sketch lies on one piece: both are unread, and the decode says
-    // why.
     for feature in ["Sketch4", "Sketch6"] {
         assert!(sketch_face(ir, feature).is_none(), "{feature}");
     }
@@ -258,8 +254,6 @@ fn a_face_that_a_later_feature_splits_is_not_one_of_its_pieces() {
     for loss in losses {
         assert!(loss.message.contains("split into 2 faces"), "{loss:?}");
     }
-    // Each piece is named as a piece of the face the signature names, by the
-    // cut that made it, and the two names differ.
     let mut names = Vec::new();
     for piece in pieces {
         let Some(TopoName::Split {
@@ -284,15 +278,11 @@ fn a_face_that_a_later_feature_splits_is_not_one_of_its_pieces() {
         names.push(*wall);
     }
     names.sort_unstable();
-    // The pieces lie against the walls of the cut, the first and the third
-    // lateral faces of its sketch.
     assert_eq!(names, [1, 3]);
 }
 
 #[test]
 fn the_front_face_is_the_start_cap_and_the_back_face_the_end_cap() {
-    // Reversed extrusion, sketch on the end face: the end face lies on the
-    // negative side of the plane of the sketch.
     let end_of_reversed = ([0.0, 0.0, -1.0], [0.0, 0.0, -10.0]);
     let start_of_reversed = ([0.0, 0.0, 1.0], [0.0, 0.0, 0.0]);
     let end_of_normal = ([0.0, 0.0, 1.0], [0.0, 0.0, 10.0]);
@@ -312,7 +302,6 @@ fn the_front_face_is_the_start_cap_and_the_back_face_the_end_cap() {
     assert_eq!(role_at(ir, end_of_normal), Some(GenerationRole::End));
     assert_eq!(role_at(ir, start_of_normal), Some(GenerationRole::Start));
 
-    // A sketch on the start face of the reversed extrusion.
     let result = decode(T05C);
     let ir = result.ir();
     no_unresolved_selection(&result);
@@ -365,7 +354,6 @@ fn each_side_of_an_extrusion_names_the_sketch_line_it_was_swept_from() {
         let PlanarCurve::Line { start, end } = generating_curve(ir, expected) else {
             panic!("a line");
         };
-        // The sketch lies on the XY plane, so both ends lie on the face.
         let (normal, through) = expected;
         for at in [start.get(), end.get()] {
             let offset = [at.u - through[0], at.v - through[1], 0.0];

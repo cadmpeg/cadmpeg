@@ -358,7 +358,6 @@ fn compute_edge_projection(
     let stored = range.get();
     let mut parameters = stored;
     let mut projected = 0;
-    // Each end off the line, and whether its projection supersedes it.
     let mut off = Vec::new();
     for (end, found) in ends.into_iter().enumerate() {
         let Some((vertex, point)) = found else {

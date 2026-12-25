@@ -419,7 +419,6 @@ fn a_long_chain_of_consuming_features_has_the_bodies_of_each_link() {
 
 #[test]
 fn outputs_of_a_producer_cycle_do_not_depend_on_query_order() {
-    // 1 and 2 consume each other; 3 consumes both, and 2 also consumes 4.
     let features = consuming_features(&[(1, &[2]), (2, &[1, 4]), (3, &[1, 2]), (4, &[])]);
     let scan = crate::test_support::empty_container_scan();
     let mut ir = CadIr::empty();

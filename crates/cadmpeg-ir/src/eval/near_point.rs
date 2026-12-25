@@ -169,16 +169,11 @@ pub(super) fn nurbs_surface_parameter_and_point_near_point(
                     *slot = v;
                 }
                 let mut grid = CoarseGrid::take(surface);
-                // Which of the searches on a surface fills a kept grid
-                // depends on the timing of the threads, so no search pays
-                // for it.
                 let grid_admission = if grid.surface.is_some() {
                     admission::EvaluationAdmission::Standard
                 } else {
                     admission
                 };
-                // A node whose lower bound exceeds the best distance found
-                // cannot be the first minimum, so it is not evaluated.
                 let mut bounds = [0.0_f64; COARSE_NODES];
                 let hull = grid
                     .hull

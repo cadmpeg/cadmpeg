@@ -1292,7 +1292,7 @@ fn standard_curve_support_has_predecessor(brep: &[u8], face_count: usize, start:
 /// invalid payload.
 pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<SurfaceGeometry> {
     let mut view = View::over_retained(brep);
-    view.seek(prefix.pos + 3)?; // skip `00 33 <kind>`
+    view.seek(prefix.pos + 3)?;
     match prefix.kind {
         AnalyticSurfaceKind::Sphere => {
             // sphere: cx cy cz radius
@@ -1393,7 +1393,7 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
                 ),
             )))
         }
-        AnalyticSurfaceKind::Plane => None, // plane: parameters in a separate bridged record.
+        AnalyticSurfaceKind::Plane => None,
     }
 }
 
@@ -1536,7 +1536,6 @@ mod tests {
                 .into_iter()
                 .map(super::StandardSurfaceRecord::Analytic)
                 .collect::<Vec<_>>();
-        // A different population repeats the tag outside the admitted roster.
         bytes.extend_from_within(..);
         let normals = std::collections::HashMap::from([(
             1,
@@ -1794,9 +1793,7 @@ mod tests {
             }
             bytes.push(0xff);
         }
-        // Single-count lookup withholds repeated cardinality.
         assert_eq!(super::standard_vertex_roster(&bytes, 2), None);
-        // Positional multi-population pairing binds both rosters cleanly.
         assert_eq!(
             super::pair_standard_vertex_rosters(&bytes, &[2, 2]),
             vec![Some(vec![10, 11]), Some(vec![20, 21])]

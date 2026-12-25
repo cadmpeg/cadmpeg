@@ -752,7 +752,6 @@ pub(super) fn carrier(
                 if agrees(first, second) {
                     return Some(first);
                 }
-                // The solved vertex replaces a stored end on which the charts differ.
                 let solved = endpoints
                     .into_iter()
                     .find(|end| agrees(first, *end) || agrees(second, *end));

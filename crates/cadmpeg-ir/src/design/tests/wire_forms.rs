@@ -107,11 +107,9 @@ fn an_omitted_optional_field_refuses_null_and_unknown_fields_are_refused() {
     assert_eq!(to_value(&state), json!({"of": tool}));
     refuses::<StateRef>(&json!({"configuration": null, "of": tool}).to_string());
     refuses::<StateRef>(&json!({"of": tool, "colour": 3}).to_string());
-    // An internally tagged enum.
     refuses::<Boolean>(r#"{"kind": "apply", "op": {"kind": "cut"}, "targets": null}"#);
     refuses::<Boolean>(r#"{"kind": "apply", "op": {"kind": "cut"}, "extra": 1}"#);
     refuses::<Boolean>(r#"{"kind": "new_body", "extra": 1}"#);
-    // An adjacently tagged enum.
     refuses::<TopoName>(
         r#"{"kind": "root", "value": {"container": "test:design:container#1"}, "extra": 1}"#,
     );

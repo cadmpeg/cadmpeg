@@ -836,10 +836,9 @@ pub(crate) fn synthetic_f3d(include_smbh: bool) -> Vec<u8> {
         zip.write_all(&synthetic_smbh()).unwrap();
     }
 
-    // A history-less .smb (header only, no history partition).
     let mut smb = synthetic_smbh();
     smb[39..47].copy_from_slice(&2u64.to_le_bytes());
-    smb.truncate(60); // header prefix only, no history partition
+    smb.truncate(60);
     zip.start_file(format!("{folder}/Breps.BlobParts/Body1.smb"), stored)
         .unwrap();
     zip.write_all(&smb).unwrap();

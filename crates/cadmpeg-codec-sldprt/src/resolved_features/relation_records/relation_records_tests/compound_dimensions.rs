@@ -33,8 +33,6 @@ fn compound_refused_dimension_lane(display: f64, reach: f64) -> (FeatureInputLan
         .find(|name| name.id == lane.scalars[1].name)
         .unwrap()
         .offset;
-    // The declaration ends at prefix +2, where the relation-class token
-    // would end; it is the marker, the u16 length and the name.
     let prefix = crate::layout::feature_input_scalar_class_prefix::LEN
         - crate::layout::feature_input_scalar_class_prefix::ZERO;
     let end = name - u64::try_from(prefix).unwrap();

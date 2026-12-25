@@ -209,7 +209,6 @@ fn later_pad_joins_the_body_that_owns_it() {
 fn the_first_active_pad_after_a_suppressed_one_starts_the_body() {
     let suppressed =
         r#"<Property name="Suppressed" type="App::PropertyBool"><Bool value="true"/></Property>"#;
-    // The state after `Pad2` holds the solid that `Pad3` joins.
     let result = decode_with_shape(
         &[
             ("PartDesign::Body", "Part"),

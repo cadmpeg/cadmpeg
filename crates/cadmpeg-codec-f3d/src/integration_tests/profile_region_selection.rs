@@ -429,8 +429,6 @@ fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() 
 
 #[test]
 fn a_selection_beside_an_outside_curve_reports_the_island_absence_assumption() {
-    // A periodic NURBS across the corner (1, 1): the box of its poles spans u
-    // and v from 0.915, so the square's sides cross the box.
     let corner = |u: f64, v: f64| Point2::new(1.2 + 0.285 * u, 1.2 + 0.285 * v);
     let outside = SketchGeometry::Curve(PlanarCurve::Nurbs(
         cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -539,8 +537,6 @@ fn counted_members_name_each_coincident_uncut_circle_once() {
 
 #[test]
 fn a_counted_member_flag_states_a_traversal_against_the_curve_direction() {
-    // A 4 x 3 rectangle with one profile loop, and a diagonal from its
-    // lower-left corner that ends on the top side at (2, 3).
     let geometry = vec![
         line((0.0, 0.0), (4.0, 0.0)),
         line((4.0, 0.0), (4.0, 3.0)),
@@ -608,7 +604,6 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
         .iter()
         .any(|note| note.code == F3dLossCode::FeatureExtrudeProfileGroupNative.kind()));
 
-    // A mixed group (missing region selection or different sketch) is not composable.
     let mut no_region = second.clone();
     no_region.region_selection = None;
     assert!(
@@ -626,8 +621,6 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
         ])
     );
 
-    // A same-sketch group where one operand fails to resolve stays Native, and
-    // one loss gives the reason.
     let (_, _, _, bad_scope) = fixture_with_flags(square_and_circles(), &[&[0]], &[(99, false)]);
     let mut bad_operand = bad_scope.extrude_profile().unwrap().clone();
     bad_operand.scope_reference_ordinal = 1;
@@ -685,7 +678,6 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
 
 #[test]
 fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
-    // Loop 0 holds loop 2, and loop 2 holds loop 1.
     let (sketch, entities, curves, _) = fixture_with(
         vec![
             circle((0.0, 0.0), 9.0),
@@ -888,9 +880,6 @@ fn the_own_rings_of_a_profile_leave_the_shared_budget_to_the_next_one() {
             })
             .collect::<Vec<_>>()
     };
-    // Without a placement no Sketch belongs to the rings, and they are not
-    // read. The least budget that reads both profiles is then the need of the
-    // other readings.
     let (mut short, mut enough) = (0, 1_000_000);
     assert_ne!(read(short, &[]), [2, 1]);
     assert_eq!(read(enough, &[]), [2, 1]);
@@ -1006,7 +995,6 @@ fn disjoint_loops_select_only_witnessed_loop_independent_of_curve_order() {
 
 #[test]
 fn open_curves_and_other_sketch_entities_stay_unresolved() {
-    // Open L-shape does not bound any closed region.
     let open = vec![line((0.0, 0.0), (2.0, 0.0)), line((2.0, 0.0), (2.0, 2.0))];
     let (sketch, entities, curves, scope) = fixture_with(open, &[], &[1, 2]);
     let profile = bound_fixture((sketch, entities, curves, scope));
@@ -1018,7 +1006,6 @@ fn open_curves_and_other_sketch_entities_stay_unresolved() {
         "open curves must stay unresolved, got {profile:?}"
     );
 
-    // Closed square whose entity belongs to another sketch stays unresolved.
     let closed = vec![
         line((0.0, 0.0), (2.0, 0.0)),
         line((2.0, 0.0), (2.0, 2.0)),
@@ -1110,9 +1097,6 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
         native_ref: None,
     };
 
-    // Positive: top horizontal carrier primary_id=10 was split into two collinear segments
-    // (10, 101) and (10, 102) on two adjacent squares, while the member still names stale
-    // (10, 99). The unique right-hand square matching concrete curves [13, 14, 15] resolves.
     let entities = vec![
         entity(10, 101, line((0.0, 2.0), (2.0, 2.0))),
         entity(10, 102, line((2.0, 2.0), (4.0, 2.0))),
@@ -1150,7 +1134,6 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
     assert!(outer_boundary.iter().any(|u| u.entity == expected_split));
     assert!(!outer_boundary.iter().any(|u| u.entity == left_split));
 
-    // Negative: two parallel non-collinear segments sharing primary_id=20 MUST stay unresolved.
     let parallel_entities = vec![
         entity(20, 101, line((0.0, 2.0), (2.0, 2.0))),
         entity(20, 102, line((0.0, 2.5), (2.0, 2.5))),

@@ -243,7 +243,6 @@ fn relation(record: &Value) -> Option<Relation> {
         "ball" => motion(JointMotion::Ball, Vec::new())?,
         "parallel" => JointKind::Parallel,
         "perpendicular" => JointKind::Perpendicular,
-        // The tilt of B's z from the mated position, about their common x.
         "angle" => JointKind::Angle {
             angle: record
                 .get("angle")
@@ -332,8 +331,6 @@ impl super::Walk<'_, '_> {
             if !known.contains(&component_id) || !seen.insert(component_id) {
                 continue;
             }
-            // The design is the root file's definition, which holds no
-            // identity of its own; a component is stored in that file.
             let storage = if component_id == 0 {
                 Storage::File {
                     document: ExternalDocument {
@@ -392,7 +389,6 @@ impl super::Walk<'_, '_> {
         known: &BTreeSet<u64>,
         outcome: &mut Outcome,
     ) -> Result<(), CodecError> {
-        // The occurrence ids along each hidden path, outermost first.
         let hidden: Vec<Vec<u64>> = document
             .get("visibility")
             .and_then(|visibility| visibility.get("hidden_occurrences"))
@@ -422,7 +418,6 @@ impl super::Walk<'_, '_> {
         }
         let mut placed = BTreeSet::new();
         let mut owner: BTreeMap<u64, Vec<OccurrenceId>> = BTreeMap::new();
-        // The components each component places, to refuse a cycle.
         let mut places: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
         let mut unplaced = 0_usize;
         let mut unread = 0_usize;
@@ -537,8 +532,6 @@ impl super::Walk<'_, '_> {
             .iter()
             .map(|occurrence| (&occurrence.id, occurrence))
             .collect();
-        // The connector of one side, and whether a component above its
-        // occurrence has several placements: the record names no copy.
         let operand = |origin: &Value| -> Option<(JointConnector, bool)> {
             let occurrence = origin.get("occurrence")?.as_u64()?;
             let occurrence = placed.get(&make::occurrence_id(&occurrence.to_string()))?;

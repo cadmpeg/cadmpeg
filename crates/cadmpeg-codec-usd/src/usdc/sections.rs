@@ -153,7 +153,6 @@ fn tokens<'a>(
         let compressed = view.req_take_child(compressed)?;
         expand(ctx, compressed, Size::Exact(uncompressed))?
     };
-    // Each token is at least its terminating zero byte.
     let declared = chars
         .counted(declared, 1)
         .ok_or_else(|| malformed("the token count exceeds the token bytes"))?;
@@ -348,7 +347,6 @@ fn uncompressed_paths(
 ) -> Result<(), CodecError> {
     let padded = version < UNPADDED_RECORDS;
     let mut view = section;
-    // Pending items: the reader position and the parent path.
     let mut stack: Vec<(usize, Option<usize>)> = vec![(view.position(), None)];
     let mut visited = 0_usize;
     while let Some((position, parent)) = stack.pop() {
@@ -427,7 +425,6 @@ fn compressed_paths<'a>(
     let indices = compressed_u32(ctx, &mut view, encoded)?;
     let elements = compressed_i32(ctx, &mut view, encoded)?;
     let jumps = compressed_i32(ctx, &mut view, encoded)?;
-    // Pending runs: the item index and the parent path.
     let mut stack: Vec<(usize, Option<usize>)> = vec![(0, None)];
     let mut visited = 0_usize;
     while let Some((start, parent)) = stack.pop() {
@@ -501,8 +498,6 @@ fn paths<'a>(
     tokens: usize,
 ) -> Result<Vec<Option<PathNode>>, CodecError> {
     let mut view = section;
-    // Each path is at least one coded integer of each of the three
-    // sequences, or one item header.
     let total = if version < COMPRESSED_STRUCTURE {
         count(
             &mut view,

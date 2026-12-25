@@ -114,7 +114,6 @@ struct InferredEdgeAccuracy {
 #[derive(Clone)]
 struct Use {
     edge: usize,
-    // Increasing curve parameter order.
     vertices: [(usize, Point3); 2],
     curve: NurbsCurve,
     pcurve: PcurveGeometry,

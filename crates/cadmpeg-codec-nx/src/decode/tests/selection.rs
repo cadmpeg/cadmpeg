@@ -694,8 +694,6 @@ fn metadata_fallback_does_not_retain_discarded_geometry_unknown_copies() {
     let file = prt_with_partition(&stream);
     let one_copy = cadmpeg_core::decode::u64_from_index(stream.len());
     let mut options = DecodeOptions::default();
-    // The retained allowance holds the final metadata copy, with less than
-    // one further payload copy of slack.
     options.policy.limits.max_retained_bytes = 2 * one_copy - 1;
 
     let result = NxCodec

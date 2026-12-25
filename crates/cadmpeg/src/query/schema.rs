@@ -290,8 +290,6 @@ fn sidecar(json: bool) -> Result<()> {
 /// Prints one struct schema as a `field  type  required  description` table.
 fn print_type_table(element: &Value, defs: &Map<String, Value>) {
     let Some(properties) = element.get("properties").and_then(Value::as_object) else {
-        // Arena elements that are not plain structs (e.g. an enum): fall back
-        // to the compact one-line description of the whole type.
         println!("type\t{}", cell(&type_label(element, defs)));
         return;
     };
@@ -351,7 +349,6 @@ fn type_label(node: &Value, defs: &Map<String, Value>) -> String {
         return format!("{name}{suffix}");
     }
     if let Some(any_of) = node.get("anyOf").and_then(Value::as_array) {
-        // A `null` arm marks a list element or map value that may be `null`.
         let labels: Vec<String> = any_of
             .iter()
             .filter(|branch| branch.get("type").and_then(Value::as_str) != Some("null"))
@@ -376,14 +373,12 @@ fn type_label(node: &Value, defs: &Map<String, Value>) -> String {
     match node.get("type").and_then(Value::as_str) {
         Some("array") => {
             let items = node.get("items").map_or("any".to_owned(), |items| {
-                // Item labels stay shallow: name only, no enum expansion.
                 ref_name(items).map_or_else(|| type_label(items, defs), str::to_owned)
             });
             format!("array<{items}>")
         }
         Some(name) => name.to_owned(),
         None => match node.get("type").and_then(Value::as_array) {
-            // ["string", "null"] style nullable primitives.
             Some(list) => {
                 let names: Vec<&str> = list
                     .iter()
@@ -455,8 +450,6 @@ fn common_tag(variants: &[Value], defs: &Map<String, Value>) -> Option<(String, 
                 values.push(constant.to_owned());
                 continue;
             }
-            // A variant that is itself a union of the same tag contributes its
-            // own tag values: a union nested to keep one wire flat.
             let Some((nested_tag, nested_values)) = ref_name(variant)
                 .and_then(|name| defs.get(name))
                 .and_then(|nested| {

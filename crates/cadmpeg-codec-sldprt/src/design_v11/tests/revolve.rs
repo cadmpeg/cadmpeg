@@ -923,7 +923,6 @@ fn the_drawn_part_of_each_profile_curve_decides_the_side_of_a_surface_axis() {
     use cadmpeg_ir::scalar::{Angle, Length};
     let angle = |degrees: f64| Angle::new(degrees.to_radians()).unwrap();
     let length = |value: f64| Length::new(value).unwrap();
-    // The whole circle passes 3 left of the axis `u = 0`.
     let arc = |start: f64, end: f64| {
         SketchGeometry::try_from(Geometry::Arc {
             center: Point2::new(2.0, 10.0),
@@ -1064,9 +1063,6 @@ fn a_revolve_that_adds_material_after_a_body_states_no_boolean() {
 
 #[test]
 fn a_revolve_after_only_planes_an_axis_an_origin_and_a_sketch_is_a_new_body() {
-    // The one revolve is the part's only member that can hold a body, so the
-    // design states it as a new body whatever its stored operation form, and
-    // names nothing unread.
     for sketch_first in [true, false] {
         let unstated = Turn {
             op: None,
@@ -1139,8 +1135,6 @@ fn a_derived_axis_on_the_selected_construction_line_states_that_line_and_its_cho
     let origin = resolved.origin.get();
     let direction = *resolved.direction.as_raw();
     let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
-    // The centreline of `with_centreline` runs from (0, -5) to (0, 25) in the
-    // sketch: the chord starts at one of its ends and runs along the line.
     let origin = Vector3::new(origin.x, origin.y, origin.z);
     let (start, end) = if at(origin, Vector3::new(0.0, -5.0, 0.0)) {
         (Vector3::new(0.0, -5.0, 0.0), Vector3::new(0.0, 25.0, 0.0))

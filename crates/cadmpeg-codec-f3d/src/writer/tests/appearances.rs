@@ -280,8 +280,6 @@ fn other_color() -> Option<cadmpeg_ir::topology::Color> {
 fn an_edit_of_one_of_several_selected_appearances_declines_the_patch() {
     for (guids, fragment) in [
         ([LOWER_CASE, UPPER_CASE], "shares its visual token"),
-        // No appearance has the token of the generated assignment, and both
-        // have its preset.
         (
             [LOWER_CASE, "99999999-2222-3333-4444-555555555555"],
             "changes the appearance that material assignment",

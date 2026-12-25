@@ -217,8 +217,6 @@ mod tests {
 
     #[test]
     fn four_admitted_frames_compose_to_a_rigid_placement() {
-        // Each frame deviates from orthonormal by about 2e-9 per Gram entry,
-        // the admission bound of a unit frame.
         let skew = 1.0e-9;
         let frame = transform([
             [1.0 + skew, skew, 0.0, 1.0],

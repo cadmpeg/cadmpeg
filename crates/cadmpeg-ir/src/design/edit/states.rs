@@ -395,8 +395,6 @@ impl<'t> ReachGraph<'t> {
         let mut indexed: Vec<Indexed<'t>> = Vec::with_capacity(count);
         let mut ids: Vec<&'t str> = Vec::with_capacity(count);
         let mut record_slots: Vec<u32> = Vec::with_capacity(count);
-        // The parent pointers of records that a later record of the same id
-        // replaced in `slots`.
         let mut replaced_raw: Vec<(u32, &'t str)> = Vec::new();
         let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| -> Result<(), EditError> {
             hashed += 1;
@@ -513,8 +511,6 @@ impl<'t> ReachGraph<'t> {
             }
         }
         let mut reached_count = 0_usize;
-        // Demand-driven BFS: read `record.names()` only for visited slots
-        // instead of pre-scanning unvisited records across the full document.
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
@@ -580,8 +576,6 @@ fn reach_in_blocks<'t>(
         .checked_mul(4)
         .is_some_and(|q| q < topology.bodies.len())
     {
-        // Demand-driven BFS: read `record.names()` only for visited slots
-        // instead of pre-scanning unvisited records across the full document.
         let walked = graph.walk(bodies)?;
         return Ok(Reach {
             whole: walked.reached_count == num_slots,
@@ -644,7 +638,6 @@ fn reach_in_blocks<'t>(
             });
             if let Err(error) = visited {
                 failed.push((at, error));
-                // A refusal fuses the session; the next record reads in a new one.
                 ctx = session()?;
             }
             ends.push(names.len());

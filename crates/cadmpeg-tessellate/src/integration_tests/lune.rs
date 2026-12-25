@@ -35,9 +35,6 @@ pub(super) fn sphere_less_a_lune() -> (CadIr, FaceId) {
     push_surface(&mut ir, "sphere", SolvedSurfaceGeometry::Sphere(sphere));
     let poles = [Point3::new(0.0, 0.0, -r), Point3::new(0.0, 0.0, r)];
     push_corners(&mut ir, &poles);
-    // A meridian at longitude `u` is the circle in the plane through `z`
-    // at that longitude, whose parameter runs from the south pole at
-    // `3π/2` to the north pole at `5π/2`.
     let meridian = |u: f64| {
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(

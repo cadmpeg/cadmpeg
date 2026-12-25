@@ -113,8 +113,6 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
         let result = super::corpus_decode(bytes);
         let ir = wire(result.ir());
         assert_eq!(rows(&ir["geometry"]["bodies"]).len(), current);
-        // The record of the consumed solid names its Body container, and that
-        // container names the root component.
         let codes = result
             .report()
             .losses
@@ -128,8 +126,6 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
         ] {
             assert!(!codes.contains(&inferred), "{codes:?}");
         }
-        // The current mesh bodies carry the geometry of a design whose solids
-        // are all consumed.
         for untransferred in ["geometry.not-transferred", "topology.not-transferred"] {
             assert!(!codes.contains(&untransferred), "{codes:?}");
         }
@@ -141,7 +137,6 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
         assert!(!codes.contains(&"history.states-unread"), "{codes:?}");
         for evaluation in rows(&ir["design"]["evaluations"]) {
             let owners = &evaluation["content"]["delta"]["owners"];
-            // A null entry removes the body from the owners of the base state.
             assert!(
                 owners
                     .as_object()

@@ -465,7 +465,6 @@ fn write_files_for_the_native_check() {
     let mut output = Vec::new();
     plan.write_to(&mut output).unwrap();
     std::fs::write(dir.join("formula.sc"), output).unwrap();
-    // Generated from the model alone, without its source.
     let mut decoded = EditableDecodeResult::from(
         SolidcraftCodec
             .decode(&mut Cursor::new(&json), &full())

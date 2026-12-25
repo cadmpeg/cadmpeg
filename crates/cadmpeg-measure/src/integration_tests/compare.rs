@@ -365,9 +365,6 @@ fn a_nested_override_places_its_instance() {
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::products::{NestedOverride, Occurrence, ProductDefinition, Storage};
-    // The root places a subassembly at the identity; the subassembly
-    // places the part at x = 5, which an override of the subassembly
-    // occurrence moves to x = 9.
     let nested = |override_x: Option<f64>| {
         let mut ir = placed_cubes(&[Transform::identity()]);
         let part = ir.model.occurrences[0].prototype.clone();

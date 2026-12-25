@@ -178,7 +178,6 @@ fn assert_maps_the_circle(brep: &ProjectedBrep, major: f64, minor: f64, circle: 
 
 #[test]
 fn an_inner_sheet_circle_takes_the_inner_sheets_latitude() {
-    // (rho + R)^2 + z^2 = r^2 at radius 2 and height 3 for R = 2 and r = 5.
     let circle = coaxial_circle(3.0, 2.0);
     let brep = coaxial_circle_fixture(torus(2.0, 5.0), circle);
     let (u, v, _, _) = derived_lines(&brep)[0];
@@ -190,7 +189,6 @@ fn an_inner_sheet_circle_takes_the_inner_sheets_latitude() {
 
 #[test]
 fn an_outer_sheet_circle_keeps_the_outer_sheets_latitude() {
-    // (rho - R)^2 + z^2 = r^2 at radius 6 and height 3 for R = 2 and r = 5.
     let circle = coaxial_circle(3.0, 6.0);
     let brep = coaxial_circle_fixture(torus(2.0, 5.0), circle);
     let (u, v, _, _) = derived_lines(&brep)[0];
@@ -207,8 +205,6 @@ fn a_circle_on_neither_sheet_withholds_the_derived_pcurve() {
 
 #[test]
 fn a_circle_on_a_ring_torus_keeps_its_own_latitude() {
-    // R = 5 and r = 2 hold one sheet only, so the inner-sheet test cannot
-    // admit a circle that lies off it.
     let circle = coaxial_circle(1.0, 5.0 + 3.0_f64.sqrt());
     let brep = coaxial_circle_fixture(torus(5.0, 2.0), circle);
     let (u, v, _, _) = derived_lines(&brep)[0];
@@ -219,8 +215,6 @@ fn a_circle_on_a_ring_torus_keeps_its_own_latitude() {
 
 #[test]
 fn a_reversed_parameter_frame_mirrors_the_latitude_and_moves_the_azimuth() {
-    // Both sheets of the self-intersecting torus R = 2 and r = 5 at height 3,
-    // and one circle on the ring torus R = 5 and r = 2.
     for (major, minor, height, radius, azimuth, latitude) in [
         (2.0, 5.0, 3.0, 2.0, 0.0, 3.0_f64.atan2(4.0)),
         (2.0, 5.0, 3.0, 6.0, PI, 3.0_f64.atan2(-4.0)),
@@ -305,8 +299,6 @@ fn a_line_that_leaves_the_cone_has_no_pcurve() {
 
 #[test]
 fn a_circle_on_the_far_nappe_of_a_cone_takes_the_opposite_azimuth() {
-    // The radius 1 + v at v = -3 is -2, so the angle u states the point at
-    // u + pi of the circle.
     let circle = coaxial_circle(-3.0, 2.0);
     let brep = face_curve_fixture(unit_cone(), SolvedCurveGeometry::Circle(circle), None);
     let lines = derived_lines(&brep);

@@ -149,8 +149,6 @@ fn path_pattern_settings_link_their_typed_records_and_offsets() {
     let mut moved_flag = settings();
     moved_flag.flipped.as_mut().unwrap().offset = 1_079;
     assert_eq!(finding_count(&native(moved_flag, vec![319, 333], 3)), 1);
-    // Two references before the controls move the distance type, and an offset
-    // between two references is no distance type.
     for (offset, findings) in [(1_178, 0), (1_177, 1), (1_145, 1)] {
         let mut listed = settings();
         listed.total_extent.as_mut().unwrap().offset = offset;

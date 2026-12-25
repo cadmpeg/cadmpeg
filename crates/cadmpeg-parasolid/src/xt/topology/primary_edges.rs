@@ -188,8 +188,6 @@ fn body_records(
         if let Some(res_linear) = res_linear {
             resolutions.insert(node.index(), res_linear);
         }
-        // A record whose fields the schema does not frame reads no
-        // plausible resolution pair, and its body type byte is not read.
         let framed = node
             .real("res_size")
             .zip(res_linear)
@@ -555,7 +553,6 @@ fn node_selection(
     let mut ownership = Vec::new();
     let mut supported = Vec::new();
     let mut mesh_bodies = BTreeSet::new();
-    // Every record of one kind uses its first declaration.
     let mut layouts =
         std::collections::HashMap::<_, _, cadmpeg_ir::index::FastBuildHasher>::default();
     let mut bodies = BTreeMap::new();
@@ -604,8 +601,6 @@ fn node_selection(
             .entry(node.kind())
             .or_insert_with(|| node.has_base_layout());
         if matches!(kind, NodeKind::Body | NodeKind::Region) {
-            // Ownership identity needs the span, kind, and XMT. The payload
-            // field contract belongs to typed projections.
             if kind == NodeKind::Body && !base {
                 if !node.has_mesh_body_layout() {
                     continue;

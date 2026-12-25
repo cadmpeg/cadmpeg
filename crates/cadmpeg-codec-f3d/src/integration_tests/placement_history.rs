@@ -146,8 +146,6 @@ fn an_allowance_that_skips_history_binding_keeps_the_placements() {
     let bound = decode_bound(&bytes);
     let mut outcomes = Vec::new();
     let mut skipped = None;
-    // Search down from the full charge, where an allowance first falls short
-    // of the binding estimate.
     for (allowance, outcome) in below_full_charge(&bytes, bound.retained_bytes * 2, 128).rev() {
         match outcome {
             Ok(decoded) if binding_skipped(&decoded.result) => {
@@ -259,8 +257,6 @@ fn unadmitted_membership_places_the_body_once_at_its_stored_frame() {
             .iter()
             .filter(|occurrence| occurrence.prototype == definition.id)
             .collect::<Vec<_>>();
-        // A model without occurrences stays flat; otherwise the definition
-        // has one identity occurrence in the root definition.
         if model.occurrences.is_empty() {
             assert!(stored.is_empty());
         } else {
@@ -403,8 +399,6 @@ fn no_physical_model_requires_every_body_map_pair_to_be_history_only() {
     const BLOB: &str = "BREP.module.smbh";
     const NO_PHYSICAL_MODEL: &str = "No physical model BREP was selected";
     const EMPTY_SELECTION: &str = "the selected model has no surfaces";
-    // A live selector that names no body leaves the blob empty, so the reported
-    // outcome depends on the pair predicate alone.
     for (pairs, listed, expected, absent) in [
         (
             &[(99, 350, Some(false)), (42, 351, Some(true))][..],
@@ -636,9 +630,7 @@ fn a_body_that_the_consumed_run_omits_reports_its_assumed_end() {
     };
     for (container, run, listed, bodies, assumed) in [
         (Container::Lists(&[]), Some(&[][..]), true, 0, true),
-        // No timeline lists the scope, so it ends the body at no item.
         (Container::Lists(&[]), Some(&[][..]), false, 0, false),
-        // The run names the body, or does not read.
         (
             Container::Lists(&[]),
             Some(&[BODY_CONSUMER_NODE][..]),
@@ -647,7 +639,6 @@ fn a_body_that_the_consumed_run_omits_reports_its_assumed_end() {
             false,
         ),
         (Container::Lists(&[]), None, true, 0, false),
-        // A body in the current model ends at no item.
         (Container::Lists(&[350]), Some(&[][..]), true, 1, false),
     ] {
         let (bulk, meta) = history_only_pairs_with_consumer(

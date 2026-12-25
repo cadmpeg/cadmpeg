@@ -84,7 +84,6 @@ fn an_assembly_component_does_not_absorb_the_assemblys_bodies() {
         ),
     );
 
-    // The child owns no geometry, so any body it lists was absorbed from the assembly.
     assert!(
         child.bodies.is_empty(),
         "the component absorbed {} body(ies) from the assembly that places it: {:?}",

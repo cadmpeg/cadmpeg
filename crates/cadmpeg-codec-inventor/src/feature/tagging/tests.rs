@@ -386,7 +386,6 @@ fn tagging_derived_result_closes_only_when_the_step_touches_no_part_solid() {
         assert_eq!(count_of(&closed, 1, Some(effect)), 0, "{effect:?}");
     }
     assert_eq!(count_of(&closed, 1, None), 0);
-    // The effect belongs to the derived feature, not the Tagging feature.
     assert_eq!(
         count_of(&closed, 0, Some(StepEffect::NoPartSolidTouched)),
         0
@@ -448,7 +447,6 @@ fn tagging_derived_result_closes_only_when_the_step_touches_no_part_solid() {
         0
     );
 
-    // Tagging before the derived feature.
     let reversed = FeatureInventory {
         features: vec![
             feature_at(0, &[0x8000_0002]),
@@ -466,7 +464,6 @@ fn tagging_derived_result_closes_only_when_the_step_touches_no_part_solid() {
         0
     );
 
-    // A derived label with no derived feature record does not close.
     assert_eq!(
         count_of(&inventory(true), 0, Some(StepEffect::NoPartSolidTouched)),
         0

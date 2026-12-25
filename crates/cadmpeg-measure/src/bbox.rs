@@ -444,7 +444,6 @@ mod tests {
         use crate::context::Eval;
         use crate::test_support::builders::service_context;
 
-        // A cubic on a helical control polygon with two interior knots.
         let points = (0..6)
             .map(|i| {
                 let t = f64::from(i);

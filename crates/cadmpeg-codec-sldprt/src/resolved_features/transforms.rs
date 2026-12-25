@@ -283,8 +283,6 @@ fn affine_sketch_frame_marker_transform(
         normal[0] * u_axis[1] - normal[1] * u_axis[0],
     ];
     let origin = [origin.x, origin.y, origin.z];
-    // The resolved frame holds finite axes and origin; the product axis is
-    // computed and can overflow.
     if !(v_axis.into_iter().all(f64::is_finite) && quantum.is_finite() && quantum > 0.0) {
         return None;
     }

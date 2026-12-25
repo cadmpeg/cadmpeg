@@ -217,7 +217,6 @@ fn a_truncated_rule_or_another_version_is_refused() {
         let read = |bytes| read(View::over_retained(bytes), version, &types, |_| None);
         assert!(read(&bytes[..]).is_some());
         assert!(read(&bytes[..bytes.len() - 1]).is_none());
-        // Inside the entries.
         assert!(read(&bytes[..120]).is_none());
     }
     assert!(values(Rule::new(2), 0).is_none());

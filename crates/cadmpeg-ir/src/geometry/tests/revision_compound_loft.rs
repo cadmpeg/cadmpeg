@@ -14,7 +14,6 @@ use crate::math::Vector3;
 use crate::scalar::PositiveI64;
 use cadmpeg_core::serde_erase::json;
 
-// One value per float field family the construction carries.
 struct Fields {
     extra: Option<[f64; 2]>,
     support_bounds: [Option<f64>; 4],
@@ -45,7 +44,6 @@ fn curve() -> CurveId {
     CurveId::mint("synthetic:test:curve#cloft").expect("valid identity")
 }
 
-// `extra` is stored by the table form only; type 211 has no row to carry it.
 fn profile(fields: &Fields) -> Vec<LoftProfileMember> {
     vec![LoftProfileMember {
         profile: LoftPathCurve {
@@ -84,8 +82,6 @@ fn path(fields: &Fields) -> LoftPath {
     }
 }
 
-// The fields are private, so the wire mirror is the only input `admit`
-// accepts and the only shape the deserializer builds.
 fn stored(fields: &Fields) -> RevisionCompoundLoftConstructionWire {
     RevisionCompoundLoftConstructionWire {
         revision: PositiveI64::new(1).expect("positive revision"),
@@ -220,9 +216,6 @@ fn the_revision_compound_loft_admits_the_full_positive_revision_lane() {
 
 #[test]
 fn the_revision_compound_loft_admission_refuses_a_non_finite_scalar() {
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {

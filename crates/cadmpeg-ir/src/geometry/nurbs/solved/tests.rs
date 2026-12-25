@@ -247,8 +247,6 @@ fn a_placed_curve_has_the_spline_of_its_basis_placed() {
         )
         .expect("a circle"),
     );
-    // A shear with unequal scales, which no circle or ellipse of the same
-    // parameter keeps.
     let transform = Transform::affine([
         [2.0, 0.5, 0.0, 10.0],
         [0.0, 3.0, 0.0, -4.0],

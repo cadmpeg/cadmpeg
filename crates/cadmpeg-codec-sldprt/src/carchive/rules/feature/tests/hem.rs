@@ -91,7 +91,6 @@ fn a_hem_ends_at_the_named_object_after_its_fields() {
 
 #[test]
 fn the_second_child_of_a_hem_is_not_read_as_a_pointer() {
-    // The second child's class tag names no class, and a pointer read there would stop.
     let mut fields = vec![0; FIELDS_LEN];
     fields[..2].copy_from_slice(&(0x8000 | UNKNOWN_CLASS).to_le_bytes());
     let (bytes, next) = hem_bytes(2, &fields);

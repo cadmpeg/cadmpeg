@@ -30,8 +30,6 @@ fn face_count(ir: &Value, body: &str) -> usize {
 
 #[test]
 fn a_role_0x8_group_names_the_chosen_bodies_of_a_hole() {
-    // Fusion: participantBodies = [P1, P2, P3]. The hole goes through P1 (7
-    // faces), ends in P2 (8 faces), and does not reach the box P3 (6 faces).
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/hole_participants_edited.f3d"
     ));

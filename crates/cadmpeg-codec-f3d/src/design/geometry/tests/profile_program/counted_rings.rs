@@ -448,9 +448,6 @@ fn arc_entity(
 
 #[test]
 fn counted_coincident_unequal_lines_resolve() {
-    // A rectangle (-2..2, 0..3) whose bottom edge overlaps a longer line
-    // (-4..4, y=0) and a medium line (-3..3, y=0), with a small circle centered
-    // at (0, 1) radius 2 intersecting y=0 at (-sqrt(3), 0) and (+sqrt(3), 0).
     let id = SketchId::mint("synthetic:test:id#coincident-lines").unwrap();
     let entities = vec![
         line_entity(&id, "long", (-4.0, 0.0), (4.0, 0.0)),
@@ -461,9 +458,6 @@ fn counted_coincident_unequal_lines_resolve() {
         circle_entity(&id, "hole", (0.0, 1.0), 2.0),
     ];
     let sketch = sketch_with_loops(id, &[]);
-    // Wait: select the top pocket above y=0 excluding the disc of radius 2:
-    // long: cuts at -3, -2, -sqrt(3), +sqrt(3), +2, +3 -> 7 pieces (piece 2 and 6? no: -3..-2=2, -2..-sqrt3=3, -sqrt3..+sqrt3=4, +sqrt3..+2=5, +2..+3=6).
-    // Even simpler: without the middle circle intersecting y=0, let left/right be (-2,0)->(-2,3) and (2,0)->(2,3).
     let id2 = SketchId::mint("synthetic:test:id#coincident-lines-simple").unwrap();
     let simple = vec![
         line_entity(&id2, "long", (-4.0, 0.0), (4.0, 0.0)),
@@ -473,8 +467,6 @@ fn counted_coincident_unequal_lines_resolve() {
         line_entity(&id2, "right", (2.0, 3.0), (2.0, 0.0)),
     ];
     let sk2 = sketch_with_loops(id2, &[]);
-    // long cuts: -3, -2, 2, 3 => 5 pieces; middle piece is 3 of 5.
-    // med cuts: -2, 2 => 3 pieces; middle piece is 2 of 3.
     let ring = vec![
         (&simple[0], false, [3, 5]),
         (&simple[1], false, [2, 3]),
@@ -490,9 +482,6 @@ fn counted_coincident_unequal_lines_resolve() {
 
 #[test]
 fn counted_coincident_arc_and_circle_resolve() {
-    // A U-bracket meeting a circle of radius 5 centered at (0, 4) at (-3, 0) and (3, 0).
-    // Top arc runs from atan2(-4, 3) around top (0) to atan2(-4, -3), coinciding
-    // with the full circle across two fragments if a centerline cuts at pi/2 or without.
     let id = SketchId::mint("synthetic:test:id#coincident-arc-circle").unwrap();
     let a0 = (-4.0f64).atan2(3.0);
     let a1 = std::f64::consts::TAU + (-4.0f64).atan2(-3.0);
@@ -506,8 +495,6 @@ fn counted_coincident_arc_and_circle_resolve() {
         line_entity(&id, "l_left", (-8.0, 0.0), (-3.0, 0.0)),
     ];
     let sketch = sketch_with_loops(id, &[]);
-    // circle cut at (3, 0) & (-3, 0) => 2 pieces: piece 1 wraps 0 (top), piece 2 is bottom.
-    // arc coincides with top, split by circle seam at (5, 4) => [1, 2] and [2, 2].
     let ring = vec![
         (&entities[0], true, [1, 2]),
         (&entities[1], true, [1, 2]),
@@ -534,8 +521,6 @@ fn counted_coincident_mixed_direction_member_resolves() {
         line_entity(&id, "left", (0.0, 5.0), (0.0, 0.0)),
     ];
     let sketch = sketch_with_loops(id, &[]);
-    // Coincident fragment `long(false)` + `bottom(true)`: supply `long` matching its
-    // fragment direction and `bottom` with opposite flag (covered via `names_entity`).
     let ring = vec![
         (&entities[0], false, [2, 3]),
         (&entities[1], false, [1, 1]),
@@ -550,8 +535,6 @@ fn counted_coincident_mixed_direction_member_resolves() {
 
 #[test]
 fn inscribed_circle_four_corners_with_tangent_roundoff_and_node_at_zero_resolve() {
-    // Four tangent lines around a circle whose bottom and right tangencies miss
-    // exact zero discriminant by a few ULPs, with the right tangency at angle 0.
     let id = SketchId::mint("synthetic:test:id#inscribed-circle-corners").unwrap();
     let r = 2.0_f64;
     let eps = 4.0 * f64::EPSILON * r;
@@ -592,7 +575,6 @@ fn inscribed_circle_four_corners_with_tangent_roundoff_and_node_at_zero_resolve(
         .assumptions
         .holds(RingAssumptions::COINCIDENT_CIRCLE_PIECE));
 
-    // Reversing ring order and member order within a ring yields the same count.
     let mut reordered = rings;
     reordered.reverse();
     for ring in &mut reordered {
@@ -602,7 +584,6 @@ fn inscribed_circle_four_corners_with_tangent_roundoff_and_node_at_zero_resolve(
         .expect("reordered corners around inscribed circle resolve");
     assert_eq!(selected_reordered.regions.len(), 4);
 
-    // A genuine gap outside IEEE-754 roundoff must not invent a tangency.
     let mut gapped = entities;
     gapped[4] = line_entity(&sketch.id, "right", (r + 1.0e-3, r), (r + 1.0e-3, -r));
     let bad_ring = vec![
@@ -635,7 +616,6 @@ fn coincident_triangle_with_endpoint_roundoff_resolves_and_real_gap_stays_unreso
     assert_eq!(selected.regions.len(), 1);
     assert!(selected.assumptions.holds(RingAssumptions::COINCIDENT));
 
-    // Pulling the top line short by more than roundoff must leave it unresolved.
     let mut gapped = entities;
     gapped[2] = line_entity(&sketch.id, "top", (0.0, 8.0), (4.0 - 1.0e-3, 8.0));
     let bad_ring = vec![
@@ -682,7 +662,6 @@ fn concentric_annulus_with_wrapped_coincident_hole_circles_resolves() {
         }
     }
 
-    // Mismatched hole radius must stay unresolved.
     let mut bad = entities;
     bad[2] = circle_entity(&sketch.id, "hole-b", (0.0, 0.0), 3.5);
     let bad_rings = vec![
@@ -705,7 +684,6 @@ fn multi_region_twin_circle_pi_cancellation_resolves_with_assumption_flag() {
     ];
     let sketch = sketch_with_loops(id, &[]);
     let rings = vec![
-        // Left cap: twin circles use pieces 3/5 and 4/5 to cancel the assumed node at pi.
         vec![
             (&entities[2], true, [1, 2]),
             (&entities[4], true, [1, 1]),
@@ -715,7 +693,6 @@ fn multi_region_twin_circle_pi_cancellation_resolves_with_assumption_flag() {
             (&entities[0], false, [4, 5]),
             (&entities[1], false, [4, 5]),
         ],
-        // Right cap: twin circles use piece 1/5 which does not touch pi.
         vec![
             (&entities[2], true, [2, 2]),
             (&entities[0], false, [1, 5]),
@@ -731,7 +708,6 @@ fn multi_region_twin_circle_pi_cancellation_resolves_with_assumption_flag() {
         .assumptions
         .holds(RingAssumptions::COINCIDENT_CIRCLE_PIECE));
 
-    // Dropping piece 4/5 leaves the assumed pi node unpaired and must be rejected.
     let mut unpaired = rings;
     unpaired[0].retain(|(entity, _, words)| !(entity.id() == entities[0].id() && *words == [4, 5]));
     assert!(counted_selection(&sketch, &entities, &unpaired).is_none());

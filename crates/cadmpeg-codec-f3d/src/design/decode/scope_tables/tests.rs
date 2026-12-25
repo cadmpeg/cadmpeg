@@ -236,7 +236,6 @@ fn the_tables_of_several_timeline_contexts_state_their_entries_together() {
         identities_of,
         BTreeMap::from([(100, 10), (101, 10), (102, 11), (200, 12)])
     );
-    // The two tables give the identity 102 to different scopes.
     let (contradicted, ..) = attached(Tables {
         identities: identities(&[(102, 11)]),
         second_identities: identities(&[(102, 12)]),

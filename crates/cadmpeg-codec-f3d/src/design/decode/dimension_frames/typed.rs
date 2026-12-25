@@ -345,8 +345,6 @@ fn parse_typed_dimension_frame(
         return None;
     }
 
-    // The primary part ends with the owner reference, the u32 member count,
-    // the typed members, and one zero byte.
     let member_count = count - 1;
     let members_at = paired_byte_offset
         .checked_sub(1)?

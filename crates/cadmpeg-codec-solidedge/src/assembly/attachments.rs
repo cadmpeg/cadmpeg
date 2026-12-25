@@ -454,7 +454,6 @@ mod tests {
             },
         );
         let mut data = stream(7, 3, 1, &[first, second]);
-        // Trailing embedded relative moniker after the footer does not affect parsing.
         push_moniker(&mut data, 1, b"nested.par", 0xFFFF, None);
         let table = read(&data).unwrap();
         assert_eq!(
@@ -507,7 +506,6 @@ mod tests {
             },
         );
         let tail_start = first.len() - 36;
-        // Replace the tail word with an unknown value and embed a moniker CLSID inside it.
         first[tail_start..tail_start + 4].copy_from_slice(&99_u32.to_le_bytes());
         first[tail_start + 4..tail_start + 20].copy_from_slice(&file_moniker::CLSID_VALUE);
         let second = site_entry(
@@ -528,7 +526,6 @@ mod tests {
         );
         assert!(read(&stream(5, 2, 0, &[first, second])).is_none());
 
-        // Header occurrence count mismatch is rejected.
         let one = site_entry(
             5,
             &SiteSpec {
@@ -547,7 +544,6 @@ mod tests {
         );
         assert!(read(&stream(5, 2, 0, &[one])).is_none());
 
-        // Conflicting duplicate site identifier is rejected.
         let dup_a = site_entry(
             5,
             &SiteSpec {
@@ -601,12 +597,10 @@ mod tests {
                 named_tail: None,
             },
         );
-        // Set the absolute moniker's extension size word to a disagreeing value.
         let size_at = 16 + 2 + 4 + b"C:\\a.par\0".len() + 2 + 2 + file_moniker_extension::SIZE;
         bad_abs[size_at..size_at + 4].copy_from_slice(&10_u32.to_le_bytes());
         assert!(read(&stream(5, 1, 0, &[bad_abs])).is_none());
 
-        // Relative moniker with a broken 0xDEAD extension is also refused.
         let mut bad_rel = site_entry(
             5,
             &SiteSpec {

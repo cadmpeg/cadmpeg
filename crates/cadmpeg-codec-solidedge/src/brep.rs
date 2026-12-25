@@ -753,17 +753,11 @@ pub(crate) fn project(
                 BodyKind::General
             }
         };
-        // A primary partition holds the body in its own coordinates and
-        // states no instance for it. An instance reference has no read
-        // transform, so the body keeps those coordinates and the placement is
-        // charged.
         if ptr(body, "ref_instance").is_some() {
             losses.push(SolidEdgeLossCode::BodyPlacementUnread.note(
                 "a body names an instance whose transform is not read; the body keeps the coordinates of its partition",
             ));
         }
-        // CADIR states no construction role for a body. The role stays in the
-        // loss so that a consumer does not read the body as design geometry.
         let stated = stated_role(&roles, body.index(), displays);
         if stated.is_some_and(|(_, older)| older) {
             losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(format!(
@@ -776,9 +770,6 @@ pub(crate) fn project(
             matches!(*number, ROLE_DESIGN | ROLE_CONSTRUCTION)
                 || (embedded && *number == ROLE_OCCURRENCE_COPY)
         };
-        // A role-less body in a multi-body partition counts as construction so
-        // it cannot be mistaken for design geometry; when it is the only body
-        // in the partition, it counts as design for sole-body checks.
         if let Some(number) = role.filter(|number| !stated_use(number)) {
             losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(
                 if number == ROLE_OCCURRENCE_COPY {
@@ -856,9 +847,6 @@ pub(crate) fn project(
             });
             candidates.push((region, shells, owns_faces, truncated));
         }
-        // A void region that owns no face has its boundary in the shell of a
-        // neighbouring region and transfers no region of its own when the body
-        // also has a solid region or a region that owns a face.
         let has_material = candidates
             .iter()
             .any(|(region, _, owns_faces, _)| *owns_faces || region.char("type") == Some(b'S'));
@@ -881,8 +869,6 @@ pub(crate) fn project(
                     .collect(),
             );
             if truncated {
-                // The chain stops at its defect: the shells after it are not
-                // stated.
                 record.unstated = Some(if record.stated_shells().next().is_some() {
                     RegionUnstated::Voids
                 } else {
@@ -921,11 +907,8 @@ pub(crate) fn project(
     let mut face_shells = BTreeMap::new();
     let mut face_shell_collision = false;
     let mut shell_face_node_ids: BTreeMap<u32, Vec<(u32, FaceId)>> = BTreeMap::new();
-    // Shells that do not state every member.
     let mut partial_shells: BTreeSet<ShellId> = BTreeSet::new();
-    // The shells of each region that hold faces.
     let mut region_face_shells: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    // The wire edges and the free vertices of each shell, in shell order.
     let mut shell_members = Vec::new();
     for (shell_index, region) in selected_shells {
         let Some(shell) = nodes.get(&shell_index).copied() else {
@@ -941,9 +924,6 @@ pub(crate) fn project(
         if defect.is_some() {
             partial_shells.insert(shell_id(stream, shell_index));
         }
-        // A shell-owned free vertex lies in the enclosing body's vertex list,
-        // so `next` can continue into other shells and into the body's edge
-        // vertices.
         if free_vertices
             .first()
             .and_then(|head| nodes.get(head))
@@ -1004,8 +984,6 @@ pub(crate) fn project(
     }
     let mut edges = BTreeSet::new();
     let mut fit_tolerances: BTreeMap<CurveId, f64> = BTreeMap::new();
-    // Largest departure of a carrier from the faces it bounds, where it
-    // exceeds the document tolerance.
     let mut departures: BTreeMap<CurveId, f64> = BTreeMap::new();
     ir.tolerances = precision::part_tolerances(
         stored_resolutions
@@ -1015,10 +993,7 @@ pub(crate) fn project(
     let document_linear = ir.tolerances.linear.get();
     let mut vertices = BTreeSet::new();
     let mut surfaces = BTreeSet::new();
-    // Faces with no surface reference stand on an unknown surface that takes
-    // the face's own node index.
     let mut surfaceless = Vec::new();
-    // Surfaces that an intersection carrier names as a support.
     let mut supports = BTreeSet::new();
     let mut emitted = Emitted::default();
     let mut edge_reads = EdgeReads::new();
@@ -1430,8 +1405,6 @@ pub(crate) fn project(
                                 document_linear,
                             )? {
                                 if moved {
-                                    // The curve holds the vertex positions, so the
-                                    // trim admits only the carrier's departure.
                                     fit_tolerances.insert(owner.clone(), departure);
                                 }
                                 if departure > document_linear {
@@ -1565,7 +1538,6 @@ pub(crate) fn project(
             )?,
         };
         if ends.is_none() && carrier.curve().is_none() {
-            // A vertexless edge bounds no extent without a carrier.
             losses.push(
                 origin
                     .span(
@@ -1596,7 +1568,6 @@ pub(crate) fn project(
         });
     }
     let mut fins = BTreeMap::new();
-    // Faces dropped after their surface was stated, with that surface.
     let mut dropped_faces = Vec::new();
     let mut carriers: Option<BTreeMap<_, _>> = None;
     for face in face_reads {
@@ -1608,8 +1579,6 @@ pub(crate) fn project(
             .map(|(loop_index, _)| *loop_index)
             .collect::<Vec<_>>();
         let admitted_loops = ir.geometry.loops.len();
-        // The first loop the face cannot keep, and the dropped edge its ring
-        // uses, if that is why.
         let mut unusable = None;
         for (loop_index, shape) in face.loops {
             let boundary = match shape {
@@ -1663,7 +1632,6 @@ pub(crate) fn project(
                     .filter(|loop_index| *loop_index != bad_loop),
                 losses,
             );
-            // The loops already admitted for this face leave with it.
             ir.geometry.loops.truncate(admitted_loops);
             dropped_faces.push((face_id, face.surface));
             continue;
@@ -1674,8 +1642,6 @@ pub(crate) fn project(
                 .map(|(fin, loop_index, edge)| (fin, (loop_index, edge))),
         );
         let mut face_sense = face.sense;
-        // The surface index is the face's own index when the face states no
-        // surface, and the face then has no carrier sense to compose.
         let carrier = nodes
             .get(&face.surface)
             .copied()
@@ -1815,7 +1781,6 @@ pub(crate) fn project(
         if curve.is_some_and(|curve| geometry::runs_against_carrier(nodes, curve)) {
             use_sense = use_sense.reversed();
         }
-        // The next fin around the edge that a transferred loop uses.
         let mut radial = *fin;
         let mut seen = BTreeSet::new();
         let mut walker = ptr(node, "other");
@@ -2711,7 +2676,6 @@ mod tests {
 
     #[test]
     fn an_end_point_off_its_carrier_is_placed_within_the_stated_tolerance() {
-        // The end vertex lies 0.01 mm off the line, 2 mm along it.
         for (edge_tolerance, vertex_tolerance, placed) in [
             (None, None, false),
             (Some(0.02), None, true),

@@ -208,7 +208,6 @@ pub(super) fn decode_clip(
         };
         pts.push(p);
     }
-    // Drop repeated closing vertex for classification.
     let open = if pts.len() >= 2 && points_close(pts[0], pts[pts.len() - 1]) {
         &pts[..pts.len() - 1]
     } else {

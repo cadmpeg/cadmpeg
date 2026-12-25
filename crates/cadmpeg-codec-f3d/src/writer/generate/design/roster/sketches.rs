@@ -680,8 +680,6 @@ impl Item<'_> {
             }
         };
         let payload = curve_payload(&curve.geometry, &self.planned.points)?;
-        // A class is looked up where the design writes a record of its type:
-        // the type table lists the types of the written records.
         out.record(&self.ctx.class(row.guid)?, record)
             .zeros(9)
             .byte(1)

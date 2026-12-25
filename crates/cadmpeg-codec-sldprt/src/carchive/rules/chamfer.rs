@@ -278,13 +278,11 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
     }
     if !short {
         if let Some(z) = (0..FILLET_END.len()).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z)) {
-            // Zero bytes in place of the end block.
             r.skip(z);
             return Ok(word);
         }
     }
     if r.eq(r.p, &[6, 0, 0, 0, 0, 0]) && isclass(r, r.p + CHAMFER_END_HEAD, DISPLAY)? {
-        // The head of the end block, then the chamfer's display objects.
         r.skip(CHAMFER_END_HEAD);
         let mut dims = Vec::new();
         displays(r, &mut dims)?;
@@ -298,7 +296,6 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
         .checked_sub(r.p)
         .is_some_and(|rest| r.zeros(r.p, rest))
     {
-        // Zero bytes to the end of the stream.
         r.p = r.len();
         return Ok(word);
     }

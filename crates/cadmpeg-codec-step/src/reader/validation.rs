@@ -118,8 +118,6 @@ pub(super) fn decode(
     let mut typed = HashSet::new();
     let mut validation_points = BTreeSet::new();
     let mut validation_representations = BTreeSet::new();
-    // An item reads the same in every property that lists it, so an item
-    // given up once is not read again.
     let mut given_up_items = BTreeSet::new();
     let mut unsupported_points = BTreeMap::new();
 
@@ -170,8 +168,6 @@ pub(super) fn decode(
                 let why = StepLossCode::ValidationItemUnsupported.note(format!(
                     "geometric validation property #{property_id} has unsupported item #{item_id}"
                 ));
-                // A point stays in the document where another record
-                // references it; it is given up when it is removed below.
                 if item.partial("CARTESIAN_POINT").is_some() {
                     unsupported_points.insert(item_id, why);
                 } else {

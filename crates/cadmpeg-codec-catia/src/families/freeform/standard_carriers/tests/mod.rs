@@ -88,7 +88,6 @@ fn u32_rolling_ball_jet(explicit_multiplicities: bool) -> Vec<u8> {
             }
         }
     }
-    // The U and V limits, and the V at the second rail.
     for value in [0.0_f64, 1.0, 0.0, 2.0, 2.0] {
         payload.extend_from_slice(&value.to_le_bytes());
     }

@@ -1328,8 +1328,6 @@ fn object_records(data: &[u8], scopes: &[Scope]) -> (Vec<ObjectRecord>, usize, u
                     dimensions,
                     elements,
                 };
-                // A header without direct element rows is a stored form
-                // that holds no objects.
                 incomplete_arrays += usize::from(!offsets.is_empty() && !payload.is_complete());
                 payload
             } else {
@@ -1555,8 +1553,6 @@ where
                 continue;
             };
             let (payload, next_index) = if let Some(dimensions) = array_dimensions(payload_bytes) {
-                // The direct element rows of a one-element array belong to
-                // its header, whether or not they read.
                 let mut next_index = index + 1;
                 let mut runs = Vec::new();
                 let mut elements_read = true;

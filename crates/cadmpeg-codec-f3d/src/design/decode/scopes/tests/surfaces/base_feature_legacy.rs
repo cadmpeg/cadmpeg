@@ -558,7 +558,6 @@ fn base_feature_scope_decodes_wide_shifted_zero_body_frame() {
         .unwrap()
         .is_none());
 
-    // The null state agrees with a scope that commits no state, and with no other.
     let mut null_history = bytes.clone();
     null_history[shifted::HISTORY_STATE..shifted::HISTORY_STATE + 4]
         .copy_from_slice(&u32::MAX.to_le_bytes());

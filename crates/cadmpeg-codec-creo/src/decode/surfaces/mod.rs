@@ -434,9 +434,6 @@ pub(super) fn fc05_cap_pair_model_frame(
             .abs()
             > EPS_FC05_CAP_FRAME
     }) {
-        // A cap pair whose row-frame and model-space spans do not agree does
-        // not establish a unit parameter-axis transform. Retain the circles
-        // for their independent carrier evidence, but do not invent a chart.
         return None;
     }
     let (origin, _, ref_direction) = fc05_model_frame(

@@ -177,7 +177,6 @@ pub fn shrink(
                 dependents[target].push(source);
             }
         }
-        // Link each native codec's rows through its first row in both directions.
         let mut groups = BTreeMap::new();
         for (index, row) in all.iter().enumerate() {
             if let Some(codec) = row

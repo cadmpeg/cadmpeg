@@ -105,7 +105,6 @@ fn options_block(filler: u8) -> Vec<u8> {
 fn loft(groups: u32, total: u32, sections: u16, block: &[u8]) -> Vec<u8> {
     let mut bytes = named_feature_object(true, true);
     bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
-    // The block-tail u32 that a file from `swVersion` 11000 writes where no object follows the block.
     bytes.extend([0; 4]);
     bytes.extend(body_head(groups));
     bytes.extend(mark_record());

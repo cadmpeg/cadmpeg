@@ -62,8 +62,6 @@ fn a_payload_can_omit_the_reference_of_the_seed_instance() {
     let distribution = parse(&bytes).expect("a payload without the seed reference");
     assert!(distribution.total_extent.value);
 
-    // The seed, a repeated key, a position past direction one's count, a
-    // position past direction two's count, and key zero.
     for key in [1, keys[1], 21, 7, 0] {
         let mut other = keys.clone();
         other[0] = key;
@@ -74,7 +72,6 @@ fn a_payload_can_omit_the_reference_of_the_seed_instance() {
     }
     assert!(parse(&payload_with_instances(&keys[1..], PAYLOAD)).is_none());
     assert!(parse(&payload_with_instances(&keys, PAYLOAD + 1)).is_none());
-    // No instance record states the keys.
     assert!(parse(&payload_with_references(14, 1)).is_none());
 
     let last_record = bytes.len() - 11 - 36;

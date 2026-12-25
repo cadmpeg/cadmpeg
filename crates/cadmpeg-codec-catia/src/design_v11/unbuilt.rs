@@ -827,7 +827,6 @@ mod tests {
                 ));
             }
         }
-        // Only the rolled-back Pad2 references u1 -> neither u1 nor u2 should be pulled in.
         ir.design
             .features
             .iter_mut()
@@ -865,8 +864,6 @@ mod tests {
         assert_eq!(pad2_source.at, Anchor::Input);
         assert!(matches!(pad2_source.picks, Picks::Unread));
 
-        // When held Pad1 references u1 (which references u2), design dependencies hold both,
-        // so u1 stays a FeatureResult pick without adding an untransferred current state.
         ir.design
             .features
             .iter_mut()

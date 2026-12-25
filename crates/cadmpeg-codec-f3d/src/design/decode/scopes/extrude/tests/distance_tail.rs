@@ -320,7 +320,6 @@ fn a_solid_one_sided_distance_keeps_an_opaque_target_option_word() {
     );
     assert_eq!(read(&solid(0)).unwrap().opaque_distance_word(), None);
 
-    // A sheet, another direction, or another side extent does not take it.
     for (offset, value) in [(41, 0), (32, 3), (36, 1), (SECOND, 1)] {
         let mut different = solid(WORD);
         different[offset] = value;
@@ -370,7 +369,6 @@ fn a_solid_symmetric_distance_keeps_an_opaque_target_option_word() {
     }
     assert!(read(&solid_two_extents(3, WORD, 0)).is_none());
     assert!(read(&solid_two_extents(3, WORD, 3)).is_none());
-    // A sheet, another face extension, or an absent second extent refuses it.
     for (offset, value) in [(41, 0), (36, 0), (SECOND, 0)] {
         let mut different = solid_two_extents(3, WORD, 2);
         different[offset] = value;

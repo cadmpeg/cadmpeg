@@ -505,8 +505,6 @@ pub(crate) fn name_bodies(
             .map(|property| (property.id(), property)),
     );
     let surface_body = crate::pmdc::type_id_string(super::SURFACE_BODY_TYPE);
-    // Only uniquely identified surface-body wrappers count; other join keys,
-    // such as composite member links, name no wrapper.
     let mut wrappers_of: HashMap<&BodyId, Vec<&super::PmDcFeatureProperty>> = HashMap::new();
     for (key, body) in bodies {
         if let Some(Some(property)) = properties.get(key.as_str()) {

@@ -751,7 +751,6 @@ fn a_legacy_representation_with_non_real_or_truncated_position_is_unread() {
     let rep_payload = &base_restated[last_7c07 + 6..last_7c07 + total_len];
     let pos_token = &rep_payload[..5];
 
-    // Replace `_Position` with a valid text property of the same name.
     let mut non_real_payload = Vec::new();
     non_real_payload.extend_from_slice(pos_token);
     non_real_payload.extend_from_slice(&[0x81, 0xe8, 0xc4, 0x12, 0x34]);

@@ -153,7 +153,6 @@ fn a_pad_ends_at_a_datum_plane_listed_before_it() {
 
 #[test]
 fn an_offset_from_a_datum_plane_is_measured_along_its_normal() {
-    // The pad runs along +Z. A half turn about X faces the plane against it.
     for (placement, binding) in [
         (turned(0.0, 1.0), "parameter"),
         (turned(1.0, 0.0), "negated"),
@@ -209,7 +208,6 @@ fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
         let resolved = plane["resolved"]["origin"]["z"].as_f64().unwrap();
         assert!((resolved - height).abs() < 1e-9, "{name}: {resolved}");
     }
-    // The plane rises by 1 mm for each 1 mm along Y, and the pad is 10 mm deep.
     let tilted = end_plane(&ir, "Tilted");
     let origin = &tilted["resolved"]["origin"];
     let [y, z] = ["y", "z"].map(|axis| origin[axis].as_f64().unwrap());
@@ -218,7 +216,6 @@ fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
 
 #[test]
 fn an_offset_from_a_tilted_datum_plane_is_its_share_along_the_normal() {
-    // An eighth of a turn about X.
     let plane = turned(0.382_683_432_365_089_8, 0.923_879_532_511_286_7);
     let pad = offset_pad();
     let objects = [
@@ -247,7 +244,6 @@ fn an_offset_from_a_tilted_datum_plane_is_its_share_along_the_normal() {
 
 #[test]
 fn an_offset_from_a_plane_that_holds_the_direction_is_not_stated() {
-    // A quarter of a turn about X.
     let plane = turned(
         std::f64::consts::FRAC_1_SQRT_2,
         std::f64::consts::FRAC_1_SQRT_2,

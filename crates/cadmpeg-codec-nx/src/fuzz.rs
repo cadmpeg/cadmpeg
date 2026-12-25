@@ -43,10 +43,6 @@ pub fn om(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
         crate::om_tokens::HOST_GLOBALS,
         crate::om_tokens::CLASS_NAME_PREFIX,
         crate::om_tokens::NUMBER_PREFIX,
-        // `unit_for` reads text. Bytes that state no text are the refusal this
-        // wrapper passes through: the lookup does not run for them and nothing
-        // stands in for the text they do not state. The walkers below still
-        // see the whole input.
         std::str::from_utf8(data)
             .ok()
             .map(crate::om_tokens::unit_for),

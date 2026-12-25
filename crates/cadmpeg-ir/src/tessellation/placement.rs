@@ -178,7 +178,6 @@ impl NormalMap {
         let largest = cofactors
             .iter()
             .fold(0.0, |largest, column| column.norm().max(largest));
-        // The inverse transpose is the cofactor matrix over the determinant.
         let scale = placement.orientation().unwrap_or(0.0) / largest;
         Self {
             placement,
@@ -196,8 +195,6 @@ impl NormalMap {
         if raw == Vector3::new(0.0, 0.0, 0.0) {
             return Ok(normal);
         }
-        // The cofactors of a very large or very small map leave the range of
-        // f64; the exact map does not.
         self.placement
             .apply_normal(raw)
             .map(FiniteVector3::from)

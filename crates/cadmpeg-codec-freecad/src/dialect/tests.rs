@@ -130,9 +130,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
 
 #[test]
 fn the_totality_row_never_carries_a_verified_admission() {
-    // `fcstd:unknown` states that no row's discriminant matched. A document
-    // there was necessarily read with a vocabulary no row declares for it, so
-    // the pair (unknown, Admitted) must be unreachable.
     for case in CASES {
         let matched = FcstdDialect::classify(&document(), case.declaration);
         if matched.dialect().as_str() == FcstdDialect::Unknown.id().as_str() {
@@ -160,8 +157,6 @@ fn the_declared_keys_are_pinned_and_verbatim() {
         "1.1R20260414 (Git shallow)"
     );
 
-    // `ProgramVersion` has no substituted default anywhere in the codec, so an
-    // absent attribute leaves the key out rather than inventing a value.
     let mut facts = document();
     facts.program_version = None;
     let matched = FcstdDialect::classify(&facts, "4");

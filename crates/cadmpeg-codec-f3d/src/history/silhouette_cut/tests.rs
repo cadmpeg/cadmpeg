@@ -207,10 +207,6 @@ fn an_outline_lies_where_the_normal_is_perpendicular_to_the_direction() {
     assert_eq!(outline(&rod(), Z), Outline::Everywhere);
     assert_outline(&rod(), slanted, CENTER, X);
 
-    // Half angle 30 degrees, apex 1 below the origin of the frame. Along
-    // (2, 0, 1) the normals (cos u, sin u, -tan 30) of the outline have
-    // cos u = tan 30 / 2, so the plane goes through the apex with
-    // x = z / 6 above it.
     let slope = 1.0 / 3.0_f64.sqrt();
     let cone = |ratio| {
         HistoricalFaceSurface::Cone(

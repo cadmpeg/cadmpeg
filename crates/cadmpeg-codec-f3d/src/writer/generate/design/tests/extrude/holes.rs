@@ -186,34 +186,24 @@ fn loops_that_cross_or_touch_are_refused() {
     let round = |circles: &[([f64; 2], f64)]| with_circles(&id, &sketch, &[], circles);
     let squared = |circles: &[([f64; 2], f64)]| with_circles(&id, &sketch, &square, circles);
     let cases = [
-        // Two holes that cross.
         (
             round(&[outer, ([-1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]),
             PIECE,
         ),
-        // Two holes that touch.
         (round(&[outer, ([-2.0, 0.0], 2.0), ([2.0, 0.0], 2.0)]), MEET),
-        // Two holes that touch within the tolerance.
         (
             round(&[outer, ([-2.0, 0.0], 2.0), ([2.0 + CONTACT / 2.0, 0.0], 2.0)]),
             MEET,
         ),
-        // The same hole twice.
         (round(&[outer, ([1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]), TWICE),
-        // Two holes of a square that cross.
         (squared(&[([-1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]), PIECE),
-        // A circle that touches the outer circle from inside.
         (round(&[([0.0, 0.0], 5.0), ([3.0, 0.0], 2.0)]), NESTED_MEET),
-        // A hole closer to the outer circle than the tolerance.
         (
             round(&[([0.0, 0.0], 5.0), ([3.0 - CONTACT / 2.0, 0.0], 2.0)]),
             NESTED_MEET,
         ),
-        // A hole that crosses the outer circle.
         (round(&[([0.0, 0.0], 2.0), ([1.5, 0.0], 1.0)]), SEVERAL),
-        // A hole that touches an edge of the square.
         (squared(&[([3.0, 0.0], 2.0)]), NESTED_MEET),
-        // A hole that crosses an edge of the square.
         (squared(&[([4.0, 0.0], 2.0)]), SEVERAL),
     ];
     for (index, (case, reason)) in cases.iter().enumerate() {
@@ -322,8 +312,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
         )),
         source_object: None,
     });
-    // (coedge, loop, edge, sense, radial partner). The side face faces the
-    // axis; each cap's inner loop runs its circle opposite to the side.
     let coedges = [
         (
             "side-bottom",
@@ -590,9 +578,6 @@ fn a_square_with_a_round_hole_is_written_as_an_extrude() {
     let faces = named_faces(&decoded);
     assert_eq!(faces.len(), 7, "{faces:?}");
     assert!((cylinder_radius(&faces, "7") - 2.0).abs() <= TOLERANCE);
-    // The square's four lines link with their traversal flag 0 on both
-    // coedges of their start-cap edge; the hole circle with the all-ones
-    // sense, on its side face `7` and on the start cap `1`.
     let links = links(&decoded);
     let holes = links
         .iter()
@@ -727,13 +712,8 @@ fn a_tube_names_its_outer_and_inner_cylinders_by_loop() {
     let design = segment(&bytes, "FusionDesignSegmentType1");
     let timeline = design.record(207);
     let scope = reference_at(timeline, 47);
-    // The second of the five scope references, which end before the
-    // current state at offset 327, names the profile selection `N`.
     let selection = reference_at(design.record(scope), 327 - 4 * 11);
     let regions = design.record(selection + 3);
-    // One region group of one region with two loops: the exterior circle
-    // (entry flag 0, exterior byte 1), then the hole (flag 1, byte 0), and
-    // no further region.
     assert_eq!((u32_at(regions, 32), u32_at(regions, 36)), (1, 2));
     let (outer, inner) = (u64_at(regions, 48), u64_at(regions, 93));
     assert_ne!(outer, inner);
@@ -756,8 +736,6 @@ fn a_tube_names_its_outer_and_inner_cylinders_by_loop() {
     }
     assert_eq!(u32_at(regions, 130), 0);
 
-    // Side keys 3 and 4; each curve record names its circle with the
-    // entry's secondary identity, sense 1 or all-ones, and two empty lists.
     let sides = tracked_sides(&design, scope, 2);
     let expected = [(3, outer, 1), (4, inner, u32::MAX)];
     for ((key, record), (want, primary, sense)) in sides.iter().zip(expected) {

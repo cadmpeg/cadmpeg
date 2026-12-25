@@ -209,7 +209,6 @@ fn truth(surface: &NurbsSurface, bases: &[AxisBasis; 2]) -> [[f64; 3]; 6] {
         let point = lane(0).div(weight(0));
         let du = lane(1).sub(weight(1).mul(point)).div(weight(0));
         let dv = lane(2).sub(weight(2).mul(point)).div(weight(0));
-        // Each correction is a weight derivative and the partial it scales.
         let second = |sum: usize, corrections: [(usize, Dd); 2]| {
             corrections
                 .into_iter()
@@ -540,7 +539,6 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
 
 #[test]
 fn fast_surface_refuses_cancellation_and_extreme_scales() {
-    // A point that cancels to the origin at the parameter.
     let centred = bicubic(|i, j| Point3::new(i - 1.5, j - 1.5, 0.0), None);
     assert!(surface_point_lanes_hinted(&centred, [0.5, 0.5], None, true).is_none());
     assert!(surface_point_lanes_hinted(&centred, [0.3, 0.5], None, true).is_some());
@@ -788,8 +786,6 @@ fn fast_curve_stays_within_the_relative_bound() {
                 .all(|difference| *difference < EPS_FAST_RELATIVE),
             "{from_truth:?}"
         );
-        // The exact path's tangent far from the origin keeps a rounding error
-        // of that distance.
         assert!(from_exact[0] < EPS_FAST_RELATIVE, "{from_exact:?}");
         if offset == 0.0 {
             assert!(from_exact[1] < EPS_FAST_RELATIVE, "{from_exact:?}");
@@ -1037,8 +1033,6 @@ fn fast_first_from_cached_is_bit_identical_to_surface_lanes_1() {
 
 #[test]
 fn exact_second_with_bases_is_bit_identical_to_local_second() {
-    // Near-cancelling rational bicubic surface that accepts point and first
-    // partials in S=6 while rejecting second partials.
     let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     let points = (0..4)
         .map(|i| {
@@ -1482,7 +1476,6 @@ fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
             }
         }
     }
-    // Also verify a planar bilinear patch accepts zero second partials cleanly.
     let planar = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),

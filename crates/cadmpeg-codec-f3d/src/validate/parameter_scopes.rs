@@ -306,9 +306,6 @@ pub(super) fn validate_parameter_scopes(
                 .edge_flange_construction()
                 .is_none_or(|construction| construction.valid_for_scope(scope)),
             Some(operation) => {
-                // The ordered reference table is in record-index order, so the
-                // check is that every role names a distinct table entry and that
-                // the entries no role claims are exactly the width owners.
                 let edge_count = operation.selection.shape().edges().count();
                 let claimed = operation
                     .selection
@@ -1048,7 +1045,6 @@ pub(super) fn validate_parameter_scopes(
                                 .eq(limit_reference_indices.iter())
                     })
                 } else if wide_frames || compact_wide_frames {
-                    // The wide scope lists its four owners first.
                     scope
                         .reference_members()
                         .values()

@@ -313,8 +313,6 @@ fn measures_cylinder_body() {
     assert_eq!(body["status"], "measured");
     let document = &report["measure"]["document"];
     assert_measured(&document["closed_volume"], 3000.0 * pi, 1.0);
-    // The two radial principal moments of a circular cylinder are equal, so
-    // their two axes are undetermined; the axial one is measured.
     assert_eq!(
         document["unavailable"],
         cadmpeg_core::json!({"undefined": {"mass.principal-axes-degenerate": 2}}),

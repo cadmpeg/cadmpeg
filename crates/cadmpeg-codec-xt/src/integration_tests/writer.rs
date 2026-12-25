@@ -1197,8 +1197,6 @@ fn an_edge_on_a_degenerate_curve_is_charged_as_stated_without_a_curve() {
 
 #[test]
 fn an_unbounded_edge_inside_its_polyline_domain_is_charged() {
-    // The B-curve runs one edge length past each edge vertex, so its domain
-    // ends are not the edge vertices.
     let ir = cadmpeg_parasolid::test_support::polyline::cube_with_unbounded_polyline_edge(1.0);
     let charged = charged_messages(&ir, XtLossCode::WriterEdgeIntervalFromVertices);
     assert_eq!(charged.len(), 1);

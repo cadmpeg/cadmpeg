@@ -45,7 +45,6 @@ pub(crate) fn arc_through_breaks(
         if spans > crate::MAX_EXACT_ARC_SPANS {
             return None;
         }
-        // Two sections share one pole and a double knot.
         let shared = !poles.is_empty();
         knots.pop();
         poles.extend(arc.poles().skip(usize::from(shared)));
@@ -1365,7 +1364,6 @@ pub(crate) fn canonical_model_curve_range(
                     (range_half <= domain_half + tolerance * 0.5).then_some(range)
                 }
             } else {
-                // Correct only endpoints outside the domain; retain interior trims.
                 let [start, end] = range;
                 Some([
                     domain_endpoint(start, domain, tolerance)?,
@@ -1586,7 +1584,6 @@ pub(crate) fn nearest_pole_parameters(surface: &NurbsSurface, point: Point3) -> 
         }
     }
     let [u, v] = nearest?.1;
-    // The mean of the knots inside the support of a pole is its abscissa.
     let abscissa = |knots: &[f64], degree: u32, index: usize| {
         let inner = knots.get(index + 1..=index + usize::try_from(degree).ok()?)?;
         let mean = inner.iter().sum::<f64>() / f64::from(degree);
@@ -1624,7 +1621,6 @@ mod tests {
     const DOMAIN_ROUNDING: f64 = 1.0e-12;
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn canonical_nurbs_range_clamps_rounding_at_the_domain_boundary() {
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
@@ -1675,10 +1671,8 @@ mod tests {
             canonical_model_curve_range(&geometry, [-1.0e-4, 1.0], &mut refusal, "test curve"),
             None
         );
-        // Domain corrections do not add a refused source range.
         assert!(refusal.take_notes().is_empty());
 
-        // A source-stated interval that does not increase is a refused record.
         assert_eq!(
             canonical_model_curve_range(&geometry, [1.0, 0.0], &mut refusal, "test curve"),
             None
@@ -1846,7 +1840,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn reversed_nurbs_preserves_active_subrange() {
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
@@ -1933,7 +1926,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn surface_isocurve_preserves_tiny_weights_and_knot_domain() {
         let tiny = 1e-200;
         let surface = NurbsSurface::from_lanes(
@@ -1970,7 +1962,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn surface_isocurve_rejects_nonfinite_output() {
         let surface = |control_points: Vec<Point3>, weights: Option<Vec<f64>>| {
             NurbsSurface::from_lanes(
@@ -2031,7 +2022,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn reversing_geometry_rejects_nonfinite_reconstruction() {
         let pcurve_line = PcurveGeometry::Line(
             cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
@@ -2157,7 +2147,6 @@ mod tests {
             .is_none());
         }
         assert_eq!(refusal.note_count(), 2, "two refusals of one record");
-        // The give-up is the one entry for the record's lost carrier.
         assert!(refusal.take_notes().is_empty());
         assert_eq!(refusal.note_count(), 0);
 

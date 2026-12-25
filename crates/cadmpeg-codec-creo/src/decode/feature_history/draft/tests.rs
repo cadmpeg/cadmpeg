@@ -492,7 +492,6 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
         super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7).expect("admitted"),
         Some(((None, [0.0, 0.0, 1.0]), false))
     );
-    // The generated body follows the caps as the stated feature does.
     let definition = crate::test_support::blank_definition(7, Some(7));
     let transform = crate::placement::FeatureSectionTransform::new(
         7,
@@ -896,7 +895,6 @@ fn a_cap_extrusion_lies_between_its_caps_wherever_the_section_plane_is() {
     }
     let ir = CadIr::empty();
     let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
-    // The section normal is +y: cross of u = +x and v = -z.
     let section_at = |station| {
         FeatureSectionTransform::new(
             917,
@@ -917,8 +915,6 @@ fn a_cap_extrusion_lies_between_its_caps_wherever_the_section_plane_is() {
     };
     let symmetric = ExtrudeExtent::Symmetric(length(5.0));
     let definition = crate::test_support::blank_definition(917, Some(7));
-    // The section plane on the start cap, between the caps, halfway, on the end
-    // cap, and off both of them.
     for (station, extent, direction, meets_section, [lower, upper]) in [
         (15.0, one_sided, up, true, [0.0, 5.0]),
         (17.0, two_sided, up, true, [-2.0, 3.0]),

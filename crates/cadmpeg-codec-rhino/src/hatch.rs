@@ -187,9 +187,6 @@ pub(crate) fn decode(
             "hatch loop count exceeds cap",
         ));
     }
-    // A loop contributes at least a five-byte header (`u8` version + `i32`
-    // type) before its curve wrapper, so the count is proven against the
-    // remaining window at that minimum element size.
     let loop_bound = body
         .counted(cadmpeg_core::decode::u64_from_index(count), 5)
         .ok_or_else(|| {
@@ -911,8 +908,6 @@ pub(crate) mod tests {
 
     #[test]
     fn truncating_the_loop_record_is_rejected_at_the_record_boundary() {
-        // Drop the trailing basepoint and the tail of the loop's curve wrapper so
-        // the count-framed loop's child record runs past the body's proven window.
         let mut payload = version_two_hatch_payload();
         payload.truncate(payload.len() - 24);
         assert!(crate::decode::with_expand_bytes(&payload, |expand| decode(

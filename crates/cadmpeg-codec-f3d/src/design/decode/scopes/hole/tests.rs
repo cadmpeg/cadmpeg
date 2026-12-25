@@ -524,7 +524,6 @@ fn hole_locations_read_the_edge_of_a_center_and_of_a_point_on_an_edge() {
         .expect("hole carrier with its point records")
         .locations
     };
-    // The two f64 parameters end one null reference before the position.
     let fraction_at = usize::try_from(read(&bytes)[1].position_offset).unwrap() - 17;
     bytes[fraction_at..fraction_at + 8].copy_from_slice(&0.5_f64.to_le_bytes());
     let edges: Vec<_> = read(&bytes)
@@ -632,16 +631,12 @@ fn hole_location_reads_the_reconstructed_plane_of_its_selection() {
 
 #[test]
 fn hole_location_reads_no_plane_for_another_plane_record_form() {
-    // Another type version is another record form.
     assert_eq!(plane_location(&plane_location_types(93, 1), &[93]), None);
-    // A plane record beyond the selection chain belongs to no selection.
     assert_eq!(
         plane_location(&plane_location_types(91 + 16, 0), &[91 + 16]),
         None
     );
-    // A selection without a plane record in its chain reads no plane.
     assert_eq!(plane_location(&plane_location_types(93, 0), &[]), None);
-    // Two plane records in one chain are ambiguous.
     let mut types = plane_location_types(93, 0);
     types.insert(94, (super::RECONSTRUCTED_PLANE_TYPE_GUID, 0));
     assert_eq!(plane_location(&types, &[93, 94]), None);

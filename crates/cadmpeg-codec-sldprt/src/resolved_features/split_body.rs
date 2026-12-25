@@ -215,8 +215,6 @@ fn document_paths(
             };
             let path = match tag {
                 DocumentTag::Known(known) if known == pair => cstring_at(ctx, payload, at + 4)?,
-                // A complete document under another tag is a document whose
-                // path this reading does not take: it is counted unread.
                 DocumentTag::Known(_) if complete_document(ctx, payload, at, pair)? => None,
                 DocumentTag::Known(_) | DocumentTag::Absent => continue,
                 DocumentTag::Unproven => None,
@@ -267,8 +265,6 @@ fn read_lanes(
             };
             seen.insert(feature.id.clone());
             let reading = readings.entry(feature.id.clone()).or_default();
-            // The last feature object ends at the next name of any object. A
-            // lane with no later name proves no end.
             let end = if objects.next_start(start).is_none() {
                 lane.names
                     .iter()

@@ -450,7 +450,6 @@ impl Reader<'_, '_> {
             });
         }
         let targets = self.targets(&dimension.dimension);
-        // Each of two references is a side.
         if targets.len() == 2 && !self.members_left_out && dimension.dimension.admits_first_side() {
             dimension.first_side = Some(NonZeroU32::MIN);
         }
@@ -998,7 +997,6 @@ impl Reader<'_, '_> {
         let under = deviation("UnderTolerance")?;
         let upper = over;
         let lower = if equal { over.map(|over| -over) } else { under };
-        // A deviation the source does not store is zero in the application.
         let limits = (upper.unwrap_or(0.0), lower.unwrap_or(0.0));
         let shown = over.is_some() || under.is_some();
         if basic {
@@ -1085,7 +1083,6 @@ impl Reader<'_, '_> {
                 }
             }
             self.facts.consume_links(&["References3D"]);
-            // The first link is the view the dimension lies on.
             let unread = flat.iter().flatten().enumerate().any(|(index, link)| {
                 index > 0 || link.subelements().iter().any(|name| !name.is_empty())
             });

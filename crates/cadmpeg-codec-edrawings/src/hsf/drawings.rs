@@ -600,7 +600,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                     let x = [f[0], f[3], f[6]];
                     let z = [f[2], f[5], f[8]];
                     if let (Some(xv), Some(zv)) = (NonzeroVector::new(x), NonzeroVector::new(z)) {
-                        // Guard against parallel vectors.
                         let cross = [
                             x[1] * z[2] - x[2] * z[1],
                             x[2] * z[0] - x[0] * z[2],
@@ -614,7 +613,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                     }
                 }
                 RecordKind::ClipRegion(span) => {
-                    // Clip region points are already in sheet coordinates.
                     clip = decode_clip(self.ctx, self.tree, span, Affine2D::identity())?;
                 }
                 _ => {}
@@ -1287,7 +1285,6 @@ pub(super) fn emit<'a>(
 
     let set_id = collector.alloc_drawing();
     let mut set_sheets = Vec::with_capacity(sheet_entries.len());
-    // Maps `(sheet_idx, view_idx)` -> `(drawing_vec_index, DrawingId)` for hyperlink derivation.
     let mut view_index: BTreeMap<(usize, usize), (usize, DrawingId)> = BTreeMap::new();
     let mut pending_links: Vec<((usize, usize), Vec<Hyperlink>)> = Vec::new();
     let mut view_names: BTreeMap<(usize, usize), String> = BTreeMap::new();
@@ -1309,7 +1306,6 @@ pub(super) fn emit<'a>(
         let mut template_id = None;
         let mut placed_items = Vec::new();
 
-        // Collect borderview templates and views sorted by numeric index.
         let mut borderviews = Vec::new();
         let mut views = Vec::new();
         for &child in seg_children(tree, sheet_seg) {
@@ -1325,7 +1321,6 @@ pub(super) fn emit<'a>(
         borderviews.sort_by_key(|&(i, _)| i);
         views.sort_by_key(|&(i, _)| i);
 
-        // Emit all borderviews combined into the sheet Template; border texts go on sheet.
         if !borderviews.is_empty() {
             let mut border = Collected2d::default();
             let mut template_name = None;
@@ -1383,7 +1378,6 @@ pub(super) fn emit<'a>(
             collector.emit_texts(&sheet_id, border.texts, 1.0, None);
         }
 
-        // Emit each view<M>.
         for (view_idx, view_seg) in views {
             let seg_2d = seg_child_named(tree, view_seg, SEG_2DMODEL);
             let seg_3d = seg_child_named(tree, view_seg, SEG_3DMODEL);
@@ -1537,7 +1531,6 @@ pub(super) fn emit<'a>(
         });
     }
 
-    // Resolve non-cyclic view derivations from hyperlink labels and view names.
     let mut deriv_edges: BTreeMap<DrawingId, DrawingId> = BTreeMap::new();
     for (src_key, links) in pending_links {
         let Some(&(src_pos, ref src_id)) = view_index.get(&src_key) else {
@@ -1577,7 +1570,6 @@ pub(super) fn emit<'a>(
 
     collector.flush_entities()?;
 
-    // Emit DrawingSet first.
     let set_drawing = Drawing::new(
         set_id,
         DrawingDefinition::Set(DrawingSet {
@@ -1593,7 +1585,6 @@ pub(super) fn emit<'a>(
     ir.model.pmi.append(&mut collector.pmi);
     ir.model.assets.append(&mut collector.assets);
 
-    // Emit document-level line-style definitions (`J`).
     for (name, def) in std::mem::take(&mut collector.line_styles) {
         let id = collector.alloc_attr();
         ir.model.attributes.push(SourceAttribute {
@@ -1608,7 +1599,6 @@ pub(super) fn emit<'a>(
     }
     ir.model.attributes.append(&mut collector.attributes);
 
-    // Emit presentation layers.
     for (idx, (name, meta)) in collector.layers.into_iter().enumerate() {
         let id = LayerId::from(cadmpeg_ir::ids::Identity::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "layer"),
@@ -1625,7 +1615,6 @@ pub(super) fn emit<'a>(
         });
     }
 
-    // Charge losses required by the evidence rule or IR representation limits.
     if collector.assumed_encoding > 0 {
         losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
             "{} narrow drawing option strings contain non-ASCII bytes without a stated code page; \

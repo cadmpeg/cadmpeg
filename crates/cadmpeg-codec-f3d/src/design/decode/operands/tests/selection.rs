@@ -267,10 +267,8 @@ fn sketch_profile_with_an_83_byte_tail_omits_the_third_reference() {
     };
     let profile = parse(&build(&|_| {})).expect("83-byte sketch-profile operand");
     assert_eq!(profile.entity_id.suffix(), 172);
-    // The second u32 of the tail is zero or one.
     let zero_second_word = parse(&build(&|tail| tail[4] = 0)).expect("zero second u32");
     assert_eq!(zero_second_word.entity_id.suffix(), 172);
-    // Each fixed field of the tail is required.
     let edits: [TailEdit<'_>; 7] = [
         &|tail| tail[0] = 2,
         &|tail| tail[4] = 2,
@@ -283,7 +281,6 @@ fn sketch_profile_with_an_83_byte_tail_omits_the_third_reference() {
     for edit in edits {
         assert!(parse(&build(edit)).is_none());
     }
-    // A tail of another length is refused.
     let mut longer = build(&|_| {});
     let paired_at = longer.len() - 11;
     longer.insert(paired_at, 0);
@@ -1089,8 +1086,6 @@ fn sketch_profile_region_selection_refuses_a_short_atomic_region_run() {
 fn atomic_regions_that_omit_a_region_curve_select_no_member_rings() {
     let (bytes, atomic_at) = atomic_region_frame(2);
     let mut omitted = bytes;
-    // Curve 11 of the first region becomes curve 13 in its second atomic
-    // region, whose loop count follows the first atomic region's 89 bytes.
     let member = atomic_at + 89 + 4 + 4;
     omitted[member + 4..member + 8].copy_from_slice(&13u32.to_le_bytes());
     let selection =
@@ -1281,7 +1276,6 @@ fn a_nested_selection_reads_a_typed_reference_to_its_identity_record() {
     assert_eq!(frame.asset_id, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
     assert!(frame.secondary.is_none());
 
-    // The plain spelling of the same member offsets every later field 40 bytes less.
     let plain = nested_selection_with_identity(&identity);
     let plain_frame = super::super::entity_selections::parse_entity_selection_frame_with(
         &plain, 100, 0, "369", false,
@@ -1549,7 +1543,6 @@ fn a_typed_reference_selection_reads_its_prefix_and_curve_identity() {
         Some(103)
     );
     assert_eq!(frame.next_record_index, 104);
-    // The asset presence value is one.
     assert!(
         super::super::entity_selections::parse_entity_selection_frame(
             &typed_reference_selection(0),
@@ -1652,17 +1645,14 @@ fn compact_three_record_entity_selection_parses_round_trips_and_rejects_bad_tail
         json::from_slice(&wire).unwrap();
     assert_eq!(restored, operand);
 
-    // Reject a non-zero byte in the identity zero prefix.
     let mut bad_zero = bytes.clone();
     bad_zero[identity_at + 11] = 1;
     assert!(parse_entity_selection_operand(&bad_zero, &group, 0, &header).is_none());
 
-    // Reject a wrong successor record index.
     let mut bad_next = bytes[..next_at].to_vec();
     indexed_header(&mut bad_next, *b"267", 104);
     assert!(parse_entity_selection_operand(&bad_next, &group, 0, &header).is_none());
 
-    // Reject a nested pointer that disagrees with record_index + 2.
     let mut bad_ref = bytes;
     bad_ref[22..26].copy_from_slice(&103u32.to_le_bytes());
     assert!(parse_entity_selection_operand(&bad_ref, &group, 0, &header).is_none());

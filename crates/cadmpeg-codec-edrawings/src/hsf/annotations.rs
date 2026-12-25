@@ -305,7 +305,6 @@ impl Projector<'_, '_> {
         };
         let name = segment.name.as_str();
 
-        // Count global and segment cameras and metadata text slots everywhere in the tree.
         for record in &segment.records {
             match record.kind {
                 RecordKind::ViewCamera => self.counters.cameras += 1,
@@ -341,7 +340,6 @@ impl Projector<'_, '_> {
             }
         }
 
-        // Unsupported construct counts.
         if parent_name == Some("namedviews") && name.starts_with("nmvw_") {
             self.counters.named_views += 1;
         } else if parent_name == Some("annotviews") && name.starts_with("anvw_") {
@@ -366,17 +364,14 @@ impl Projector<'_, '_> {
             self.mark_subtree_animation_texts(tree, claimed, seg_id);
         }
 
-        // Node metadata properties.
         if let Some(&node_idx) = self.node_ids.get(&seg_id) {
             self.emit_node_properties(tree, ir, seg_id, node_idx)?;
         }
 
-        // Document properties.
         if name == "documentproperties" {
             self.emit_document_properties(tree, ir, seg_id)?;
         }
 
-        // Mass properties.
         if name == "massprops" {
             if here_primary {
                 if self.emitted_massprops {
@@ -391,7 +386,6 @@ impl Projector<'_, '_> {
             return Ok(());
         }
 
-        // 3D annotations.
         if name == "dim_annot" {
             if here_primary {
                 for &child in &segment.children {
@@ -403,7 +397,6 @@ impl Projector<'_, '_> {
             return Ok(());
         }
 
-        // Hole markers.
         if name == "hole markers" {
             if here_primary {
                 let mut axis_line_slots: BTreeMap<SegmentId, u32> = BTreeMap::new();
@@ -434,7 +427,6 @@ impl Projector<'_, '_> {
             return Ok(());
         }
 
-        // Sketch picture carriers.
         if name == "sketchbitmaps" {
             if here_primary {
                 for &child in &segment.children {
@@ -887,7 +879,6 @@ impl Projector<'_, '_> {
                     NonNegativeReal::new(pz * KG_MM2_PER_KG_M2),
                 ];
                 if let [Some(mx), Some(my), Some(mz)] = moments {
-                    // Rows of the rotation from target axes to principal axes.
                     let axes = match (
                         vec3_fields(&fields, "lx"),
                         vec3_fields(&fields, "ly"),
@@ -1228,7 +1219,6 @@ impl Projector<'_, '_> {
             )));
         }
 
-        // Reconcile every text object in the stream not claimed by structure, drawings, or annotations.
         let unmapped_texts = tree
             .texts
             .keys()
@@ -1591,7 +1581,6 @@ fn is_proper_rigid_matrix(matrix: [f32; 12]) -> bool {
 
 fn matrix_linear(matrix: [f32; 12]) -> [[f64; 3]; 3] {
     let m = matrix.map(f64::from);
-    // Column-vector rotation from row-vector HSF matrix.
     [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]]
 }
 

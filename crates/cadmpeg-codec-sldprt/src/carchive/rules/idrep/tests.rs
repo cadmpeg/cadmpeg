@@ -306,7 +306,6 @@ fn wrapping_identity(class: &str, tail: &[u32]) -> Vec<u8> {
     bytes.extend_from_slice(&11_u32.to_le_bytes());
     bytes.extend(inline_declaration("moFromSktEntSurfIdRep_c"));
     bytes.extend_from_slice(&[0, 0]);
-    // The second `moFR_c` is a tag of the `moFR_c` class, map index 2.
     bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&5_u32.to_le_bytes());
@@ -395,7 +394,6 @@ fn a_draft_identity_writes_one_word() {
 
 #[test]
 fn a_macro_identity_word_does_not_count_the_words_before_a_hop() {
-    // The word 11 stands before two words and a hop; eleven words on, another hop stands.
     let hop = {
         let mut bytes = inline_declaration("moMacroFeatSurfIdRep_c");
         bytes.extend([0; 2]);
@@ -408,7 +406,6 @@ fn a_macro_identity_word_does_not_count_the_words_before_a_hop() {
         bytes.extend(word.to_le_bytes());
     }
     let end = bytes.len();
-    // Tags of the two classes: a hop of 24 bytes, then 12 bytes and a second one.
     let tagged = [0x00, 0x80, 0, 0, 0x02, 0x80, 0, 0];
     for _ in 0..3 {
         bytes.extend(tagged);

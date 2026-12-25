@@ -718,8 +718,6 @@ fn long_coil_frame(
         marked_record_reference(bytes, at(coil_long::FIFTH_REFERENCE)?)?,
         marked_record_reference(bytes, at(coil_long::NINTH_REFERENCE)?)?,
     ];
-    // The body-target group and its member precede or follow the other eight
-    // ordered references, or the table holds no target group.
     let orders: &[[usize; 2]] = if reference_members.len() == 10 {
         &[[4, 8], [2, 6]]
     } else {
@@ -811,8 +809,6 @@ fn exact_long_coil_discriminators(
     Some(CoilDiscriminators {
         operation,
         operation_offset: u64::try_from(operation_at).ok()?,
-        // The long form has no extent selector. Its exact owned parameter set
-        // supplies the mode after the scope is parsed.
         extent: None,
         section,
         section_offset,

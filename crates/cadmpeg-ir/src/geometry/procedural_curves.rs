@@ -26,8 +26,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// One component and its native construction scalar.
-// A source states a raw scalar; a compound construction holds the admitted
-// component, whose scalar is a `FiniteReal`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CompoundComponent_{T}"))]

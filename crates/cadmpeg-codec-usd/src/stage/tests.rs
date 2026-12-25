@@ -149,7 +149,6 @@ fn arcs_that_meet_again_add_their_sites_once() {
 fn a_variant_reached_by_two_arcs_counts_once_for_the_prim() {
     let text = "#usda 1.0\nclass \"Base\"\n{\n    variantSet \"v\" = {\n        \"a\" {\n        }\n    }\n}\nclass \"L\" (\n    inherits = </Base>\n)\n{\n}\nclass \"R\" (\n    inherits = </Base>\n)\n{\n}\ndef \"A\" (\n    inherits = [</L>, </R>]\n)\n{\n}\n";
     with_stage(text, |stage| {
-        // One each for `Base`, `L`, `R` and `A`.
         assert_eq!(stage.tally.unselected_variants, 4);
     });
 }
@@ -165,7 +164,6 @@ fn cyclic_inheritance_adds_each_class_once() {
         let prim = stage.find("/A").expect("A");
         assert_eq!(prim.sites.len(), 3);
         assert_eq!(prim.relationship_targets("r").len(), 2);
-        // `B`, `T` and `A` each have the variant of both classes.
         assert_eq!(stage.tally.unselected_variants, 6);
         assert!(stage.tally.cycles.contains("/A"));
     });

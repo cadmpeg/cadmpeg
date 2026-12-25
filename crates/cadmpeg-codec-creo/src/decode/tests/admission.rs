@@ -185,8 +185,6 @@ fn sketch_constraint_refuses_before_model_insertion() {
     assert_eq!(decoded.ir().design.sketches.len(), 1);
 
     let mut exact = DecodeOptions::default();
-    // The section of the file, and the records the design is stated from: one
-    // sketch section, its two curves and two relations, and one dimension.
     exact.policy.limits.max_entities =
         u64::try_from(1 + 6 + decoded.ir().entity_count()).expect("fixture count fits u64");
     CreoCodec
@@ -634,12 +632,10 @@ fn decode_is_honest_geometryless_with_preserved_sections() {
         .expect("decode");
 
     assert!(!result.report().geometry_transferred());
-    // The two PSB geometry sections are preserved as unknown records.
     let unknowns = result.ir().native_unknowns("creo").unwrap();
     assert_eq!(unknowns.len(), 2);
     assert!(unknowns.iter().any(|u| u.id.as_str().contains("VisibGeom")));
     assert!(unknowns.iter().any(|u| u.id.as_str().contains("NovisGeom")));
-    // No geometry arenas populated.
     assert!(result.ir().geometry.surfaces.is_empty());
     assert!(result.ir().geometry.points.is_empty());
     assert!(result.ir().geometry.faces.is_empty());
@@ -650,7 +646,6 @@ fn decode_is_honest_geometryless_with_preserved_sections() {
         source.attributes.get("principal_unit").map(String::as_str),
         Some("mmNs")
     );
-    // A blocking loss note names the prototype-vs-instance limitation.
     assert!(result
         .report()
         .losses

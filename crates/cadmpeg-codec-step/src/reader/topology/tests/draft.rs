@@ -155,9 +155,6 @@ fn bounded_pcurve_search_can_miss_an_unsampled_exact_point() {
         source_object: None,
     });
 
-    // The polar harmonic has a stationary chart tangent at seed 0. Its
-    // exact point at pi is outside the default seed set, so the bounded
-    // Newton loop cannot prove that the seed result is the global minimum.
     let pcurve = PcurveGeometry::PolarHarmonic(
         cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
             Point2::new(2.0, -1.0),

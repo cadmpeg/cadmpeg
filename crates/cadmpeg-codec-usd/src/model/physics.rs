@@ -399,9 +399,6 @@ impl super::Builder<'_, '_, '_, '_> {
         let millimetres = self.scale;
         let kilograms = self.kilograms_per_unit;
         let degrees = 180.0 / std::f64::consts::PI;
-        // Angular drives state torques per degree; linear drives forces per
-        // scene length. Coefficients are in kilograms, millimetres, seconds,
-        // and radians.
         let (position, response, limit) = match axis {
             DriveAxis::Rotation { .. } => (
                 1.0 / degrees,
@@ -447,8 +444,6 @@ impl super::Builder<'_, '_, '_, '_> {
             .iter()
             .map(|occurrence| occurrence.id.to_string())
             .collect();
-        // A coupling joint names the joints it couples, so it is added after
-        // them.
         let mut pending = pending;
         pending.sort_by_key(|joint| {
             matches!(joint.data.kind, JointType::Gear | JointType::RackPinion)
@@ -459,7 +454,6 @@ impl super::Builder<'_, '_, '_, '_> {
         } else {
             pending.iter().map(|_| None).collect()
         };
-        // The joints left out so far.
         let mut rejected = BTreeSet::new();
         let mut admitted = BTreeSet::new();
         for (PendingJoint { path, data }, component) in pending.into_iter().zip(components) {
@@ -492,7 +486,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 self.reject_joint(id, rejection, &mut rejected);
                 continue;
             }
-            // A coupling needs each joint it couples.
             if matches!(data.kind, JointType::Gear | JointType::RackPinion) {
                 if let Some(needed) = data
                     .coupled

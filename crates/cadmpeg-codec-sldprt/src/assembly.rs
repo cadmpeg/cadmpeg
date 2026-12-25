@@ -318,8 +318,6 @@ fn state_mirrors(
             .collect(),
     });
     ir.design.features.extend(features);
-    // The scope lists each body that no definition outside it owns, the
-    // bodies the root takes later among them.
     let spanned = ir.spanned_definitions(&root);
     let outside = ir
         .model
@@ -761,8 +759,6 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
         placement: None,
     };
     let design = &mut decoded.ir.design;
-    // A scope that the component mirrors of the root already state takes this
-    // timeline as one more root; a definition holds at most one scope.
     if let Some(scope) = design
         .scopes
         .iter_mut()

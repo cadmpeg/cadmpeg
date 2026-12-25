@@ -117,7 +117,6 @@ fn secondary_names_are_distinct_nonzero_feature_sources_that_leave_the_join_unch
         assert_eq!((selector.source, selector.key), (9, 7));
         let known = std::collections::HashSet::from([3, 5, 9]);
         assert!(secondary_names_known(&selector, &known));
-        // A name that is no feature source of the segment keeps the selector native.
         let known = std::collections::HashSet::from([3, 9]);
         assert!(!secondary_names_known(&selector, &known));
         let empty = selector_bytes(&[31, 37], &[], version);
@@ -327,7 +326,6 @@ fn a_matched_circle_arc_revision_supplies_its_historical_geometry() {
             edge.geometry.end.as_raw(),
             &cadmpeg_ir::math::Point3::new(0.0, 30.0, 0.0)
         );
-        // The same edge on a carrier that ends elsewhere stays native.
         records[4].tokens.with_mut(|tokens| {
             tokens[3] = Token::Position([0.0, 2.0, 0.0]);
         });
@@ -385,8 +383,6 @@ fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
             "control {change}"
         );
     }
-    // A matched attribute on an owner of another kind does not poison the
-    // edge join.
     let mut records = records(38, &[31, 37]);
     records.push(attribute(
         12,
@@ -716,8 +712,6 @@ fn identical_geometry_owners_resolve_to_the_lowest_record_index() {
         second_owner(&mut identical, schema, 0.0, "straight");
         let edges = selected(&ctx, &identical, &[selector()], schema).expect("no refusal");
         assert_eq!((edges[&9].owner, edges[&9].owners), (1, 2));
-        // A second owner inside the point tolerance, matched in either record
-        // order, selects the lowest-index owner and its geometry.
         let mut near = records(schema, &[31, 37]);
         second_owner(&mut near, schema, 4.0e-7, "straight");
         let forward = selected(&ctx, &near, &[selector()], schema).expect("no refusal");
@@ -726,7 +720,6 @@ fn identical_geometry_owners_resolve_to_the_lowest_record_index() {
         assert_eq!(forward[&9].owner, 1);
         assert_eq!(forward[&9].geometry, reversed[&9].geometry);
         assert_eq!(forward[&9].geometry, edges[&9].geometry);
-        // Owners of different geometry, and an owner with none, stay native.
         for (shift, carrier) in [(1.0, "straight"), (0.0, "unknown-curve")] {
             let mut other = records(schema, &[31, 37]);
             second_owner(&mut other, schema, shift, carrier);
@@ -1019,7 +1012,6 @@ fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
             if let Some(loss) = losses.first() {
                 assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");
             }
-            // An operand whose revision does not join keeps the native selection.
             assert_eq!(
                 native_losses(std::slice::from_ref(&feature)).len(),
                 usize::from(!joined)

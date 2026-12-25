@@ -333,9 +333,6 @@ pub(super) fn treatment_faces(
     let inserted = &transition.topology.faces.inserted;
     let carriers = super::treatment_candidates::unique_face_carriers(output);
     let input_surfaces = input.surfaces.iter().copied().collect::<FastSet<_>>();
-    // A result face on a new carrier that persists from the preceding
-    // topology, or that the transition does not list as inserted, could be
-    // an unlisted blend.
     let input_faces = input.faces.iter().copied().collect::<FastSet<_>>();
     let listed = inserted.iter().copied().collect::<FastSet<_>>();
     let preceding_carriers = super::treatment_candidates::unique_face_carriers(input);
@@ -345,8 +342,6 @@ pub(super) fn treatment_faces(
         if !input_surfaces.contains(&carrier)
             && (input_faces.contains(face) || !listed.contains(face))
         {
-            // A face that persists with a new carrier of its old geometry
-            // is no blend: the transition only recorded the surface again.
             let rerecorded = !listed.contains(face)
                 && preceding_carriers
                     .get(face)
@@ -376,8 +371,6 @@ pub(super) fn treatment_faces(
     }
     let output_boundaries = BoundaryEdges::new(output);
     let input_boundaries = BoundaryEdges::new(input);
-    // A face whose boundary does not rebuild, or that has no single carrier,
-    // could hide a support or a shared edge, in either state.
     let input_carriers = super::treatment_candidates::unique_face_carriers(input);
     let rebuilt =
         |faces: &[i64], boundaries: &BoundaryEdges, carriers: &FastMap<i64, Option<i64>>| {
@@ -984,10 +977,6 @@ pub(crate) fn bind_treatment_edges(
             }
             continue;
         }
-        // An unbound scope whose state pair several histories hold takes the
-        // one history whose blends bind a group and leave every group
-        // historical, ranking histories that bind through the covering
-        // reading below the others.
         let mut results_for_pos = candidate_results.remove(&position).unwrap_or_default();
         results_for_pos.sort_unstable_by_key(|(idx, ..)| *idx);
         let mut resolved = Vec::new();

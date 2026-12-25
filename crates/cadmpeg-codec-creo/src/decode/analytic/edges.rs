@@ -233,7 +233,6 @@ fn nonperiodic_nurbs_edge_parameter_range(
     }
 
     let mapped = curve_end_points(ctx, geometry, range)?;
-    // An edge endpoint outside the finite range aligns with no carrier end.
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
     else {
@@ -307,7 +306,6 @@ pub(in crate::decode) fn orient_nonperiodic_nurbs_edge_carrier(
     }
 
     let mapped = curve_end_points(ctx, &*geometry, intrinsic_range.map(FiniteReal::get))?;
-    // An edge endpoint outside the finite range aligns with no carrier end.
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
     else {

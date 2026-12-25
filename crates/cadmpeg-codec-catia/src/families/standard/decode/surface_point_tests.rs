@@ -58,13 +58,11 @@ fn a_rational_arch_holds_only_its_own_points() {
             );
         }
     }
-    // Inside the box of the poles, below the arch.
     assert!(!holds(&arch, Point3::new(1.5, 0.5, 0.2)));
 }
 
 #[test]
 fn the_tolerance_decides_a_point_beside_a_sheet() {
-    // The upright part of the sheet keeps the box of the poles open above it.
     let sheet = extruded(
         1,
         vec![0.0, 0.0, 1.0, 2.0, 2.0],
@@ -85,7 +83,6 @@ fn the_tolerance_decides_a_point_beside_a_sheet() {
 
 #[test]
 fn a_point_within_the_rounding_of_its_coordinates_lies_on_a_sheet() {
-    // 2^-6 is one unit in the last place of 1e14.
     for (height, above, expected) in [
         (1.0e10, 0.015_625, false),
         (1.0e14, 0.015_625, true),

@@ -217,13 +217,9 @@ fn transition_geometry_admits_inserted_saved_free_edges() {
 
 #[test]
 fn transition_geometry_refuses_geometric_change_beside_saved_free_edges() {
-    // A face carrier change still refuses the transition.
     assert!(!free_edge_unchanged(true, false, -1, 31));
-    // An edge that a coedge uses belongs to a face loop.
     assert!(!free_edge_unchanged(true, false, 3, 30));
-    // An inserted vertex that no inserted free edge uses.
     assert!(!free_edge_unchanged(true, true, -1, 30));
-    // Deleted saved free edges stay refused.
     assert!(!free_edge_unchanged(false, false, -1, 30));
 }
 

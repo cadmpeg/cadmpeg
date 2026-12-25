@@ -1024,7 +1024,6 @@ fn clause_member_slots(
 ) -> Option<Vec<Option<i64>>> {
     let mut remaining = unstated_edges(members, slots)?;
     let mut assigned = members.to_vec();
-    // A unique assignment always leaves a member with one free edge.
     while !remaining.is_empty() {
         let (position, edge) = assigned
             .iter()

@@ -74,8 +74,6 @@ fn an_older_construction_record_adds_no_design_body() {
 #[test]
 fn an_older_record_with_another_field_value_does_not_read() {
     let record = older_body_record(1, 10, &[10, 12]);
-    // The zero byte, the kind, the marker, the creator, the byte of value 1, the
-    // repeated creator and the two words of value 1.
     for at in [1, 2, 3, 4, 12, 13, 17, 21] {
         let mut changed = record.clone();
         changed[at] = 9;
@@ -87,7 +85,6 @@ fn an_older_record_with_another_field_value_does_not_read() {
     }
     assert_eq!(super::records(&older_part_owner_bodies(1, &[])), None);
     let mut owner = older_part_owner_bodies(1, &[record]);
-    // The seven bytes of other data, and the last byte of the end value.
     owner.truncate(owner.len() - 8);
     assert_eq!(super::records(&owner), None);
 }

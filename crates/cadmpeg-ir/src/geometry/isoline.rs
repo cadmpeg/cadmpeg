@@ -135,8 +135,6 @@ impl Isoline {
                 semiaxes,
             } => {
                 let center = FinitePoint3::new(center)?;
-                // A negative semiaxis starts on the other side of the axis and
-                // turns in the same direction.
                 if semiaxes[0] < 0.0 {
                     frame.reverse_reference();
                 }

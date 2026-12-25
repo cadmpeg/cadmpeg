@@ -146,8 +146,6 @@ fn round(
         if length <= 0.0 {
             continue;
         }
-        // Sample spacing of half a cell: every point within half a cell of a
-        // sample lies in one of the 27 cells around it.
         let Some(steps) = truncate_f64_to_usize((2.0 * length / cell_size).ceil()) else {
             return Ok(None);
         };
@@ -155,8 +153,6 @@ fn round(
         let steps_f = f64_from_index(steps).ok_or(MeshBrepError::Internal("step count"))?;
         let he_u = to_usize(he)?;
         let third = corner(tris.slot(he_u / 3)?, (he_u % 3 + 2) % 3)?;
-        // A long edge touches more cells than there are candidate vertices:
-        // test every vertex instead.
         let Some(sample_cost) = steps
             .checked_add(1)
             .and_then(|samples| samples.checked_mul(27))

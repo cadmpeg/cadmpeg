@@ -141,7 +141,6 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
     let mut parent: Vec<usize> = (0..points.len()).collect();
     let mut order: Vec<usize> = (0..points.len()).collect();
     order.sort_unstable_by(|&a, &b| points[a].x.total_cmp(&points[b].x));
-    // A norm rounds at most a few units below the gap of one coordinate.
     let reach = tolerance * (1.0 + 8.0 * f64::EPSILON);
     for (at, &first) in order.iter().enumerate() {
         for &second in &order[at + 1..] {

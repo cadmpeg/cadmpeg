@@ -351,8 +351,6 @@ impl NativeRecord {
     const DEPTH_MASK: usize = (1 << Self::DEPTH_BITS) - 1;
 
     fn stored(id: crate::ids::Identity, text: Box<str>, depth: usize, nesting: Nesting) -> Self {
-        // Only preformatted text outside its declared bound can exceed
-        // the cache. Keep its original read depth and walk it on demand.
         let depth = if nesting.levels <= Self::DEPTH_MASK {
             depth
                 | (nesting.containers << Self::DEPTH_BITS)
@@ -446,7 +444,6 @@ impl NativeRecord {
     pub(crate) fn from_typed<T: Serialize>(record: &T) -> Result<Self, NativeConvertError> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let mut policy = cadmpeg_core::decode::DecodePolicy::default();
-        // Format-boundary fixtures admit the record root and every allowed field container.
         policy.limits.max_recursion_depth = u64_from_index(MAX_NATIVE_NESTING_DEPTH + 1);
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
         Self::from_typed_for_decode(&ctx, record)
@@ -1036,7 +1033,6 @@ where
         };
         converted.push(record);
     }
-    // A stable sort keeps equal identities in input order.
     converted.sort_by(|left, right| left.id().cmp(right.id()));
     Ok(converted)
 }
@@ -1193,8 +1189,6 @@ impl NativeNamespace {
                 })
             })
             .map_err(|source| stopped_arena(&name, source))?;
-        // A stable sort of the sorted chunks in order gives the order of a
-        // stable sort of all records.
         let mut arena = Vec::with_capacity(records.len());
         arena.extend(converted.into_iter().flatten());
         sort_records(&mut arena);

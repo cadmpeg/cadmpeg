@@ -261,7 +261,6 @@ mod tests {
             [[0.0, -2.0, 0.0], [2.0, 0.0, 20.0]]
         );
         assert!(!turned.mirrored);
-        // A mirrored instance is a half turn about an axis of the plane.
         let mirrored = place([
             [-1.0, 0.0, 0.0, 3.0],
             [0.0, 1.0, 0.0, 0.0],

@@ -382,7 +382,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn scales_procedural_model_lengths_and_cache_tolerances() {
         let mut ir = CadIr::empty();
         let mut source_carriers =
@@ -548,7 +547,6 @@ mod tests {
     /// finite extrusion direction or sum basepoint can overflow; the rebuilt
     /// payload refuses it with the construction's own text.
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn scaled_procedural_vectors_that_overflow_are_refused() {
         let directrix = cadmpeg_ir::ids::CurveId::mint("test:model:entity#directrix")
             .expect("identity grammar");

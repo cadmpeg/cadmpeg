@@ -17,8 +17,6 @@ fn profile(stream: usize, owner_start: usize, owner_end: usize) -> SketchProfile
 
 #[test]
 fn a_whole_walk_binds_the_profile_body_among_support_snapshots() {
-    // The profile feature at 10..50 holds the name at 12 and writes the body
-    // at 40; the streams at 20 and 30 are support snapshots.
     let held = holders(&STREAMS, &[profile(40, 10, 50)]);
     assert_eq!(profile_position(&STREAMS, Some(&held), 12, None), Some(2));
     assert_eq!(profile_position(&STREAMS, None, 12, None), None);

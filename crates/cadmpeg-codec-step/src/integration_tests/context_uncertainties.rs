@@ -180,7 +180,6 @@ fn each_part_carries_its_own_context_uncertainty() {
     );
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_eq!(ir.geometry.faces.len(), 12);
-    // The inch box lies beyond x = 20 in = 508 mm; the metric box below 10 mm.
     let expected = |x: f64| {
         if x > 100.0 {
             inch_uncertainty * MM_PER_INCH
@@ -313,9 +312,6 @@ fn an_off_carrier_edge_keeps_the_larger_of_its_bound_and_its_context_uncertainty
             .z
     };
     for edge in &ir.geometry.edges {
-        // The off-carrier admission bound is the document tolerance plus the
-        // radial offset; it exceeds the fine context and stays below the
-        // coarse one.
         let expected = if height(edge) > 10.0 {
             coarse
         } else {
@@ -670,7 +666,6 @@ fn a_csg_body_carries_its_context_uncertainty_beside_a_brep_body() {
     );
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_eq!(ir.geometry.faces.len(), 12);
-    // The block spans x = 20..22 mm; the box x = 0..10 mm.
     assert_tolerances_by_x(ir, |x| {
         if x > 15.0 {
             csg_uncertainty

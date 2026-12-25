@@ -247,7 +247,6 @@ fn reconciled(
             let ahead =
                 |candidates| start.and_then(|start| cap_match(candidates, Some(start), &caps));
             let mut selected = ahead(targets);
-            // A cap in the plane of several faces of one name selects none of them.
             if named.len() < 2 {
                 selected = selected
                     .or_else(|| cap_match(&retained, None, retained_caps))

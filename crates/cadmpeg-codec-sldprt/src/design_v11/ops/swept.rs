@@ -355,8 +355,6 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             None => reader.chain(path).map(Some),
         }
     });
-    // The path that the walk read: a curve feature, or the one chain that the curves of a sketch
-    // make. Another sketch can hold more than the path.
     let unsettled = walked_path.filter(|_| !matches!(path, Some(Some(_))));
     let curve = unsettled
         .filter(|record| makes_curve(record))
@@ -414,7 +412,6 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         reader.out.sweep_merges.push(feature);
         reader.inferred(BOOLEAN_FIELD);
     }
-    // A section whose lines keep together about the axis has no twist.
     let twist = orientation
         .as_ref()
         .and_then(|_| Angle::new(0.0))

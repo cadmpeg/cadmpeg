@@ -508,8 +508,6 @@ struct MeasureWorkProbe {
     exhausted: Option<bool>,
 }
 
-// The measure report writes each of these keys with a value; a probe of a
-// report that leaves one out reads it as absent.
 cadmpeg_core::named_optional_field!(
     deserialize_measure_document,
     MeasureDocumentProbe,

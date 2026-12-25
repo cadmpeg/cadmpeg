@@ -1333,8 +1333,6 @@ impl Serialize for ObjectRecord {
     }
 }
 
-// The identity and its offset are stated together, so the refusal names which
-// half the document left unstated.
 cadmpeg_core::named_optional_field!(
     deserialize_object_id_source_offset,
     u64,
@@ -4096,7 +4094,6 @@ fn column_storage_block_at(
     records: &[crate::om::EntityRecord<'_>],
     offset: usize,
 ) -> Option<(usize, u32)> {
-    // Offset-only records are adjacent spans; equal starts denote empty spans.
     let ordinal = records.partition_point(|record| record.offset <= offset);
     let record = records.get(ordinal.checked_sub(1)?)?;
     let block_offset = offset.checked_sub(record.offset)?;
@@ -5093,9 +5090,6 @@ mod object_record_identity_tests {
 
     #[test]
     fn graph_identity_charges_the_complete_canonical_preimage() {
-        // Two nodes, one new link, one back link and four raw spans:
-        // domain(26) + entry length(8) + entry(6) + nodes(18)
-        // + links(18) + raw lengths/markers(36) + raw bytes(6) + ends(2).
         const PREIMAGE_BYTES: usize = 120;
         let records: [&[u8]; 2] = [
             &[0x01, 0x02, 0x90, 0x00, 0x01, 0xa0],
@@ -5114,7 +5108,6 @@ mod object_record_identity_tests {
                 0,
                 &mut work,
             );
-            // SHA-256 of the independently assembled canonical traversal.
             assert_eq!(
                 identity.as_deref(),
                 Some(
@@ -5169,9 +5162,6 @@ mod object_record_identity_tests {
 
     #[test]
     fn graph_identity_work_bound_skips_records_and_keeps_the_remainder() {
-        // Two records that reference each other carry tails longer than half
-        // the section's graph work, so neither graph fits. The small pair after
-        // them still fits in what the refused charges left.
         const WORK_BOUND: usize = 4096;
         let tail = vec![0xa0; WORK_BOUND / 2 + 1];
         let mut first = vec![0x01, 0x02, 0x90, 0x00, 0x01];
@@ -5215,7 +5205,6 @@ mod object_record_identity_tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_qualifier, String, "qualifier");
 cadmpeg_core::named_optional_field!(deserialize_literal, String, "literal");
 cadmpeg_core::named_optional_field!(deserialize_declaration, String, "declaration");

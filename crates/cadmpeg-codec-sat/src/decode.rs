@@ -114,9 +114,6 @@ fn decode_binary(
     };
     let mut attributes = BTreeMap::new();
     source_header_attributes(&header.metadata, header.family, &mut attributes);
-    // Every band frames and decodes the same way. Classification states
-    // whether the grammar applied is the one the framed stream declares; it
-    // gates nothing. Build the admitted evidence only after framing succeeds.
     let evidence = StreamEvidence::Binary {
         header,
         stream: Some(stream),
@@ -193,9 +190,6 @@ fn decode_text(
     if let sat::TextUnits::Declared(scale) = text_header.units() {
         attributes.insert("scale".to_owned(), scale.get().to_string());
     }
-    // The ACIS branch carries the same save-format band as the ACIS binary
-    // stream, so it takes the same admission — literally the same code path,
-    // through `classify`. Neither branch gates the record decode on it.
     let evidence = StreamEvidence::Text(Some(TextEvidence {
         branch,
         header: &header,
@@ -250,7 +244,6 @@ fn decode_text(
         None => None,
     };
     let extensions = !ctx.container_only() && header.has_extended_records();
-    // A record that holds the whole stream already keeps each part's bytes.
     let whole_stream =
         extensions || concatenated_streams || legacy_context || body_wire || standalone_faces;
     let mut result = build_result(
@@ -296,8 +289,6 @@ fn decode_text(
         ));
     }
     let wire_span = body_wire.then_some(("sat:source:body-wire#0", 0..bytes.len()));
-    // A dropped standalone face can own loops, trims and carriers that no
-    // emitted topology reaches. Retain their complete source with the face.
     let standalone_span = (standalone_faces
         && !(extensions || concatenated_streams || legacy_context || body_wire))
         .then_some(("sat:source:standalone-faces#0", 0..bytes.len()));
@@ -575,11 +566,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::PcurveUndecoded { .. } => SatLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => SatLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => SatLossCode::GeometryHelixAxisAssumed,
-        // Each shell is given up as a part, and the loss of a carrier names the
-        // faces, edges, or coedges that rest on it.
         AsmLoss::RecordRetained(RetainedKind::Shell | RetainedKind::Carrier) => return None,
-        // The solved surface of each blend and the interval of each coedge are
-        // in the document. No code of this format counts unread record kinds.
         AsmLoss::SurfaceFieldsUnprojected { .. }
         | AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }

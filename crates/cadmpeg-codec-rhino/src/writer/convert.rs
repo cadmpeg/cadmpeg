@@ -1438,8 +1438,6 @@ fn split_gapped_edges(
     compounds: &CompoundIndex<'_>,
     ir: &mut CadIr,
 ) -> Result<Vec<EdgeSplit>, ResourceLimit> {
-    // Only an edge on a joined curve has pieces, and a split changes the curve
-    // of no other edge.
     let edges = {
         let curves = ir
             .geometry

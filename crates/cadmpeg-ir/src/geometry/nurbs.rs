@@ -99,8 +99,6 @@ impl KnotVector {
                 .and_then(|knot| crate::math::reflect_parameter(knot, start, end))
                 .map(FiniteReal::get)
         };
-        // The reflection keeps the order of the values, so all of them are
-        // finite when the outer two are.
         for outer in [self.0.first(), self.0.last()].into_iter().flatten() {
             reflect(*outer)?;
         }
@@ -210,8 +208,6 @@ pub(super) fn admit_knots<K: KnotValue>(knots: K, prefix: &str) -> Result<KnotVe
 }
 
 /// One rational pole in model space: its position and its weight.
-// A source states a raw position; a NURBS store holds the admitted row, whose
-// position is a `FinitePoint3`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -227,8 +223,6 @@ pub struct WeightedPole3<P = Point3> {
 /// A rational pole carries its weight in its own row, so a weight list that
 /// does not cover the poles has no spelling, and "the curve is polynomial" has
 /// exactly one spelling.
-// A source states raw positions; a `NurbsCurve` holds the admitted poles,
-// whose positions are `FinitePoint3` values.
 #[derive(
     Debug,
     Clone,
@@ -515,8 +509,6 @@ impl<P: Copy> NurbsPoles3<P> {
 /// let mut grid = NurbsPoleGrid::Polynomial { rows: Vec::new() };
 /// grid.transpose();
 /// ```
-// A source states raw positions; a `NurbsSurface` holds the admitted grid,
-// whose positions are `FinitePoint3` values.
 #[derive(
     Debug,
     Clone,
@@ -1456,8 +1448,6 @@ impl NurbsSurface {
     /// Exchange the u and v parameter axes and transpose pole storage.
     /// The natural normal changes sign; `normal_reversed` remains unchanged.
     pub fn transpose_parameter_axes(&mut self) {
-        // Surface admission and every grid mutation preserve nonempty,
-        // rectangular rows. Raw pole grids do not expose this operation.
         fn transpose<T: Copy>(rows: &[Vec<T>], width: usize) -> Vec<Vec<T>> {
             (0..width)
                 .map(|column| rows.iter().map(|row| row[column]).collect())

@@ -1020,8 +1020,6 @@ fn kernel_with_a_face_without_surface() -> Vec<u8> {
     let [at] = found.as_slice() else {
         panic!("one face record: {found:?}");
     };
-    // The identifier, the attribute reference, and the long precede the
-    // references; the second reference is the next face.
     let next_face = at + face.len() + 5 + 5 + 5 + 1;
     kernel[next_face..next_face + 4].copy_from_slice(&6_i32.to_le_bytes());
     kernel.extend_from_slice(&face);

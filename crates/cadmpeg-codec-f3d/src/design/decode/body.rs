@@ -1137,8 +1137,6 @@ fn select_model_streams<'a>(
             streams,
         ));
     }
-    // A zero-pair carrier with a basename classifies the archive entry of that
-    // basename when no other carrier names it.
     for name in zero_pair_names {
         if archive_counts.contains_key(name.as_str()) {
             carrier_counts.entry(name).or_insert(1);
@@ -2027,7 +2025,6 @@ mod tests {
                 out.extend_from_slice(&[1, 1]);
                 out.extend_from_slice(&target.to_le_bytes());
             }
-            // Form 0 and every other stated form write the plain reference.
             _ => push_reference_u64(out, target),
         }
     }
@@ -3378,8 +3375,6 @@ mod tests {
 
     #[test]
     fn a_recipe_marker_before_the_record_index_word_states_no_record_index() {
-        // The family marker opens at offset four, so the stream holds no index
-        // word sixteen bytes before it.
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&16u32.to_le_bytes());
         bytes.extend_from_slice(b"body_recipe_data");

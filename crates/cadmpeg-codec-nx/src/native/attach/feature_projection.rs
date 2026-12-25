@@ -836,11 +836,6 @@ pub(super) struct NewBodyEvidence<'a> {
 
 /// Whether the operation makes the one body that its result is.
 pub(super) fn makes_new_body(evidence: &NewBodyEvidence<'_>) -> bool {
-    // A unique offset-store body field proves the operation's local writer
-    // namespace, but the fallback body selected for placement is not that
-    // writer. Likewise, multiple body fields have no primary role until the
-    // operation-specific relation identifies one. Do not let a placement
-    // fallback turn either case into a neutral body Boolean.
     if evidence.body_reference_count > 1
         && evidence.native_primary_body.is_none()
         && evidence.offset_store_primary_body.is_none()
@@ -1595,9 +1590,6 @@ pub(super) fn counterbore_body_projection(
     let mut projected_outputs = BTreeMap::new();
     let mut diameters = BTreeMap::new();
     let mut counterbores = BTreeMap::new();
-    // A counterbore pair has no serialized operation-to-pair relation once
-    // multiple operations share one result body, so geometry is never assigned
-    // to history order.
     let Some(bodies) = single_operation_bodies(geometry, operations, outputs) else {
         return Ok(None);
     };

@@ -413,7 +413,6 @@ impl<'a> StreamOrder<'a> {
             .iter()
             .map(|scope| (scope.record_index, *scope))
             .collect::<HashMap<_, _>>();
-        // A stream whose items state no order places no feature either.
         let records = timeline_item_ordinals(scopes, &by_record, run).unwrap_or_default();
         let records = beside_thread_companions(records, stored);
         let mut placed = HashMap::<u64, Vec<&Stored<'_>>>::new();

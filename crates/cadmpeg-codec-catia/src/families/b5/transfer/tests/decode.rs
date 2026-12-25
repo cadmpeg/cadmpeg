@@ -257,7 +257,6 @@ fn decode_does_not_transfer_a_loop_with_multiple_face_owners() {
 
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(result.ir().geometry.faces.is_empty());
-    // The face give-ups state the unclosed graph; no note repeats them.
     assert!(result.report().losses.iter().any(|loss| {
         cadmpeg_ir::unknown::part::gives_up(&loss.code)
             && loss.message.contains("topology.b5-graph-unclosed")

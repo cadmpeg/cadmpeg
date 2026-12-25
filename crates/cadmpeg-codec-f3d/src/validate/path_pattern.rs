@@ -66,7 +66,6 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                 (Some(index), Some(offset)) => typed_header(index, PATH_PATTERN_SETTINGS_TYPE)
                     .filter(|base| *base == offset)
                     .is_some_and(|base| {
-                        // The controls follow a counted list of references.
                         let control = |offset: u64, field: usize| {
                             at(base, settings_layout::LEN + field)
                                 .and_then(|first| offset.checked_sub(first))

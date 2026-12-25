@@ -862,8 +862,6 @@ pub(super) fn fixed_clock_tables(
 fn the_fixed_clock_note_names_every_record_timestamp_table() {
     let (ir, _) = scoped_sketches();
     let (report, _, bytes) = write_bytes(&ir);
-    // The component, Base Feature scope and result tables, and three for
-    // each of the four sketches.
     assert_eq!(fixed_clock_tables(&report, &bytes).len(), 3 + 3 * 4);
 }
 
@@ -1158,7 +1156,6 @@ fn orientation_relations_follow_each_plane_frame() {
     let mut ir = scoped_cube();
     let (cos, sin) = (3f64.sqrt() / 2.0, 0.5);
     let sources = [
-        // Quarter turns from Fusion's frame on each plane.
         oriented(
             "xy",
             PrincipalEntity::XyPlane,
@@ -1177,8 +1174,6 @@ fn orientation_relations_follow_each_plane_frame() {
             [0.0, 0.0, 1.0],
             [0.0, -1.0, 0.0],
         ),
-        // Normals opposite the plane's: a reflection, and a reflection with
-        // a quarter turn.
         oriented(
             "mirror",
             PrincipalEntity::XzPlane,
@@ -1565,8 +1560,6 @@ fn a_tangent_contact_at_the_ends_writes_its_endpoint_branch() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    // The line's stored end meets the arc's stored start, where both run
-    // along +x.
     assert_eq!(
         tangents,
         [
@@ -1598,8 +1591,6 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
     use super::super::sketch::{plan, RelationKind, TangencyEnds};
     use super::super::types;
     let mut ir = scoped_cube();
-    // A line along +x to `joint`, and an arc from `joint` turning up to
-    // `(20, 10)`: `joint` bounds both curves.
     let mut sketch = Source::new(
         "tangent-via",
         picked(principal(PrincipalEntity::XyPlane)),
@@ -1670,8 +1661,6 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
             _ => None,
         })
         .collect::<Vec<_>>();
-    // The line's stored end meets the arc's stored start, where both run
-    // along +x.
     assert_eq!(
         tangents,
         [
@@ -1700,9 +1689,6 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
             .filter(|(index, _)| design.type_of(*index).0.eq_ignore_ascii_case(row.guid))
             .count()
     };
-    // Only the tangency with an endpoint branch takes the tangency class;
-    // every other relation, the branchless tangency among them, takes the
-    // shared relation class.
     assert_eq!(records_of(&types::SKETCH_TANGENCY), 1);
     assert_eq!(records_of(&types::SKETCH_RELATION), shared);
     let decoded_tangents = decoded

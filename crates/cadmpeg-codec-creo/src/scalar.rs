@@ -383,8 +383,6 @@ impl ScalarCache {
     }
 }
 
-// Only prefixes decoded by the generic row/f9 lane belong here. Other scalar
-// lanes must classify their own prefixes before delegating to this lane.
 const GENERIC_LANE_OPENERS: &[u8] = &[
     0x0d, 0x0f, 0x18, 0x29, 0x2a, 0x2d, 0x2e, 0x2f, 0x41, 0x42, 0x43, 0x46, 0x47, 0x48, 0x4b, 0x5e,
     0x66, 0x67, 0x68, 0x6a, 0x71, 0x76, 0x77, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a,
@@ -1374,7 +1372,6 @@ fn decode_inline_local_system_coordinates(
     slot: usize,
     cache: &ScalarCache,
 ) -> impl Iterator<Item = (f64, usize)> {
-    // Four special forms and three scalar lanes are the complete candidate set.
     let mut candidates = [None; 7];
     let mut count = 0;
     // The inline local-system lane assigns the signed IEEE form to `0x28`.
@@ -1520,10 +1517,6 @@ pub(crate) fn decode_plane_support_local_system(
     if let Some(frame) = decode_support_frame_productions(ctx, body, cache, losses)? {
         return Ok(Some(frame));
     }
-    // A complete angular-stream rotation is read here only when no support-frame
-    // production admits the body. Where a production does admit it, the plane
-    // row's own envelope arbitrates (`surface::plane_local_systems_for_rows`);
-    // the caller attributes an incomplete rotation.
     Ok(match sheet_frames::plane(body, cache) {
         Some(Ok(slots)) => Some((slots, PlaneSupportFrameLayout::RotationColumns)),
         _ => None,
@@ -1567,8 +1560,6 @@ fn decode_support_frame_productions(
         return Ok(finite_local_system_slots(values)
             .map(|slots| (slots, PlaneSupportFrameLayout::RotationColumns)));
     }
-    // An orthogonal-rank image whose rank triple is the signed unit row of a
-    // complete angular-stream rotation is that rotation.
     if decode_prefixed_orthogonal_plane_support(body, cache)
         .or_else(|| decode_trailing_rank_orthogonal_plane_support(body, cache))
         .is_some_and(|(_, cursor)| cursor == body.len())
@@ -1608,9 +1599,6 @@ fn decode_support_frame_productions(
     let primary = decode_local_system_slot_prefix(body, cache, LocalSystemVariant::PlaneSupport)
         .map(|prefix| {
             let layout = if matches!(body.first(), Some(0x0e | 0x0f | 0x10 | 0x18)) {
-                // Compact support prefixes use the same numeric shape as a
-                // direct frame. Their field grammar, not the values alone,
-                // identifies the two in-plane support directions.
                 PlaneSupportFrameLayout::SupportTriples
             } else {
                 plane_support_layout(&prefix.values, prefix.saw_zero_slot_prefix)
@@ -1625,12 +1613,6 @@ fn decode_support_frame_productions(
     if let Some(frame) = primary_frame {
         return Ok((cursor == body.len()).then_some((frame, layout)));
     }
-    // Compact image bodies have a distinct token grammar.  Their numeric
-    // values can accidentally form another orthogonal frame when replayed as
-    // coordinate-lane scalars, but that is not an alternate interpretation of
-    // the stored body.  Lane arbitration applies only to the raw generic
-    // support-frame form; the compact forms remain governed by their primary
-    // grammar above.
     if matches!(body.first(), Some(0x0e | 0x0f | 0x10 | 0x18)) {
         if cursor != body.len() {
             return Ok(None);

@@ -232,7 +232,6 @@ fn validation_accepts_class_410_component_insert_identity_frame() {
             && finding.message == "Fusion Design parameter scope has an invalid paired frame"
     }));
 
-    // A decoded envelope can retain a family without its specialized operation.
     let mut envelope_only = ir.clone();
     if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
         f3d_native_mut(&mut envelope_only).design_parameter_scopes[0].payload_mut()
@@ -883,7 +882,6 @@ fn validation_accepts_hole_and_surface_trim_construction_group_roles() {
     };
     assert!(!native_findings(&ir).iter().any(invalid_frame));
 
-    // A Hole body group can use role 0x8 for its whole-body recipe operand.
     f3d_native_mut(&mut ir).design_construction_operand_groups[1].operand_role =
         DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
     assert!(!native_findings(&ir).iter().any(invalid_frame));
@@ -1015,8 +1013,6 @@ fn validation_checks_generic_sweep_group_carriers() {
             })
             .count()
     };
-    // The empty group violates both its counted frame and its typed-member
-    // carrier invariant. The validator reports those independent failures.
     assert_eq!(group_native_finding_count(&ir), 2);
 
     {
@@ -1036,12 +1032,8 @@ fn validation_checks_generic_sweep_group_carriers() {
             )
             .unwrap();
     }
-    // The synthetic carrier is only a record header. No typed edge operand
-    // exists yet, so the independent carrier finding remains.
     assert_eq!(group_native_finding_count(&ir), 1);
 
-    // Both body roles are admitted Sweep roles; a role outside the Sweep set
-    // adds the frame finding.
     f3d_native_mut(&mut ir).design_construction_operand_groups[0].operand_role =
         DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
     assert_eq!(group_native_finding_count(&ir), 1);

@@ -219,7 +219,6 @@ fn nurbs_curve_sample_parameters(
         }
     }
     parameters.sort_by(f64::total_cmp);
-    // Every distinct sample participates in the fit bound, including tiny spans.
     parameters.dedup();
     (!parameters.is_empty()).then_some(parameters)
 }
@@ -236,8 +235,6 @@ impl EdgeEndpoints {
         surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
         samples: [(f64, Point3); 2],
     ) -> Self {
-        // The inverse-projection tolerance of this surface's coordinates
-        // against the NURBS endpoint tolerance.
         let tolerance = super::super::looser_tolerance(
             super::super::inverse_coordinate_tolerance(
                 super::admitted_surface_poles(surface)

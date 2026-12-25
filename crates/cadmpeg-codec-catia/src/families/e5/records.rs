@@ -621,8 +621,6 @@ fn parse_e5_rolling_ball_jet(
                     .and_then(|size| size.checked_add(88))?)
         .then_some((view, station_count))
     })()?;
-    // Knots, multiplicities, three channel lanes, sites, and stations each
-    // contain one item per declared station.
     let station_count_u64 = u64_from_index(station_count);
     let mut knots = Vec::new();
     let mut multiplicities = Vec::new();
@@ -646,10 +644,6 @@ fn parse_e5_rolling_ball_jet(
             &mut multiplicities,
             read_d8_u32,
         )?;
-        // `station_count < 2` is refused above, so the interior station count is
-        // the exact difference. The checked subtraction refuses a stated count this
-        // record cannot span instead of saturating it to an empty interior, which
-        // would admit any interior multiplicity.
         let interior_station_count = station_count.checked_sub(2)?;
         if multiplicities.first() != Some(&6)
             || multiplicities.last() != Some(&6)
@@ -1181,7 +1175,6 @@ fn radius_scaled_right_handed(
 
 fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
     use crate::layout::e5_sphere as sphere;
-    // The shorter record ends before the chart origin.
     if record.size != sphere::LEN && record.size != sphere::CHART_ORIGIN {
         return None;
     }
@@ -1890,7 +1883,6 @@ mod tests {
             payload.extend_from_slice(&[0; 76]);
             payload
         };
-        // Only the span from 0 to 2 holds the local limit 2.
         for (first_arc, admitted) in [(1, true), (0, false), (2, false), (3, false), (-1, false)] {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xe7, 116, &payload(first_arc));

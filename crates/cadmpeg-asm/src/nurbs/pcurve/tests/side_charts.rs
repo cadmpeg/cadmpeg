@@ -279,8 +279,6 @@ fn decode_rolling_ball_side(support: Support, ends: [Point2; 2]) -> (SurfaceGeom
 
 #[test]
 fn rolling_ball_contacts_lie_on_both_supports_and_on_the_ball() {
-    // A ball of radius 0.5 cm rolls along `c(v) = (0.5, 2v, 0.5)` between the
-    // plane z = 0 and the reverse_v plane x = 0, whose v runs along -z.
     let radius_cm = 0.5;
     let floor = Support::Plane {
         origin: [0.0; 3],

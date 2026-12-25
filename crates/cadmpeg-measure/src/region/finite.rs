@@ -75,7 +75,6 @@ pub(super) fn classify(
             closed: None,
         });
     }
-    // A domain periodic in one direction alone nests its loops as a cylinder does.
     if matches!(chart.periods(), [Some(_), None] | [None, Some(_)]) && !context.implicit_outer {
         return super::periodic::classify(face, chart, resolved, shapes, v_tolerance);
     }

@@ -246,7 +246,6 @@ fn square_face_to_smaller_square_resolves_face_and_preserves_section_order() {
     );
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
-    // Face index 1 in cube_topology_with_slots() is the top face (slot 11, z = 10).
     records
         .design_face_operands
         .push(face_operand(101, 0, vec![11]));
@@ -296,8 +295,6 @@ fn selected_closed_edge_loop_on_body_orders_and_orients_edges() {
         FeatureOperation::unresolved(OperationFamily::Extrude),
     );
     let scope = scope_at(DesignFeatureKind::Loft, SCOPE);
-    // Top face loop edges in cube_topology_with_slots() are slots 24, 25, 26, 27
-    // forming vertices 44->45, 45->46, 46->47, 47->44. Give them out of order.
     let loft = loft_feature(
         &scope.id,
         None,
@@ -337,7 +334,6 @@ fn selected_closed_edge_loop_on_body_orders_and_orients_edges() {
     };
     let ordered = picks.as_slice();
     assert_eq!(ordered.len(), 4);
-    // Verify consecutive endpoints chain head-to-tail into a closed loop.
     for pair in ordered.windows(2) {
         let end = pair[0].witness.as_ref().unwrap().endpoints.unwrap()[1];
         let start = pair[1].witness.as_ref().unwrap().endpoints.unwrap()[0];
@@ -361,7 +357,6 @@ fn terminal_body_vertex_resolves_to_vertex_and_world_position() {
         FeatureOperation::unresolved(OperationFamily::Extrude),
     );
     let scope = scope_at(DesignFeatureKind::Loft, SCOPE);
-    // Vertex index 6 (slot 46) in unit_cube is corner (10, 10, 10).
     let loft = loft_feature(
         &scope.id,
         None,
@@ -428,7 +423,6 @@ fn face_with_hole_stays_native_with_ambiguity_loss() {
         None,
     );
     let mut topo = cube_topology_with_slots();
-    // Give face 11 (index 1) a second loop to model a face with an inner hole.
     let inner_loop = LoopId::mint("synthetic:cube:loop#hole").unwrap();
     topo.faces[1].loops = FaceLoops::Classified {
         outer: match &topo.faces[1].loops {
@@ -483,7 +477,6 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
             profile_section("input", &[native(101)]),
             profile_section("input", &[native(102)]),
             profile_section("current", &[native(103)]),
-            // Disconnected edges 20 and 22 (opposite sides of bottom face).
             profile_section("input", &[native(104), native(105)]),
         ],
         None,
@@ -520,11 +513,8 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
     records.design_face_operands.extend([
-        // 101 resolves only in later state (slot 99)
         face_operand(101, 0, vec![99]),
-        // 102 resolves nowhere (slot 999)
         face_operand(102, 1, vec![999]),
-        // 103 anchors at non-input state `current`
         face_operand(103, 2, vec![10]),
     ]);
     records.design_edge_identity_operands.extend([
@@ -700,7 +690,6 @@ fn renaming_native_loft_selections_produces_identical_neutral_operands() {
     let first = run_with_records(101, [111, 112, 113, 114], 121);
     let renamed = run_with_records(501, [511, 512, 513, 514], 521);
     assert_eq!(first, renamed);
-    // Sanity check unit vector witness orientation exists on edges.
     let SectionForm::Profile(edges) = &first.sections[1].form else {
         panic!("expected profile")
     };

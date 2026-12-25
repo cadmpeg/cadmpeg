@@ -407,7 +407,6 @@ pub(super) fn results(
                     _ => None,
                 }
             };
-            // A line whose names are global variables gives a number in document units.
             let number = ValueKind::Quantity(Quantity::REAL);
             let gives = match value(&length) {
                 Some((millimetres, Quantity::LENGTH)) => millimetres / MM_PER_M,
@@ -653,8 +652,6 @@ fn bare_tree(
             == Some(tree)
     })
     .ok_or(Kept::Untranslated)?;
-    // One reference translates exactly and is stated whatever the caches
-    // hold, as an equation-manager line that is one reference is.
     if matches!(&tree, Node::Reference(_)) {
         return Ok(tree);
     }

@@ -275,8 +275,6 @@ fn project_history(
     has_rules: bool,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    // A part without features, parameters, or sheet-metal rules has no
-    // design history, so it gets no scope or timeline.
     if reads.nodes.nodes.is_empty() && reads.parameters.is_empty() && !has_rules {
         return Ok(());
     }

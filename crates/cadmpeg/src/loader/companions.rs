@@ -34,8 +34,6 @@ impl Directory {
             anchor.parent().unwrap_or(Path::new("")).join(named)
         };
         let resolved = joined.canonicalize().or_else(|error| {
-            // A path that names no file as written can be percent-encoded,
-            // as Omniverse and HTTP asset paths are.
             percent_decoded(path)
                 .filter(|decoded| decoded != path)
                 .ok_or(error)

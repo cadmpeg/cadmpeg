@@ -141,8 +141,6 @@ fn newton_and_mujoco_settings_decode_in_ir_units() {
         solver_value(ir, "NewtonSceneAPI", "newton:timeStepsPerSecond"),
         Some(SolverValue::Integer { value: 500 })
     );
-    // Kilogram square centimetres to kilogram square millimetres; degrees
-    // to radians.
     assert!(close(
         real(solver_value(ir, "NewtonJointAPI", "newton:armature")),
         1.0

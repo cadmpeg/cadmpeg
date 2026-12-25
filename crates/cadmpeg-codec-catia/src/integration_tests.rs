@@ -269,8 +269,6 @@ fn e5_unclosed_result_transfers_the_nested_fbb_spine() {
 
 #[test]
 fn a_nested_spine_with_an_open_boundary_graph_leaves_the_e5_route_in_place() {
-    // Two FBB populations. The point table ends before the handles of one edge
-    // row of the second one.
     let mut main = fbb_only_quad_topology_stream();
     main.extend(fbb_only_quad_unmatched_edge_topology_stream());
     main.extend(visualization_point_table(

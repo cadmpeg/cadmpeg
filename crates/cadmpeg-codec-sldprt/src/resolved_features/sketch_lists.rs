@@ -650,8 +650,6 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
         .copied()
         .take_while(|&curve| curve_record(payload, curve) || external_record(payload, curve))
         .collect::<Vec<_>>();
-    // Projected records stand among the curve records; the list ends at its
-    // last curve record.
     let curves = match run.iter().rposition(|&curve| curve_record(payload, curve)) {
         Some(last) => run.get(..=last)?.to_vec(),
         None => {

@@ -489,10 +489,6 @@ fn an_extrude_design_charges_a_hidden_body_and_every_fixed_clock_table() {
         report.losses
     );
     let tables = fixed_clock_tables(&report, &bytes);
-    // The component table, three of the sketch and six of the Extrude:
-    // its scope, profile group, start record and profile selection, and
-    // one of each owned parameter. The Base Feature tables 210 and 214
-    // are not written.
     assert_eq!(tables.len(), 1 + 3 + 6, "{tables:?}");
     assert!(
         !tables.contains(&210) && !tables.contains(&214),
@@ -535,8 +531,6 @@ fn an_extrude_design_names_no_base_feature_in_its_notes() {
         .iter()
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
-    // The appearance and Sketch-item notes, each of which named a Base
-    // Feature in an Extrude design.
     for charged in [
         "the one Protein package its asset manager names",
         "record 199 (owner collection: the order of the Sketch and Extrude members)",
@@ -572,7 +566,6 @@ fn an_extrude_design_with_workplane_items_names_no_base_feature_in_its_notes() {
     let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() else {
         panic!("the timeline");
     };
-    // After the Extrude, before the datum plane that holds the current state.
     members.insert(2, Member::Feature(top));
     let (report, decoded) = write(&ir);
     assert!(kinds(&decoded).contains(&"extrude"), "{:#?}", report.losses);
@@ -581,8 +574,6 @@ fn an_extrude_design_with_workplane_items_names_no_base_feature_in_its_notes() {
         .iter()
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
-    // The WorkPlane note, whose header and item-tail entry named a Base
-    // Feature in an Extrude design.
     let notes = messages
         .iter()
         .filter(|message| message.contains("writes the WorkPlane items"))
@@ -770,9 +761,6 @@ fn caps_and_sides_are_named_by_the_walk() {
     let (_, decoded) = write(&sketch_and_extrude(blind(), false));
     let native = crate::test_support::native_fixture::f3d_native(&decoded);
     let planes = planes(&decoded);
-    // Token, the axis the face is normal to, and its offset along it: the
-    // walk starts on l4 (the line written last, at x = 0) and runs
-    // counterclockwise.
     let expected = [
         ("1", 2, 0.0),
         ("2", 2, SIDE),
@@ -803,7 +791,6 @@ fn caps_and_sides_are_named_by_the_walk() {
         assert!((origin[axis] - offset).abs() <= TOLERANCE, "token {token}");
     }
     assert_eq!(native.persistent_subentity_tags.len(), 6);
-    // The curve identities from 100: the origin point, p1 to p4, l1 to l4.
     let face_of = |coedge: &cadmpeg_ir::ids::CoedgeId| {
         let owner = &decoded
             .geometry
@@ -916,8 +903,6 @@ fn the_records_follow_fusions_sketch_and_extrude_design() {
             "{absent}"
         );
     }
-    // The browser node of the body names the Extrude scope after its GUID,
-    // two flag bytes and the presentation owner.
     assert_eq!(reference_at(design.record(224), 110), scope);
 
     let table = design.record(203);
@@ -941,8 +926,6 @@ fn the_records_follow_fusions_sketch_and_extrude_design() {
         .collect::<Vec<_>>();
     assert_eq!(pairs, [(300, sketch), (301, scope), (302, scope)]);
 
-    // The scope's tail names its tracked-results table: four side entries
-    // with keys 3 to 6, the body entry with key 7, next key 8.
     let frame = design.record(scope);
     let tracked = reference_at(frame, 349 + 19);
     let results = design.record(tracked);
@@ -955,8 +938,6 @@ fn the_records_follow_fusions_sketch_and_extrude_design() {
     let body_entry = design.record(reference_at(results, 25 + 19 * 4));
     assert_eq!(u32_at(body_entry, 106), 4);
     assert_eq!(&body_entry[110..114], b"3456");
-    // The tail: ordinal 1, preceding state 2; the current state 3 before
-    // the family name.
     assert_eq!(u32_at(frame, 349), 1);
     assert_eq!(u32_at(frame, 349 + 31), 2);
     assert_eq!(u32_at(frame, 327), 3);
@@ -1202,7 +1183,6 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
             entry(2, false)
         ])
     );
-    // The last line drawn against the ring: token 3 is the line after it.
     let last_reversed = planned(&id, &sketch, &[(a, b), (b, c), (c, d), (a, d)]);
     assert_eq!(
         ring(&last_reversed),
@@ -1213,7 +1193,6 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
             entry(3, true)
         ])
     );
-    // Drawn clockwise: the ring runs every line from its end.
     let clockwise = planned(&id, &sketch, &[(a, d), (d, c), (c, b), (b, a)]);
     assert_eq!(
         ring(&clockwise),

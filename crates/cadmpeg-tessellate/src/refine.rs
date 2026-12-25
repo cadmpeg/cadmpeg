@@ -340,14 +340,6 @@ impl Mesh {
                     ) <= limit_sq
                 }))
             };
-            // A triangle with every side within the chord limit sags less
-            // than it on a smooth surface, and an error past the limit comes
-            // from corners off the surface, which no split removes. A normal
-            // that still turns past the angle limit across so short a side
-            // comes from a crease or singular point. Corners that meet in
-            // space across a seam can still span the surface between them:
-            // a side that runs farther at the surface's speed needs the
-            // triangle's centre on the surface.
             let near = sides
                 .iter()
                 .all(|&(from, to)| dist_sq(self.points[from], self.points[to]) <= chord_sq);
@@ -378,9 +370,6 @@ impl Mesh {
                     }
                 }
             }
-            // A short triangle that faces away is only repaired: a flip or
-            // a split of a pole diameter. Splitting it further cannot unfold
-            // a fold of the surface's own parameterization.
             let within = short || (missing == 0 && !near && centred(self)?);
             if within {
                 if !self.faces_away([a, b, c]) {
@@ -404,7 +393,6 @@ impl Mesh {
                 };
                 missing = 1 << k;
             } else if !self.stretched() {
-                // In the surface metric the longest edge avoids slivers.
                 missing = 0;
             }
             if self.uv.len() >= limits.max_vertices {
@@ -508,8 +496,6 @@ impl Mesh {
         let [va, vb, vc] = left.rotated(side);
         let vd = right.v[twin.prev().slot()];
         let [a, b, c, d] = [va, vb, vc, vd].map(|v| usize::try_from(v).unwrap_or_default());
-        // Angles in the parameter plane stretched by the surface metric of
-        // the four corners.
         let mut metric = [0.0; 2];
         for vertex in [a, b, c, d] {
             for (axis, value) in metric.iter_mut().enumerate() {
@@ -615,8 +601,6 @@ impl Mesh {
         for old in std::iter::once(side).chain(twin) {
             let tri = self.triangles[old.at()];
             let corners = tri.corners();
-            // A triangle whose corners meet in space, as across a seam, has
-            // no side of the surface to keep.
             if tri.fixed == 0 || self.faces_away(corners) || self.collapsed(corners) {
                 continue;
             }
@@ -629,8 +613,6 @@ impl Mesh {
                     sub(self.points[second], self.points[first]),
                     sub(sample.point, self.points[first]),
                 );
-                // Near a curved trim, a point on the surface can put the
-                // triangle almost edge-on to the tangent plane.
                 let min_projection = 0.5 * crate::plane::length(facing);
                 if [self.normals[first], self.normals[second], sample.normal]
                     .into_iter()
@@ -750,8 +732,6 @@ impl Mesh {
                 }
             }
         }
-        // A pole or apex collapses a partial derivative, and a face that
-        // reaches toward one keeps the surface metric.
         let regular = speed
             .iter()
             .all(|[slowest, fastest]| *slowest > ANISOTROPY_REGULAR_RATIO * fastest);
@@ -764,11 +744,6 @@ impl Mesh {
         {
             self.anisotropy = allowed.map(|span| (shorter / span).max(1e-4));
         }
-        // Each sample needs the lines that its own speed and curvature ask
-        // for, and the grid takes the most that any sample needs. The fastest
-        // speed and the highest curvature of different samples together
-        // would seed an unevenly parameterized face far past its limits.
-        // A diagonal consumes both directions' error budgets.
         let diagonal = if self.stretched() && needed.iter().all(|&count| count > 1.0) {
             std::f64::consts::SQRT_2
         } else {
@@ -820,7 +795,6 @@ impl Mesh {
                 };
                 hint = at;
                 let [a, b, c] = self.triangles[at].corners();
-                // Keep half a step from the triangle's corners.
                 let near = [a, b, c].into_iter().any(|corner| {
                     let du = (self.uv[corner][0] - uv[0]) / step[0];
                     let dv = (self.uv[corner][1] - uv[1]) / step[1];
@@ -918,8 +892,6 @@ impl Mesh {
             crate::plane::sub(self.points[b], self.points[a]),
             crate::plane::sub(self.points[c], self.points[a]),
         );
-        // At a pole, an edge spanning opposite meridians can face
-        // exactly sideways. Its winding is lost at display precision.
         let edge_on = f64::from(f32::EPSILON) * crate::plane::length(facing);
         [a, b, c]
             .into_iter()

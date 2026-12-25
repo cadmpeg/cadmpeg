@@ -754,8 +754,6 @@ fn sketch_text_record_decodes_typed_content_and_metrics() {
     assert_eq!(text.text, "path text");
     assert_eq!(text.font_family, "Arial");
     assert_eq!(text.font_weight, 400);
-    // The height is the field after the font family, in centimetres; the width
-    // factor is the field before it.
     assert_eq!(text.height.get(), 10.0);
     assert_eq!(
         text.width_factor()
@@ -770,8 +768,6 @@ fn sketch_text_record_decodes_typed_content_and_metrics() {
         text.alignment().map(|alignment| alignment.vertical),
         Some(3)
     );
-    // The four f32 after the width factor are red, green, blue, and alpha in
-    // that order.
     assert_eq!(
         text.color,
         cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0).expect("valid color")
@@ -825,8 +821,6 @@ fn frame_sketch_text_record_takes_its_anchor_and_rotation_from_the_transform() {
     .expect("sketch text record");
     assert_eq!(text.base_id, Some(305));
     assert_eq!(text.owner_reference, 201);
-    // The anchor is the transform's last column in centimetres and the
-    // rotation is the angle of its first basis column.
     assert_eq!(
         text.placement().map(|placement| placement.anchor.get()),
         Some(cadmpeg_ir::math::Point2::new(21.75, -5.0))
@@ -840,7 +834,6 @@ fn frame_sketch_text_record_takes_its_anchor_and_rotation_from_the_transform() {
             .abs()
             < EPS_TEXT_ROTATION
     );
-    // Frame text stores 128 more bytes than path text.
     assert_eq!(
         text.raw_bytes.len(),
         sketch_text_record(
@@ -875,8 +868,6 @@ fn path_sketch_text_record_stores_neither_anchor_nor_rotation() {
 fn frame_sketch_text_record_refuses_a_transform_that_is_not_a_planar_rotation() {
     let bytes = sketch_text_record(&[("textex_tag", 109)], [None, None], Some((1.0, 2.0, 0.25)));
     let at = bytes.len() - 128 - 30 - 11;
-    // A scaled basis, a third row that is not the identity's, and a bottom row
-    // that is not `(0, 0, 0, 1)` each leave the placement.
     for (element, value) in [(0usize, 2.0f64), (10, 0.5), (15, 2.0)] {
         let mut broken = bytes.clone();
         broken[at + element * 8..at + element * 8 + 8].copy_from_slice(&value.to_le_bytes());
@@ -899,7 +890,6 @@ fn frame_sketch_text_record_with_a_turned_over_plane_is_mirrored() {
     );
     assert_eq!(super::super::sketch_text_neutral_state(&text), Some(false));
 
-    // A turned-over plane with a rotation basis is not a rigid placement.
     let mut turned = bytes;
     turned[at + 10 * 8..at + 10 * 8 + 8].copy_from_slice(&(-1.0f64).to_le_bytes());
     assert!(decode_sketch_text(&turned).is_none());
@@ -908,8 +898,6 @@ fn frame_sketch_text_record_with_a_turned_over_plane_is_mirrored() {
 #[test]
 fn sketch_text_record_refuses_a_flag_byte_that_does_not_repeat_the_text_type() {
     let bytes = sketch_text_record(&[("textex_tag", 109)], [None, None], None);
-    // The flag byte sits between the text-type enum and the transform slot,
-    // ahead of the trailing run and the owning-sketch reference.
     let at = bytes.len() - 30 - 11 - 1;
     assert_eq!(bytes[at], 1);
     let mut broken = bytes;
@@ -974,8 +962,6 @@ fn txt_tag_sketch_text_record_decodes_its_anchor_and_metrics() {
         Some(0.0)
     );
     assert_eq!(text.height.get(), 5.0);
-    // The form stores no width factor, and the anchor is the field pair the
-    // other form omits.
     assert_eq!(text.width_factor(), None);
     assert_eq!(text.alignment().map(|alignment| alignment.horizontal), None);
     assert_eq!(text.alignment().map(|alignment| alignment.vertical), None);
@@ -983,8 +969,6 @@ fn txt_tag_sketch_text_record_decodes_its_anchor_and_metrics() {
         text.placement().map(|placement| placement.anchor.get()),
         Some(cadmpeg_ir::math::Point2::new(2.5, -15.0))
     );
-    // The colour closes the twenty-nine-byte run in the same component order
-    // as the other form.
     assert_eq!(
         text.color,
         cadmpeg_ir::topology::Color::new(0.0, f64::from(0.3_f32), 1.0, 1.0).expect("valid color")
@@ -1073,9 +1057,6 @@ fn a_txt_tag_sketch_text_record_below_the_identity_key_version_stores_no_identit
 
 #[test]
 fn the_txt_tag_anchor_run_widens_with_the_class_version() {
-    // The run between the anchor and the text string is ten bytes at class
-    // version 3 and eleven from class version 4, so a record read at the other version's
-    // width does not end on its owning-sketch reference.
     for (written, read) in [(3u32, 4u32), (4, 3)] {
         assert!(decode_sketch_text_at(
             &txt_tag_sketch_text_record_at(
@@ -1227,12 +1208,10 @@ fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
     prefixed[1] = 1;
     assert!(!decodes(&prefixed, 1));
 
-    // Knot-array element size at offset 22: head 14, count 4, capacity 4.
     let mut element_size = curve.clone();
     element_size[22] = 4;
     assert!(!decodes(&element_size, 1));
 
-    // Knot-array capacity at offset 18, after the count 8 at offset 14.
     let mut capacity = curve.clone();
     capacity[18..22].copy_from_slice(&9u32.to_le_bytes());
     assert!(decodes(&capacity, 1));
@@ -1277,7 +1256,6 @@ fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
         1
     ));
 
-    // A curve count one above the stored blocks reads the line count as a curve.
     let mut outline = txt_tag_outline(std::slice::from_ref(&curve), 1);
     outline[0] = 2;
     assert!(decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&outline), 2).is_none());
@@ -1296,31 +1274,25 @@ fn a_txt_tag_outline_stores_its_members_in_the_specified_order() {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
     };
-    // Curve count, then one curve block.
     u32_le(&mut outline, 1);
     outline.extend_from_slice(&[0, 0]);
     u32_le(&mut outline, 1);
     outline.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
-    // Knots: count 4, capacity 6, element size 8.
     for header in [4, 6, 8] {
         u32_le(&mut outline, header);
     }
     f64_le(&mut outline, &[2.0, 2.0, 5.0, 5.0]);
-    // Weights: count 2, capacity 2, element size 8.
     for header in [2, 2, 8] {
         u32_le(&mut outline, header);
     }
     f64_le(&mut outline, &[1.0, 0.75]);
-    // Control points: count 2, capacity 3, element size 8.
     for header in [2, 3, 8] {
         u32_le(&mut outline, header);
     }
     f64_le(&mut outline, &[0.5, 1.5, 0.0, 2.5, 3.5, 0.0]);
-    // The f64, the two Boolean bytes, and the first and last knot.
     f64_le(&mut outline, &[1.0e-12]);
     outline.extend_from_slice(&[1, 0]);
     f64_le(&mut outline, &[2.0, 5.0]);
-    // Line count, then one line: start point and vector to the end point.
     u32_le(&mut outline, 1);
     f64_le(&mut outline, &[0.5, 1.5, 0.0, 2.0, 2.0, 0.0]);
     assert_eq!(
@@ -1333,7 +1305,6 @@ fn a_txt_tag_outline_stores_its_members_in_the_specified_order() {
     assert_eq!(text.text, "sketch text");
     assert_eq!(text.owner_reference, 201);
 
-    // The first knot and the last knot close the block in that order.
     let mut swapped = outline.clone();
     let span_at = outline.len() - 4 - 48 - 16;
     swapped[span_at..span_at + 8].copy_from_slice(&5.0f64.to_le_bytes());
@@ -1410,8 +1381,6 @@ fn sketch_text_record(
     bytes.extend_from_slice(&u32::from(frame.is_none()).to_le_bytes());
     bytes.push(u8::from(frame.is_none()));
     if let Some((anchor_u, anchor_v, rotation)) = frame {
-        // A planar rigid placement: the 2x2 rotation basis, the anchor in the
-        // last column, and the identity's third row and column.
         let (sin, cos) = rotation.sin_cos();
         for element in [
             cos, -sin, 0.0, anchor_u, sin, cos, 0.0, anchor_v, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
@@ -1563,8 +1532,6 @@ fn indexed_frame_text_with_a_mirrored_transform_has_no_placement() {
 
 #[test]
 fn indexed_path_text_keeps_the_fixed_suffix_rule() {
-    // A path text is read through the fixed suffix alone: a negative scale
-    // refuses the record.
     let mut bytes = indexed_sketch_text_record(1);
     let scale_at = bytes.len() - 11 - 5 - 8;
     bytes[scale_at..scale_at + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
@@ -1654,7 +1621,6 @@ fn txt_tag_sketch_text_record_at_with_rotation(
     push_ascii(&mut bytes, "329");
     bytes.extend_from_slice(&304u64.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    // The leading block: a reference and a u32 per entry.
     bytes.push(1);
     bytes.extend_from_slice(
         &(u32::try_from(frame.len()).expect("fixture value fits u32")).to_le_bytes(),
@@ -1673,7 +1639,6 @@ fn txt_tag_sketch_text_record_at_with_rotation(
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&rotation.to_le_bytes());
-    // Five bytes separate the rotation from the four f32 RGBA components.
     bytes.extend_from_slice(&[0; 5]);
     for component in [0.0f32, 0.3, 1.0, 1.0] {
         bytes.extend_from_slice(&component.to_le_bytes());

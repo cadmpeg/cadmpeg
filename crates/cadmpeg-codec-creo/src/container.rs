@@ -797,7 +797,6 @@ fn classify(name: &str) -> SectionRole {
 /// header rule ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). A candidate header is accepted only when its name is
 /// a printable run and is not one of the header/TOC framing markers.
 fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_>>, CodecError> {
-    // Collect header hits as (offset_of_section_hash, raw_name).
     let mut hits: Vec<(usize, String)> = Vec::new();
     let mut directory_names: Option<(usize, BTreeSet<&[u8]>)> = None;
     let mut i = body_start;
@@ -817,8 +816,6 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
         };
         let name_bytes = &data[name_start..nl];
         i = nl; // continue scanning after this line regardless of acceptance
-                // A real section name is a printable run with at least one alphanumeric
-                // character; this rejects TOC/EOF padding lines made only of `#`.
         if !name_bytes.iter().all(|&b| is_name_byte(b))
             || name_bytes.len() < 2
             || !name_bytes.iter().any(u8::is_ascii_alphanumeric)
@@ -1158,8 +1155,6 @@ fn expanded_sections(
         if !payload.starts_with(UNIX_COMPRESS_MAGIC) {
             continue;
         }
-        // A section above the expansion ceiling or the per-expansion
-        // allowance is left compressed.
         let per_expand_allowance = ctx.per_expand_allowance();
         let over_ceiling = expected_length > MAX_EXPANDED_SECTION;
         let over_allowance =
@@ -1222,8 +1217,6 @@ pub(crate) fn expanded_section_for<'a>(
     section: &Section,
 ) -> Option<&'a ExpandedSection> {
     scan.framing.expanded_sections.iter().find(|expanded| {
-        // An expanded payload begins after its section's `#<name>\n` header, so
-        // its source offset is inside the section but never its first byte.
         expanded.name == section.name()
             && section.contains(expanded.source_offset)
             && expanded.source_offset != section.offset()
@@ -1452,10 +1445,8 @@ fn read_array_count(region: &[u8], label: &[u8]) -> Result<Option<u32>, CodecErr
     let mut found = false;
     while let Some(pos) = find(region, label, from) {
         let mut p = pos + label.len();
-        // Require the NUL that terminates the namespace label.
         if region.get(p) == Some(&0) {
             p += 1;
-            // Skip up to two framing bytes before the array opener.
             for _ in 0..3 {
                 match region.get(p) {
                     Some(&psb::token::ARRAY_OPEN) => {
@@ -2462,8 +2453,6 @@ fn feature_entity_graph(
         return Ok((Vec::new(), Vec::new()));
     };
     let section_bytes = section.region;
-    // The payload follows the `#<name>\n` section header. A section without
-    // that newline carries no header, so the whole region is the payload.
     let header_length = find(section_bytes, b"\n", 0).map_or(0, |newline| newline + 1);
     let payload_start = section.section.offset() + header_length;
     let (mut entities, mut references) =
@@ -2958,8 +2947,6 @@ pub(crate) fn scan_bytes<'a>(
     let version_line = line_at(&data, 0);
     let common_name = cmnm_model_name(&data).map(|(name, offset)| ModelName { name, offset });
 
-    // The binary body begins after the ASCII header and TOC. Prefer the TOC end
-    // marker; fall back to the header end; fall back to the magic line.
     let header_end = find(&data, UGC_HEADER_END, 0)
         .and_then(|p| find(&data, b"\n", p))
         .map(|nl| nl + 1);
@@ -3485,8 +3472,6 @@ pub(crate) fn scan_bytes<'a>(
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr"))
     });
 
-    // The `Cow` takes the bytes here, so the scan's borrowed regions end and
-    // the framing keeps the owned sections.
     let mut retained_sections = Vec::new();
     for section in all_sections {
         retained_sections.push(section.section);
@@ -3732,7 +3717,6 @@ pub(crate) fn has_thumbnail(scan: &ContainerScan) -> bool {
         let Some(raw) = section_region(&scan.framing.data, section) else {
             continue;
         };
-        // The `#<name>\n` header precedes the payload.
         let payload_start = section.raw_name.len() + 2;
         let raw_is_compressed = raw
             .get(payload_start..)

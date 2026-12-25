@@ -84,7 +84,6 @@ fn two_stages_of_one_direction_name_their_own_parameters() {
         for name in ["Occurrences", "Length"] {
             let key = format!("{stage}:{name}");
             assert_listed(&ir, &key, "Multi", &format!("{stage}.{name}"));
-            // The two objects list their properties apart.
             assert_eq!(parameter(&ir, &key).position, None);
         }
     }
@@ -120,8 +119,6 @@ fn a_stage_of_two_directions_names_the_parameters_of_each() {
     assert_eq!(second["kind"], json!("pitch"));
     assert_eq!(second["value"]["count"], bound("Grid:Occurrences2"));
     assert_eq!(second["value"]["pitch"], bound("Grid:Offset2"));
-    // The length that a mode does not read keeps its stored value, and no
-    // relation to the others is stated.
     for (name, value, text) in [("Offset", 7.0, "7[mm]"), ("Length2", 9.0, "9[mm]")] {
         let key = format!("Grid:{name}");
         assert_listed(&ir, &key, "Multi", &format!("Grid.{name}"));

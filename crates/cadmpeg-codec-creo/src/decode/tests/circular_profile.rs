@@ -314,7 +314,6 @@ fn ordered_hole_cap_planes_define_blind_direction_and_depth() {
         ],
     )
     .is_none());
-    // Two square caps on different center lines, then with different radii.
     for other in [
         [[-1.0, 0.0, 1.0], [1.0, 2.0, 1.0]],
         [[-2.0, -2.0, 1.0], [2.0, 2.0, 1.0]],

@@ -715,13 +715,6 @@ pub(crate) fn neutral_dimension_constraint_id(
     )
 }
 
-// --- history-input topology keys -------------------------------------------
-//
-// A history-input key names a feature's boundary topology relative to a prior
-// history state. The shared body is `{len}:{feature_key}:{previous_state_id}`;
-// the entity kinds (edge/face/body) append `:{slot}`, and the state key stops
-// at the body.
-
 /// The shared body of a history-input key: the feature key length-prefixed and
 /// joined to `previous_state_id` by colons.
 pub(crate) fn history_input_prefix(
@@ -763,12 +756,6 @@ pub(crate) fn history_input_face_id(
         prefix.clone().colon(slot),
     )
 }
-
-// --- native design-record keys ---------------------------------------------
-//
-// Native design records are keyed `f3d:{scope}:{kind}#{offset}`, where `scope`
-// is the escaped archive stream name and `offset` is the record's byte offset
-// or index within that stream.
 
 /// The native scope key for an archive entry or stream `name`.
 pub(crate) fn native_scope(name: &str) -> String {

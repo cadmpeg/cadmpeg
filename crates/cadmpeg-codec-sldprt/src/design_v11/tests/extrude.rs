@@ -617,7 +617,6 @@ fn each_termination_states_its_limit() {
     assert!(boss.noted(SldprtLossCode::DesignOperandNative));
     assert_eq!(boss.unstated, None);
 
-    // The vertex the end spec stores, in metres, is where the point resolves.
     let boss = ended(
         &[],
         Some(Termination::ToVertex {
@@ -791,7 +790,6 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
     assert!(boss.noted(SldprtLossCode::DesignInContextConfigurationAssumed));
     assert!(!boss.noted(SldprtLossCode::DesignOperandNative));
 
-    // With no place of the entity, the face is unread.
     let boss = to_face(None);
     assert!(boss.unread("the face an extrude ends at"));
 }
@@ -876,7 +874,6 @@ fn a_first_draft_that_is_no_angle_is_unread_beside_a_second_one() {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    // The cube lies below the profile, on the side of the second direction.
     let solid = Solid {
         start: 10.0,
         faces: Faces::Whole,
@@ -1403,10 +1400,8 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
 fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
     let one = Termination::Blind { depth_m: None };
     for (reversal, travel, start, expected, contradicted, assumed, differs) in [
-        // The solid lies along the normal, against the stored travel.
         (false, [0.0, 0.0, -1.0], Some(0.0), None, true, false, true),
         (true, [0.0, 0.0, -1.0], Some(0.0), None, true, false, false),
-        // The solid shows the side against the normal, over a stored travel along it.
         (
             false,
             [0.0, 0.0, 1.0],
@@ -1416,7 +1411,6 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
             false,
             false,
         ),
-        // The solid agrees with the stored travel.
         (
             false,
             [0.0, 0.0, -1.0],
@@ -1426,7 +1420,6 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
             false,
             true,
         ),
-        // The stored travel along the normal wins over flag 1 where the solid is silent.
         (true, [0.0, 0.0, 1.0], Some(5.0), None, false, false, true),
     ] {
         let boss = boss(

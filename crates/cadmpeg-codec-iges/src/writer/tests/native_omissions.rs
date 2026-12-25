@@ -55,8 +55,6 @@ fn a_direction_no_written_surface_references_is_listed_in_both_native_views() {
     ]));
     let reason = "that are directions no written analytic surface references, which the \
                   semantic writer does not regenerate";
-    // The axis the plane references is regenerated; only the stray direction
-    // is listed, in its `directions` record and its Type 123 entity.
     assert_eq!(
         messages
             .iter()
@@ -121,8 +119,6 @@ fn an_analytic_surface_on_no_face_is_listed_with_its_axis_and_location() {
                 ..entity(entity_type, "SURFACE", "00000000", parameters)
             },
         ]));
-        // The writer withholds Types 192 to 198 on no face, so the location
-        // and both directions leave the file with the surface.
         let directions = "that are directions no written analytic surface references, which \
                           the semantic writer does not regenerate";
         let location = "that are points that locate only analytic surfaces the semantic \
@@ -271,8 +267,6 @@ fn the_cards_of_an_empty_output_are_listed_by_id() {
     };
     let list = |ids: &BTreeSet<String>| ids.iter().cloned().collect::<Vec<_>>().join(", ");
     let start = cards(&["start"]);
-    // The entity record locates its Directory Entry and Parameter Data cards,
-    // so the arena holds no record of them.
     assert!(cards(&["directory", "parameter"]).is_empty());
     let messages = losses
         .into_iter()

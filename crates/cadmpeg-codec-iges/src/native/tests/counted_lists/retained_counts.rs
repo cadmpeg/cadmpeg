@@ -502,11 +502,6 @@ fn decode_segmented_visibility_reads_a_final_block_present_in_part() {
     assert_no_count_loss(&result);
 }
 
-// A negative declared count fails `usize::try_from`, so the counted tail is
-// `Unreadable` and charges no overdeclaration loss. The retained
-// `declared_*_count` field is then the only witness that the file declared
-// anything at all. The sectioned-area twin of this test exercises the same
-// path through `counted_tail_at`.
 #[test]
 fn decode_segmented_visibility_retains_a_negative_declared_block_count() {
     let bytes = owned_test_file(&[
@@ -542,11 +537,6 @@ fn decode_view_visibility_reads_both_lists_and_retains_both_declared_counts() {
     assert_no_count_loss(&result);
 }
 
-// A chained two-list layout is refused jointly, so neither count has a
-// defensible `present` figure and no `parameter.count-overdeclared` verdict
-// can be charged for either list. The retained declared counts are the only
-// witnesses, which is why the overrun tests below assert
-// `assert_no_count_loss` instead of going through `overdeclared_site`.
 #[test]
 fn decode_view_visibility_retains_both_declared_counts_when_the_entity_list_overruns() {
     let bytes = owned_test_file(&[
@@ -685,11 +675,6 @@ fn decode_manifold_solid_reads_its_shell_uses_and_resolves_both_closed_shells() 
     assert_no_count_loss(&result);
 }
 
-// §4.49 gives VOF no default, so a final pair the record delimiter cuts
-// short keeps a null orientation instead of an invented flag. The trailing
-// partial pair is admitted by the `div_ceil` branch of
-// `items_before_default_tail_at`, the same path the segmented-visibility
-// twin exercises.
 #[test]
 fn decode_manifold_solid_reads_a_final_void_shell_use_present_in_part() {
     let (entities, solid, _, void) =

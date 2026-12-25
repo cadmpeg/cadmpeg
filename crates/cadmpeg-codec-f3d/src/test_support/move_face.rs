@@ -124,8 +124,6 @@ impl MoveFaceFixture {
         lp_utf16(&mut bytes, "MoveFace");
         bytes.extend_from_slice(&1_u32.to_le_bytes());
         if self.typed.is_some() {
-            // The typed scope tail: three 51-byte references around the
-            // previous history state and the ordinal and scalar lane.
             bytes.extend_from_slice(&[0; 15]);
             push_typed_reference(&mut bytes, 18, OTHER_GUID);
             bytes.extend_from_slice(&6_u32.to_le_bytes());

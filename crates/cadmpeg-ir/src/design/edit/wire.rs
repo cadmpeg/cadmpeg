@@ -144,7 +144,6 @@ pub(super) fn rewrite<T: Serialize + DeserializeOwned>(
     if !edit(&mut json)? {
         return Ok(false);
     }
-    // Reading through `serde_erase` shares the single erased deserializer.
     *record = cadmpeg_core::serde_erase::from_json_value(&json).map_err(malformed)?;
     Ok(true)
 }

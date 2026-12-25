@@ -85,7 +85,6 @@ fn bitmap_form(r: &Reader<'_>, at: usize, pixels: Option<usize>) -> Res<Option<(
             continue;
         }
         if raster != 0 {
-            // A form whose raster fits takes precedence.
             return Ok(Some((lead, raster)));
         }
         found = found.or(Some((lead, raster)));

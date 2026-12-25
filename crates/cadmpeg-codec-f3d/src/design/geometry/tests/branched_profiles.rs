@@ -67,8 +67,6 @@ fn assert_one_in_each(profiles: &ClosedSketchProfiles, first: &str, second: &str
 fn branched_arc_loop() {
     let sketch = SketchId::mint("f3d:model:sketch#branched-arc-loop").expect("valid sketch ID");
 
-    // Two quarter arcs meeting at (0.0, 10.0) with a shared divider line to (0.0, 0.0)
-    // and two bottom lines to complete two adjacent closed cells.
     let entities = vec![
         arc_entity(
             &sketch,
@@ -119,8 +117,6 @@ fn branched_arc_loop() {
 fn duplicate_shared_wall_yielding_two_profiles() {
     let sketch = SketchId::mint("f3d:model:sketch#duplicate-wall").expect("valid sketch ID");
 
-    // Two adjacent squares sharing an interior wall at u = 1.0.
-    // The shared wall is included twice as two distinct entity IDs with identical geometry.
     let entities = vec![
         line_entity(
             &sketch,
@@ -189,7 +185,6 @@ fn duplicate_shared_wall_yielding_two_profiles() {
 fn dangling_spur_pruned_to_one_loop() {
     let sketch = SketchId::mint("f3d:model:sketch#dangling-spur").expect("valid sketch ID");
 
-    // A closed triangle plus a dangling spur extending from vertex (1.0, 0.0) to (2.0, 0.0).
     let entities = vec![
         line_entity(
             &sketch,
@@ -232,9 +227,7 @@ fn dangling_spur_pruned_to_one_loop() {
 fn bridge_input_producing_only_closed_loops() {
     let sketch = SketchId::mint("f3d:model:sketch#bridge-input").expect("valid sketch ID");
 
-    // Two independent closed triangles joined by an open bridge segment between them.
     let entities = vec![
-        // Triangle 1
         line_entity(
             &sketch,
             "synthetic:test:id#t1-bottom",
@@ -248,14 +241,12 @@ fn bridge_input_producing_only_closed_loops() {
             (0.0, 1.0),
         ),
         line_entity(&sketch, "synthetic:test:id#t1-left", (0.0, 1.0), (0.0, 0.0)),
-        // Bridge
         line_entity(
             &sketch,
             "synthetic:test:id#bridge-edge",
             (1.0, 0.0),
             (3.0, 0.0),
         ),
-        // Triangle 2
         line_entity(
             &sketch,
             "synthetic:test:id#t2-bottom",
@@ -287,8 +278,6 @@ fn bridge_input_producing_only_closed_loops() {
 fn complementary_half_arcs_not_deduplicated() {
     let sketch = SketchId::mint("f3d:model:sketch#complementary-arcs").expect("valid sketch ID");
 
-    // Two 180-degree half-arcs of radius 2.0 around (0.0, 0.0) sharing endpoints at (-2.0, 0.0)
-    // and (2.0, 0.0), divided by a diameter line.
     let entities = vec![
         arc_entity(
             &sketch,

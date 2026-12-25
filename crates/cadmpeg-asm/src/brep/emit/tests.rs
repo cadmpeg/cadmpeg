@@ -1000,7 +1000,6 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
         &records,
         CoedgeDecodeInputs {
             token_table: &table,
-            // Save format 225 stores the terminating LONG zero on this record.
             save_format_major: Some(225),
         },
         &Carriers::default(),
@@ -1261,13 +1260,11 @@ fn a_tolerant_coedge_interval_off_its_knot_domain_by_noise_names_the_domain_end(
     .unwrap();
     let interval =
         |start: f64, end: f64| cadmpeg_ir::topology::ParameterInterval::new([start, end]).unwrap();
-    // Ends outside the domain by less than the knot-relative tolerance.
     let noisy = interval(0.995_674_133_300_731_2, upper + 2.0e-13);
     assert_eq!(
         clamp_to_knot_domain(noisy, &curve).endpoints(),
         [lower, upper]
     );
-    // Ends inside the domain and ends farther out stay as stored.
     let inside = interval(0.996, 0.999);
     assert_eq!(
         clamp_to_knot_domain(inside, &curve).endpoints(),

@@ -25,7 +25,6 @@ const FLAT_PATTERN_DATA_FLAG: usize = 4;
 pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moTemplateFlatPattern_c")?;
     if r.p >= r.len() {
-        // The flat pattern's children reach the stream's end.
         return Ok(n);
     }
     if isclass(r, r.p + FLAT_PATTERN_MARK_AT, PMARK)? {
@@ -65,7 +64,6 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         r.expect_bytes(&[0, 0], "flat pattern u16 0")?;
         let second_at = r.p;
         r.ptr(Some(&["moCompFace_c"]))?;
-        // The second face can refer back to the reference of the first.
         let second = r.entity_in(second_at..r.p);
         if let (V::Str(name), Some(WalkedEntity::Face(list))) = (n.get("name"), &first) {
             if second.is_none() || second == first {
@@ -112,14 +110,11 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("n", n), ("body", body)]));
         }
         if let Some(at) = (r.p..r.p + FLAT_PATTERN_DATA_REACH).find(|&q| per_body_data_at(r, q)) {
-            // The flat pattern's block values, then its per-body sheet-metal
-            // data before the next object.
             r.p = at;
             let data = r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
             return Ok(V::map([("n", n), ("body", body), ("data", V::from(data))]));
         }
         if rest > 400 && super::feature::flat_tail_block(r)? {
-            // Objects follow: the flat pattern of a sheet-metal body that is not the last one.
             return Ok(V::map([("n", n)]));
         }
         if rest > 400 {
@@ -268,7 +263,6 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
                     .checked_sub(r.p)
                     .is_some_and(|rest| rest <= FOLD_XFORM_REACH)
             {
-                // The last object's values reach the stream's end.
                 let at = r.p;
                 tail = V::Bytes(r.slice(at, r.len() - at).to_vec());
                 r.layout_assumptions.push(format!(

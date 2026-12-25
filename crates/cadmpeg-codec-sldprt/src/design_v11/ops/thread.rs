@@ -172,7 +172,6 @@ fn helix_hand(points: &[Point3], (origin, along): (Point3, Vector3)) -> Option<H
         let [first, second] = pair else { continue };
         let ((from, _), (to, _)) = (radial(first), radial(second));
         let step = along.dot(from.cross(to)).atan2(from.dot(to));
-        // Neighbours half a turn apart tell no sense.
         if step.abs() >= PI * 0.99 {
             return None;
         }

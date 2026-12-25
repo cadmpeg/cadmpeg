@@ -253,8 +253,6 @@ fn configurations_that_state_different_precisions_give_the_largest() {
                         .copy_from_slice(&places.to_le_bytes());
                     first(&base, 0)
                 }
-                // No number unit object measures the base, so the table
-                // states no precision.
                 None => table(&[length(&base, 0), angle(&base)]),
             };
             source.extend(make_block(

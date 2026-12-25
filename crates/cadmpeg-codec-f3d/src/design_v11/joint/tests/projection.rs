@@ -776,7 +776,6 @@ fn an_origin_member_of_a_linked_design_keeps_the_placement_of_its_group() {
         assert_eq!(group.members, [first, second].into(), "{owner}");
     }
 
-    // The root places `n`, whose design places the linked design as `m1`.
     definitions[0].occurrences = vec![occurrence("n")];
     let mut outer = ProductDefinition::new(definition("outer"), Storage::Embedded);
     outer.occurrences = vec![occurrence("m1")];

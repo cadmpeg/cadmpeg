@@ -129,7 +129,6 @@ fn parse_standard_after_designation(
         }
         at = at.checked_add(4).ok_or(())?;
     }
-    // Three f64 values follow the header triple.
     at = at.checked_add(24).ok_or(())?;
     if View::u32_le_at(bytes, at).ok_or(())? != 1 {
         return Err(());

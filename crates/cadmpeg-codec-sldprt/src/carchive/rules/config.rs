@@ -183,7 +183,6 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
     }
     marker_block(r)?;
     if assembly {
-        // The assembly block up to the relation manager.
         let Some(at) = r.find(RELATION_MANAGER_DECLARATION, r.p, r.len()) else {
             return Err(bad(format!(
                 "config assembly: no relation manager after +{}",

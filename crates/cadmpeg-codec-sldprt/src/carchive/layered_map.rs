@@ -65,7 +65,6 @@ impl<K: Copy + Eq + Hash, V> LayeredMap<K, V> {
 
 impl<K: Copy + Eq + Hash, V: Clone> LayeredMap<K, V> {
     pub(crate) fn insert(&mut self, key: K, value: V) {
-        // A layer that a clone shares is not unique, so it is never written to.
         let layers = Arc::make_mut(&mut self.layers);
         if let Some(own) = layers.last_mut().and_then(Arc::get_mut) {
             own.insert(key, value);
@@ -196,7 +195,6 @@ mod tests {
             map.insert(key, Counted);
             drop(kept);
         }
-        // A copy of the map for each write would be about eight million.
         assert!(COPIES.get() <= ENTRIES * 24, "{}", COPIES.get());
         assert_eq!(map.into_map().len(), ENTRIES);
     }

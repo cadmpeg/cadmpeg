@@ -170,8 +170,6 @@ pub(super) fn bind(
         );
         let agree = match shapes {
             (Some(body_shape), Some(tip_shape)) if faces.len() == materials.len() => {
-                // The Body's root location is its placement, which the Tip's
-                // shape does not contain.
                 let body_faces =
                     placed_faces(ctx, request.sources, body_shape, RootLocation::Omitted)?;
                 let tip_faces =
@@ -201,8 +199,6 @@ pub(super) fn bind(
         let body_key = provider_identity_key(provider.name);
         let mut binding_index = 0;
         for (index, (material, topology_ids)) in materials.iter().zip(&faces).enumerate() {
-            // The Body has its own appearances: its physical material can be
-            // another one than that of the Tip.
             let appearance = tip_material_appearance_id(&body_key, index)?;
             plan.appearances.push(material_appearance(
                 appearance.clone(),
@@ -343,7 +339,6 @@ fn face_corners(
     let locations = tables.location_identities(ctx)?;
     let mut visited = HashSet::new();
     let mut faces = Vec::<Vec<Corner>>::new();
-    // The depth of the face whose children the walk is in.
     let mut open_face = None;
     let mut stack = vec![(tables.roots.iter(), Rc::new(LocationIdentity::identity()))];
     while let Some((uses, parent)) = stack.last_mut() {
@@ -364,7 +359,6 @@ fn face_corners(
         } else {
             Rc::new(parent.compose(ctx, local)?)
         };
-        // A vertex or an edge belongs to each face that uses it.
         let face = open_face.map(|_| faces.len());
         if !visited.insert((face, child.shape, Rc::clone(&placement))) {
             continue;

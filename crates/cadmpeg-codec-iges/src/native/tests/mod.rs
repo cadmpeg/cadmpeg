@@ -163,8 +163,6 @@ fn codes_charged_to(report: &DecodeReport, sequence: u32) -> Vec<String> {
         .losses
         .iter()
         .filter_map(|loss| {
-            // The give-up of the entity's part carries the codec code of its
-            // cause in its text.
             if cadmpeg_ir::unknown::part::gives_up(&loss.code) && loss.message.starts_with(&part) {
                 let (_, text) = loss.message.split_once(": iges/")?;
                 return text.split_once(':').map(|(code, _)| code.to_owned());
@@ -345,8 +343,6 @@ fn decode_preserves_native_entities_and_graph() {
         Some(bytes.as_slice())
     );
     let native = result.ir().native.namespace_any("iges").unwrap();
-    // Start, two Global, and Terminate cards; the entity record locates its
-    // Directory Entry and Parameter Data cards.
     assert_eq!(native.arenas()["cards"].len(), 4);
     assert_eq!(native.arenas()["entities"].len(), 1);
     assert!(native.arenas()["colors"].is_empty());
@@ -485,7 +481,6 @@ fn directory_id_serializes_identically_to_string_uri() {
         cadmpeg_core::json!(["iges:entity:directory#9", "iges:entity:directory#11"])
     );
 
-    // Also exercise parallel NativeEntity + NativeDisplayAttributes (>= 512 entries).
     let mut entities = Vec::with_capacity(600);
     entities.push(OwnedTestEntity::new(
         406,

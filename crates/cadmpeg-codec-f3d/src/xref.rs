@@ -430,8 +430,6 @@ fn reference_data(
             api_export::decode(ctx, scan)
                 .map(|table| {
                     table.map(|mut table| {
-                        // Only an absent table is replaced by identity; a listed but
-                        // unreadable table keeps the manifest paths.
                         if !scan.lists_entry(REDIRECTIONS_ENTRY) {
                             if let Some(index) = scan.lineage_members::<lineage::LineageMembers>() {
                                 lineage::resolve(&mut table, index);
@@ -1230,7 +1228,6 @@ where
     constructions
         .into_iter()
         .filter(|(construction_stream, construction)| {
-            // a carrier that moved after the insertion keeps its own current matrix
             *construction_stream == stream
                 && construction.neutron_role == role
                 && !construction.carrier_moved()
@@ -1550,10 +1547,6 @@ fn occurrence_placement(
     if let Some(details) = legacy_attributed_placement_details(body) {
         return Ok(Some(legacy_external_placement(body, details)));
     }
-    // A record that closes as the wide legacy envelope keeps the wide reading
-    // when it also closes as the compact member sequence: the compact reading
-    // would add an owner whose component-path pose then replaces the scope
-    // transform. Only the compact envelope proper takes the compact reading.
     if legacy_occurrence_placement(body).is_none() || compact_legacy_placement(body) {
         if let Some(details) = compact_legacy_placement_details(body) {
             return Ok(Some(legacy_external_placement(body, details)));
@@ -2658,9 +2651,6 @@ fn placement_matrix_and_tail_with(
     decode_matrix: MatrixDecoder,
     allow_legacy_closing: bool,
 ) -> Option<ClosedPlacement> {
-    // The identity marker is absent in the oldest container generation, which
-    // always stores the matrix. Both readings start with a zero byte when the
-    // marker is present and the matrix follows, so the record end decides.
     for identity_marker in [true, false] {
         let mut cursor = at;
         let mut transform = None;
@@ -2822,8 +2812,6 @@ fn two_element_path(body: &[u8], serializer_magic: Option<u32>) -> Option<TwoEle
     let [(first, _), (second, _)] = members.as_slice() else {
         return None;
     };
-    // Both element orders occur: the cross-document element can precede or
-    // follow the local element.
     let orders = [(first, second), (second, first)];
     let (document, role, placement_record_index) =
         orders.into_iter().find_map(|(document, placement)| {
@@ -3490,9 +3478,6 @@ pub(crate) fn owned_component_path_pose(
             tail_offset,
             ..
         } = component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
-        // The path lists the placement before or after its owners. The closing
-        // chain, outermost first and target last, tells the two orders apart; a
-        // chain of other elements leaves the placement-first reading.
         let chain = closing_local_prefix(body, tail_offset)
             .and_then(|chain| resolve_legacy_local_chain(&locals, Some(&chain)))
             .or_else(|| resolve_legacy_local_chain(&locals, None));
@@ -3703,8 +3688,6 @@ pub(crate) fn local_component_path_pose(
     };
     let ((component_record_index, component_type), (occurrence_record_index, occurrence_type)) =
         (component.local()?, occurrence.local()?);
-    // An element that states an inline type states a nonzero instance
-    // discriminator.
     if (component_type.is_some() && *component_discriminator == 0)
         || (occurrence_type.is_some() && *occurrence_discriminator == 0)
     {

@@ -299,7 +299,6 @@ pub(super) fn b5_support_endpoints(
             else {
                 return Ok(None);
             };
-            // A non-finite support point is compared as a finite one is.
             let point = match cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, &surface.geometry, uv.u, uv.v),
             )? {
@@ -372,8 +371,6 @@ pub(super) fn emit_edges(
 ) -> Result<HashMap<u32, EdgeId>, cadmpeg_core::CodecError> {
     let mut edge_id_map = HashMap::new();
     let edge_ids = std::mem::take(&mut plan.edge_ids);
-    // This loop only appends curves and edges, so one index admits every
-    // procedural curve without rescanning the curve arena.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
     for edge_id in edge_ids {

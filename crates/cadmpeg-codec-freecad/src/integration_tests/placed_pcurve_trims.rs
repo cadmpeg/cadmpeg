@@ -62,7 +62,6 @@ fn a_body_whose_placed_face_traces_is_written_trimmed_from_its_traces() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    // The area and volume of the body whose id contains `name`.
     let measures = |decoded: &cadmpeg_ir::DecodeResult, name: &str| {
         let report = Measurer::new(
             MeasureInput {

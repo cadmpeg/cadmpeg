@@ -81,18 +81,12 @@ fn write_seed(dir: &str, name: &str, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-// ============================================================================
-// F3D sub-module seeds
-// ============================================================================
-
 fn generate_f3d_submodule_seeds() -> Result<(), SeedError> {
-    // ASM header seed
     let mut asm_header = Vec::new();
     asm_header.extend_from_slice(b"ASM BinaryFile");
     asm_header.extend_from_slice(&[0u8; 16]);
     write_seed("seeds/f3d_asm_header", "minimal", &asm_header)?;
 
-    // SAB frame seed (minimal record stream)
     let sab_frame = vec![
         0x04, 0x00, 0x00, 0x00, // record length
         0x01, 0x00, 0x00, 0x00, // record type
@@ -100,7 +94,6 @@ fn generate_f3d_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/f3d_sab_frame", "minimal", &sab_frame)?;
 
-    // NURBS surface cache seed
     let nurbs_surface = vec![
         0x01, 0x00, 0x00, 0x00, // count
         0x02, 0x00, 0x00, 0x00, // surface type
@@ -109,7 +102,6 @@ fn generate_f3d_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/f3d_nurbs_surfaces", "minimal", &nurbs_surface)?;
 
-    // NURBS curve cache seed
     let nurbs_curve = vec![
         0x01, 0x00, 0x00, 0x00, // count
         0x01, 0x00, 0x00, 0x00, // curve type
@@ -117,7 +109,6 @@ fn generate_f3d_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/f3d_nurbs_curves", "minimal", &nurbs_curve)?;
 
-    // NURBS pcurve cache seed
     let nurbs_pcurve = vec![
         0x01, 0x00, 0x00, 0x00, // count
         0x00, 0x00, 0x00, 0x00, // surface ref
@@ -127,12 +118,7 @@ fn generate_f3d_submodule_seeds() -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// SolidWorks sub-module seeds
-// ============================================================================
-
 fn generate_sldprt_submodule_seeds() -> Result<(), SeedError> {
-    // Parasolid stream seed (minimal valid stream)
     let parasolid = vec![
         0x00, 0x00, 0x00, 0x00, // padding
         b'P', b'a', b'r', b'a', b's', b'o', b'l', b'i', b'd', // magic
@@ -140,7 +126,6 @@ fn generate_sldprt_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/sldprt_parasolid", "minimal", &parasolid)?;
 
-    // XT stream seed: transmit header, embedded schema token, terminator
     let mut xt_stream = b"PS\0\0".to_vec();
     let description: &[u8] = b": TRANSMIT FILE (partition) created by modeller version 3501251";
     xt_stream.extend_from_slice(&[0x00, 0x3f]);
@@ -150,7 +135,6 @@ fn generate_sldprt_submodule_seeds() -> Result<(), SeedError> {
     xt_stream.extend_from_slice(&[0x00, 0x01]);
     write_seed("seeds/sldprt_xt_stream", "minimal", &xt_stream)?;
 
-    // Entity scan seed
     let entity = vec![
         0x00, 0x00, 0x00, 0x00, // padding
         0x01, 0x00, 0x00, 0x00, // entity count
@@ -158,7 +142,6 @@ fn generate_sldprt_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/sldprt_entity", "minimal", &entity)?;
 
-    // Container scan seed (reuse from main generator)
     let container = vec![
         0x9e, 0x14, 0x01, 0x00, // marker
         0x01, 0x00, 0x00, 0x00, // type
@@ -169,7 +152,6 @@ fn generate_sldprt_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/sldprt_container_scan", "minimal", &container)?;
 
-    // PMISemanticDataDB MessagePack seeds for sldprt_pmi.
     write_seed(
         "seeds/sldprt_pmi",
         "minimal",
@@ -269,12 +251,7 @@ fn sldprt_pmi_seed(
     Ok(payload)
 }
 
-// ============================================================================
-// CATIA sub-module seeds
-// ============================================================================
-
 fn generate_catia_submodule_seeds() -> Result<(), SeedError> {
-    // Geometry vertices seed
     let vertices = vec![
         0x01, 0x00, 0x00, 0x00, // vertex count
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // x
@@ -283,14 +260,12 @@ fn generate_catia_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/catia_geometry_vertices", "minimal", &vertices)?;
 
-    // Geometry surfaces seed
     let surfaces = vec![
         0x01, 0x00, 0x00, 0x00, // surface count
         0x00, 0x00, 0x00, 0x00, // surface type
     ];
     write_seed("seeds/catia_geometry_surfaces", "minimal", &surfaces)?;
 
-    // A8 surfaces seed
     let a8_surfaces = vec![
         0x01, 0x00, 0x00, 0x00, // count
         0x02, 0x00, 0x00, 0x00, // type
@@ -298,35 +273,30 @@ fn generate_catia_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/catia_a8_surfaces", "minimal", &a8_surfaces)?;
 
-    // A5 surfaces seed
     let a5_surfaces = vec![
         0x01, 0x00, 0x00, 0x00, // count
         0x05, 0x00, 0x00, 0x00, // type
     ];
     write_seed("seeds/catia_a5_surfaces", "minimal", &a5_surfaces)?;
 
-    // B5 topology seed
     let b5 = vec![
         0x00, 0x00, 0x00, 0x00, // padding
         0x01, 0x00, 0x00, 0x00, // record count
     ];
     write_seed("seeds/catia_b5", "minimal", &b5)?;
 
-    // E5 topology seed
     let e5 = vec![
         0x00, 0x00, 0x00, 0x00, // padding
         0x01, 0x00, 0x00, 0x00, // record count
     ];
     write_seed("seeds/catia_e5", "minimal", &e5)?;
 
-    // Zero entity seed
     let zero_entity = vec![
         0x00, 0x00, 0x00, 0x00, // padding
         0x00, 0x00, 0x00, 0x00, // entity count
     ];
     write_seed("seeds/catia_zero_entity", "minimal", &zero_entity)?;
 
-    // Container directory seed
     let container_dir = vec![
         0x00, 0x00, 0x00, 0x00, // padding
         0x01, 0x00, 0x00, 0x00, // directory count
@@ -370,45 +340,35 @@ fn generate_catia_submodule_seeds() -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// Creo sub-module seeds
-// ============================================================================
-
 fn generate_creo_submodule_seeds() -> Result<(), SeedError> {
-    // PSB tokens seed
     let psb_tokens = vec![
         0x01, 0x00, 0x00, 0x00, // token count
         0x00, 0x00, 0x00, 0x00, // token type
     ];
     write_seed("seeds/creo_psb_tokens", "minimal", &psb_tokens)?;
 
-    // Compact int seed
     let compact_int = vec![
         0x05, // value (encoded as (value * 4) + 1)
     ];
     write_seed("seeds/creo_compact_int", "minimal", &compact_int)?;
 
-    // Short form float seed
     let short_float = vec![
         0x00, 0x00, 0x00, // 3-byte float
     ];
     write_seed("seeds/creo_short_form_float", "minimal", &short_float)?;
 
-    // Container scan seed
     let container = vec![
         0x00, 0x00, 0x00, 0x00, // padding
         0x01, 0x00, 0x00, 0x00, // block count
     ];
     write_seed("seeds/creo_container_scan", "minimal", &container)?;
 
-    // Surface rows seed
     let surface_rows = vec![
         0x01, 0x00, 0x00, 0x00, // row count
         0x00, 0x00, 0x00, 0x00, // row type
     ];
     write_seed("seeds/creo_surface_rows", "minimal", &surface_rows)?;
 
-    // Curve prototypes seed
     let curve_protos = vec![
         0x01, 0x00, 0x00, 0x00, // prototype count
         0x00, 0x00, 0x00, 0x00, // prototype type
@@ -420,12 +380,7 @@ fn generate_creo_submodule_seeds() -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// NX sub-module seeds
-// ============================================================================
-
 fn generate_nx_submodule_seeds() -> Result<(), SeedError> {
-    // Parasolid stream seed (with zlib header)
     let parasolid = vec![
         0x78, 0x9c, // zlib header
         0x00, 0x00, 0x00, 0x00, // compressed data
@@ -433,7 +388,6 @@ fn generate_nx_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/nx_parasolid", "minimal", &parasolid)?;
 
-    // Geometry points seed
     let points = vec![
         0x01, 0x00, 0x00, 0x00, // point count
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // x
@@ -442,21 +396,18 @@ fn generate_nx_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/nx_geometry_points", "minimal", &points)?;
 
-    // Geometry surfaces seed
     let surfaces = vec![
         0x01, 0x00, 0x00, 0x00, // surface count
         0x00, 0x00, 0x00, 0x00, // surface type
     ];
     write_seed("seeds/nx_geometry_surfaces", "minimal", &surfaces)?;
 
-    // Geometry curves seed
     let curves = vec![
         0x01, 0x00, 0x00, 0x00, // curve count
         0x00, 0x00, 0x00, 0x00, // curve type
     ];
     write_seed("seeds/nx_geometry_curves", "minimal", &curves)?;
 
-    // NURBS surfaces seed
     let nurbs_surfaces = vec![
         0x01, 0x00, 0x00, 0x00, // count
         0x02, 0x00, 0x00, 0x00, // type
@@ -464,7 +415,6 @@ fn generate_nx_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/nx_nurbs_surfaces", "minimal", &nurbs_surfaces)?;
 
-    // NURBS curves seed
     let nurbs_curves = vec![
         0x01, 0x00, 0x00, 0x00, // count
         0x01, 0x00, 0x00, 0x00, // type
@@ -488,10 +438,6 @@ fn generate_nx_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/nx_intersection", "minimal", &intersection)?;
     Ok(())
 }
-
-// ============================================================================
-// Inventor and shared-container seeds
-// ============================================================================
 
 fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     let cfb = synthetic_cfb_seed()?;
@@ -897,10 +843,6 @@ fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-// ============================================================================
-// IronCAD scene records, interned ACIS streams, and native Parasolid transmits
-// ============================================================================
-
 fn generate_ironcad_submodule_seeds() -> Result<(), SeedError> {
     println!("Generating IronCAD sub-module seeds...");
     let too_long = || std::io::Error::other("IronCAD seed name exceeds its length byte");
@@ -1178,8 +1120,6 @@ fn directory_entry(
         name_offset += 2;
     }
     entry[name_offset..name_offset + 2].copy_from_slice(&0_u16.to_le_bytes());
-    // A directory entry is 128 bytes, and the name is written into it above,
-    // so its length is a `u16` by the time it is stored.
     entry[64..66].copy_from_slice(
         &u16::try_from(name_offset + 2)
             .map_err(|_| std::io::Error::other("directory entry name length fits u16"))?

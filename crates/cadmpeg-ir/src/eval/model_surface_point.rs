@@ -354,7 +354,6 @@ fn construction_mapping(
     let at = |point: Result<FinitePoint3, EvaluationFailure<Point3>>| {
         point.map(|point| SurfaceMapping::direct(SurfaceJet::at(point)))
     };
-    // Stated by its construction, or by its cache where that is current.
     let construction_or_cache = |construction: JetResult, has_current_cache: bool| {
         let complete = |jet: &JetResult| match jet {
             Ok(jet) => jet.completes(order.order),
@@ -485,13 +484,9 @@ fn construction_mapping(
             surface_mapping(admission, index, support, uv, order, None)
         }
         ProceduralSurfaceDefinition::Replica { source, transform } => {
-            // A placed surface keeps the parameters of its source, and its
-            // oriented normal is that of its own partials, also in a mirror.
             let order = SupportOrder::of(order.order);
             let source = surface_mapping(admission, index, source, uv, order, None)
                 .map_err(|failure| failure.map(|point| placed_reach(*transform, point)))?;
-            // The image of an offset under a similarity is the offset of the image,
-            // so an offset of the replica adds to it and has its normal.
             if let Some(map) = transform.similarity(OFFSET_REPLICA_DEVIATION) {
                 let side = if map.mirrored { -1.0 } else { 1.0 };
                 return Ok(SurfaceMapping {
@@ -539,8 +534,6 @@ fn construction_mapping(
             if distance == 0.0 {
                 return surface_mapping(admission, index, support, uv, order, None);
             }
-            // A support point outside the finite range reaches no offset
-            // coordinate.
             surface_mapping(admission, index, support, uv, order.below_offset(), None)
                 .map(|support| support.offset(distance))
                 .map_err(|failure| failure.map(|_| UNREACHED_POINT))

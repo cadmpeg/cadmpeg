@@ -1623,9 +1623,6 @@ fn rejected_candidate_rolls_back_entities_and_preserves_retained_bytes() {
 
 #[test]
 fn unset_settings_angular_tolerance_uses_default_and_records_repair() {
-    // The settings record holds its admitted positive angular tolerance, so a
-    // zero tolerance is refused before a scan can hold it and decode has no
-    // repair to make.
     assert!(cadmpeg_ir::scalar::PositiveAngle::new(0.0).is_none());
 }
 
@@ -1656,9 +1653,6 @@ fn scaled_coordinate_overflow_gives_up_the_object_undecoded_and_repeats_determin
     assert!(first.ir().geometry.points.is_empty());
     assert_eq!(first.ir(), second.ir());
     assert_eq!(first.report(), second.report());
-    // A finite coordinate whose millimetre product passes the f64 range
-    // breaks no format rule: the give-up is undecoded, and no loss is an
-    // error.
     let losses = &first.report().losses;
     assert!(
         losses
@@ -1726,7 +1720,6 @@ fn missing_stamp_carries_brep_typed_loss_codes() {
         std::slice::from_ref(&solid_brep),
     ));
     assert_eq!(unstamped.ir().geometry.bodies.len(), 1);
-    // The stored flag is trusted, though the three edges carry one trim each.
     assert_eq!(unstamped.ir().geometry.bodies[0].kind, BodyKind::Solid);
     assert!(
         unstamped
@@ -1745,9 +1738,6 @@ fn missing_stamp_carries_brep_typed_loss_codes() {
         unstamped.report().losses
     );
 
-    // A stamp older than both cutoffs keeps the same record layout readable and
-    // vouches for the reading, so the body is gauged as a sheet and nothing is
-    // charged. Any newer stamp would also change the edge and trim layout.
     let stamped = decode_archive(crate::test_support::test_archive::archive_writer(
         "50",
         200_206_170,
@@ -1899,7 +1889,6 @@ fn rigid_placement_moves_revolution_axes() {
     use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
     use cadmpeg_ir::transform::Transform;
 
-    // A quarter turn about z, then a shift of (10, 0, 5).
     let rigid = Transform::affine([
         [0.0, -1.0, 0.0, 10.0],
         [1.0, 0.0, 0.0, 0.0],

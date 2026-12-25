@@ -77,9 +77,6 @@ pub fn support_from_offset(
 const EPS_BLEND_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 const BLEND_SECTION_CANONICAL_DOMAIN: [f64; 2] = [0.0, 1.0];
-// A source intersection chart can continue across either finite blend rail.
-// Admit one additional section on each side, then require point reproduction
-// before transferring the continuation back into the chart.
 const BLEND_SECTION_SOURCE_CONTINUATION_DOMAIN: [f64; 2] = [-1.0, 2.0];
 const BLEND_SECTION_BOUNDARY_EPSILON: f64 = EPS_BLEND_EXACT_GEOMETRY;
 const BLEND_INVERSE_MIN_SWEEP: f64 = EPS_BLEND_EXACT_GEOMETRY;
@@ -142,8 +139,6 @@ pub(super) fn direct_surface_point_or<E: From<cadmpeg_core::decode::ResourceLimi
     geometry_budget: &GeometryWorkBudget<'_>,
     missing: impl FnOnce() -> Result<Option<Point3>, E>,
 ) -> Result<Option<Point3>, E> {
-    // A non-finite point is returned as the evaluation reached it; only an
-    // evaluation with no value falls back to the blend construction.
     match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
         .within_work_slice(geometry_budget, |admission| {
             model_surface_point_by_id(admission, index, surface, u, v)
@@ -190,8 +185,6 @@ pub(super) fn direct_or_model_surface_point(
     if depth >= 32 {
         return Ok(None);
     }
-    // A non-finite point is returned as the evaluation reached it; only an
-    // evaluation with no value falls back to the next route.
     let evaluated =
         match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
             .within_work_slice(geometry_budget, direct)
@@ -349,9 +342,6 @@ pub(crate) fn blend_surface_parameters_for_fit_with_source_continuation_and_budg
     )
 }
 
-// The explicit search inputs keep canonical and source-continuation policies
-// visible at every recursive boundary instead of hiding them in mutable state.
-
 struct BlendSectionFit<'inputs> {
     point: Point3,
     seed: Option<Point2>,
@@ -388,9 +378,6 @@ fn blend_surface_parameters_for_fit_with_section_domain_and_budget(
         geometry_budget,
     )
 }
-
-// The search state is explicit so every recursive evaluation shares the
-// caller's model-wide work slice.
 
 struct BlendSurfaceFit<'inputs> {
     point: Point3,
@@ -557,9 +544,6 @@ fn blend_surface_parameters_inner(
         None
     };
     if let Some((initial, angular_distance)) = angular {
-        // The angular candidate has already been evaluated against the query
-        // point. A fit-qualified candidate is a complete inverse result; do
-        // not spend the recursive Newton solve to rediscover the same proof.
         if section_domain.contains(initial.v)
             && fit_tolerance.is_some_and(|tolerance| angular_distance <= tolerance)
         {
@@ -1488,9 +1472,6 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
             .and_then(|base| base.find_slot(inserted, key_hash, |candidate| *candidate == key))
             .map(|entry| (entry.seq, entry.stamp, entry.value.bit_eq(&value)));
         if let Some((_, base_stamp, true)) = base_match {
-            // Idempotent rewrite of a base entry: keep stamp and written
-            // unchanged and record a read-only dependency on that base stamp
-            // instead of a no-op write.
             self.steps.push(Step::Lookup(key, Some(base_stamp)));
             return;
         }
@@ -2518,9 +2499,6 @@ fn blend_section_frame_with_index_and_budget_and_options(
     Ok(frame)
 }
 
-// Keep the frame inputs, recursion depth, contact policy, seed cache, and
-// caller-owned work slice explicit at this geometry boundary.
-
 struct SpineContactLocation<'inputs> {
     support: &'inputs SurfaceId,
     spine: &'inputs CurveId,
@@ -2970,9 +2948,6 @@ fn blend_boundary_point_with_index_and_budget(
     Ok(point)
 }
 
-// Boundary inversion carries the geometric query state and the shared work
-// slice explicitly so nested certification cannot allocate a private budget.
-
 struct BlendBoundaryFit<'inputs> {
     surface: &'inputs SurfaceId,
     point: Point3,
@@ -3004,8 +2979,6 @@ fn blend_boundary_parameter_with_index_and_budget(
     else {
         return Ok(None);
     };
-    // A circular blend's u parameter is its spine parameter. Invert that
-    // defining carrier directly, then certify the requested boundary point.
     let Some(parameter) =
         closest_spine_parameter_with_index_and_budget(index, spine, point, seed, geometry_budget)
     else {
@@ -3265,12 +3238,6 @@ pub(crate) fn blend_support_parameter_from_source_pcurve(
         return Ok(None);
     }
 
-    // A nested blend support does not use the source blend's spine contact
-    // chart.  Its completed boundary lane is a separate intersection whose
-    // pcurve is carried by the source blend.  Invert the already evaluated
-    // source sample on the declared support and require point reproduction;
-    // the support declaration is the relation proof and the fit is the
-    // geometric certificate.
     if blend_surface_definition_with_index(index, support).is_some() {
         if let Some(parameters) = blend_surface_parameters_from_point_with_index_and_budget(
             index,
@@ -3343,9 +3310,6 @@ pub(crate) fn blend_surface_parameters_from_point_with_index_and_budget(
     contact_seeds: &mut BlendContactSeedCache,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    // A circular blend sample can lie on the finite continuation of either
-    // rail.  Keep both chart domains bounded and require point reproduction
-    // before admitting the recovered section parameter.
     let Some(CircularBlendDefinition { spine, radius, .. }) =
         blend_surface_definition_with_index(index, surface)
     else {
@@ -4123,8 +4087,6 @@ pub fn scalar_bezier_roots_with_budget(
 }
 
 fn scalar_bernstein_sign_variations(controls: &[f64]) -> usize {
-    // Bernstein-form Descartes variation bounds the roots in the open span.
-    // Exact zero controls do not contribute a sign.
     controls
         .iter()
         .copied()
@@ -4154,7 +4116,6 @@ fn subdivide_scalar_bezier_span(
             control
         })
         .collect();
-    // The final levels are the controls of the second half.
     (
         ScalarBezierSpan {
             domain: [span.domain[0], middle],
@@ -4313,8 +4274,6 @@ fn spine_contact_point_with_index_and_budget(
     )
 }
 
-// Keep the support relation, recursion policy, bounded seed cache, and work
-// slice together so nested contact evaluation cannot hide an allocation.
 fn spine_contact_point_with_index_and_budget_and_options(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     spine_contact_location: &SpineContactLocation<'_>,
@@ -4456,7 +4415,6 @@ fn spine_contact_point_from_offset_side_with_index_and_budget(
             let Some(surface) = side.surface.as_ref() else {
                 continue;
             };
-            // A contact chart can belong to a neighboring offset of the same support.
             let distance = match constant_surface_offset_between_with_index(
                 index,
                 support,
@@ -4589,9 +4547,6 @@ fn spine_contact_point_from_offset_side_with_index_and_budget(
                 let Some(radial) = radial.unit_nonzero() else {
                     continue;
                 };
-                // The gate is the stated fit tolerance over the stated radius. A
-                // floor under it would admit a contact the source's own tolerance
-                // rejects, so a large radius states a strict gate and keeps it.
                 let angular_tolerance = contact_fit_tolerance / radius;
                 if radial.dot(tangent).abs() > angular_tolerance {
                     continue;
@@ -5290,10 +5245,6 @@ fn blend_surface_contact_direction_with_budget(
     let within_section = (-2..=2)
         .map(|turn| (angle + f64::from(turn) * std::f64::consts::TAU) / sweep)
         .any(|v| BlendSectionDomain::Canonical.contains(v));
-    // The section angle selects the contact direction within the section
-    // plane. The radial component along the spine tangent stays, so a
-    // station whose radial is not normal to the tangent, such as a vertex of
-    // a polyline spine, keeps the contact on the station ball toward `point`.
     let candidate = if within_section {
         ball_point(frame, radial)
     } else {
@@ -5468,8 +5419,6 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
     let minor_radius = ellipse_curve.minor_radius().get();
     let x = delta.dot(reference);
     let y = delta.dot(transverse);
-    // The normal offset is constant over the ellipse. Normalize its planar
-    // objective before forming products or ranking candidate parameters.
     let scale = major_radius.max(minor_radius).max(x.abs()).max(y.abs());
     let (major_radius, minor_radius, x, y) = (
         major_radius / scale,
@@ -6315,8 +6264,6 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             .filter(|point| needed_points.contains(point.id.as_str()))
             .map(|point| (point.id.as_str(), point.position().get()))
             .collect();
-        // The fallback order on a nested support samples vertices in
-        // coedge order, while the outer solve groups them by face.
         let mut settled = rail_inputs::Samples::default();
         let mut face_points = Lookup::<&str, Vec<Point3>>::default();
         for coedge in &ir.geometry.coedges {

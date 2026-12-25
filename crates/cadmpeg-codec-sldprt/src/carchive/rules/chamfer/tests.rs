@@ -140,26 +140,22 @@ fn a_surface_identity_lead_needs_two_equal_words_around_u32_1() {
 fn a_surface_identity_lead_needs_fifty_zero_bytes_a_count_and_an_identity_rep() {
     for bytes in [
         {
-            // 49 zero bytes.
             let mut bytes = identity_lead_bytes(1);
             bytes.remove(14);
             bytes
         },
         {
-            // No object where the first identity rep stands.
             let mut bytes = identity_lead_bytes(1);
             bytes.extend_from_slice(&[0, 0]);
             bytes
         },
         {
-            // A count of zero.
             let mut bytes = identity_lead_bytes(0);
             bytes.extend(SURFACE_ID_REP.to_vec());
             bytes.extend_from_slice(&[0, 0]);
             bytes
         },
         {
-            // A class that is no identity rep.
             let mut bytes = identity_lead_bytes(1);
             bytes.extend_from_slice(b"\xff\xff\x01\x00\x0b\x00moNodeName_c");
             bytes.extend_from_slice(&[0, 0]);
@@ -189,7 +185,6 @@ fn a_surface_identity_tail_of_more_edge_references_than_the_stream_holds_is_not_
     let mut bytes = identity_lead_bytes(1);
     bytes.extend(surface_id_rep());
     bytes.extend_from_slice(&65_u16.to_le_bytes());
-    // The lead stays a lead the edge form can follow: the reader is left at the tail's first word.
     assert_eq!(read_tail(&bytes, HashMap::new()), (false, 0, Vec::new()));
 }
 
@@ -280,13 +275,11 @@ fn a_zero_run_of_more_than_64_bytes_is_no_lead() {
 
 #[test]
 fn a_stated_lead_stands_before_the_zero_run_form() {
-    // Form 1: `00 00`, a flag byte, `0a 01` and the edge.
     let bytes = [&[0, 0, 0, 0x0a, 0x01][..], EDGE].concat();
     assert_eq!(
         read_lead(&bytes, HashMap::new()),
         (Some(5), Vec::new(), Vec::new())
     );
-    // No zero run and the edge at the read position.
     assert_eq!(
         read_lead(EDGE, HashMap::new()),
         (Some(0), Vec::new(), Vec::new())

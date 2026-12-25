@@ -331,7 +331,6 @@ fn check_parameter_discriminator_offset(
         } => *family_discriminator,
         DesignParameterSource::Owned(source) => source.family_discriminator,
     };
-    // The wide discriminated form stores four further zero bytes before it.
     if family_discriminator.is_some_and(|field| {
         (byte_offset.checked_add(22) != Some(field.offset)
             && byte_offset.checked_add(26) != Some(field.offset))
@@ -1052,8 +1051,6 @@ impl DesignParameterOwner {
             .ok_or("text_value has too many code units")?;
         let frame_length = wire.frame_length;
         let evaluated_value_offset = wire.evaluated_value_offset;
-        // The frame has the fields of the `00 + f64` form whose f64 starts at
-        // the text's count.
         let numeric = Self::from_parts(DesignParameterOwnerWire {
             frame_length: frame_length
                 .checked_add(9)
@@ -1108,8 +1105,6 @@ impl DesignParameterOwner {
         } else {
             return Err("record_index, parameter_record_index, and companion_record_index must follow a parameter frame order".into());
         };
-        // A variant byte either ends its scope lane, keeping the variant-less
-        // length, or is followed by one flag byte.
         let modern = matches!(
             (
                 wire.frame_length,
@@ -1123,8 +1118,6 @@ impl DesignParameterOwner {
                 | (103 | 104, Some(40), Some(0..=1))
                 | (107 | 108, Some(44), Some(0..=1))
         );
-        // The typed-reference spelling widens each of the five reference
-        // fields by forty bytes; one of them precedes the scalar envelope.
         let typed = matches!(
             (
                 wire.frame_length,
@@ -1140,8 +1133,6 @@ impl DesignParameterOwner {
         );
         let legacy = wire.local_ordinal == 0
             && match wire.frame_length {
-                // Class tags are dynamic; the decoder admits these forms by the
-                // owner record's type, so the wire form is its length and lanes.
                 68 => wire.scope_record_index == 0,
                 88 => wire.scope_record_index != 0,
                 _ => false,

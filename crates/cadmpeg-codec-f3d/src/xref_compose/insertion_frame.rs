@@ -286,7 +286,6 @@ mod tests {
     #[test]
     fn an_instance_that_a_rigid_group_moves_does_not_keep_the_insertion_frame() {
         let mut model = model();
-        // A table that names the placement does not place its instances.
         let frames = frames(true);
         let before = frames.transforms(&model);
         model.occurrences[0].transform = Some(translated(2.0));
@@ -316,7 +315,6 @@ mod tests {
             })
             .unwrap();
         let before = FrameTransforms::new();
-        // The records of the archive root are not those of the member.
         let messages = charge(&member, &model(), &before, &BTreeSet::new());
         assert_eq!(messages.len(), 1);
         assert!(messages[0].starts_with("xref member: external occurrence part.f3d "));

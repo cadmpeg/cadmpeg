@@ -478,14 +478,10 @@ fn resolve_refused_selections(
 ) {
     let token = source.identity.segment_token.as_str();
     let sketches = participant_sketches(source, label, index);
-    // The profile joins append the loops they discover to the sketch profile
-    // tables; restore them so a refused operand leaves no side effect on the
-    // selections of later features.
     let added = index.profiles.added_loops();
     let mut reads = index.selection_reads.borrow_mut();
     match family {
         FeatureFamily::Sweep => {
-            // The section is the first selection of the slot-0 boundary patch.
             if let Some(record) =
                 crate::feature::slot_property(source, 0, index).and_then(|boundary| {
                     boundary
@@ -497,7 +493,6 @@ fn resolve_refused_selections(
             {
                 resolve_profile_selection(record, token, &sketches, index, &mut reads);
             }
-            // The path, and the guide rail of slot 11.
             for slot in [1, 11] {
                 if let Some(record) = crate::feature::slot_property(source, slot, index) {
                     resolve_path_selection(record, token, &sketches, index, &mut reads, slot == 1);
@@ -505,8 +500,6 @@ fn resolve_refused_selections(
             }
         }
         FeatureFamily::Loft => {
-            // The sections of slot 0, and the guide rails or the centre line
-            // of slot 7.
             for slot in [0, 7] {
                 let Some(list) = crate::feature::slot_property(source, slot, index) else {
                     continue;

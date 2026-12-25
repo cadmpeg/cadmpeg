@@ -304,7 +304,6 @@ fn closed_table(source: &[u8], token: usize, budget: &WorkBudget) -> Option<Visu
             let rows = compressed_rows(source, &mut position, count, budget)?;
             (rows, wide_scalars)
         }
-        // A fixed mode-1 header counts one row per entry, or one more.
         1 => (
             raw_rows(source, &mut position, count, budget)?,
             count.checked_sub(secondary)? <= 1,
@@ -447,7 +446,6 @@ mod tests {
         assert_eq!(plain.tables()[0].chains.len(), 1);
         assert_eq!(plain.tables()[0].chains[0].packets.len(), 4_000);
 
-        // Each handle lane ends with a header that declares 200,000 packets.
         let nested = VisualizationTables::read(&chained(
             4_000,
             [0, 3, 0x02, 0x0a, 0xff, 0x40, 0x0d, 0x03, 0x00],

@@ -480,7 +480,6 @@ pub(super) fn decode(
                 .all(|target| matches!(target, AppearanceTarget::Unresolved))
                 && instance_is_lost(exchange, target_step)
             {
-                // The binding drops with the record of its target.
                 exchange.lost().drop_record(
                     ids::presentation(
                         kind!("binding"),
@@ -516,7 +515,6 @@ pub(super) fn decode(
                     .entry(style_id)
                     .or_default()
                     .push(ir.model.appearance_bindings.len());
-                // An unresolved target has no id that states the item.
                 let source_entity_id = matches!(target, AppearanceTarget::Unresolved)
                     .then(|| format!("#{target_step}"));
                 ir.model.appearance_bindings.push(AppearanceBinding {
@@ -1379,7 +1377,6 @@ fn find_color(
                 .flat_map(|value| references(value, ctx))
             {
                 let reference = reference?;
-                // The recursive search caches the colour and records its losses.
                 find_color(
                     reference,
                     exchange,

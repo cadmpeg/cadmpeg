@@ -35,7 +35,6 @@ macro_rules! by_ord {
     };
 }
 
-// A boolean orders `false` before `true`.
 by_ord!(bool, u8, u16, u32, u64, usize, i8, i16, i32, i64, char, NonZeroI64, NonZeroU32);
 
 impl StructuralOrd for f64 {

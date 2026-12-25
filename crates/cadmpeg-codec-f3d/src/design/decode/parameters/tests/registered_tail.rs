@@ -128,15 +128,12 @@ fn parameter_tail_names_a_registered_collection() {
     assert_eq!(decoded.parameters[0].name(), "Width");
     assert!(decoded.unparsed.is_empty());
 
-    // A nonzero byte after the low byte names another record.
     let mut corrupt = frame.clone();
     corrupt[tail + 5] = 1;
     let archive = registered_tail_archive(corrupt, super::super::PARAMETER_TAIL_TYPE_GUID, 0x11);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
     assert!(decoded.parameters.is_empty());
 
-    // A frame that names a record outside the registered collections is
-    // reported.
     let archive = registered_tail_archive(frame, super::super::PARAMETER_TAIL_TYPE_GUID, 0x12);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
     assert!(decoded.parameters.is_empty());

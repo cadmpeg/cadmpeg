@@ -73,8 +73,6 @@ fn scope(travel: Travel) -> Vec<u8> {
     out.extend_from_slice(&second.0.to_le_bytes());
     out.extend_from_slice(&travel.second_prefix.to_le_bytes());
     out.extend_from_slice(&second.1.to_le_bytes());
-    // The side-two taper slot, its separator, the measurement word, and the
-    // wall block of a solid result.
     out.extend_from_slice(&[0; 17]);
 
     out.extend_from_slice(&1_u32.to_le_bytes());

@@ -1092,11 +1092,6 @@ impl ser::SerializeStruct for CanonStruct<'_, '_> {
                 let Ok(json) = serde_json::from_str::<String>(&text) else {
                     return Err(ser::Error::custom("raw JSON payload must be a string"));
                 };
-                // Replay through the same canonical writer, so raw objects
-                // obey duplicate-key, number, ordering and depth semantics too.
-                // The replay counts the text's containers and this serializer
-                // counts the containers it is driven through, from the same
-                // remaining budget, so both refuse at the same container.
                 let start = out.len();
                 match super::replay::emit(
                     &json,

@@ -398,7 +398,6 @@ fn a_sketch_without_a_state_lies_before_the_item_whose_result_owner_lists_it() {
     let order = |ids: [&str; 3]| ids.map(str::to_owned).to_vec();
     assert_eq!(listed_by(2), (order([FIRST, OWNER, SECOND]), 0));
     assert_eq!(listed_by(1), (order([OWNER, FIRST, SECOND]), 0));
-    // No item of the timeline has this record.
     assert_eq!(listed_by(9), (order([OWNER, FIRST, SECOND]), 1));
 }
 
@@ -457,7 +456,6 @@ fn the_feature_that_holds_a_sketch_is_found_by_the_entity_of_the_sketch() {
         &[],
         holder(FeatureOperation::SpatialSketch(spatial.clone()))
     ));
-    // A listed Sketch feature takes its sketch as its operation later.
     let listed = Stored {
         id: FeatureId::mint(FIRST).unwrap(),
         sketch: Some((planar, spatial)),

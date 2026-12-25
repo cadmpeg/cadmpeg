@@ -407,8 +407,6 @@ fn linetype_out_of_order_id_leaves_value_at_boundary() {
     body.extend(0_i32.to_le_bytes());
     body.push(3);
     body.extend(2.0_f64.to_le_bytes());
-    // Item 1 follows item 3. The source cascade consumes the ID and closes;
-    // the one-byte value has no generic width.
     body.extend([1, 0xaa]);
     let chunk = v8_record_chunk(&body);
     let mut reader = BoundedReader::new(&chunk, 0, chunk.len()).expect("bounded linetype");
@@ -441,8 +439,6 @@ fn section_style_out_of_order_id_leaves_value_at_boundary() {
     let mut body = v8_record_body(1, 1);
     body.push(5);
     body.extend(2.0_f64.to_le_bytes());
-    // The source reader has passed item 1 after consuming item 5. It reads
-    // this ID and closes the anonymous chunk; the value has no generic width.
     body.extend([1, 0xaa]);
     let chunk = v8_record_chunk(&body);
     let mut reader = BoundedReader::new(&chunk, 0, chunk.len()).expect("bounded section style");

@@ -275,7 +275,6 @@ fn reversed_parabola(
     if start.get() >= end.get() {
         return None;
     }
-    // The polar form of the parabola: its value at two parameters.
     let pole = |a: FiniteReal, b: FiniteReal| {
         let axial = product_quotient([a.get(), b.get()], [4.0, parabola.focal_distance().get()])?;
         let across = a.get() * 0.5 + b.get() * 0.5;

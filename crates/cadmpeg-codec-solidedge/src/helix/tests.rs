@@ -160,8 +160,6 @@ fn hand_value_one_is_assumed_left() {
 
 #[test]
 fn an_oblique_axis_gives_the_radial_direction_from_the_axis() {
-    // The axis through the origin along (3, 4, 0) / 5; the circle centre
-    // (8, -6, 0) mm lies 10 mm from it along (0.8, -0.6, 0).
     let result = decode(helix_document(
         &XY,
         &[Member2d::Circle([0.008, -0.006, 0.001])],
@@ -184,7 +182,6 @@ fn an_oblique_axis_gives_the_radial_direction_from_the_axis() {
 
 #[test]
 fn a_spline_profile_gives_the_radial_direction() {
-    // A closed spline that starts and ends at (0, 10) mm.
     const POLES: &[[f64; 2]] = &[[0.0, 0.010], [0.004, 0.014], [-0.004, 0.014], [0.0, 0.010]];
     let result = decode(helix_document(
         &XY,
@@ -738,7 +735,6 @@ fn helix_cutout_with_axis_length(
     let mut body = part_body_with_profile(function, 128, EXTENT_SET + 1);
     let end = body.len() - 128 - 4;
     body.resize(end + 640, 0);
-    // Write a SYSTEMTIME-shaped non-thin-wall word block at offset 624.
     body[end + 624..end + 628].copy_from_slice(&0_u32.to_le_bytes());
     body[end + 628..end + 632].copy_from_slice(&1_u32.to_le_bytes());
     body[end + 632..end + 636].copy_from_slice(&0x0006_07e6_u32.to_le_bytes());
@@ -841,7 +837,6 @@ fn helix_notes_name_object_and_truncated_thin_wall_slot_is_unread() {
     };
     let mut body = part_body_with_profile("JMHelixProtrusionFunction", 128, EXTENT_SET + 1);
     let end = body.len() - 128 - 4;
-    // Truncate inside the 5-entry thin-wall list after writing its header.
     body.resize(end + 660, 0);
     body[end + 624..end + 628].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
     body[end + 628..end + 632].copy_from_slice(&5_u32.to_le_bytes());

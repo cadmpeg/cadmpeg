@@ -213,7 +213,6 @@ fn a_link_array_places_its_base_once_for_each_stored_placement() {
         panic!("an array of three copies is a PlaceSet");
     };
     assert_eq!(set.occurrences.len(), 3);
-    // Outer turns each point a quarter about z, then moves it by 10 along x.
     assert_world(
         &world_vertices(ir),
         "Base.Shape.brp",
@@ -255,7 +254,6 @@ fn an_array_of_an_array_places_the_inner_array() {
                 "Inner.PlacementList",
                 translations(&[[0.0, 0.0, 0.0], [0.0, 5.0, 0.0]]),
             ),
-            // The first placement is the inner array's own.
             (
                 "Outer.PlacementList",
                 translations(&[[0.0, 0.0, 7.0], [20.0, 0.0, 7.0]]),
@@ -362,8 +360,6 @@ fn an_array_with_a_list_and_a_shape_places_the_copies_both_state() {
 
 #[test]
 fn copies_of_a_base_at_the_identity_have_any_location_factors() {
-    // The first copy moves by (0, 5, 0) and then by (1, 0, 0): two factors that
-    // are not a placement and its inverse. The second moves by (0, 5, 0) alone.
     let stored = LOCATED_COPIES
         .replace("2 1 1 2 1 3 1 0", "2 3 1 1 1 0")
         .replace("2 1 1 2 1 4 1 0", "2 3 1 0");
@@ -779,10 +775,8 @@ fn the_numbers_of_an_array_follow_their_expressions() {
     let Spacing::Pitch { pitch, .. } = &second.run.spacing else {
         panic!("a pitch");
     };
-    // The direction points along the negative interval.
     assert!(matches!(pitch, Some(Dimension::Negated(_))));
     assert_eq!(bound(ir, pitch.as_ref()), "IntervalZ.z");
-    // The length of an oblique interval is no one number of the array.
     let unbound = losses_of(&result, FreecadLossCode::FeatureOperandNotTransferred);
     assert_eq!(unbound.len(), 1, "{unbound:?}");
     assert!(unbound[0].contains("IntervalX.x"));
@@ -834,7 +828,6 @@ fn a_polar_array_is_a_component_pattern_about_its_axis() {
     };
     assert_eq!(bound(ir, count.as_ref()), "NumberPolar");
     assert!((span.get() - std::f64::consts::PI).abs() < 1.0e-12);
-    // The axis passes through a point whose coordinates the array binds.
     assert_eq!(layout.axis.inputs.len(), 2);
     let axis = layout.axis.resolved.as_ref().expect("axis");
     assert!((axis.origin.get().y - 10.0).abs() < 1.0e-12);
@@ -883,7 +876,6 @@ fn stored_polar_arrays_divide_their_angle_as_their_copies_stand() {
         assert!((span.get() - angle).abs() < 1.0e-12, "{name}");
     }
 
-    // A span of -360 would read as equal steps, which these copies are not.
     assert_eq!(copies(ir, "Array002").len(), 4);
     assert!(matches!(
         operation(ir, "Array002"),
@@ -898,8 +890,6 @@ fn stored_polar_arrays_divide_their_angle_as_their_copies_stand() {
 
 #[test]
 fn a_full_turn_whose_copies_repeat_the_first_is_not_a_pattern() {
-    // A step of 360 / 3 degrees places the last copy on the first. An Angle of
-    // 360 does not give such copies.
     let third = 3.0_f64.sqrt() / 2.0;
     let repeated = [
         [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
@@ -934,7 +924,6 @@ fn an_array_whose_numbers_do_not_give_its_copies_stays_a_place_set() {
             "neither ortho nor polar",
         ),
         (6, fewer, translations(&ORTHO_COPIES), "its 6 copies"),
-        // A left-handed quarter turn.
         (3, polar_numbers(3, -180.0), quarter_turns(), "copy 1"),
     ];
     for (count, numbers, list, reason) in cases {

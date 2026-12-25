@@ -109,7 +109,6 @@ fn a_pcurve_without_knots_takes_one_unit_for_each_span() {
     };
     assert_eq!(knots(line(), [5.0, 9.0]), [0.0, 0.0, 1.0, 1.0]);
     assert_eq!(knots(spline(), [1.5, 2.0]), [1.5, 1.5, 2.0, 2.0]);
-    // A turn stated with rounding has four arcs.
     for turn in [TAU, TAU * (1.0 + 4.0 * f64::EPSILON)] {
         assert_eq!(
             knots(circle(), [0.0, turn]),

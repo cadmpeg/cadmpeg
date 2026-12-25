@@ -633,7 +633,6 @@ mod tests {
                 board_ref.work(job_ref);
             });
 
-            // Batch 1 finishes completely before the worker starts `board.work`.
             run_batch(1, (0..16).map(|i| f64::from(i) * 0.05).collect());
 
             {
@@ -642,7 +641,6 @@ mod tests {
                 cv.notify_all();
             }
 
-            // Batch 2 runs with the now-awake worker sharing the board.
             run_batch(2, (16..32).map(|i| f64::from(i) * 0.05).collect());
             board.close();
         });

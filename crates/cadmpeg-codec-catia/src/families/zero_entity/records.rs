@@ -990,8 +990,6 @@ pub(crate) fn zero_entity_support_runs_from_records(
         .iter()
         .filter(|record| zero_entity_surface_carrier_tag(record.tag))
         .count();
-    // Equal filtered lengths are not enough: independent drops can shift the
-    // positional rosters. Bind only when every framed candidate survived.
     let rosters_are_complete = faces.len() == face_population
         && runs.len() == surface_population
         && faces.len() == runs.len();
@@ -2197,7 +2195,6 @@ mod tests {
         zero_entity_ownership_stream, zero_entity_support_stream, zero_entity_topology_stream,
     };
 
-    // These checked constructors must accept the explicit test fixtures.
     fn test_pcurve(points: Vec<Point2>) -> PcurveGeometry {
         PcurveGeometry::Nurbs {
             nurbs: PcurveNurbs::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], points, None, false)

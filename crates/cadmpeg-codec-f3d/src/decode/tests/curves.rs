@@ -78,13 +78,11 @@ fn transform_decodes_column_major_basis_and_centimetre_translation() {
 fn nurbs_curve_block_decodes_to_carrier() {
     use cadmpeg_asm::nurbs::core::decode_curve_cache;
 
-    // A degree-2 nubs curve with two unique knots at stored multiplicity 2:
-    // sum(mults) 4, n_poles = 4 - (degree - 1) = 3.
     let mut b = Vec::new();
     b.extend_from_slice(b"\x0d\x04nubs");
-    push_tagged_i64(&mut b, 0x04, 2); // degree
-    push_tagged_i64(&mut b, 0x15, 0); // closure = open
-    push_tagged_i64(&mut b, 0x04, 2); // n_unique_knots
+    push_tagged_i64(&mut b, 0x04, 2);
+    push_tagged_i64(&mut b, 0x15, 0);
+    push_tagged_i64(&mut b, 0x04, 2);
     for (k, m) in [(0.0, 2i64), (1.0, 2)] {
         t_dbl(&mut b, k);
         push_tagged_i64(&mut b, 0x04, m);
@@ -98,7 +96,6 @@ fn nurbs_curve_block_decodes_to_carrier() {
     let c = decode_curve_cache(&b).expect("curve block decodes");
     assert_eq!(c.degree(), 2);
     assert_eq!(c.control_points().len(), 3);
-    // Clamped knots: [0,0,0,1,1,1] (endpoint mult 2 + 1 = 3 each).
     assert_eq!(c.knots().as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
     assert_eq!(c.control_points()[1].x, 10.0);
     assert_eq!(c.control_points()[1].y, 20.0);

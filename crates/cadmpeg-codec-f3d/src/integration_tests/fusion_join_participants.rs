@@ -51,7 +51,6 @@ fn counts(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
 
 #[test]
 fn a_plate_and_a_touching_block_are_two_bodies() {
-    // Fusion: Plate and Block, two New Body extrudes; 2 bodies.
     let decoded = bodies(include_bytes!(
         "../../../../corpus/f3d/join_absorbs_new_body_base.f3d"
     ));
@@ -60,8 +59,6 @@ fn a_plate_and_a_touching_block_are_two_bodies() {
 
 #[test]
 fn a_join_with_default_participants_merges_the_block_into_the_plate() {
-    // Fusion: Extrude3 joins a boss that overlaps the Block and sits on the
-    // Plate; its participants are all bodies. 1 body; Extrude2.bodies is empty.
     let decoded = bodies(include_bytes!(
         "../../../../corpus/f3d/join_absorbs_new_body.f3d"
     ));
@@ -70,7 +67,6 @@ fn a_join_with_default_participants_merges_the_block_into_the_plate() {
 
 #[test]
 fn a_join_whose_participant_is_the_plate_keeps_the_block() {
-    // Fusion: the same Join with participants [Plate]; 2 bodies.
     let decoded = bodies(include_bytes!(
         "../../../../corpus/f3d/join_absorbs_new_body_control.f3d"
     ));
@@ -79,8 +75,6 @@ fn a_join_whose_participant_is_the_plate_keeps_the_block() {
 
 #[test]
 fn a_feature_mirror_of_the_block_and_the_join_adds_no_body() {
-    // Fusion: the default-participant Join, then a feature Mirror of Extrude2
-    // and Extrude3; 1 body, and Mirror1.bodies is [Plate].
     let decoded = bodies(include_bytes!(
         "../../../../corpus/f3d/join_absorbs_new_body_mirror.f3d"
     ));
@@ -89,9 +83,6 @@ fn a_feature_mirror_of_the_block_and_the_join_adds_no_body() {
 
 #[test]
 fn each_state_lists_the_bodies_that_fusion_reports() {
-    // Fusion: the plate, then the block, are New Body extrudes; the Join merges
-    // the block into the plate unless its participants are the plate alone;
-    // the feature Mirror adds no body.
     for (bytes, expected) in [
         (
             &include_bytes!("../../../../corpus/f3d/join_absorbs_new_body_base.f3d")[..],

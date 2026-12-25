@@ -262,9 +262,6 @@ fn a_pinned_decode_refuses_a_record_cut_by_the_end_of_input() {
 #[test]
 fn concatenated_sat_unreadable_later_header_keeps_the_first_model() {
     let first = crate::test_support::test_streams::text_sphere_stream(1.0);
-    // A save format past the reader's range is a well-formed header the
-    // reader has no layout for; a header cut before its product line breaks
-    // the header framing.
     for (second, cause, code) in [
         (
             b"23200 5 0 0\n".as_slice(),

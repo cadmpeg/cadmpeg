@@ -429,8 +429,6 @@ mod sketch_profiles {
                 )
                 .unwrap_or_else(|error| panic!("{profile}: sketch projection refused: {error}"));
             let design = &result.ir().design;
-            // The lines of the sketch of object `name`, and each coincident
-            // constraint of it as the two (line index, role) pairs it joins.
             let joins = |name: &str| {
                 let object = format!("fcstd:native:object#{name}");
                 let sketch = design
@@ -631,8 +629,6 @@ mod product_roundtrip {
             .into_parts()
             .0;
 
-        // Keep the `Product` part as the root definition with what it
-        // reaches.
         let product = source
             .model
             .product_definitions
@@ -755,8 +751,6 @@ mod product_roundtrip {
             .expect("decode FCStd part")
             .into_parts()
             .0;
-        // Each PartDesign Body is an embedded definition placed once by the
-        // document root, which owns the bodies outside every Body.
         let (definitions, roots, occurrences, bodies) = product_shape(&source);
         assert!(bodies > 0);
         assert_eq!(roots, 1);

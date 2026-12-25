@@ -445,7 +445,6 @@ pub(super) fn parameterized_lift(
         return Ok(None);
     };
     if let B5Surface::Nurbs(surface) = surface {
-        // Only a clamped polynomial line states an affine coordinate map.
         if pcurve.degree == 1
             && pcurve.weights.is_none()
             && pcurve.control_points.len() == 2
@@ -648,8 +647,6 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
         SurfaceParameterAxis::V
     };
     let Point2 { u, v } = neutral_pcurve_point(first, surface, None);
-    // A line of a cylinder starts at the first pole, and a line of a cone at the
-    // section that states its radius.
     let (form, v, line_start) = match surface {
         B5Surface::Cylinder {
             origin,
@@ -661,8 +658,6 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
             v,
             v,
         ),
-        // The neutral carrier of a cone starts at the active interval and can
-        // be absent. The section that states the radius always exists.
         B5Surface::Cone {
             origin,
             frame,

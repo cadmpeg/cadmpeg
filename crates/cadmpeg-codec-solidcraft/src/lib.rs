@@ -103,7 +103,6 @@ impl CodecBackend for SolidcraftCodec {
     }
 
     fn is_package(members: &[&str]) -> bool {
-        // Other packages hold a member of either name alone.
         members.contains(&package::MARKER_MEMBER) && members.contains(&package::DOCUMENT_MEMBER)
     }
 

@@ -164,8 +164,6 @@ impl<'a> RecipeTopologyIndex<'a> {
                 .or_default();
             for reference in tag.design_references.as_ref() {
                 let rows = references.entry(*reference).or_default();
-                // One tag can repeat its Design reference; the old membership query
-                // selected that tag once, so retain one row in each reference group.
                 if rows.last() != Some(&index) {
                     rows.push(index);
                 }
@@ -440,8 +438,6 @@ mod tests {
             alternate_selector_edges: Vec::new(),
             operand_offset: Some(0),
         };
-        // One name with two Design references: the reference that every
-        // fragment of the token carries does not widen the name.
         let name = [reference(0, 920, &[10]), reference(0, 934, &[10, 20, 30])];
         let lane = crate::history::recipe_index::reference_lane_faces_by(
             &name,
@@ -453,7 +449,6 @@ mod tests {
             crate::history::recipe_index::reference_lane_faces(&name).faces,
             [face(10), face(20), face(30)]
         );
-        // A second name of the same operand intersects the first name's faces.
         let operand = [
             name[0].clone(),
             name[1].clone(),
@@ -468,7 +463,6 @@ mod tests {
             .faces,
             [face(10)]
         );
-        // No face carries both references: the name keeps their union.
         let split = [reference(0, 920, &[10]), reference(0, 934, &[20, 30])];
         assert_eq!(
             crate::history::recipe_index::reference_lane_faces_by(
@@ -593,8 +587,6 @@ mod tests {
             design_references: vec![309].into(),
             ordinal,
         };
-        // Face 20 carries one attribute with a zero and a nonzero group, and
-        // face 30 a nonzero attribute beside a zero one.
         let topology = AsmHistoricalTopology {
             faces: vec![10, 20, 30].into(),
             persistent_subentity_tags: vec![

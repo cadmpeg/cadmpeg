@@ -118,9 +118,6 @@ fn a_composition_above_the_degree_limit_is_refused() {
 
 #[test]
 fn a_smooth_iso_line_keeps_the_knots_of_its_surface_only() {
-    // A cubic surface in u with two interior knots: its v = 0.5 iso-line is
-    // the C2 cubic of the u knot vector, whose breaks are removable down to
-    // the surface's own single knots.
     let points: Vec<[f64; 3]> = (0..5)
         .flat_map(|i| {
             let x = f64::from(i);
@@ -156,7 +153,6 @@ fn a_smooth_iso_line_keeps_the_knots_of_its_surface_only() {
 
 #[test]
 fn a_diagonal_across_a_crease_keeps_its_break() {
-    // `S(u, v) = (u, v, 1 - |2u - 1|)`: a crease along u = 0.5.
     let mut tent = saddle();
     tent.points = vec![
         [0.0, 0.0, 0.0],

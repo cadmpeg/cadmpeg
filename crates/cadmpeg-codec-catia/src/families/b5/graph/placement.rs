@@ -39,7 +39,6 @@ fn orthonormal_axes(stored: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
 impl SurfacePlacement {
     pub(super) fn parse(record: &B5Record) -> Option<Self> {
         let copy = CopyRecord::read(record)?;
-        // An analytic chart has no knots, so its ordinals are one.
         (copy.ordinals == [[1; 2]; 2]).then_some(())?;
         let [u, v] = copy.bounds.map(IncreasingParameterInterval::new);
         Some(Self {

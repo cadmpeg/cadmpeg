@@ -1454,9 +1454,6 @@ mod tests {
 
     #[test]
     fn a_table_past_the_u16_range_reads_three_byte_handles() {
-        // A mode-0 table whose first three rows are distinct and whose other
-        // rows repeat the third. The third handle is 0x000102: in reversed byte
-        // order it is past the end of the table.
         let entries = 65_537u32;
         let mut bytes = vec![0xff, 0xff, 0x02, 0x00, 0x01, 0xff];
         bytes.extend_from_slice(&entries.to_le_bytes());
@@ -1897,7 +1894,6 @@ mod tests {
             0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
         ]);
         let mut ir = e5_two_faces();
-        // The mesh box holds the stored vertices of the displayed face only.
         for point in &mut ir.geometry.points {
             let mut position = point.position().get();
             position.z = 1.0;
@@ -2200,7 +2196,6 @@ mod tests {
             .expect("plane"),
         );
         let lies_on = |point: Point3| points_on_surface(&plane, std::iter::once(point));
-        // One binary32 step along the plane normal, near and far.
         let far = 40_000.0;
         let step = crate::surface_distance::binary32_spacing(far);
         assert!(step > INCIDENCE_MM);

@@ -196,7 +196,6 @@ pub(crate) fn read(
                 }
                 Err(OwnerError::Codec(error)) => return Err(error),
             };
-            // A collection without an owner reference holds Design-root sketches.
             let Some(owner) = collection.owner else {
                 collection_owners.insert(
                     frame.entity_id,

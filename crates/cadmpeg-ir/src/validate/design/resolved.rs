@@ -638,9 +638,6 @@ pub(super) fn check_resolved_states(
         };
         let mut committed = 0;
         if bottoms.len() == 1 && workers > 1 && roots.len() > 1 {
-            // Each fork keeps a copy of the bottom. Bound the copies across all
-            // current bases by the amount of new topology. The empty bottom has
-            // only one group of roots.
             let changed = roots
                 .iter()
                 .filter_map(|&at| evaluations[at].content.as_ref())
@@ -654,8 +651,6 @@ pub(super) fn check_resolved_states(
             };
             let width = copies.min(workers).min(roots.len()).max(1);
             let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
-            // Each batch checks its states' rules on threads in proportion to
-            // the new topology below its roots.
             let weighted = batches
                 .iter()
                 .map(|&batch| (batch, below_roots(evaluations, &children, batch)))
@@ -1231,7 +1226,6 @@ mod multi_scope_tests {
         assert!(ok_1 && ok_n);
         assert_eq!(findings_1, findings_n);
 
-        // Tighter recursion/refusal depth budget: 1T and 8T must match identically.
         let (ref_ok_1, ref_findings_1) = run(1, 1);
         let (ref_ok_n, ref_findings_n) = run(8, 1);
         assert_eq!(ref_ok_1, ref_ok_n);

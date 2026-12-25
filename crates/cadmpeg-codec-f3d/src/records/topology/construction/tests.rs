@@ -297,7 +297,6 @@ fn construction_tracking_path_native_retained_limit_refuses_before_clone() {
 }
 
 #[test]
-// Fixture fields are appended from the bounded table of explicit test cases.
 #[allow(clippy::format_push_string)]
 fn construction_path_preserves_layout_wire_and_rejects_mixed_forms() {
     let prefix = r#"{"record_index":100,"byte_offset":0,"class_tag":"304","entity_ref":174,"entity_ref_offset":22"#;

@@ -170,7 +170,6 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         };
         let lineage = field("LineageUrn")?;
         let lineage_id = field("LineageId")?;
-        // The reference ordinal in each message tells equal file names apart.
         let name = message_name(&path, std::iter::empty()).into_owned();
         if lineage_id != lineage {
             identity_losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(

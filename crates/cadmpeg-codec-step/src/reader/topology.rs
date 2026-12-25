@@ -489,9 +489,6 @@ pub(super) fn decode(
         }
     }
     let mut built_wire_models = BTreeSet::new();
-    // The edge sets and shells that a model omits or a commit rejects. Each
-    // that no other model or root builds is given up after every model and
-    // root is built.
     let mut unresolved = Vec::new();
     let mut built_wire_sets = BTreeSet::new();
     for (&representation, record) in exchange.records() {
@@ -658,9 +655,6 @@ pub(super) fn decode(
     let scope_distinct_roots = root_sources.len() > 1;
     let mut built_roots = BTreeMap::<RootKey, RootBuilt>::new();
     let mut admissions: Vec<PcurveAdmission> = Vec::new();
-    // Pcurve evaluation uses the geometry fixed before topology drafting.
-    // Build each distinct root against one index, then admit its draft through
-    // the commit session after releasing the immutable geometry borrow.
     let mut failed_roots = Vec::new();
     let mut root_outcomes = {
         let index = (!decoded_pcurves.is_empty())
@@ -765,15 +759,10 @@ pub(super) fn decode(
                 }
                 body_ids.push(built.body_id.clone());
                 result.claims.append(std::mem::take(&mut built.typed));
-                // A rejected draft transfers no relation, so only a committed
-                // body contributes its admitted relations to the document.
                 admissions.append(&mut built.pcurve_admissions);
             }
         }
         if body_ids.is_empty() {
-            // A root that fails first on a lost record and whose drafts the
-            // commit rejects none of drops with that record, so the record's
-            // charge names the root's shells and faces.
             match lost_need.filter(|_| rejected.is_empty()) {
                 Some(needs) => exchange.lost().drop_with(id, needs),
                 None => exchange.lost().give_up(
@@ -796,10 +785,6 @@ pub(super) fn decode(
             unresolved.extend(lost_members(&label, "shell", failures, rejected));
         }
     }
-    // A failed root drops the base shell of each of its shells and the faces
-    // of that shell, each named by the id the root mints for it. A shell
-    // that another root built, and a face that another root holds, stay in
-    // the document.
     let held_faces = commit_session
         .document()
         .geometry
@@ -837,8 +822,6 @@ pub(super) fn decode(
             }
         }
     }
-    // A shell or edge set that another model or root built stays in the
-    // document.
     for (source, why) in unresolved {
         let base = shells.get(&source).map_or(source, |shell| shell.base);
         if !(result.body_by_shell.contains_key(&source)
@@ -848,12 +831,9 @@ pub(super) fn decode(
             exchange.lost().give_up(source, Cause::Undecoded, why);
         }
     }
-    // Every admitted relation shares one class of unproved invariant, so the
-    // document reports the class once with its count and named examples.
     if let Some(note) = pcurve_admission_note(&admissions) {
         result.losses.push(note);
     }
-    // Resolve source geometry before committing generated topology.
     let document = commit_session.document();
     let index = ModelIndex::new_model_only(document);
     let mut geometric_sets = Vec::new();
@@ -1810,16 +1790,12 @@ fn build_geometric_set(
                 let face_loops = match bounded_face {
                     CurveBoundedFace::Stated(face_loops) => face_loops,
                     CurveBoundedFace::Unresolved { boundary } => {
-                        // The source bounds the face, so it is partial on
-                        // any surface.
                         losses.push(StepLossCode::TopologyFaceBoundaryUnstated.note(format!(
                             "CURVE_BOUNDED_SURFACE #{surface_step} boundary #{boundary} does not resolve to a closed loop: face {face_id} is stated partial"
                         )));
                         cadmpeg_ir::topology::FaceLoops::PartialUnspecified { loops: Vec::new() }
                     }
                     CurveBoundedFace::Bare => {
-                        // A set member that is a bare surface is a face with
-                        // no loop; on an unbounded surface it is partial.
                         let geometry = index
                             .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
                             .map(|record| &record.geometry);
@@ -1853,8 +1829,6 @@ fn build_geometric_set(
         )));
         return Ok(None);
     }
-    // The members of a geometric set share no topology, so each face is
-    // its own shell of the one region.
     let mut shells = Vec::new();
     for face in &faces {
         shells.push(Shell::new(face.shell.clone(), region.clone()));
@@ -2375,9 +2349,6 @@ fn edge_defs(
             ctx,
         )?);
     }
-    // A coedge reads its orientation from the source record and needs only
-    // its edge element here. Resolve oriented nodes themselves when a parent
-    // chain or a connected wire set uses them as edges.
     for (_, record) in exchange.entities_any(&ORIENTED_EDGE_NAMES) {
         if let Some(element) = oriented_edge_reference(record) {
             drop(edge_def_for(
@@ -2823,8 +2794,6 @@ fn root_shell_steps(
         for reference in values.iter().filter_map(ValueExt::reference) {
             ids.push(reference);
         }
-        // `voids` is a STEP SET. CADIR keeps the outer shell at index zero
-        // and canonicalizes the void suffix by resolved shell identity.
         ids[1..].sort_unstable_by(|left, right| {
             let key = |reference: &u64| {
                 shell_definitions
@@ -3724,10 +3693,6 @@ fn build_one(
                     typed.insert(claim);
                 }
             }
-            // A face with more than one FACE_OUTER_BOUND keeps every bound
-            // loop in source order without outer/inner classification: the
-            // source states no single outer boundary, so the decoder states
-            // none. A face with no outer bound states no classification.
             let mut outer = None;
             let mut inner = Vec::new();
             for (is_outer, id) in loop_ids {
@@ -3741,8 +3706,6 @@ fn build_one(
             }
             let face_loops = match outer {
                 Some(outer) => cadmpeg_ir::topology::FaceLoops::classified(outer, inner),
-                // With several outer bounds every loop is in `inner` in source
-                // order; `unspecified` keeps that order with no outer claim.
                 None => cadmpeg_ir::topology::FaceLoops::unspecified(inner),
             };
             faces.push(Face {
@@ -3799,8 +3762,6 @@ fn build_one(
                 .range((shell_step, 0)..=(shell_step, u64::MAX))
                 .map(|&(_, face_step)| face_step),
         );
-        // A shell of this model is a connected set of faces. A STEP shell
-        // record can hold several.
         let components = disjoint_set::groups(&connected_faces(
             &faces[first_face..],
             component_loops,
@@ -4648,7 +4609,6 @@ fn pcurve_interval_of_edge(
     let Some([first, last]) = admitted else {
         return Ok(None);
     };
-    // The search for the endpoints ends within the coincidence tolerance.
     let at_vertex = |vertex: Point3, parameter: f64| -> Result<f64, ResourceLimit> {
         let foot = mapped_pcurve_closest(ctx, index, surface_id, geometry, vertex, parameter, 0.0)?;
         Ok(foot.map_or(parameter, |(_, parameter)| parameter))
@@ -4795,9 +4755,6 @@ fn curve_parameter_near_point(
     seeds: &[f64],
     tolerance: f64,
 ) -> Result<Option<f64>, CodecError> {
-    // This is an existence witness: the inversion admits a parameter only
-    // after its evaluated point meets the tolerance. Stop once that witness
-    // exists rather than repeating successful inversions from other seeds.
     for &seed in seeds.iter().filter(|seed| seed.is_finite()) {
         let Some(parameter) = model_curve_parameter_near_point_in_index_with_tolerance(
             ctx, index, curve_id, point, seed, tolerance,
@@ -4920,8 +4877,6 @@ fn surface_selection_point(
     v: f64,
 ) -> Result<Option<Point3>, ResourceLimit> {
     let [u, v] = surface_selection_parameters(index, surface_id, u, v, ctx)?;
-    // A non-finite point is returned as the evaluation reached it. The
-    // endpoint measures leave a distance that is not a number to the other end.
     match model_surface_point_by_id(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
         index,
@@ -5015,9 +4970,6 @@ fn pcurve_surface_closest(
     target: Point3,
     seeds: &[f64],
 ) -> Result<Option<(f64, f64)>, ResourceLimit> {
-    // A directly evaluated result within the shared coincidence tolerance is
-    // sufficient for every caller's admission bound. Stop at that witness;
-    // otherwise retain the best residual over the finite seed set.
     let mut best: Option<(f64, f64)> = None;
     for &seed in seeds {
         let Some(candidate) = mapped_pcurve_closest(

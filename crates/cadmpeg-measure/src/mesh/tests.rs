@@ -79,7 +79,6 @@ fn the_unit_cube_mesh_has_area_six_volume_one_and_centroid_one_half() {
     let facts = measured(&cube(), Point3::new(0.0, 0.0, 0.0));
     assert!(facts.closed);
     assert_close(facts.area, 6.0, "area");
-    // Each triangle has two unit sides and one diagonal.
     assert_close(facts.area_lever, 12.0 + 6.0 * 2.0_f64.sqrt(), "area lever");
     assert_eq!(facts.aabb.min_point(), Point3::new(0.0, 0.0, 0.0));
     assert_eq!(facts.aabb.max_point(), Point3::new(1.0, 1.0, 1.0));

@@ -116,7 +116,6 @@ impl Sides<'_, '_, '_, '_> {
                 return Ok(last);
             }
         }
-        // The gap of two surfaces that touch still moves the point along them.
         Ok(last.filter(|at| at.contact))
     }
 

@@ -185,7 +185,6 @@ pub(super) fn scalar_sweep_law_differential(
                         derivative: Ok(FiniteReal::ONE),
                     });
                 }
-                // A text constant that is not finite states no value.
                 if let Some(constant) = parse_sweep_number(admission, value)? {
                     return FiniteReal::new(constant)
                         .map(constant_sweep_differential)
@@ -375,8 +374,6 @@ pub(super) fn scalar_unary_sweep_law_differential(
                     }
                 }
                 _ => {
-                    // The value is defined on (0, 1]; at 1 the root is zero
-                    // and the derivative has no value.
                     let positive = PositiveReal::new(x).ok_or(no_value)?;
                     if x > 1.0 {
                         return Err(no_value);
@@ -454,8 +451,6 @@ pub(super) fn scalar_unary_sweep_law_differential(
                 value,
                 operand.derivative.and_then(|derivative| {
                     let denominator = denominator.ok_or(no_value)?;
-                    // The operand derivative is finite, so it has a scaled
-                    // form exactly when it is not zero.
                     match crate::math::sum::scaled_finite(derivative.get()) {
                         Some(numerator) => {
                             let quotient = sweep_quotient(numerator, denominator)?;

@@ -193,7 +193,6 @@ impl<'a> ProductPlan<'a> {
             if top_level_defs.contains(id) {
                 continue;
             }
-            // Skip external definitions that carry no local bodies, meshes, or occurrences.
             let has_local_mesh = local_meshes.contains(id);
             if matches!(def.storage, Storage::External(_))
                 && def.bodies.is_empty()
@@ -339,8 +338,6 @@ impl<'a> ProductPlan<'a> {
         let (post_order, cyclic_occs) = self.post_order_idefs();
         let mut visited_occurrences = BTreeSet::new();
 
-        // Emit child IRefs owned by IDefs in bottom-up topological order so
-        // nested IDefs know their prototype bounding boxes before parent IRefs run.
         for def in &post_order {
             self.emit_definition_occurrences(
                 def,
@@ -352,7 +349,6 @@ impl<'a> ProductPlan<'a> {
             )?;
         }
 
-        // Emit top-level IRefs owned by root / top-level definitions.
         let top_defs: Vec<&ProductDefinition> = ir
             .model
             .product_definitions
@@ -454,7 +450,6 @@ impl<'a> ProductPlan<'a> {
             )?);
         }
 
-        // Check top-level definition metadata losses as well.
         for def in &ir.model.product_definitions {
             if !self.top_level_defs.contains(def.id.as_str()) {
                 continue;

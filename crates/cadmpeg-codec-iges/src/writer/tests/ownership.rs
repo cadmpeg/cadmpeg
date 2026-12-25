@@ -516,7 +516,6 @@ fn parameter_space_carriers_are_not_exported_as_unowned_model_curves() {
         let decoded = decode(file);
         let generated = crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V5_3).unwrap();
         let curve_entries = directory_cards(&generated.bytes, b"126");
-        // One model-space boundary carrier and one entity per boundary pcurve.
         assert_eq!(curve_entries.len(), (1 + expected_pcurves) * 2);
         assert_eq!(
             generated

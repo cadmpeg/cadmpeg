@@ -75,7 +75,6 @@ fn an_insert_of_a_solid_and_a_cage_states_both() {
     let points = option_points(native_option(cage, "control_points"));
     assert_eq!(points[0], [10.0, 0.0, 0.0]);
     assert_eq!(points[7], [17.0, 0.0, 0.0]);
-    // The same objects outside a block charge the same losses.
     let free = crate::decode::decode_for_test(&scan_with_objects(&[solid_record(), cage_record()]));
     assert_eq!(result.ir().geometry.bodies[0].kind, BodyKind::Solid);
     assert_eq!(
@@ -169,8 +168,6 @@ fn an_insert_of_a_morph_control_is_marked_unstated() {
     assert_eq!(native_option(morph, "end.control_points"), None);
     assert_eq!(unplaced_losses(&result), 1);
     assert_eq!(result.ir().geometry.points.len(), 1);
-    // The captive is a member of the block: its pick resolves to the copy the
-    // insert places.
     let Some(NativeOption::Selection(captives)) = native_option(morph, "captives") else {
         panic!("the captives");
     };
@@ -206,7 +203,6 @@ fn a_cage_states_its_fields_and_is_counted_as_transferred() {
             [7.0 * scale, 0.0, 0.0]
         );
         assert!(cage.unstated.is_none());
-        // The fixture's other charge names its nil record identity.
         assert!(result.report().losses.iter().all(|loss| {
             loss.code == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
                 || loss.message.contains("nil object UUID")
@@ -229,7 +225,6 @@ fn a_rejected_insert_states_no_feature() {
         insert([10.0, 0.0, 0.0]),
     ];
     let mut scan = block(&records);
-    // The cage decodes first; the second member names no object.
     install_definitions(
         &mut scan,
         vec![static_definition(DEFINITION, &[NATIVE, [0x59; 16]])],
@@ -253,7 +248,6 @@ fn unplaced_losses(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
 
 #[test]
 fn an_insert_of_a_cage_of_another_dimension_is_marked_and_charged() {
-    // A cage of degree one whose control point `n` is `(n, 0)`.
     let mut body = Vec::new();
     for value in [1_i32, 0, 2, 0, 2, 2, 2, 2, 2, 2] {
         body.extend(value.to_le_bytes());

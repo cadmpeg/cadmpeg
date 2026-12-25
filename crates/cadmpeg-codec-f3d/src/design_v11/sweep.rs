@@ -106,8 +106,6 @@ pub(super) fn sweep(
         read => read,
     };
     let guide = source.group(DesignOperandRole::FACES);
-    // A guide surface form holds the profile selection beside the sketch
-    // record that carries it.
     let carrier = stored.sweep_profile.as_ref();
     let mut profiles = source
         .read

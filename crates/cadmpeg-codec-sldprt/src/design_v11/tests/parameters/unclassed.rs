@@ -168,7 +168,6 @@ fn a_length_kind_without_a_value_takes_the_length_its_named_scalar_states() {
 
 #[test]
 fn an_unclassed_scalar_whose_real_shows_the_display_in_one_reading_gives_the_length() {
-    // A full turn under the same name shows no length near the display.
     let (parameter, notes) = depth(&[
         unclassed(std::f64::consts::TAU, None),
         unclassed(DEPTH_M, None),
@@ -179,8 +178,6 @@ fn an_unclassed_scalar_whose_real_shows_the_display_in_one_reading_gives_the_len
 
 #[test]
 fn an_unclassed_zero_whose_display_every_reading_shows_keeps_the_class_unread_note() {
-    // The display `0` shows a zero real in metres, in degrees and as itself, so
-    // the cell states no one class.
     let (parameter, notes) = dimension(
         "0",
         Stored::Length(Length::new(0.0).unwrap()),
@@ -215,7 +212,6 @@ fn a_scalar_of_the_angle_archive_class_gives_no_length() {
 
 #[test]
 fn unclassed_scalars_that_show_the_display_as_two_numbers_give_no_length() {
-    // Both round to 12.35 mm at two places.
     let (parameter, notes) = depth(&[unclassed(DEPTH_M, None), unclassed(0.012_351, None)]);
     assert!((number(&parameter, Quantity::LENGTH) - 12.35).abs() <= EPS_VALUE);
     assert_eq!(charged(&notes), (true, false), "{notes:#?}");
@@ -223,8 +219,6 @@ fn unclassed_scalars_that_show_the_display_as_two_numbers_give_no_length() {
 
 #[test]
 fn an_unclassed_scalar_does_not_settle_stated_lengths_that_disagree() {
-    // Both stated lengths show 12.35 mm and differ; the unclassed scalar
-    // equals one of them.
     let (parameter, notes) = depth(&[
         stated_length(DEPTH_M),
         stated_length(0.012_351),
@@ -254,7 +248,6 @@ fn an_angle_display_without_decimals_takes_only_its_exact_number() {
 
 #[test]
 fn a_pmi_bound_dimension_takes_no_unclassed_scalar() {
-    // The PMI record's length differs from the display, and equals it.
     for (pmi, expected) in [(12.345, 12.345), (12.35, 12.35)] {
         let (parameter, notes) = dimension_of(
             &BOSS,
@@ -273,7 +266,6 @@ fn a_pmi_bound_dimension_takes_no_unclassed_scalar() {
 
 #[test]
 fn a_manager_confirmed_dimension_takes_no_unclassed_scalar() {
-    // The manager stores 12.4 mm, which `12.35` does not show.
     let (parameter, notes) = dimension_of(
         &BOSS,
         "12.35",

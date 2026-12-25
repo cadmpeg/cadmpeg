@@ -113,7 +113,6 @@ fn exponential_anchor_expansion_omits_the_bounded_items() {
         assert!(bounded(&format!("anchor <a{index}>")), "a{index}");
     }
     assert!(bounded("instance #1"));
-    // Each bounded anchor and instance is a part of its own.
     for (kind, statement) in [
         ("anchor_record", "<a17>=(<#a16>,<#a16>);"),
         ("data_record", "#1=ITEM(<#a23>);"),

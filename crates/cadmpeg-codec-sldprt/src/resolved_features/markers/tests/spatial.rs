@@ -1350,7 +1350,6 @@ fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
             payload.extend(wide_point_record([0.01, 0.0, 0.0], 3));
             payload.extend(wide_point_record([0.01, 0.02, 0.0], 0));
         }
-        // Replace trailing 4 bytes of point 2 with the 14-byte curve-list header.
         let hdr_start = payload.len() - 4;
         payload.truncate(hdr_start);
         payload.extend_from_slice(&2u32.to_le_bytes());

@@ -93,7 +93,6 @@ fn a_b_surface_support_evaluates_where_surface_point_does() {
             "{t}: {point:?} {expected:?}"
         );
     }
-    // Swapped parameters give another point.
     let swapped = on_surface(0.7, 0.45);
     let middle = super::point_at(&ctx, &surface, &pcurve, 0.5)
         .unwrap()

@@ -316,7 +316,6 @@ impl Builder {
                         .and_then(cadmpeg_core::convert::f64_from_i64);
                     match (float, self.component) {
                         (Some(float), _) => self.push(&number(float, Some(*value)))?,
-                        // An integer component reads the exact value.
                         (None, Component::Integer { .. }) => {
                             self.push(&number(0.0, Some(*value)))?;
                         }

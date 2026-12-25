@@ -95,7 +95,6 @@ impl<'a> Bundle<'a> {
         let mut losses = Vec::new();
         let mut given_up = Vec::new();
         let mut first_stored = BTreeMap::<&str, Option<(ZipCompression, &[u8])>>::new();
-        // Captured manifests come first so that each one names the responses it owns.
         let mut entries: Vec<_> = snapshot.entries().iter().collect();
         entries.sort_by_key(|entry| !reference_manifest(&entry.name));
         for entry in entries.into_iter().filter(|entry| !entry.is_folder()) {
@@ -103,7 +102,6 @@ impl<'a> Bundle<'a> {
             let stored = entry
                 .evidence(root)
                 .map(|view| (entry.compression, view.window()));
-            // `Some(true)` marks a later copy whose stored bytes agree with the first copy.
             let repeated = match first_stored.get(name.as_str()) {
                 Some(first) => Some(first.is_some() && *first == stored),
                 None => {
@@ -258,7 +256,6 @@ impl<'a> Bundle<'a> {
                 || (name.starts_with("assemblies/")
                     && (name.ends_with("/definition.json") || name.ends_with("/features.json")))
             {
-                // An error carries the cause of the stopped parse.
                 let parsed = match std::str::from_utf8(data.window()) {
                     Ok(text) => {
                         match ctx.run_part(|| ctx.parse_json_value(text, "Onshape JSON member"))? {
@@ -339,8 +336,6 @@ impl<'a> Bundle<'a> {
         expected: &str,
         report: &mut Report,
     ) -> Result<(), Error> {
-        // A captured studio has its own pin. The nearest enclosing manifest owns each
-        // member; a referenced response is never checked against the host pin.
         let pins: BTreeMap<String, String> = self
             .json
             .iter()
@@ -350,9 +345,6 @@ impl<'a> Bundle<'a> {
                 Some((folder.to_owned(), mid.to_owned()))
             })
             .collect();
-        // The owning folder is the one whose studio prefix `{folder}partstudios/{id}/`
-        // is the longest prefix of the member path. An element id can itself end in
-        // `partstudios`, so the path is never split at the last `partstudios/`.
         let studios: Vec<(String, &str)> = self
             .json
             .iter()
@@ -642,7 +634,6 @@ fn give_up_entry(
     if digest_only {
         part = part.digest_only();
     }
-    // Two directory records that name one stored span are one part.
     let id = part.id()?;
     if given_up.iter().any(|held| *held.id() == id) {
         losses.push(dropped_with(

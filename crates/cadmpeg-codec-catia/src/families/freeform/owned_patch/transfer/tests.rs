@@ -838,9 +838,6 @@ fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_n
         patches
     };
 
-    // Container 100 has outer shell (slot 20, order 0, positive) and cavity shell (slot 10, order 1, negative).
-    // Even with slot 10 < slot 20, shell order puts exterior 20 first and keeps cavity 10 inward on the same region.
-    // Container 200 is a second class-65 lump_ref (slot 30, order 0) and mints a second region.
     let mut patches = cube(0.0, 4.0, 100, 20);
     patches.extend(inward(cube(1.0, 3.0, 200, 10)));
     patches.extend(inward(cube(10.0, 12.0, 300, 30)));
@@ -888,8 +885,6 @@ fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_n
     assert_eq!(r0_shells.len(), 2);
     assert_eq!(r1_shells.len(), 1);
 
-    // Exterior shell (20) stays Forward; cavity shell (10) stays Reversed (inward, not flipped to lump);
-    // second lump shell (30) flips to Forward so its disjoint region has positive volume.
     let exterior_shell = r0_shells[0];
     let cavity_shell = r0_shells[1];
     let second_lump_shell = r1_shells[0];

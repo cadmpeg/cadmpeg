@@ -208,8 +208,6 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     r.skip(132);
     let first = r.ptr(None)?;
     if first.class() == Some("moRefDimHandle_c") {
-        // A reference dimension's handle is followed by the sketch side's
-        // handle before the favourite.
         r.ptr(None)?;
     }
     r.ptr(None)?;
@@ -222,7 +220,6 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
                     .is_some_and(|c| DISPLAY.contains(&&**c))
             });
         if r.depth == 1 {
-            // A top-level display dimension carries the view block after its handle.
             if !(r.pu32(fp)? == 0 && r.pu32(fp + 4)? == 8) {
                 return Err(bad("display dim view prefix"));
             }

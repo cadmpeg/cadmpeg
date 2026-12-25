@@ -125,9 +125,6 @@ fn sampled_blend(direction: f64) -> (cadmpeg_ir::CadIr, SolvedSurfaceGeometry) {
 
 #[test]
 fn a_sampled_blend_fit_faces_away_from_its_ball_centre() {
-    // Along +x, `∂u × ∂v` at the middle of the arc is along (0, -1, -1),
-    // toward the axis: the fit states a reversed normal. Along -x it points
-    // away from the axis and the fit keeps its normal.
     for (direction, reversed) in [(1.0, true), (-1.0, false)] {
         let (ir, sample) = sampled_blend(direction);
         let owners = Owners::new(&ir);

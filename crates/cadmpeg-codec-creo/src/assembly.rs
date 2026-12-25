@@ -372,7 +372,6 @@ fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), Row
     let kind = MemberKind::from_byte(view.u8().ok_or(Broken)?);
     let child = name(view)?;
     let family_name = name(view)?;
-    // The spec form stores the null `tha_ref` byte; saved assemblies omit it.
     if view.unread().first() == Some(&NULL_REFERENCE) {
         view.skip(1).ok_or(Broken)?;
     }

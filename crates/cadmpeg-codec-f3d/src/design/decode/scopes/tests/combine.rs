@@ -840,7 +840,6 @@ fn a_companion_that_does_not_select_every_tool_keeps_the_combine_with_a_loss() {
 
 #[test]
 fn operand_list_first_middle_list_is_empty_and_the_second_names_created_bodies() {
-    // The browser node of the tool names another creating scope.
     for omit_consumed in [false, true] {
         let mut fixture = OperandListFixture::new(0, 0);
         fixture.companions = vec![500];

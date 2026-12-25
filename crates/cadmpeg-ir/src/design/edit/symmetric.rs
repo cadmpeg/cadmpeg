@@ -492,10 +492,6 @@ fn candidate_matches(
             saw_neg = true;
         }
         if !near_pos && !near_neg {
-            // For a Boolean join/cut/intersect, existing planar target faces split
-            // by the tool retain their plane offset on the modified body. Any
-            // new parallel face on a plane not already in the input state (or on
-            // a NewBody extrusion) is an off-center/conflicting cap.
             if !allows_split_faces || !before_index.has_plane_near(d, body_id, linear_tol) {
                 return false;
             }
@@ -956,7 +952,6 @@ impl<'a> StateSources<'a> {
         amount: &Dimension<crate::scalar::Length>,
         start_policy: SymmetricStartPolicy,
     ) -> Option<SymmetricQuery<'a>> {
-        // Stateless / suppressed features do not have meaningful geometric cap proofs.
         if self.ir.is_stateless(feature, configuration).ok()? {
             return None;
         }
@@ -1656,7 +1651,6 @@ fn evaluate_before_on_backward_incremental<'a>(
         return None;
     }
 
-    // Temporarily roll back to `after_topo` to evaluate `new_caps`, then restore `before_topo`.
     for idx in (0..undo_slice.len()).rev() {
         let undo = std::mem::take(&mut undo_slice[idx]);
         state.rollback(undo);

@@ -32,7 +32,6 @@ fn a_derived_pcurve_runs_from_zero_to_one_along_its_coedge() {
     assert_eq!(curve.control_points.len(), curve.knots.len() - 4);
     assert_eq!(curve.control_points.first(), Some(&[0.0, 0.0]));
     assert_eq!(curve.control_points.last(), Some(&[3.0, 3.0]));
-    // A tangent by the edge parameter points against the coedge here.
     assert_eq!(curve.control_points[1], [-1.0 / 3.0, 0.0]);
 }
 

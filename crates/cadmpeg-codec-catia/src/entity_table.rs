@@ -683,9 +683,6 @@ fn numeric_value_packets(
             candidates.push(candidate);
         }
     }
-    // Candidates start at strictly increasing offsets and are non-empty, so a
-    // candidate overlaps another exactly when an earlier one ends after its
-    // start or the next one starts before its end.
     let mut isolated = Vec::new();
     let mut earlier_end = 0usize;
     for (index, (_, range)) in candidates.iter().enumerate() {
@@ -1426,7 +1423,6 @@ mod tests {
         );
     }
 
-    // The tuple carries one coupled result; a separate alias would add no invariant.
     #[allow(clippy::type_complexity)]
     fn nested_body(
         record: &EntityRecord,
@@ -2241,10 +2237,6 @@ mod tests {
 
     #[test]
     fn a_monotone_run_is_unique_only_when_exactly_one_path_reaches_its_last_layer() {
-        // The run is taken only when one monotone path reaches the final
-        // layer, so the path count is a none/one/many classifier. `join`
-        // states that directly: a second path makes the count `Many`, and a
-        // third leaves it `Many` without ever being counted.
         assert!(PathCount::None.join(PathCount::None) == PathCount::None);
         assert!(PathCount::None.join(PathCount::One) == PathCount::One);
         assert!(PathCount::One.join(PathCount::None) == PathCount::One);
@@ -2268,7 +2260,6 @@ mod tests {
                 .collect(),
         };
 
-        // One strictly increasing path: the run is the path.
         let unique = unique_monotone_run(&[record(&[1]), record(&[2]), record(&[3])])
             .expect("one monotone path");
         assert_eq!(
@@ -2279,11 +2270,9 @@ mod tests {
             vec![1, 2, 3]
         );
 
-        // Two paths, and three paths, are both `Many`; neither is a run.
         assert!(unique_monotone_run(&[record(&[1, 2]), record(&[3])]).is_none());
         assert!(unique_monotone_run(&[record(&[1, 2, 3]), record(&[4])]).is_none());
 
-        // No predecessor is strictly below the successor: no path at all.
         assert!(unique_monotone_run(&[record(&[5]), record(&[4])]).is_none());
     }
 

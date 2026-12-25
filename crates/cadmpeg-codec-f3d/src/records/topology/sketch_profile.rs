@@ -641,7 +641,6 @@ impl From<DesignSketchProfileRegionMember> for DesignSketchProfileRegionMemberWi
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_region_selection,
     DesignSketchProfileRegionSelection,

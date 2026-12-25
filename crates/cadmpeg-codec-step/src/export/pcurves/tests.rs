@@ -179,7 +179,6 @@ fn a_decreasing_use_reverses_the_spline_onto_the_increasing_edge_range() {
     for (actual, expected) in nurbs.knots().iter().zip([2.0, 2.0, 3.0, 3.0]) {
         assert!((actual - expected).abs() < EPS_KNOT);
     }
-    // The edge start maps to the use start `s = 0`, and the edge end to `s = -1`.
     for (t, s) in [(2.0, 0.0), (2.5, -0.5), (3.0, -1.0)] {
         let expected = point_at(&geometry, s);
         let actual = point_at(aligned.as_ref(), t);

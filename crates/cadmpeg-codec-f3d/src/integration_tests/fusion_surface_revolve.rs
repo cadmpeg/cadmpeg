@@ -45,8 +45,6 @@ fn symmetric_surface_revolve(bytes: &[u8]) -> Value {
 
 #[test]
 fn a_symmetric_surface_revolve_of_a_closed_profile_resolves() {
-    // Fusion: a closed rectangle on XZ revolved about Z, isSolid false,
-    // Symmetric 90 deg; one surface body of four faces.
     let revolve = symmetric_surface_revolve(include_bytes!(
         "../../../../corpus/f3d/symmetric_surface_revolve.f3d"
     ));
@@ -61,8 +59,6 @@ fn a_symmetric_surface_revolve_of_a_closed_profile_resolves() {
 
 #[test]
 fn a_symmetric_surface_revolve_of_an_open_line_resolves_its_curve() {
-    // Fusion: one open line on XZ, selected with createOpenProfile, revolved
-    // about Z, isSolid false, Symmetric 90 deg; one cylindrical face.
     let revolve = symmetric_surface_revolve(include_bytes!(
         "../../../../corpus/f3d/open_profile_surface_revolve.f3d"
     ));

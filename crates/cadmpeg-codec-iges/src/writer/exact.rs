@@ -708,8 +708,6 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
             }
         }
         for face in faces {
-            // A face whose curves admit no exchange keeps its orientation
-            // and stays reversed on the folded support.
             let sense = if face.exchanged && !face.admitted {
                 Sense::Reversed
             } else {

@@ -73,7 +73,6 @@ fn the_first_snapshot_record_may_carry_the_history_section_wrapper() {
     tokens.extend(records[0].tokens.iter().cloned());
     records[0].tokens = tokens.into();
     assert_eq!(faces_of(&records), Some([6, 7]));
-    // A wrapper around another record kind is no edge.
     records[0].tokens = vec![Token::Ident("vertex".into())]
         .into_iter()
         .chain(records[0].tokens.iter().skip(1).cloned())

@@ -187,8 +187,6 @@ pub(crate) fn stored_on_supports_with_feet(
         if !first_point_within_supports(&refiner, points[0].get(), &mut first_feet)? {
             return Some(false);
         }
-        // Check segment midpoints first: any curved segment rejects immediately
-        // without evaluating the remaining points and interior samples.
         for pair in points.windows(2) {
             let (a, b) = (pair[0].get(), pair[1].get());
             let midpoint = Point3::new(
@@ -299,8 +297,6 @@ fn refine_with(
         } else {
             project(refiner, point.get())
         };
-        // A foot on another turn of a support leaves the steps without a
-        // point, or takes them away from the stored point.
         if projected
             .is_none_or(|(found, _)| found.distance(point.get()) > REFINED_CHORD_TOLERANCE_MM)
         {
@@ -324,7 +320,6 @@ fn refine_with(
         stored.push((parameter, point, tangent));
         stored_seeds.push(*refiner.seeds.borrow());
     }
-    // A closed chart stays closed: its two ends are one stored point.
     if points.first() == points.last() {
         let first = stored.first()?.1;
         stored.last_mut()?.1 = first;
@@ -357,7 +352,6 @@ fn refine_with(
     let last = nodes.len() - 1;
     let mut from = 0;
     while from < last {
-        // The farthest stored node one piece reaches within the tolerance.
         let mut reach = None;
         let mut first_departure = None;
         for to in from + 1..=last {
@@ -623,7 +617,6 @@ fn arc_tangent(point: Point3, neighbour: Point3, tangent: Option<Vector3>) -> Op
     let Some(tangent) = tangent else {
         return Some(chord);
     };
-    // The arc's end tangent is its start tangent reflected about the chord.
     let along = 2.0 * tangent.dot(chord);
     Some(Vector3::new(
         chord.x * along - tangent.x,
@@ -802,8 +795,6 @@ fn project_with_initial_feet(
         if cross.dot(cross) < MIN_TRANSVERSALITY {
             return None;
         }
-        // The point of the tangent planes' common line nearest `current`:
-        // `current + λa·na + λb·nb` with both plane equations satisfied.
         let (aa, ab, bb) = (na.dot(na), na.dot(nb), nb.dot(nb));
         let ra = na.dot(a.vector_from(current));
         let rb = nb.dot(b.vector_from(current));
@@ -821,8 +812,6 @@ fn project_with_initial_feet(
         let step = next.distance(current);
         current = next;
         if step <= NEWTON_STEP_TOLERANCE_MM {
-            // Both tangent planes hold `current`, but a support that ends short
-            // of it does not.
             if [a, b]
                 .iter()
                 .any(|foot| foot.distance(current) > REFINED_CHORD_TOLERANCE_MM)

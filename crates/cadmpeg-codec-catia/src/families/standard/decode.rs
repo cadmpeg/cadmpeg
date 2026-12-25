@@ -1090,8 +1090,6 @@ mod consolidated_analytic_refinement_tests {
     fn cylinder_and_cone_refinement_use_their_complete_exact_frames() {
         let mut bytes = crate::test_support::test_b2::b2_cylinder_stream();
         bytes.extend_from_slice(&crate::test_support::test_b2::b2_cone_stream());
-        // The record has the radius 4 at (1, 2, 3) and its rulings 0.25 above the
-        // radial plane.
         let half_angle = std::f64::consts::FRAC_PI_2 - 0.25;
         let apex_height = 3.0 - 4.0 * 0.25_f64.tan();
         let coarse = |value: f64| {
@@ -1815,8 +1813,6 @@ pub(in crate::families) fn try_decode_standard(
     if scan.brep.is_none() {
         return Ok(None);
     }
-    // A point-run solid is this route. The first post-FBB row byte
-    // rejects an ordinary edge table before any surface or trim work.
     if let (Some(brep), Some(main)) = (scan.brep.as_deref(), scan.main_data_stream()) {
         if let Some(model) = scan.point_run.model(brep, main)? {
             let mut model = model.clone();
@@ -2117,9 +2113,6 @@ fn merge_standard_population_annotations(
     remap: &HashMap<String, String>,
     extra_retained: &HashSet<String>,
 ) -> Result<Result<(), cadmpeg_ir::annotations::AnnotationIdentityCollision>, CodecError> {
-    // Only standard-owned entities and population-unique support surfaces
-    // survive retain_standard_population_model. The first population retains
-    // the shared payload and deduplicated carriers.
     let mut keep = |id: &str| is_standard_population_owned_id(id) || extra_retained.contains(id);
     source.retain_provenance(&mut keep);
     let mut annotations = AnnotationBuilder::resume(source);
@@ -2658,8 +2651,6 @@ fn try_decode_standard_population<'a>(
                 continue;
             }
         };
-        // A bridged plane parameter record contains the same `00 33 32`
-        // marker as its SurfacicReps carrier.  One carrier exists per tag.
         if prefix.kind == AnalyticSurfaceKind::Plane
             && !decoded_plane_targets.insert(prefix.target)
         {
@@ -2909,8 +2900,6 @@ fn try_decode_standard_population<'a>(
             .iter_mut()
             .find(|candidate| candidate.id == surface)
             .is_some_and(|carrier| {
-                // A rolling-ball jet states its whole surface; the geometry
-                // decoded beside it is not that surface's cache.
                 if matches!(procedural.definition(), ProceduralSurfaceDefinition::RollingBallJet(_)) {
                     carrier.geometry =
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
@@ -2930,8 +2919,6 @@ fn try_decode_standard_population<'a>(
             consolidated_records,
         );
     let resolved_revolution_count = resolved_consolidated_revolutions.len();
-    // The bindings this call returns are read below, through
-    // `bind_consolidated_revolution_faces_and_seams`.
     let consolidated_revolutions = match append_consolidated_revolutions(
         &mut ir,
         &mut annotations,
@@ -2998,7 +2985,6 @@ fn try_decode_standard_population<'a>(
             ));
         }
     }
-    // A curve support counts only beside the edge row that it states.
     let edge_supports = match standard_edge_count {
         Some(_) => curve_supports.as_slice(),
         None => &[],
@@ -3047,10 +3033,6 @@ fn try_decode_standard_population<'a>(
         annotations = topology_annotations.into_retained();
     } else {
         face_families.clear();
-        // The candidate adds only topology, edge curves with their
-        // constructions, and native edge-support carriers.
-        // Restore the source carriers for the analytic fallback by discarding
-        // those candidate-owned rows before moving the model back.
         clear_trial_topology(&mut topology_ir);
         topology_ir.geometry.curves.retain(|curve| {
             !curve.id.as_str().starts_with("catia:standard:curve#")
@@ -4611,7 +4593,6 @@ fn standard_limit_curve_bindings(
             point_curves.entry(point).or_default().push((curve, index));
         }
     }
-    // `None`: a face whose surface is unknown holds every point.
     let mut face_points = HashMap::<usize, Option<Vec<usize>>>::new();
     for &(face, surface) in edge_faces.iter().flatten().flatten() {
         if face_points.contains_key(&face) {
@@ -5143,7 +5124,6 @@ fn refine_planar_circle_intersection_vertices(
                 if c1.distance(c2) <= 1.0e-4 {
                     continue;
                 }
-                // Find a shared planar face containing both circle centers.
                 let shared_plane = f1
                     .into_iter()
                     .find(|face| f2.contains(face))
@@ -5195,10 +5175,6 @@ fn refine_planar_circle_intersection_vertices(
                     && ((r1 + r2 - dist) <= SHALLOW_TANGENCY_OVERLAP_MM
                         || (dist - (r1 - r2).abs()) <= SHALLOW_TANGENCY_OVERLAP_MM);
                 let (cand_2d, max_snap) = if is_shallow_tangency {
-                    // For a shallow tangent circle overlap lens, pick the exact
-                    // intersection point that lies on the approach side of BOTH
-                    // arcs (shortening both arcs so they meet cleanly without
-                    // crossing inside the micro-lens).
                     let mut cusp_pick = None;
                     if let (Some(o1), Some(o2)) = (other1, other2) {
                         let q1 = to_2d(o1);
@@ -5258,8 +5234,6 @@ fn refine_planar_circle_intersection_vertices(
                 {
                     continue;
                 }
-                // Guard: do not collapse any incident edge or degrade distance to
-                // any other incident analytic circle, plane, or revolution surface.
                 let mut ok = true;
                 for &edge_idx in incident {
                     if let Some(other_pt) = edge_vertices[edge_idx]
@@ -6055,12 +6029,9 @@ fn point_on_nurbs_surface(
     surface: &NurbsSurface,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let reach = NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point, 1.0));
-    // Positive weights bound the surface by its control net.
     if point_outside_nurbs_control_bounds(point, surface, reach) {
         return Ok(false);
     }
-    // The search from the nearest pole finds most points on the surface before
-    // the complete search splits the surface into patches.
     let mut parameters = nearest_pole_parameters(surface, point);
     on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }

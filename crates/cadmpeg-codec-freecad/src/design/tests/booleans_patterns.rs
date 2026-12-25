@@ -1683,7 +1683,6 @@ fn direction_references_resolve_the_stated_axis_or_are_reported() {
             );
         }
 
-        // The plane through a sketch's H axis is normal to its V axis.
         let mirror = result
             .ir()
             .design

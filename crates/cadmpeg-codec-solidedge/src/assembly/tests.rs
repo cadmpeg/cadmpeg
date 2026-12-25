@@ -166,7 +166,6 @@ fn occurrences_of_one_site_share_a_definition() {
     assert_eq!(found.len(), 3);
     assert_eq!(found[0].prototype, found[1].prototype);
     assert_ne!(found[0].prototype, found[2].prototype);
-    // The root and one external definition per site.
     assert_eq!(result.ir().model.product_definitions.len(), 3);
     assert_eq!(path(&result, &found[2]), Some("C:\\x\\b.par"));
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
@@ -191,7 +190,6 @@ fn state_word_states_no_suppression() {
 
 #[test]
 fn a_rotation_within_the_limit_gives_a_rigid_placement() {
-    // A made-up rotation with one entry off by `4e-8`.
     let result = single(|spec| {
         spec.rotation = [0.6, 0.8, 0.0, -0.800_000_04, 0.6, 0.0, 0.0, 0.0, 1.0];
     });
@@ -395,7 +393,6 @@ fn no_transferred_occurrence_states_no_design_scope() {
 
 #[test]
 fn site_that_is_not_a_site_object_is_not_transferred() {
-    // Object 21 is an occurrence, not a site.
     let result = decode(assembly_document(
         &[20, 21],
         &[
@@ -449,8 +446,6 @@ fn structure_list_states_shown_hidden_and_suppressed() {
 
 #[test]
 fn structure_list_reads_nodes_and_property_lists() {
-    // Occurrence 20 is a node of a subassembly with an entry that carries a
-    // property list and a nested node; occurrence 22 is an entry that carries one.
     let node = structure_node(
         20,
         None,
@@ -464,7 +459,6 @@ fn structure_list_reads_nodes_and_property_lists() {
     let [first, second] = occurrences(&result) else {
         panic!("two occurrences")
     };
-    // A node states no flags, so it states no display state.
     assert_eq!((first.suppressed, first.visible), (Some(false), None));
     assert_eq!(
         (second.suppressed, second.visible),
@@ -483,7 +477,6 @@ fn structure_list_with_a_truncated_node_states_nothing() {
         assert_eq!(occurrence.suppressed, None);
     }
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
-    // A member count the stream cannot hold is not read.
     let mut huge = structure_items(&[structure_node(20, None, &[])]);
     let at = huge.len() - 4;
     huge[at..].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -616,7 +609,6 @@ fn stored_occurrence_the_member_record_does_not_list_is_named() {
 
 #[test]
 fn listed_occurrence_the_member_storage_does_not_reference_is_named() {
-    // The record lists 20 and 21; the storage holds 21 only.
     for (excluded, state) in [(&[20][..], "excludes"), (&[], "places")] {
         let table = member_table_of(&[RecordSpec {
             name: "alpha",
@@ -732,13 +724,9 @@ fn suppression(word: u32, excluded: &[u32]) -> Vec<Option<bool>> {
 
 #[test]
 fn family_member_state_suppresses_the_excluded_occurrences_it_keeps() {
-    // The family documents hold no structure list, so only an excluded
-    // occurrence states its suppression.
     let off = None;
     let on = Some(true);
-    // The first member is active: nothing is excluded.
     assert_eq!(suppression(3, &[21]), [off; 4]);
-    // The second member is active.
     assert_eq!(suppression(1, &[]), [off; 4]);
     assert_eq!(suppression(1, &[20]), [on, off, off, off]);
     assert_eq!(suppression(1, &[23]), [off, off, off, on]);
@@ -796,8 +784,6 @@ fn three_with_visibility_words(words: &[u32]) -> DecodeResult {
 
 #[test]
 fn a_visibility_record_without_the_hidden_flag_is_a_shown_occurrence() {
-    // Two properties, then an entry with one more word, a hidden node with
-    // one property and one member, and a hidden entry with two more words.
     let words = [
         2,
         0x9000_0000,
@@ -987,7 +973,6 @@ fn relative_moniker_states_its_long_path() {
         ["C:\\x\\LONGNA~1.PAR", "LONGNA~1.PAR"],
         [Some("C:\\x\\long name.par"), Some("long name.par")],
     );
-    // An absolute moniker that does not read leaves the relative one.
     bytes[12 + file_moniker::UP_LEVEL] = 7;
     assert_eq!(
         link_path(&bytes).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
@@ -997,7 +982,6 @@ fn relative_moniker_states_its_long_path() {
 
 #[test]
 fn a_path_count_past_the_stream_reads_no_path() {
-    // A moniker extension that claims a 2 GiB path in a 32-byte stream.
     use crate::layout::file_moniker_extension;
     let count: u32 = 0x8000_0000;
     let mut bytes = 0xDEAD_u16.to_le_bytes().to_vec();
@@ -1175,12 +1159,10 @@ fn unread_assembly_storage_keeps_the_decode() {
 
 #[test]
 fn compact_structure_entries_stay_in_step_with_and_without_properties() {
-    // Leaf without extra words and without a property list (12 bytes).
     let mut plain = Vec::new();
     plain.extend_from_slice(&0x4000_0000_u32.to_le_bytes());
     plain.extend_from_slice(&0_u32.to_le_bytes());
     plain.extend_from_slice(&20_u32.to_le_bytes());
-    // Leaf without extra words and with a property list (12 + 4 + 8 = 24 bytes).
     let mut with_props = Vec::new();
     with_props.extend_from_slice(&0x4000_0002_u32.to_le_bytes());
     with_props.extend_from_slice(&0x0001_0000_u32.to_le_bytes());
@@ -1188,7 +1170,6 @@ fn compact_structure_entries_stay_in_step_with_and_without_properties() {
     with_props.extend_from_slice(&1_u32.to_le_bytes());
     with_props.extend_from_slice(&7_u32.to_le_bytes());
     with_props.extend_from_slice(&0_u32.to_le_bytes());
-    // Node whose child has extra words (0x0040_0000) holding 0x8000_0080 at offset 12.
     let mut child = Vec::new();
     child.extend_from_slice(&0x4000_0041_u32.to_le_bytes());
     child.extend_from_slice(&0x0040_0000_u32.to_le_bytes());
@@ -1252,7 +1233,6 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
         Some(("\\\\srv\\share\\a.par".to_owned(), false))
     );
 
-    // Non-UNC paths require PATH_END (0xFFFF).
     let mut bad_end = vec![0_u8; 12];
     bad_end.extend_from_slice(&file_moniker::CLSID_VALUE);
     bad_end.extend_from_slice(&0_u16.to_le_bytes());
@@ -1262,8 +1242,6 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
     bad_end.extend_from_slice(&5_u16.to_le_bytes());
     assert!(link_path(&bad_end).is_none());
 
-    // A truncated or invalid 0xDEAD extension falls back to an ASCII ANSI path,
-    // while a non-ASCII ANSI path with a broken extension stays refused.
     let make_moniker = |up_level: u16, ansi: &[u8], tail: &[u8]| {
         let mut out = Vec::new();
         out.extend_from_slice(&file_moniker::CLSID_VALUE);
@@ -1335,8 +1313,6 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
     non_ascii_broken.extend_from_slice(&make_moniker(0, ansi, &trunc_tail));
     assert!(link_path(&non_ascii_broken).is_none());
 
-    // An assembly site with a broken 0xDEAD extension keeps the ANSI path and
-    // charges assembly.reference-unread noting it may be the short form.
     let mut bad_link = vec![0_u8; 12];
     bad_link.extend_from_slice(&make_moniker(0, b"C:\\x\\SHORT~1.PAR\0", &trunc_tail));
     let mut streams = crate::test_support::assembly_with_embedded_files(

@@ -157,8 +157,6 @@ pub(super) fn decode(
         }
     }
     let mut shape_bindings = shape_bindings(exchange, &definitions, topology, ctx)?;
-    // An assembly's shape representation places its components and holds
-    // no body of its own.
     let mut assemblies = HashSet::new();
     for (_, record) in exchange.entities("NEXT_ASSEMBLY_USAGE_OCCURRENCE") {
         if let Some(parent) = named_parameter(record, "NEXT_ASSEMBLY_USAGE_OCCURRENCE", 3)
@@ -401,8 +399,6 @@ pub(super) fn decode(
             owned.entry(prototype.clone()).or_default();
         }
         _ => {
-            // Several top-level definitions: the file itself is the root, and
-            // it places each of them.
             let document = document_definition_id();
             let mut root = ProductDefinition::root(document.clone(), ExternalDocument::default());
             for (definition, prototype) in &roots {
@@ -431,8 +427,6 @@ pub(super) fn decode(
             owned.entry(document).or_default();
         }
     }
-    // The one top definition is the root, and so is a file's one product
-    // where no PRODUCT_DEFINITION can place it.
     let top = match (
         roots.as_slice(),
         ir.model.product_definitions.as_mut_slice(),
@@ -588,7 +582,6 @@ pub(super) fn decode(
         ));
         match usage {
             Some(usage) => exchange.lost().give_up_for(usage, Cause::Undecoded, &why),
-            // The occurrence of a root definition has no source record.
             None => losses.push(why),
         }
     }

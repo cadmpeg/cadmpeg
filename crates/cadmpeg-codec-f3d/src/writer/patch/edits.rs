@@ -365,10 +365,6 @@ pub(super) fn validate_tolerant_vertex_edits(
             Ok(())
         },
     )? {
-        // A record changes width when its tolerant identity changes: a
-        // tolerance appearing on or leaving a plain vertex. A tolerant
-        // vertex whose tail marks the evaluated slot unset carries no
-        // neutral tolerance and keeps its width.
         if (before.tolerance.is_none() || after.tolerance.is_none())
             && !tolerant_vertices.contains(id)
         {
@@ -409,7 +405,6 @@ pub(super) fn validate_tolerant_vertex_edits(
         let tolerance = match (target_vertex.tolerance, after.evaluated_slot) {
             (Some(tolerance), EvaluatedToleranceSlot::Evaluated { .. }) => tolerance.get(),
             (None, EvaluatedToleranceSlot::Unset { .. }) => -1.0,
-            // The record ends before the slot; there is nothing to patch.
             (None, EvaluatedToleranceSlot::Absent {}) => continue,
             (Some(_), EvaluatedToleranceSlot::Absent {} | EvaluatedToleranceSlot::Unset { .. })
             | (None, EvaluatedToleranceSlot::Evaluated { .. }) => {
@@ -2360,8 +2355,6 @@ pub(super) fn validate_curve_edits(
             continue;
         }
         edited.insert(id.to_owned());
-        // A curve-kind change is refused here, once, so the arms below decide
-        // the edit on their own bodies and carry no policy in their order.
         if before.map(std::mem::discriminant) != after.map(std::mem::discriminant) {
             return Err(CodecError::NotImplemented(
                 if matches!(after, Some(SolvedCurveGeometry::Nurbs(_))) {
@@ -2372,9 +2365,6 @@ pub(super) fn validate_curve_edits(
             ));
         }
         match (before, after) {
-            // A circle and an ellipse hold their two directions in one
-            // `OrthonormalFrame3`, which admits them, so a same-kind edit to
-            // either carries no condition this writer can still refuse.
             (
                 _,
                 Some(
@@ -2385,8 +2375,6 @@ pub(super) fn validate_curve_edits(
                 ),
             ) => {}
             (_, Some(SolvedCurveGeometry::Nurbs(_))) => {
-                // The record patcher refuses an edit that its spline block has
-                // no room for; here only the carrier decides.
                 if !(id.starts_with("f3d:brep:entity#")
                     || id.starts_with("f3d:brep:tolerant-coedge-curve#")
                     || (id.starts_with("f3d:brep:procedural_surface#")
@@ -2510,8 +2498,6 @@ pub(super) fn validate_surface_edits(
         if before == after {
             continue;
         }
-        // A surface-kind change is refused here, once, so the arms below decide
-        // the edit on their own bodies and carry no policy in their order.
         if before.map(std::mem::discriminant) != after.map(std::mem::discriminant) {
             return Err(CodecError::NotImplemented(
                 if matches!(after, Some(SolvedSurfaceGeometry::Nurbs(_))) {
@@ -2522,9 +2508,6 @@ pub(super) fn validate_surface_edits(
             ));
         }
         match (before, after) {
-            // A plane, sphere, torus and cylinder hold their two directions in
-            // one `OrthonormalFrame3`, which admits them, so a same-kind edit
-            // to any of them carries no condition this writer can still refuse.
             (
                 _,
                 Some(
@@ -2723,9 +2706,6 @@ pub(super) fn validate_procedural_curve_edits(
         |curve| (curve.id.as_str(), curve),
         "F3D procedural-curve regeneration requires the unchanged construction-id set",
     )? {
-        // The solved-cache contract travels inside the definition, and the
-        // fit tolerance is written through its own edit, so the definition
-        // comparison normalises that contract out of both sides.
         let before_definition = definition_without_legacy_cache(before.definition());
         let after_definition = definition_without_legacy_cache(after.definition());
         let definition = match (&before_definition, &after_definition) {

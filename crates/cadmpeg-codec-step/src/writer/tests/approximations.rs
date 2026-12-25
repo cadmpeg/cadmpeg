@@ -256,7 +256,6 @@ fn a_surface_fitted_ahead_is_the_surface_fitted_when_asked() {
         let surface = ir.geometry.surfaces[0].id.as_str();
         let mut asked = Approximator::new(&ir, crate::test_support::write_context());
         let mut ahead = Approximator::new(&ir, crate::test_support::write_context());
-        // Two items, so that the fits run on forks; the second names no surface.
         ahead.fit_ahead(&[surface, "no-surface"]);
         let fitted = asked.surface(surface);
         assert_eq!(fitted.is_some(), fits);
@@ -304,7 +303,6 @@ fn a_cylinder_spline_intersection_edge_is_written_within_the_document_tolerance(
     let ir = cylinder_on_spline_edge();
     let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
     assert!(text.contains("B_SPLINE_CURVE_WITH_KNOTS"));
-    // Every fit reaches the strict limit, so no curve is reported as sampled at a looser one.
     assert!(!losses
         .iter()
         .any(|loss| loss.message.contains("lie on free-form surfaces")));

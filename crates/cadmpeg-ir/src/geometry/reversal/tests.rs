@@ -329,7 +329,6 @@ fn hyperbolic_terms_stay_finite_at_large_parameters() {
         let Some(PcurveGeometry::Hyperbolic(turned)) = reversed(&pcurve, [359.0, 361.0]) else {
             panic!("hyperbolic terms");
         };
-        // exp(720)/2 * RADIUS, evaluated independently through logarithms.
         let expected = (720.0 + RADIUS.ln() - std::f64::consts::LN_2).exp();
         for term in [
             turned.cosine().u,

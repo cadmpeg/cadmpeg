@@ -397,9 +397,6 @@ fn parse_carrier_layout<'a>(
             payload.start() + carrier_end,
         )
         .ok_or_else(|| CodecError::Malformed("Inventor kernel-carrier range is invalid".into()))?;
-    // The carrier window is what the record holds between its header and its
-    // footer. Admitting its length here is what gives every reader a nonzero
-    // length instead of a check at the point of use.
     let carrier_len = cadmpeg_core::decode::u64_from_index(carrier.window().len());
     let Some(carrier_len) = std::num::NonZeroU64::new(carrier_len) else {
         return Err(CodecError::Malformed(
@@ -722,9 +719,6 @@ mod tests {
 
     #[test]
     fn an_acis_carrier_outside_the_verified_band_reads_the_same_records() {
-        // The save format bands the label the decode carries, never whether the
-        // carrier is read. Proved on records, not on an empty stream: the same
-        // sphere body decodes at 70000 as at 21800.
         let decode = |save_format_version: u32| {
             let (family, decoded) =
                 decode_carrier(&acis_sphere_kernel_stream(save_format_version), 17);
@@ -794,7 +788,6 @@ mod tests {
     fn class_offset_carriers_refuse_a_plain_head_a_broken_word_and_a_foreign_schema() {
         let kernel = acis_sphere_kernel_stream(21_800);
         for (major, schema) in [(10, 17_u32), (11, 20), (12, 24), (13, 30)] {
-            // A plain head at a class-offset major version is refused.
             let plain = carrier_fixture(&kernel, major);
             with_view(&plain, |view| {
                 assert!(
@@ -802,7 +795,6 @@ mod tests {
                         .is_err()
                 );
             });
-            // A word that does not state its own offset is refused.
             let mut broken_word = class_offset_carrier_fixture(&kernel, schema, None);
             broken_word[14..18].copy_from_slice(&15_u32.to_le_bytes());
             with_view(&broken_word, |view| {
@@ -811,7 +803,6 @@ mod tests {
                         .is_err()
                 );
             });
-            // A schema the major version does not store is refused.
             let foreign_schema = class_offset_carrier_fixture(&kernel, schema + 1, None);
             with_view(&foreign_schema, |view| {
                 assert!(
@@ -819,8 +810,6 @@ mod tests {
                         .is_err()
                 );
             });
-            // The same head at a major version without class-offset words
-            // takes the plain path and fails the signature check.
             let wide_head = class_offset_carrier_fixture(&kernel, schema, None);
             with_view(&wide_head, |view| {
                 assert!(
@@ -855,8 +844,6 @@ mod tests {
 
     #[test]
     fn a_carrier_whose_header_does_not_parse_is_still_refused() {
-        // Structural refusal stands: the magic matched and the fixed header did
-        // not read, so there is nothing to frame.
         let mut acis = b"ACIS BinaryFile".to_vec();
         acis.extend_from_slice(&70_000_u32.to_le_bytes());
         let bytes = carrier_fixture(&acis, 17);

@@ -97,7 +97,6 @@ fn a_miss_too_small_to_rule_a_form_out_proves_none() {
 #[test]
 fn unread_faces_are_planar_only_where_no_radius_fits() {
     let sides = [&unread("Face"), &unread("Face")];
-    // Two cylinders of radii that add up to 65 fit the first frames.
     assert_eq!(
         settle(sides, &from_origin([70.0, 0.0, 5.0], UP), 5.0),
         Err(Refusal::Open)
@@ -114,7 +113,6 @@ fn unread_faces_are_planar_only_where_no_radius_fits() {
 
 #[test]
 fn a_plane_and_an_axis_across_its_normal_can_be_a_cylinder_or_a_sphere() {
-    // A cylinder and a sphere of radius 3 both fit.
     assert_eq!(
         settle(
             [&extrusion_end(), &unread("Face")],
@@ -133,7 +131,6 @@ fn the_axes_tell_a_line_in_a_plane_from_another_edge_and_face() {
             settle([&face, &unread("Edge")], &line, 3.0),
             Ok((false, Form::LineInPlane { extra: 0.0 }))
         );
-        // The names alone put the face first.
         assert_eq!(
             settle(
                 [&unread("Edge"), &face],
@@ -160,12 +157,10 @@ fn two_edges_are_lines_where_the_distance_is_the_gap_between_the_axes() {
         settle(sides, &from_origin([4.0, 0.0, 1.0], UP), 4.0),
         Ok((false, Form::RevCyl { extra: 0.0 }))
     );
-    // A line and a circle of radius 2 fit.
     assert_eq!(
         settle(sides, &from_origin([6.0, 0.0, 1.0], UP), 4.0),
         Err(Refusal::Open)
     );
-    // Two other curves fit as well as two lines.
     assert_eq!(
         settle(sides, &from_origin([4.0, 0.0, 4.0], UP), 4.0),
         Err(Refusal::Open)
@@ -195,7 +190,6 @@ fn a_vertex_is_in_the_plane_of_an_extrusion_end() {
     let beside = from_origin([1.0, 0.0, 2.0], ACROSS);
     let point = Ok((false, Form::PointInPlane { extra: 0.0 }));
     assert_eq!(settle([&extrusion_end(), &vertex()], &beside, 2.0), point);
-    // A sphere through the vertex fits an unread face.
     assert_eq!(
         settle([&unread("Face"), &vertex()], &beside, 2.0),
         Err(Refusal::Open)
@@ -212,14 +206,11 @@ fn a_vertex_is_in_the_plane_of_an_extrusion_end() {
 
 #[test]
 fn an_order_that_only_an_unread_type_implies_is_not_stated() {
-    // The planar relation holds only with the references exchanged, which an
-    // unread first face other than a plane implies.
     let below = frames(at([0.0, 0.0, 5.0], UP), at([0.0; 3], UP));
     assert_eq!(
         settle([&unread("Face"), &extrusion_end()], &below, 5.0),
         Err(Refusal::Open)
     );
-    // Both orders hold; slots that differ make them two relations.
     let coincident = from_origin([0.0; 3], UP);
     let sides = [&unread("Face"), &extrusion_end()];
     assert_eq!(settle(sides, &coincident, 0.0), Ok((false, Form::Planar)));

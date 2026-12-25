@@ -208,7 +208,6 @@ fn cadir_multi_owner_assembly_and_cycle_failure_via_cli() {
     );
     assert_measured(&report["measure"]["document"]["area"], 1200.0, 1200.0);
 
-    // Now break the chain with a cycle and verify CLI + query summary.
     let mut cyclic = ir.clone();
     cyclic
         .model

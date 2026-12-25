@@ -109,7 +109,6 @@ fn mapping_loss_code(
     cause: &refusal::Cause,
 ) -> OnshapeLossCode {
     if features::is_custom(feature) {
-        // A namespaced feature keeps its own reason whatever its feature type.
         OnshapeLossCode::HistoryNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("extrude")
         && *cause == refusal::Cause::BodyFaceProfile
@@ -163,8 +162,6 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
     );
 }
 
-// Keep the existing quote-delimited byte comparison, including across writes.
-// A token longer than every occurrence ID can be discarded immediately.
 struct OccurrenceCounts<'a> {
     counts: std::collections::HashMap<&'a [u8], usize>,
     longest: usize,
@@ -245,9 +242,6 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             .iter()
             .filter(|d| Some(&d.id) != owner_id.as_ref())
             .any(|d| {
-                // A part body is an embedded leaf definition, active, with no own
-                // occurrences, instance bodies or representations; anything else is a
-                // real insertion and keeps its occurrence.
                 !placed.contains(d.id.as_str())
                     || !matches!(d.storage, cadmpeg_ir::products::Storage::Embedded)
                     || !d.occurrences.is_empty()
@@ -1203,8 +1197,6 @@ fn studio_in(
             );
             source.derived = Some(captured);
         }
-        // Historical bodies can be consumed by a later Boolean and absent from final STEP.
-        // Keep their proven rollback identities; names without a current body are lost.
         if has_derived
             && creators.contains(&ordinal)
             && matches!(read, design::Read::Stated)

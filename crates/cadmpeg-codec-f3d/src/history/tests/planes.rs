@@ -1228,7 +1228,6 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
             .plane
             .map(|plane| *plane.normal().as_raw())
     };
-    // The YZ origin plane, identity 44 of the run from 39.
     assert_eq!(
         plane(32),
         Some(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
@@ -1241,11 +1240,9 @@ fn a_mirror_scope_without_a_stored_preceding_state_takes_it_from_its_history() {
     use cadmpeg_ir::math::{Point3, Vector3};
     let meta = "f3d:Design/MetaStream.dat";
     let origin = crate::test_support::origin_types::origin_design_types(meta, 39);
-    // Identity 44 is the YZ origin plane.
     let yz = bound_mirror_plane_in(44, None, 10, &origin, false).expect("origin plane");
     assert_eq!(*yz.normal().as_raw(), Vector3::new(1.0, 0.0, 0.0));
     assert_eq!(yz.origin().get(), Point3::new(0.0, 0.0, 0.0));
-    // A historical face resolves in the header's preceding state.
     assert_eq!(
         bound_mirror_plane_in(10, None, 10, &origin, false),
         bound_mirror_plane_in(10, None, 10, &origin, true),

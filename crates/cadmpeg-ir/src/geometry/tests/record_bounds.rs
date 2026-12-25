@@ -21,7 +21,6 @@ fn unknown_definition() -> ProceduralSurfaceDefinition {
     }
 }
 
-// Supply actual optional numbers, including values JSON cannot represent.
 struct BoundSlot(Option<f64>);
 
 impl IntoDeserializer<'_, Error> for BoundSlot {

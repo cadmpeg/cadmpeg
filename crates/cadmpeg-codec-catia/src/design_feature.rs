@@ -174,7 +174,6 @@ pub(crate) fn transfer_design_features(
             class_of(object).is_none_or(|class| design_v11::classes::PLANES.contains(&class));
         let definition = reference_plane_record(object, &records).filter(|_| is_plane);
         if let Some(definition) = definition {
-            // A definition record that a plane owns is not a second plane.
             let plane = object
                 .owner_design_object
                 .as_deref()
@@ -341,9 +340,6 @@ fn admit_compact_features(
         if !admitted.insert(feature.clone()) {
             continue;
         }
-        // The design object keys history and constraints like every other
-        // feature; the paired object record stands in only when the graph
-        // holds no design object for the entity.
         let (record, ordinal) = match design_objects.get(native_id.as_str()) {
             Some(design_object) => (native_id.clone(), design_object.first_field_byte_offset),
             None => (object.id.clone(), entity.byte_offset),

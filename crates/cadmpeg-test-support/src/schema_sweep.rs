@@ -240,7 +240,6 @@ impl Reached {
                 parents.entry(to).or_default().push((from.clone(), route));
             }
         }
-        // A failed route is tried once more, after more targets are reached.
         let mut tried = BTreeMap::<String, (usize, usize)>::new();
         let mut edges = 1;
         while edges <= ROUTE_EDGES {

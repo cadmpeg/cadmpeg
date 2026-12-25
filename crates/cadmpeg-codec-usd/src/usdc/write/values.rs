@@ -426,7 +426,6 @@ impl Crate {
             .to_vec();
         for (key, value) in entries {
             record.extend_from_slice(&key.to_le_bytes());
-            // The boxed representation follows its offset.
             record.extend_from_slice(&8_i64.to_le_bytes());
             record.extend_from_slice(&value.to_le_bytes());
         }

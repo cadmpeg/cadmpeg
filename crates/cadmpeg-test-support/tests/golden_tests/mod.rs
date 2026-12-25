@@ -99,10 +99,6 @@ fn every_golden_shape_refuses_an_unknown_key() {
         unexpected.join("\n")
     );
 
-    // Every listed shape is load-bearing: it is reached by a committed golden
-    // or by a hand-written document below that exercises it. An entry proven
-    // by neither is over-listing, and over-listing hides an entry that has
-    // stopped being free-form.
     for (name, document) in hand_written_documents() {
         let sweep = accepting_shapes(&document)
             .unwrap_or_else(|error| panic!("the {name} document reads back as a CadIr: {error}"));
@@ -264,7 +260,6 @@ fn the_elision_predicate_reads_the_key_and_not_its_text() {
     assert!(!states_native_elision(&cadmpeg_core::json!({
         "native": { "fcstd": { "objects": [] } }
     })));
-    // A namespace of that name is an object, not the block's sentence.
     assert!(!states_native_elision(&elided(cadmpeg_core::json!({
         "objects": []
     }))));
@@ -335,9 +330,6 @@ fn golden_files() -> Vec<PathBuf> {
     let entries = std::fs::read_dir(&crates).expect("read crates directory");
     for entry in entries {
         let golden = entry.expect("crate entry").path().join("tests/golden");
-        // Several workspace crates have no golden tree.  An existing tree is
-        // required to remain readable once it is selected; recursive
-        // enumeration errors must not turn into an empty contribution.
         if golden.is_dir() {
             collect_goldens(&golden, &mut found)
                 .unwrap_or_else(|error| panic!("cannot collect {}: {error}", golden.display()));

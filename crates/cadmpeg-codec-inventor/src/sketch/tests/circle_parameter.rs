@@ -103,7 +103,6 @@ fn a_circle_parameter_is_reported_with_its_own_loss() {
 
 #[test]
 fn a_circle_parameter_of_a_line_keeps_the_sketch_open() {
-    // Ordinal 7 is the first square side.
     let constraint = parameter(&parameter_bytes(0x8000_0020, 8));
     let inventory = inventory_with(SKETCH_REFERENCE, constraint);
     assert!(circle_parameter::admitted_keys(&inventory).is_empty());
@@ -148,7 +147,6 @@ fn a_circle_parameter_with_a_constraint_map_keeps_the_sketch_open() {
     let mut bytes = content(PARAMETER_ORDINAL);
     bytes.extend_from_slice(&(-1i32).to_le_bytes());
     bytes.extend_from_slice(&0x8000_000cu32.to_le_bytes());
-    // A scalar map of one entry, then an empty reference map.
     bytes.extend_from_slice(&6u16.to_le_bytes());
     bytes.extend_from_slice(&0x3000u16.to_le_bytes());
     bytes.extend_from_slice(&1u32.to_le_bytes());

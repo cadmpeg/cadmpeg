@@ -362,8 +362,6 @@ pub(crate) fn operands<'a>(
         (REVOLVE_EXTENT_FULL, Some(value)) if value > 1 => return Err(NativeReason::Slot(5)),
         (REVOLVE_EXTENT_FULL, _) => std::f64::consts::TAU,
         (1, Some(value)) if value > 2 => return Err(NativeReason::Direction(value)),
-        // A full turn about the axis covers the same swept region in either
-        // rotation direction.
         (1, _) if (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE => {
             std::f64::consts::TAU
         }

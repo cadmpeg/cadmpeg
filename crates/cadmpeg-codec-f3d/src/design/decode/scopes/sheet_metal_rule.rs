@@ -170,8 +170,6 @@ pub(in crate::design::decode) fn rule_values(
     if !guid.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
-    // A bend-allowance record has no paired header, so its frame ends at the
-    // next header of any record.
     let frame = |index: u32| {
         let start = *records.offsets(index).first()?;
         let end = records

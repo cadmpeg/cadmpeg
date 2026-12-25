@@ -73,9 +73,6 @@ fn the_totality_row_absorbs_every_word_the_registry_omits() {
 
 #[test]
 fn the_totality_row_records_no_substituted_declared_strategy() {
-    // The residual row is admitted, not refused: words 2 through 90 are one
-    // chunked grammar, so a word no row claims still selects a scan. The parser
-    // retains that word and does not substitute any declared row.
     for word in [49, 51] {
         let matched = classify_word(word);
         assert_eq!(
@@ -129,7 +126,6 @@ fn the_writer_stamp_is_declared_when_the_run_read_it_and_omitted_when_it_did_not
         .declared()
         .contains_key(DECLARED_OPENNURBS_WRITER_VERSION));
 
-    // The stamp is evidence, never an admission discriminant.
     assert_eq!(stamped.admission(), unstamped.admission());
     assert_eq!(stamped.dialect(), unstamped.dialect());
 }

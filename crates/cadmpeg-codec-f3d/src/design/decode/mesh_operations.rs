@@ -93,8 +93,6 @@ pub(crate) fn read(
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(_) => None,
                 };
-                // A stream whose record index does not read has no record that
-                // an operation can name.
                 let frames = match super::meta::scan_cached_primary_frames(scan, entry.key()) {
                     Ok(frames) => frames.unwrap_or_default(),
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),

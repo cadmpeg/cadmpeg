@@ -705,8 +705,6 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 }
             }
             SupportedPrototype::Cone(_) => {
-                // The row's envelope proves the signs of its frame. The
-                // prototype alone does not, so its reading comes second.
                 let Some(frame) =
                     crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
                         .filter(|parameter| parameter.offset == row.offset)

@@ -178,9 +178,6 @@ pub(crate) fn project(
         else {
             continue;
         };
-        // The attached contour flange takes a plate that the operation stage
-        // keeps native or unresolved, and a plate whose wall leaves out the
-        // edges it attaches to.
         let attachment = match operations.get(&source.id()) {
             Some(Operation::AttachedPlate { attachment, .. }) => Some(attachment),
             _ => None,
@@ -219,7 +216,6 @@ pub(crate) fn project(
         };
         let feature = &mut ir.design.features[index];
         feature.definition.operation = operation;
-        // The plate's extent, thickness, and bend stay in the controls record.
         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     }
     Ok(())

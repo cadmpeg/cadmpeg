@@ -97,8 +97,6 @@ fn simplify_ring(
     let first = match anchor {
         Some(position) => position,
         None => {
-            // Every vertex is a removal candidate: keep one so the loop has
-            // an edge to carry.
             let vertex = *verts.first().ok_or(MeshBrepError::Internal("empty loop"))?;
             *keep.slot_mut(to_usize(vertex)?)? = true;
             0

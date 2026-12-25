@@ -563,7 +563,6 @@ fn a_roster_control_states_the_radius_of_the_final_endpoint_it_keeps() {
         ]),
         [(3.0, Some(start.clone())), (2.0, Some(end.clone()))]
     );
-    // A control that omits an earlier reference establishes no endpoint pair.
     assert_eq!(
         groups([[second_edge, first_edge, end], [start, end, second_edge]]),
         [(2.0, None), (3.0, None)]

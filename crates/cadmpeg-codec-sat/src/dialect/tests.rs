@@ -65,8 +65,6 @@ fn only_the_acis_kernel_branches_are_banded() {
     for version in [Some(10_000), Some(21_700), Some(21_800), Some(23_200), None] {
         let asm = header(KernelFamily::Asm, version);
         let acis = header(KernelFamily::Acis, version);
-        // Stated as the raw declared word, not as a second call to the code
-        // under test.
         let verified = matches!(version, Some(21_700..=21_899));
         let nearest = if matches!(version, Some(23_200)) {
             "acis:save-format-218"
@@ -138,7 +136,6 @@ fn only_the_acis_kernel_branches_are_banded() {
 
 #[test]
 fn a_stream_that_stops_at_its_own_discriminant_is_refused() {
-    // The three identified rows are shared by inspect and decode refusal.
     for (evidence, id) in [
         (
             StreamEvidence::Binary {
@@ -252,8 +249,6 @@ fn the_declared_keys_are_pinned() {
     .clone();
     assert_eq!(asm_text[DECLARED_TERMINATOR], "End-of-ASM-data");
 
-    // An absent save-format word declares no band, which is a different
-    // statement from a declaration of zero.
     let silent = classify(&StreamEvidence::Binary {
         header: &header(KernelFamily::Asm, None),
         stream: Some(RecordStreamStart(0)),
@@ -347,8 +342,6 @@ fn cases() -> Vec<Case> {
 
 #[test]
 fn decode_admission_matches_the_stream_and_carries_the_recovery_mark() {
-    // End to end on real bytes: the admission the decode reports, and the
-    // recovery loss charged exactly with it.
     let recovery = SatLossCode::SourceDialectUnverified.kind();
     for case in cases() {
         let result = SatCodec
@@ -392,8 +385,6 @@ fn decode_admission_matches_the_stream_and_carries_the_recovery_mark() {
 
 #[test]
 fn an_unverified_band_recovers_the_same_solid_as_the_verified_one() {
-    // The recovery is real, not a relabelled refusal: the same records under a
-    // band no row verifies decode to the same solid, in both encodings.
     for (label, bytes) in [
         ("text", acis_text_sphere_stream(UNVERIFIED_SAVE_FORMAT)),
         (
@@ -438,7 +429,6 @@ fn decode_reports_exactly_one_primary_layer_match_and_mirrors_it_into_the_source
         assert_eq!(kernel.format(), "acis", "{}", case.label);
         assert_eq!(kernel.dialect().as_str(), case.kernel_id, "{}", case.label);
 
-        // Identity survives refusal: the empty-IR result carries the same row.
         let source = result.ir().source.as_ref().expect("source metadata");
         assert_eq!(source.dialect(), Some(matched), "{}", case.label);
         assert!(
@@ -487,8 +477,6 @@ fn inspect_and_decode_agree_on_the_row_and_the_admission() {
 
 #[test]
 fn a_stream_matching_no_discriminant_never_reaches_a_report() {
-    // `sat:unknown` is unreachable through the normal catalog: detection
-    // reports no confidence, and both entry points refuse the bytes outright.
     let bytes = b"not a stream at all".to_vec();
     assert!(SatCodec
         .inspect(&mut Cursor::new(bytes.clone()), &InspectOptions::default())

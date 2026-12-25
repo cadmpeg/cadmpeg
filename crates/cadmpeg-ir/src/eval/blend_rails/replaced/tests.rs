@@ -17,7 +17,6 @@ fn assert_replaced(case: Case, ends: [Point3; 2]) {
     let rails = BlendRails::new(&geometry);
     let [blend, front, top, bottom, back] =
         ["#right", "#front", "#top", "#bottom", "#back"].map(|name| named(&geometry, name));
-    // The order of the two sides does not matter.
     for sides in [[front, top], [top, front]] {
         let edge = rails.replaced_edge(blend, sides, [bottom, back], RESOLUTION);
         let edge = edge.unwrap().unwrap();

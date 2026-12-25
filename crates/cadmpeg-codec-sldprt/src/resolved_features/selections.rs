@@ -357,11 +357,6 @@ pub(super) fn compact_edge_selections(
             if bounds_a_consumer_face(&references, consumer_source) {
                 continue;
             }
-            // Keep the established component projection separate from the
-            // reference-list projection.  A vertex-bearing multi-hop
-            // reference is excluded as a whole from `components`; its
-            // lineage must not leak into the edge path merely because the
-            // roster fallback retained the reference itself.
             let path = CompactEdgePath::with_listed(ctx, &lane.native_payload, offset, listed)?;
             let components = path
                 .components(&lane.native_payload, offset)
@@ -601,7 +596,6 @@ pub(super) fn compact_surface_selections(
             continue;
         };
         let candidates = match kind {
-            // A conversion writes its fixed face after its bend objects.
             _ if feature.input_class.as_deref() == Some(super::conversions::CONVERT_CLASS) => {
                 super::conversions::fixed_face(ctx, histories, lane, feature)?
                     .into_iter()
@@ -691,10 +685,6 @@ pub(super) fn compact_surface_selections(
                         component_face_references.push(reference);
                     }
                 }
-                // The component edge is a fallback carrier. Some objects serialize
-                // both forms for one support; admitting both would fail the
-                // single-selection invariant even though a canonical carrier is
-                // already authoritative.
                 let component_references =
                     if cylinder_references.is_empty() && component_face_references.is_empty() {
                         cosmetic_thread_component_references(ctx, lane, start, end)?
@@ -889,9 +879,6 @@ fn fillet_face_selection_candidates(
     start: usize,
     end: usize,
 ) -> Result<Vec<(usize, Vec<FeatureInputComponentPathEntry>)>, CodecError> {
-    // A full-round Fillet_c carries center, first-side, and second-side face
-    // carriers in that order. Other role-03 counts are different fillet
-    // constructions and remain outside this projection.
     let mut class_bodies = Vec::new();
     for class in &lane.classes {
         if class.name != "moCompFace_c" {
@@ -1672,9 +1659,6 @@ fn component_face_reference_at_impl(
         } else if nested_face_class {
             &[nested_face::COMPONENT_MARKER]
         } else if include_compact_frame {
-            // The short compact face frame and the two established zero-flag
-            // frames share this carrier header. The vector grammar selects the
-            // complete frame at the chosen offset.
             &[compact_face::COMPONENT_MARKER, 68, 92]
         } else {
             &[68, 92]
@@ -2069,8 +2053,6 @@ pub(crate) fn component_vector_path_at(
             None
         },
     ];
-    // An exact count states the vector boundary. Continuation checks only
-    // disambiguate shorter paths with root slots.
     if let Some((components, _)) = candidate_results[2].take() {
         return Some(components);
     }
@@ -2369,7 +2351,6 @@ fn surface_chains(
             })
             .last()?;
             let components = surface_chain_at(payload, offset)?;
-            // The first instance and the bytes of a chain hold all its components.
             let bytes = &payload[offset..last + SURFACE_COMPONENT_LEN];
             seen.insert((surface_instance(payload, offset), bytes))
                 .then_some(SurfaceChain {

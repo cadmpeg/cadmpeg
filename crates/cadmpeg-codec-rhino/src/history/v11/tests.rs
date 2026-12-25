@@ -254,7 +254,6 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
             cadmpeg_ir::design::dimension::Dimension::Literal(value),
         ))
     };
-    // The antecedent no record produces is the plain object.
     assert_eq!(
         selection(native_options, "rhino:antecedents"),
         (
@@ -618,11 +617,9 @@ fn points_with_no_unit_are_stated_in_file_units_only() {
 
 #[test]
 fn a_transform_maps_millimetres() {
-    // The quarter turn about z and the translation (1, 2, 3) in file units.
     let rigid = [
         0.0, -1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 1.0,
     ];
-    // A uniform scale by two has no frame.
     let scaled = [
         2.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ];

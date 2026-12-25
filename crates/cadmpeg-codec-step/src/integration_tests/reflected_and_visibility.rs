@@ -79,7 +79,6 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
         "{text}"
     );
 
-    // Every emitted CARTESIAN_TRANSFORMATION_OPERATOR_3D must belong to a SHAPE_REPRESENTATION's items.
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let (exchange, _) = parse_step(text.as_bytes(), &ctx).expect("valid STEP exchange");
     let (cto_id, _) = exchange

@@ -87,8 +87,6 @@ pub(crate) fn patch_line_profile(
             )
         })?;
         let (stream, carrier_attr) = parse_point_ref(geometry_ref)?;
-        // The edge of a circle and of a full ellipse starts and ends at the
-        // parameter 0.
         let ends = entity.geometry.planar_curve().and_then(|curve| {
             curve.ends().or_else(|| {
                 curve
@@ -185,7 +183,6 @@ pub(crate) fn patch_line_profile(
             payload.splice(span, bytes);
         }
     } else {
-        // Changing several compressed lengths must not shift the tail once per frame.
         let mut rebuilt = Vec::with_capacity(payload.len());
         let mut start = 0;
         for (span, bytes) in edits.ranges {
@@ -410,7 +407,6 @@ fn edit_stream(
         }
         edits.sizes.insert(at, size);
         if let Some(at) = *chain_len_at {
-            // Several frames can contribute to the same chain length.
             let old = edits
                 .sizes
                 .get(&at)

@@ -658,10 +658,6 @@ impl PreparedConversion {
     /// what the output writes and refuses where the strictness refuses.
     pub(crate) fn plan(self) -> Result<PlannedConversion, ApplicationError> {
         let names = self.output_names()?;
-        // Resolution is the encoder's, and so is its refusal: the message
-        // already names the requested id and the whole catalog, and it
-        // reflects this build's feature set. Restating it here would be a
-        // second vocabulary to keep in step with the first.
         let mut input = self
             .document
             .encode_input()

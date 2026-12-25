@@ -649,9 +649,6 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
             more(model.unreadable.len())
         )));
     }
-    // With an active configuration the configurations read as design
-    // configurations (`configure`); without one none can be told from the
-    // base.
     let others = if model.active.is_none() {
         model.configurations.len()
     } else {
@@ -717,8 +714,6 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
              the occurrences are placed in the frame the inclusions state"
         )));
     }
-    // Per inclusion: the members that state a GUID, and the GUIDs they state
-    // (attribute 5, and attribute 6 for a member of a subassembly).
     let guided = model
         .inclusions
         .iter()
@@ -859,14 +854,10 @@ fn component(
             build
                 .losses
                 .extend(merged.losses.into_iter().map(|mut loss| {
-                    // A loss that a subassembly restated already names its own
-                    // component: extend the path and do not repeat the word.
                     loss.message = match loss.message.strip_prefix("component ") {
                         Some(inner) => format!("component {file}/{inner}"),
                         None => format!("component {file}: {}", loss.message),
                     };
-                    // The kernel layer belongs to the component, not to the
-                    // assembly, whose own layers hold no kernel.
                     if loss.code == AlibreLossCode::SourceDialectUnverified.kind() {
                         loss.code = AlibreLossCode::AssemblyMemberDialectUnverified.kind();
                     }
@@ -955,10 +946,7 @@ fn load<'a>(
             return Ok(Loaded::Absent);
         }
     };
-    // The first reason other than a file that is not found.
     let mut refused = None;
-    // The first file of the name that is another document, and the first that
-    // is already being decoded.
     let mut other = None;
     let mut open_already = None;
     for extension in extensions(inclusion.reference.as_ref().map(Reference::kind)) {
@@ -980,8 +968,6 @@ fn load<'a>(
             .as_ref()
             .is_some_and(|root| *root == Sha256Digest::digest(opened.view.window()));
         if is_root || expansion.stack.contains(&opened.id) {
-            // An assembly and a part of one name can stand side by side, so
-            // the component can be the file of another extension.
             open_already.get_or_insert(opened.name);
             continue;
         }
@@ -1168,8 +1154,6 @@ fn place(
             .push(record);
         occurrence.native_ref = Some(id);
     }
-    // A hidden member that names a member of the subassembly hides the nested
-    // occurrence of that member.
     let (mut unread, mut shown, mut absent) = (0_usize, 0_usize, 0_usize);
     for member in inclusion.members.iter().filter(|member| member.nested()) {
         let answer = known.map(|members| answered(members, member));
@@ -1192,7 +1176,6 @@ fn place(
             counts.insert(inclusion.id, count);
         }
     }
-    // An inclusion without a member of its own states no hidden flag.
     occurrence.visible = evidence.then_some(!hidden);
     occurrence.suppressed =
         configuration.map(|configuration| configuration.suppressed.contains(&inclusion.id));
@@ -1515,8 +1498,6 @@ fn mate(
             let (Some(line), Some(other)) = (first.world, second.world) else {
                 return Err("an occurrence has no placement to state the axes in".to_owned());
             };
-            // The axes of a concentric mate coincide in the placements of
-            // the file: parallel, and the second origin on the first axis.
             let Some((_, off)) = parallel::lines(line, other, PARALLEL_SINE) else {
                 return Err("the axes are not parallel in the placements of the file".to_owned());
             };
@@ -1532,7 +1513,6 @@ fn mate(
                 return Err("an occurrence has no placement to state the planes in".to_owned());
             };
             if kind == MateKind::Angle {
-                // The angle between the outward normals of the two planes.
                 let stated = constraint.value.unwrap_or_default();
                 let cosine = plane.1.as_raw().dot(*other.1.as_raw());
                 let held = cosine.clamp(-1.0, 1.0).acos();
@@ -1569,7 +1549,6 @@ fn mate(
                         let length = Length::new(separation).ok_or_else(|| {
                             "the separation of the planes is not finite".to_owned()
                         })?;
-                        // The parameter holds the distance without its side.
                         Some(match parameters::driver(model, constraint) {
                             None => Dimension::Literal(length),
                             Some(driver) if near(separation, distance) => {
@@ -1785,8 +1764,6 @@ fn configure(
                 } else {
                     visible
                 };
-                // The occurrence states the flag of the inclusion; a
-                // configuration that lists another state overrides it.
                 let flexible = configuration
                     .flexible
                     .as_ref()
@@ -1964,7 +1941,6 @@ mod tests {
 
     #[test]
     fn a_rotated_operator_is_a_rigid_transform_with_axis_images_as_columns() {
-        // +90 deg about +Z: local x -> +y, local y -> -x.
         let turned = transform(&placement(
             [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
             1.0,
@@ -1978,7 +1954,6 @@ mod tests {
                 [0.0, 0.0, 1.0, 30.0]
             ]
         );
-        // A rounding error of the export is within the tolerance.
         assert!(transform(&placement(
             [
                 [6.123_031_769_111_89e-17, 1.0, 0.0],

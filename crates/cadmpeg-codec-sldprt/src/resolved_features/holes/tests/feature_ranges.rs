@@ -95,9 +95,6 @@ fn own_principal_component_record_names_the_profile_plane() {
             PrincipalPlane::Right
         };
         let principal = Some((principal_sketch_frame(plane), plane));
-        // The profile's own principal record names its plane, whether the
-        // Front reference comes from the preceding object or the lane default,
-        // for the sketch and for the hole positions that the profile gives.
         for context in [0, start] {
             assert_eq!(
                 principal_profile_frame(&frames, &index, context, start, payload.len())
@@ -127,9 +124,6 @@ fn own_principal_component_record_names_the_profile_plane() {
                 .map(|support| support.binding),
                 Some(PlaneBinding::Principal(plane))
             );
-            // A sketch block definition takes its frame from its plane
-            // reference: beside the same record it keeps the Front lane
-            // fallback frame.
             assert_eq!(
                 reference_support_frame(&payload, &frames, &index, context, start, payload.len())
                     .map(|support| (support.frame, support.binding)),
@@ -163,8 +157,6 @@ fn own_principal_component_record_names_the_profile_plane() {
                 &sketch, QUANTUM,
             )
             .unwrap();
-            // The marker pair `(a, b)` is the local sketch coordinate: Top
-            // `(a, 0, -b)`, Right `(0, b, -a)`.
             assert_eq!(transform.apply(point), point.cells());
             let v_axis = frame.1.cross(frame.2);
             let model = frame.0.translated(frame.2, 3.0).translated(v_axis, -2.0);
@@ -460,7 +452,6 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             let offset = 15 + index * 8;
             component[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
         }
-        // A trailer count of 3, as some parts write it.
         component[122..126].copy_from_slice(&3u32.to_le_bytes());
         component[126..130].fill(0xff);
         payload.extend(component);

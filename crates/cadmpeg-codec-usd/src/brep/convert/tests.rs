@@ -601,8 +601,6 @@ fn a_record_pcurve_with_a_stray_end_point_keeps_its_projection_on_one_branch() {
         knots: vec![0.0, 0.0, 1.0, 1.0],
         form: Form::Open,
     };
-    // The first point is the antipode of the edge's start: half a turn
-    // round and the latitude negated.
     let guide = NurbsCurveRecord {
         order: 2,
         points: vec![[pi - 0.5, -0.3], [-0.5, 0.3], [0.5, 0.3]],
@@ -662,7 +660,6 @@ fn the_pcurves_of_a_loop_whose_record_pcurves_sit_a_turn_apart_join() {
         orientation: true,
         pcurve: Some((Catalog::Nurbs, edge)),
     };
-    // The third record pcurve lies one turn round from the other two.
     let brep = Brep {
         nurbs_curves: vec![line(0, 1), line(1, 2), line(2, 0)],
         edges: vec![edge(0, 1, 0), edge(1, 2, 1), edge(2, 0, 2)],
@@ -867,9 +864,6 @@ fn a_guide_a_period_outside_a_periodic_surface_projects_inside_its_domain() {
 
 #[test]
 fn project_recovers_from_singular_boundary_partial() {
-    // Quadratic surface S(u, v) = (u, v^2, 0): repeated v-pole at v = 0 makes
-    // the exact analytical v-partial vanish at v = 0 (determinant == 0), while
-    // the secant fallback steps off the boundary and converges to the target.
     let surface = NurbsSurfaceRecord {
         u_order: 2,
         v_order: 3,

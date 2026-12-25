@@ -180,7 +180,6 @@ pub(super) fn mesh(
             faults.coarse.push(face.to_string());
         }
         let first = triangles.len();
-        // Points in the order the triangles first reach them.
         renumbered.clear();
         renumbered.resize(mesh.positions.len(), None);
         for corners in &mesh.triangles {

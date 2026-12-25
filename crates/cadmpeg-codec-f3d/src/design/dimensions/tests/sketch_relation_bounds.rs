@@ -399,7 +399,6 @@ fn spatial_state_zero_accepts_coincident_points_and_concentric_circles() {
 
 #[test]
 fn nurbs_and_ellipse_offset_endpoint_frames_cover_closed_quantized_and_ellipse_pairs() {
-    // Closed clamped cubic loop and its inward offset preserve traversal order.
     let closed_src = cubic_nurbs(
         vec![
             Point2::new(10.0, 0.0),
@@ -418,7 +417,6 @@ fn nurbs_and_ellipse_offset_endpoint_frames_cover_closed_quantized_and_ellipse_p
         ],
         None,
     );
-    // Use matched smooth seam (parallel start and end tangents along +v).
     let smooth_src = PcurveNurbs::from_lanes(
         3,
         vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0],
@@ -452,10 +450,8 @@ fn nurbs_and_ellipse_offset_endpoint_frames_cover_closed_quantized_and_ellipse_p
             .map(cadmpeg_ir::scalar::FiniteReal::get),
         Some(2.0)
     );
-    // Non-smooth seam is rejected.
     assert!(nurbs_offset_frame_distance_relaxed(&closed_src, &closed_res, TEST_TOL).is_none());
 
-    // Short-span quantized endpoint tangent (~5e-8 cross on span 0.1).
     let q_src = cubic_nurbs(
         vec![
             Point2::new(0.0, 0.0),
@@ -489,7 +485,6 @@ fn nurbs_and_ellipse_offset_endpoint_frames_cover_closed_quantized_and_ellipse_p
     );
     assert!(nurbs_offset_frame_distance_relaxed(&q_src, &q_bad, TEST_TOL).is_none());
 
-    // Trimmed ellipse quarter-arc (t in [0, pi/2]) offset outward by 3.0.
     let center = FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap();
     let major = UnitVector2::new([1.0, 0.0]).unwrap();
     let radii = [

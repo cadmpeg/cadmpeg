@@ -898,8 +898,6 @@ fn each_extrude_that_makes_a_new_body_commits_its_own_state() {
                 ),
             ]
         );
-        // Both result bodies are in the current design state; the ordered
-        // history-chain assertion below checks the two stored transitions.
         assert_eq!(decoded.design.scopes[0].current[0].bodies.len(), 2);
         assert_eq!(built_extrudes(&decoded).len(), 1);
         assert_eq!(

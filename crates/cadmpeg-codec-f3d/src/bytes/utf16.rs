@@ -70,7 +70,6 @@ impl<'a> Utf16View<'a> {
 
     pub(crate) fn chars(self) -> impl Iterator<Item = char> + 'a {
         let mut view = View::over_retained(self.raw);
-        // Construction validates every code unit before this iterator is available.
         char::decode_utf16(std::iter::from_fn(move || view.u16_le())).flatten()
     }
     pub(crate) fn is_empty(self) -> bool {

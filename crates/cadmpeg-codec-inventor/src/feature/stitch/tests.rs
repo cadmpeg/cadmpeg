@@ -121,7 +121,6 @@ fn stitch_refuses_other_slot_forms() {
         let good = properties(&[3, 4]);
         let source = test_feature(0, 6, &SLOTS);
         assert!(!run(&good, &source, 0.25));
-        // A seventh slot, a nonnull slot 1, and a null slot 4 each refuse.
         assert!(run(&good, &test_feature(0, 7, &SLOTS), 0.25));
         assert!(run(
             &good,
@@ -133,15 +132,11 @@ fn stitch_refuses_other_slot_forms() {
             &test_feature(0, 6, &[(0, 0), (2, 1), (3, 4), (5, 5)]),
             0.25
         ));
-        // A zero and a negative model value refuse.
         assert!(run(&good, &source, 0.0));
         assert!(run(&good, &source, -0.25));
-        // An empty collection, a repeated member, and a Boolean member refuse.
         for members in [&[][..], &[3, 3][..], &[3, 5][..]] {
             assert!(run(&properties(members), &source, 0.25));
         }
-        // A control that is not a Boolean and a result that is not a surface
-        // body refuse.
         let mut other = properties(&[3, 4]);
         other[4] = body(4);
         assert!(run(&other, &source, 0.25));

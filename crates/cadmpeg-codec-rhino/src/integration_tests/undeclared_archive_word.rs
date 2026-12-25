@@ -6,10 +6,6 @@ use crate::test_support::test_archive as support;
 
 #[test]
 fn an_undeclared_archive_word_recovers_its_content_under_an_unverified_admission() {
-    // Archive word 100 has no row. Its chunks are the same grammar words 2
-    // through 90 write, so the document is read rather than refused: the point
-    // reaches the model, the report records that no declared strategy was
-    // substituted, and the dialect-unverified loss is charged.
     let object = support::object_record(
         1,
         crate::test_support::test_dump::POINT_CLASS,

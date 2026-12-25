@@ -521,8 +521,6 @@ fn a_pending_move_of_a_derived_occurrence_carries_an_occurrence_with_a_table() {
     let path = record(&mut carriers, FIRST, &[module], moved());
     let id = instance(&carriers, &[FIRST, u32::try_from(sub).unwrap()]);
     let stored = pose(EYE, [9.0, 9.0, 9.0]);
-    // Both tables state the captured position: the sub-module at its stored
-    // placement inside the placement of the derive.
     let captured = pose(EYE, [16.0, 9.0, 9.0]);
     let tables = [
         (&[module][..], first_placement()),

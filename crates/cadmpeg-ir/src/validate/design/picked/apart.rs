@@ -243,8 +243,6 @@ impl Sheet {
                 let offset = point.vector_from(origin);
                 let across = offset.cross(axis).norm();
                 let section = (radius + slope * offset.dot(axis)).abs();
-                // The distance, in the point's meridian plane, to the two
-                // generator lines of the circular cone of `scale`.
                 let to = |scale: f64| {
                     (scale * section - across).abs() / (scale * slope).portable_hypot(1.0)
                 };
@@ -361,7 +359,6 @@ impl Reach {
         let carried = |at| point(placement, at);
         Some(match geometry.unplaced() {
             SolvedCurveGeometry::Line(line) => match &record.ends {
-                // The ends are vertices of the body, placed by it alone.
                 Some(ends) => Self::Segment(
                     point(body, position(topology, ends.start.as_str())?)?,
                     point(body, position(topology, ends.end.as_str())?)?,
@@ -422,8 +419,6 @@ impl Reach {
                 axis,
                 radius,
             } => {
-                // Along each model axis the circle spans its radius times the
-                // sine of that axis's angle to the circle's axis.
                 let span = |along: f64| radius * (1.0 - along * along).max(0.0).sqrt();
                 let half = Vector3::new(span(axis.x), span(axis.y), span(axis.z));
                 Some(Boxed {

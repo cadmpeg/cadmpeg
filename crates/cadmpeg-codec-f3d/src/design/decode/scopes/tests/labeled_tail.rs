@@ -58,8 +58,6 @@ fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
     bytes.extend_from_slice(&12u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    // Read as LP-UTF16 from the count, the reference's first code unit is a
-    // control character, so the reference table reads as no family name.
     push_reference_u64(&mut bytes, 0x100);
     bytes.extend_from_slice(&7u32.to_le_bytes());
     lp_utf16(&mut bytes, tail.kind);
@@ -663,8 +661,6 @@ fn carried_flags_of_an_earlier_envelope_reload() {
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
         .expect("test decode context");
-    // The envelopes whose tails are left unread, and the one whose flags the
-    // last envelope takes.
     for (unread, source) in [(&[2][..], 1), (&[1, 2][..], 0)] {
         let mut variants = scopes.to_vec();
         for index in unread {

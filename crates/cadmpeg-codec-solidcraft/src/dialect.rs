@@ -115,8 +115,6 @@ impl Unknown {
 
 fn band(header: &Header) -> Result<Band, Unknown> {
     let version = header.tag.version();
-    // The upgrade ends at the newest released format, so a later document is
-    // read as that one.
     let released = version.map(|version| match version {
         ..57 => Band::Earlier,
         57 => Band::V57,

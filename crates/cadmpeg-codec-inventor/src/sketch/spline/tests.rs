@@ -375,13 +375,10 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         &line,
         Point2::new(-1.0, 0.0)
     ));
-    // The cubic is the Bezier curve of those poles. At parameter 0.5 it is (1, 1.5).
     assert!(point_lies_on_polynomial_spline(
         &cubic,
         Point2::new(1.0, 1.5)
     ));
-    // (5, 0) lies on the first span. The second span's endpoint is closer to
-    // the uniform samples of the first span than those samples are to (5, 0).
     let polyline = PcurveNurbs::from_lanes(
         1,
         vec![0.0, 0.0, 1.0, 2.0, 2.0],

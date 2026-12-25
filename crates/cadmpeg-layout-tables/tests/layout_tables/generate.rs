@@ -18,10 +18,6 @@ use crate::{
     RecordKind, Source, TokenConst, TokenDecl,
 };
 
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
-
 /// Render a layout file as the markdown page the specification links to.
 pub(crate) fn render(file: &LayoutFile) -> String {
     let mut out = String::new();
@@ -267,10 +263,6 @@ fn render_into(out: &mut String, file: &LayoutFile) -> std::fmt::Result {
 fn cell(text: &str) -> String {
     normalize(text).replace('|', "\\|")
 }
-
-// ---------------------------------------------------------------------------
-// Generated layout constants
-// ---------------------------------------------------------------------------
 
 /// Table stem → generated Rust path, repo-relative. `step` is absent because
 /// it has no byte-layout records.
@@ -938,8 +930,6 @@ pub(crate) fn format_outputs(outputs: &mut [(std::path::PathBuf, String)]) {
         *body = std::fs::read_to_string(path).expect("read rustfmt output");
     }
 }
-
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

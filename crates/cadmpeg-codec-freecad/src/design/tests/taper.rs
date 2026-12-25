@@ -56,7 +56,6 @@ fn a_zero_taper_angle_is_the_native_no_draft_sentinel() {
         .expect("a five-degree taper decodes");
     assert!(draft_of(&five).is_some());
 
-    // A taper SlopeAngle refuses is reported, not swallowed with the feature.
     let error = FcstdCodec
         .decode(
             &mut Cursor::new(archive(&pad("90"))),

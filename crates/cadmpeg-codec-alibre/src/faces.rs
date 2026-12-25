@@ -75,7 +75,6 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
         let Some(face) = faces.get(id) else {
             continue;
         };
-        // Two faces that one signature names are named by neither.
         let signature = record.signature();
         if !stated.insert(signature.clone()) {
             repeated.insert(signature);

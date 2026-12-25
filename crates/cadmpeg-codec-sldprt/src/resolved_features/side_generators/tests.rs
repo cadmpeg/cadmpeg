@@ -110,8 +110,6 @@ fn square() -> [([f64; 2], [f64; 2]); 4] {
 
 #[test]
 fn a_record_names_the_face_of_the_next_line_and_the_first_line_takes_the_remaining_one() {
-    // Records 0 to 2 store the identifiers of lines 1 to 3; identifier 2 is
-    // the one no record names.
     let records = [
         record(0, 3, None),
         record(0, 1, None),
@@ -146,7 +144,6 @@ fn a_record_with_state_states_no_face_for_the_next_line_and_leaves_the_first_amb
         record(0, 4, None),
         record(0, 0, None),
     ];
-    // Lines 0 and 2 are unnamed and two identifiers remain.
     assert_eq!(
         join(&records, &ids(&[1, 2, 3, 4])),
         [None, Some(3), None, Some(4)]
@@ -204,7 +201,6 @@ fn a_contour_that_closes_is_joined() {
 #[test]
 fn records_whose_lines_share_no_corner_state_nothing() {
     let lines = square();
-    // Lines 0 and 2 follow each other: they share no corner.
     let records = [
         record(0, 3, Some(lines[0])),
         record(0, 1, Some(lines[2])),
@@ -225,7 +221,6 @@ fn a_line_whose_geometry_is_not_read_does_not_break_the_contour() {
     ];
     let faces = polygon_faces(&records, &ids(&[1, 2, 3, 4]));
     assert_eq!(faces, [Some(2), Some(3), Some(1), Some(4)]);
-    // Only a record with a read line carries a generator.
     assert!(records[1].read.is_none());
 }
 
@@ -242,9 +237,6 @@ fn direct_form(line: Option<([f64; 2], [f64; 2])>) -> Record {
 
 #[test]
 fn a_direct_form_word_names_side_face_one_where_no_other_record_does() {
-    // A centre rectangle: bottom, left, top, right. The left record stores
-    // `1` beside its identity, and a fillet between faces 1 and 4 rounds the
-    // corner of the top and right lines.
     let records = [
         record(0, 2, None),
         direct_form(None),
@@ -316,7 +308,6 @@ fn class(offset: u64, name: &str) -> FeatureInputClass {
 /// its first identity inline, then identities that carry the classes' cells.
 fn surface_lane(side: u16, end: u16) -> FeatureInputLane {
     let mut lane = bare_lane("lane");
-    // A declaration is 6 bytes, its name, then 2 bytes before the identity.
     lane.classes = vec![
         class(100, "moEndFaceSurfIdRep_c"),
         class(200, "moFromSktEntSurfIdRep_c"),
@@ -355,9 +346,6 @@ fn the_first_inline_identity_of_the_side_class_is_a_side_face() {
 
 #[test]
 fn a_class_with_no_inline_identity_still_takes_its_cell() {
-    // The end-face class holds no inline identity, so the inline identities
-    // are one fewer than the cells; the two declared classes take the two
-    // cells in order.
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities.remove(0);
     let classes = SurfaceClasses::of(&lane, None).expect("classes");
@@ -377,9 +365,6 @@ fn a_cell_with_no_declared_class_states_no_classes() {
 
 #[test]
 fn a_class_declared_after_the_first_use_of_every_cell_takes_none() {
-    // The end-face class holds no inline identity, so the declared classes
-    // pair with the cells; a blend's own surface class declared after them
-    // names no cell and leaves the pairing intact.
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities.remove(0);
     lane.classes.push(class(500, "moFilletSurfIdRep_c"));
@@ -388,8 +373,6 @@ fn a_class_declared_after_the_first_use_of_every_cell_takes_none() {
         (classes.side_cell(0x814e), classes.side_cell(0x814b)),
         (Some(true), Some(false))
     );
-    // Declared before the last first use, the class takes a turn and the
-    // classes no longer pair with the cells.
     lane.classes.pop();
     lane.classes.push(class(250, "moFilletSurfIdRep_c"));
     assert_eq!(SurfaceClasses::of(&lane, None), None);
@@ -405,8 +388,6 @@ fn tag_classes(classes: &[(u16, &str)]) -> HashMap<u16, String> {
 
 #[test]
 fn hop_tags_name_the_cells_where_the_declarations_do_not_pair() {
-    // A cell of a class that the lane does not declare defeats the
-    // declaration-order pairing.
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities
         .push(identity(500, Some(0x8150), 3));
@@ -428,7 +409,6 @@ fn hop_tags_name_the_cells_where_the_declarations_do_not_pair() {
         .map(|identity| identity.local_identity)
         .collect::<BTreeSet<_>>();
     assert_eq!(sides, ids(&[2, 3, 4, 6]));
-    // A tag the hops do not name leaves its cell without a class.
     let tags = tag_classes(&[
         (0x14e, "moFromSktEntSurfIdRep_c"),
         (0x14b, "moEndFaceSurfIdRep_c"),
@@ -452,7 +432,6 @@ fn a_declared_side_class_needs_its_inline_identity_for_tagged_classes() {
         (0x150, "moFromSktEnt3IntSurfIdRep_c"),
     ]);
     assert_eq!(SurfaceClasses::of(&lane, Some(&tags)), None);
-    // No side-face cell, no classes.
     let tags = tag_classes(&[(0x14b, "moEndFaceSurfIdRep_c")]);
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities
@@ -497,7 +476,6 @@ fn the_side_words_are_the_u32_at_80_and_84_of_a_record_that_ends_at_the_next_mar
             next_side: Some(7)
         })
     );
-    // No marker 92 bytes on: not a 92-byte record.
     let mut open = bytes.clone();
     open[92] = 0;
     assert_eq!(
@@ -508,8 +486,6 @@ fn the_side_words_are_the_u32_at_80_and_84_of_a_record_that_ends_at_the_next_mar
 
 #[test]
 fn a_direct_form_record_states_no_side_word() {
-    // Value 1 at +84 with a nonzero identity at +88 is the direct-form
-    // selector of the profile line, not a side identifier.
     let mut bytes = record_bytes(0, 1);
     bytes[88..92].copy_from_slice(&5u32.to_le_bytes());
     let sides = crate::resolved_features::markers::marker_line_sides(&bytes, 0).unwrap();
@@ -520,7 +496,6 @@ fn a_direct_form_record_states_no_side_word() {
             next_side: None
         }
     );
-    // Without the identity the word is a side identifier.
     for identity in [0, u32::MAX] {
         bytes[88..92].copy_from_slice(&identity.to_le_bytes());
         let sides = crate::resolved_features::markers::marker_line_sides(&bytes, 0).unwrap();
@@ -540,9 +515,6 @@ fn direct_record() -> Record {
 
 #[test]
 fn a_direct_form_record_in_a_polygon_names_side_face_one_for_its_successor() {
-    // Side identifier 1 exists and no other record names it, so the
-    // direct-form record in the middle names it for its successor and the
-    // first line takes the one identifier left.
     let records = [
         record(0, 3, None),
         direct_record(),
@@ -553,7 +525,6 @@ fn a_direct_form_record_in_a_polygon_names_side_face_one_for_its_successor() {
         join(&records, &ids(&[1, 2, 3, 4])),
         [Some(2), Some(3), Some(1), Some(4)]
     );
-    // As the last record it names no successor and does not void the join.
     let records = [
         record(0, 3, None),
         record(0, 2, None),
@@ -624,8 +595,6 @@ fn object_links_join_a_polygon_in_creation_order() {
         record(0, 0, Some(lines[3])),
     ];
     let links = [(1, 2), (2, 3), (3, 4), (4, 0)];
-    // Side identifier 1 is never a stored side word (a +84 value of 1 is the
-    // direct-form selector); the first record takes it as the one left over.
     assert_eq!(
         super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &links),
         Some(vec![Some(1), Some(4), Some(3), Some(2)])
@@ -657,8 +626,6 @@ fn inline_identity_reuse_leaves_one_end_face_cell() {
         identity(320, Some(0x814e), 2),
         identity(400, Some(0x814b), 1),
     ];
-    // The two declared classes pair with the two cells in turn, so the end
-    // cell is stated, not assumed.
     let classes = SurfaceClasses::of(&lane, None).expect("declared classes pair with cells");
     assert_eq!(
         (classes.side_cell(0x814e), classes.side_cell(0x814b)),
@@ -672,9 +639,6 @@ fn inline_identity_reuse_leaves_one_end_face_cell() {
 
 #[test]
 fn an_end_class_without_its_inline_identity_takes_the_one_unbound_cell_as_assumed() {
-    // Four classes declared before the last first use of a cell and two
-    // cells do not pair, so the end class, whose first identity the lane
-    // does not hold inline, takes the one cell no other class binds.
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.classes.push(class(250, "moSimpleSurfIdRep_c"));
     lane.classes.push(class(350, "moFilletSurfIdRep_c"));
@@ -802,8 +766,6 @@ fn a_zero_tail_geometry_line_keeps_all_extrusion_generators() {
 
 #[test]
 fn an_extrusion_joins_its_sides_only_where_every_cell_of_its_identities_has_a_class() {
-    // A third cell, of a class that the lane does not declare, defeats the
-    // declaration-order pairing; the hop tags name it an end-face class.
     let extra = vec![identity(500, Some(0x8130), 1)];
     let tags = |classes: &[(u16, &str)]| {
         super::LaneTagClasses::from([(
@@ -823,8 +785,6 @@ fn an_extrusion_joins_its_sides_only_where_every_cell_of_its_identities_has_a_cl
     for (index, entity) in (0u32..).zip(&entities) {
         assert_eq!(generators.generator(45, 6 + index), Some(entity));
     }
-    // With the third cell unnamed, a side face could be missing from the
-    // extrusion's sides, so the join states nothing.
     let unnamed = tags(&[
         (0x120, "moFromSktEntSurfIdRep_c"),
         (0x110, "moEndFaceSurfIdRep_c"),

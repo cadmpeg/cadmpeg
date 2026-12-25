@@ -1119,5 +1119,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 crate::named_optional_field!(deserialize_instance, NonBlankString, "instance");

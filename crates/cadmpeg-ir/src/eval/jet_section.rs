@@ -187,7 +187,6 @@ pub fn rolling_ball_jet_section(
         fraction,
         span_factors,
     );
-    // An interpolated channel reads NaN only where its value overflowed.
     if !angle.is_finite() {
         return Err(unreached);
     }

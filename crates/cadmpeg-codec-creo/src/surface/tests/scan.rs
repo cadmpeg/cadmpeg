@@ -534,7 +534,6 @@ fn scan_derives_named_surface_plane_from_outline_corners() {
     assert!(scan.planes.envelopes.is_empty());
     assert!(scan.planes.outlines.is_empty());
 
-    // Preserve the original value-grammar assertions without claiming a physical owner.
     let envelopes =
         crate::decode::with_service_context(|ctx| crate::surface::plane_envelopes(ctx, &payload))
             .expect("bounded outline value grammar");

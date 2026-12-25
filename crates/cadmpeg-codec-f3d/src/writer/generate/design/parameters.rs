@@ -441,8 +441,6 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     }
     in_owner_order(&mut candidates);
     in_owner_order(&mut driven_candidates);
-    // The driven parameters are named after the others, so that their names
-    // change none of those.
     let names = Names::new(
         &candidates
             .iter()

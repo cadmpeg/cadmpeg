@@ -610,8 +610,6 @@ pub(super) fn plan_with_expressions<'a>(
     }
     let mut rolled = features.len();
     let mut body_less = None;
-    // The feature the timeline marker stands before where the writer cannot
-    // write it with its state, and why.
     let mut cause = None;
     let item = if target.geometry.bodies.is_empty() {
         Decision::None
@@ -702,8 +700,6 @@ pub(super) fn plan_with_expressions<'a>(
                     && !sketches.planes.iter().any(|plane| plane.first == marker)
             }),
     });
-    // Why the writer writes `feature` without its state: the reason the run
-    // holds no body, or the reason the marker stands before it.
     let unstated = |feature: &FeatureId| {
         body_less
             .as_ref()
@@ -1108,7 +1104,6 @@ pub(in crate::writer::generate) fn state_at_marker(
     target: &CadIr,
     limits: &ResourceLimits,
 ) -> Result<Option<(CadIr, Option<LossNote>)>, CodecError> {
-    // A native Design names the records of the current state.
     if target.native.own(token).is_some() {
         return Ok(None);
     }

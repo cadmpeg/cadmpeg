@@ -85,7 +85,6 @@ pub(crate) enum Value {
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Text(Box<str>);
 
-// A parsed value is three words on a 64-bit target.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Value>() == 24);
 
@@ -653,7 +652,6 @@ impl Exchange {
         std::mem::take(&mut self.signatures)
     }
 
-    // The record graph is immutable while its name index exists.
     fn entity_ids(&self) -> &HashMap<EntityName, Vec<u64>> {
         &self.entity_ids.0
     }
@@ -1441,8 +1439,6 @@ impl Parser<'_, '_, '_> {
                 &mut omissions,
             );
         }
-        // Validate the source occurrence class before local REFERENCES can
-        // replace a forbidden token with an ordinary value.
         let class3_restriction =
             implementation_level
                 .class3_occurrence_restriction()
@@ -1810,8 +1806,6 @@ impl Parser<'_, '_, '_> {
                     Some(TokenKind::LParen | TokenKind::Name(_) | TokenKind::UserName(_))
                 )
             {
-                // An omitted name can expose the coordinate list in this slot.
-                // Its contents retain required numeric admission.
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
             let value = self.value()?;
@@ -2160,7 +2154,6 @@ fn validate_file_name(
     file_name: &[Value],
     implementation_level: ImplementationLevel,
 ) -> Result<(), ValidationError> {
-    // Producer metadata after the author and organization lists may be unset.
     let [file_name_value, file_name_timestamp, authors, organizations, preprocessor, originating_system, authorization] =
         file_name
     else {

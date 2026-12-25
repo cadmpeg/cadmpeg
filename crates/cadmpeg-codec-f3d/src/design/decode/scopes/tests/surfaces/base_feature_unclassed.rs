@@ -155,7 +155,6 @@ fn a_listed_class_pair_keeps_its_own_count_field() {
     assert_eq!(decoded(&bytes, &scope), None);
     let (mut bytes, scope) = frame(Count::Passive, 2, 1, ("420", "258"));
     assert_eq!(decoded(&bytes, &scope), None);
-    // A body suffix equal to its passive reference satisfies both repeat runs.
     bytes[25..33].copy_from_slice(&201u64.to_le_bytes());
     assert_eq!(decoded(&bytes, &scope), None);
 }
@@ -228,7 +227,6 @@ fn the_261_byte_envelope_has_one_length() {
         decoded(&bytes, &scope),
         Some((vec![[101, 201, 401]], 301, 2))
     );
-    // One padding byte less before the scope tail.
     let kind_offset = usize::try_from(scope.kind_offset()).unwrap();
     bytes.remove(kind_offset - 103);
     scope
@@ -248,7 +246,6 @@ fn the_261_byte_envelope_has_one_length() {
 
 #[test]
 fn a_class_pair_envelope_length_follows_the_length_of_its_kind_name() {
-    // A kind name of seven code units shortens the frame by ten bytes.
     let (mut bytes, mut scope) = frame(Count::Passive, 2, 1, ("325", "258"));
     let frame_length = bytes.len() - 10;
     bytes.truncate(frame_length);

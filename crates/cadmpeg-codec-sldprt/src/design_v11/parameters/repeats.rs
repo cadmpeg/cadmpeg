@@ -276,7 +276,6 @@ mod tests {
         let base = || record(1, "Sketch", "Base", &SHOWN);
         let alias = |dimensions| record(5, "Sketch", "Base<2>", dimensions);
         assert_eq!(held(vec![base(), alias(&SHOWN)], "Base<2>"), BOTH);
-        // Another display, or two bases, is no repeat.
         let other = [("D1", "28"), ("D2", "34")];
         assert_eq!(held(vec![base(), alias(&other)], "Base<2>"), [None, None]);
         assert_eq!(
@@ -292,7 +291,6 @@ mod tests {
             held(vec![base(), record(2, "Feature", "Split", &SHOWN)], "Split"),
             BOTH
         );
-        // A scalar of its own stays.
         assert_eq!(
             held(vec![base(), record(2, "Feature", "Own", &SHOWN)], "Own"),
             [Some(0.5), Some(0.033)]
@@ -353,12 +351,10 @@ mod tests {
             listed(bend, Some("moOneBend_c"), content)
         };
         let own = [("D1", "28"), ("D2", "33"), ("D4", "90°")];
-        // A run of the sketch's dimensions, whose last can have the text of its own.
         let run = bend(&own, &["D1", "D2", "D1", "D4"]);
         assert_eq!(sources(vec![sketch(), folder(), run], &[]), ["Base"]);
         let hidden = bend(&[("D1", "28"), ("D2", "7")], &["D2", "D1", "D2"]);
         assert_eq!(sources(vec![sketch(), folder(), hidden], &[]), ["Base"]);
-        // No run, and the text of each.
         let texts = bend(&own, &["D2", "D4", "D1"]);
         assert_eq!(sources(vec![sketch(), texts], &[]), ["Base"]);
         let neither = bend(&[("D1", "28"), ("D2", "7")], &["D2", "D4", "D1"]);

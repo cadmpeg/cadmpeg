@@ -430,7 +430,6 @@ fn a_spline_edge_states_its_curve_and_its_ends_in_millimetres() {
 
 #[test]
 fn a_spline_edge_can_start_at_a_nonzero_knot() {
-    // The edge is a part of a longer curve; its knots keep their values.
     let knots = [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75];
     let bytes = crate::test_support::spline_edge_record(0, &CUBIC, &knots);
     assert!(super::edge_witness(&bytes, 16).unwrap().endpoints.is_some());
@@ -451,7 +450,6 @@ fn a_spline_edge_without_known_ends_states_its_curve_only() {
 #[test]
 fn an_invalid_spline_edge_stays_unread() {
     let whole = crate::test_support::spline_edge_record(0, &CUBIC, &CUBIC_KNOTS);
-    // The geometry class, the pole count, the flag and the knot count.
     for (at, value) in [
         (0, 0),
         (17, 0),

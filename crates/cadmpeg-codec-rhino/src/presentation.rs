@@ -2472,7 +2472,6 @@ fn parse_material(
         (reader, component, 6, true)
     } else {
         let mut outer = BoundedReader::new(data, range.start, range.end)?;
-        // The first packed byte is the fixed outer material version 2.0.
         if outer.u8()? != 0x20 {
             return Err(FramingError::unsupported(
                 range.start,
@@ -2714,8 +2713,6 @@ fn parse_light(
         length = finite3(&mut reader, "light length")?;
         width = finite3(&mut reader, "light width")?;
     }
-    // A stored hotspot is admitted finite; an older record derives it from the
-    // spot exponent, a value clamped to `[0, 1]` that no reader admits.
     let hotspot = if packed & 0x0f >= 2 {
         read_finite(&mut reader, "light hotspot")?.get()
     } else {
@@ -2835,8 +2832,6 @@ fn parse_linetype(
         )
         .into());
     };
-    // An unknown or out-of-order extension has no generic width. The source
-    // reader consumes its identifier and leaves a bounded suffix.
     reader.skip_remaining()?;
     let mut segments = Vec::new();
     for segment in values {

@@ -40,7 +40,6 @@ pub(super) fn state(
     }
     let direction = stated_direction(&read.direction, read, stating, &mut dropped);
     let travel = travel_direction(read, stating);
-    // The second side runs against the direction.
     let against = travel.map(|travel| travel.scale(-1.0));
     let (span, first_draft, second_draft) = match &read.extent {
         ReadExtent::OneSided { side } => (
@@ -277,11 +276,9 @@ fn offset_plane(
             let normal = Vector3::from(value.normal);
             let cosine = normal.dot(travel);
             let facing = (cosine.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE;
-            // The distance of the `Offset` input is along the normal.
             let along = match (facing, cosine < 0.0) {
                 (true, false) => offset,
                 (true, true) => offset.negated(),
-                // An end cannot lie on a plane that holds the direction of its side.
                 (false, _) if cosine.abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE => return None,
                 (false, _) => Length::new(offset.get() * cosine)?,
             };

@@ -47,8 +47,6 @@ fn standard_torus_major_sign_selects_the_axis_hemisphere() {
 
 #[test]
 fn standard_spindle_torus_keeps_the_full_surface_and_the_axis_hemisphere() {
-    // minor > |major|: the carrier stays the full torus. The stored sign
-    // selects the axis hemisphere and the major radius stays positive.
     let mut bytes = vec![0x00, 0x33, 0x38];
     for value in [0.0_f32, 0.0, 0.0, 0.0, 0.0, -2.0, 5.0] {
         bytes.extend_from_slice(&value.to_be_bytes());
@@ -1370,18 +1368,14 @@ fn standard_face_witness_requires_an_analytic_marker() {
 
 #[test]
 fn standard_curve_supports_begin_after_the_surface_roster() {
-    let mut bytes = vec![
-        0x60, 1, 0, 0, 0, 2, 0, 0x33, 0x36, 0, 0, // earlier valid-looking rows
-    ];
+    let mut bytes = vec![0x60, 1, 0, 0, 0, 2, 0, 0x33, 0x36, 0, 0];
     bytes.extend_from_slice(&[0x60, 3, 0, 0, 0, 2, 0, 0x33, 0x36, 0, 0]);
     bytes.extend_from_slice(&[0x34, 0x12, 0, 0, 0, 0]);
     for value in [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 2.0] {
         bytes.extend_from_slice(&le_f32(value));
     }
     bytes.push(0x01);
-    bytes.extend_from_slice(&[
-        0x60, 2, 0, 0, 0, 2, 0, 0x33, 0x36, 0, 0, // roster-adjacent row
-    ]);
+    bytes.extend_from_slice(&[0x60, 2, 0, 0, 0, 2, 0, 0x33, 0x36, 0, 0]);
 
     let rows = crate::test_support::with_service_context(|ctx| {
         crate::families::standard::records::standard_curve_supports(ctx, &bytes, &bytes, 1, Some(1))

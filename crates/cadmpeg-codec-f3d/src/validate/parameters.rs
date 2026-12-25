@@ -33,8 +33,6 @@ pub(super) fn validate_parameter_owners(ctx: &Ctx<'_, '_>, findings: &mut Vec<Fi
             || parameter.is_some_and(|parameter| {
                 owner.evaluated_value_offset() == parameter.evaluated_value_offset()
             });
-        // A text parameter's owner stores the parameter's text and takes its
-        // evaluated scalar, and only a text parameter has such an owner.
         let text_link = parameter.is_some_and(|parameter| {
             parameter.text_value() == owner.text_value()
                 && (owner.text_value().is_none()
@@ -109,8 +107,6 @@ pub(super) fn validate_parameter_companions(ctx: &Ctx<'_, '_>, findings: &mut Ve
         let unique_index = companion_indices.insert((native_stream, companion.record_index()));
         let unique_owner = companion_owners.insert((native_stream, companion.owner_record_index()));
         let owner = owners_by_index.get(&(native_stream, companion.owner_record_index()));
-        // The timestamp follows a plain (offset 42) or typed (offset 82)
-        // owner reference.
         let valid = [42, 82].into_iter().any(|relative| {
             companion
                 .byte_offset()

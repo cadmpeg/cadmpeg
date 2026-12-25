@@ -360,7 +360,6 @@ fn placement_plane(
     if updated {
         found.retain(|face| changed.updated.contains(face));
     } else if !found.is_empty() {
-        // Slot numbers are those of one history.
         if !std::ptr::eq(history, result_history) {
             return None;
         }

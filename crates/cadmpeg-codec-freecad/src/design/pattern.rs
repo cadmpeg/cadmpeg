@@ -581,7 +581,6 @@ pub(super) fn read_spacing(
         }
         _ => return Ok(None),
     };
-    // A spacing that varies is stated per instance.
     if matches!(&spacing, ReadSpacing::Gaps(gaps) if !gaps.is_even()) {
         ctx.charge_entities(u64::from(count), "freecad pattern locations")?;
     }

@@ -490,7 +490,6 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
         Some(TreeNodeRole::LightsAndCameras)
     );
     assert_eq!(role(&early_lights, &origin_at_six), None);
-    // The unnamed nodes need no layout.
     for roster in [&body_folders[..], &origin_at_six, &[]] {
         assert_eq!(role(&views, roster), Some(TreeNodeRole::ExplodedViews));
         assert_eq!(role(&sheet_root, roster), Some(TreeNodeRole::SheetMetal));
@@ -748,7 +747,6 @@ fn a_repeated_block_instance_binds_the_definition_that_its_index_names() {
     let named = |source: &str| Some(source.to_owned());
     assert_eq!(bound([0x20, 0x15], 0), [named("700"), named("650")]);
     assert_eq!(bound([0x15, 0x20], 0), [named("650"), named("700")]);
-    // With one index left, neither of the two definitions is established.
     for unread in [0, 0x7fff] {
         assert_eq!(bound([0x20, unread], 0), [None, None], "{unread:#x}");
     }

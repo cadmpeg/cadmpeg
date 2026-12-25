@@ -300,7 +300,6 @@ fn local_identity_composition_uses_the_admitted_wire_shape() {
 }
 
 #[test]
-// Standard formatting is an independent oracle for the complete byte alphabet.
 fn hexadecimal_identity_keys_encode_every_byte_without_collisions() {
     use std::fmt::Write;
     let bytes = (u8::MIN..=u8::MAX).collect::<Vec<_>>();

@@ -458,8 +458,6 @@ where
         .iter()
         .filter_map(|(id, before)| {
             let after = right.get(id)?;
-            // Empty differing_fields means every difference JSON states was
-            // below tolerance.
             if *before == *after {
                 return None;
             }

@@ -51,8 +51,6 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
         .iter()
         .map(|(motion, _)| motion.clone())
         .collect::<Vec<_>>();
-    // Timeline order: rigid, revolute, slider, cylindrical, pin-slot, planar,
-    // ball, limited revolute, limited slider.
     assert_eq!(
         motions,
         [

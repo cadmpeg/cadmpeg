@@ -255,8 +255,6 @@ pub(super) fn take_knot_table(
     n: usize,
     degree: i64,
 ) -> Option<(Vec<f64>, usize)> {
-    // Each typed pair comes from a complete double and integer field. The
-    // retained token boundary provides enough fields for at least n pairs.
     if n > cur.rest().len() / 2 {
         return None;
     }
@@ -314,8 +312,6 @@ pub(super) fn owned_marker_positions(toks: &[Token]) -> Option<Vec<usize>> {
 fn walk_owned_markers(toks: &[Token]) -> (Vec<usize>, bool) {
     let mut out = Vec::new();
     let mut depth = 0usize;
-    // The span's own leading `SubtypeOpen` is skipped, so the close that
-    // matches it is the one close this walk admits at depth zero.
     let mut outer = usize::from(matches!(toks.first(), Some(Token::SubtypeOpen)));
     for (pos, token) in toks.iter().enumerate().skip(outer) {
         match token {
@@ -669,10 +665,6 @@ pub(super) fn subtype_span(toks: &[Token], start: usize) -> Option<SubtypeScope<
             Token::SubtypeClose => {
                 depth = depth.checked_sub(1)?;
                 if depth == 0 {
-                    // `pos > start`: reaching depth one needs a `SubtypeOpen`
-                    // at or after `start`, so the close that returns depth to
-                    // zero is never the token at `start` itself. Both slices
-                    // are therefore in range.
                     return Some(SubtypeScope {
                         tokens: toks.get(start..=pos)?,
                     });
@@ -1183,7 +1175,6 @@ mod tests {
     #[test]
     fn many_records_sharing_one_large_definition_admit_in_linear_time() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        // Walking the definition again per record would read 2^33 tokens.
         const RECORDS: usize = 1 << 16;
         const TOKENS: i64 = 1 << 16;
         let mut definition = vec![Token::SubtypeOpen, Token::Ident("large".into())];
@@ -1203,7 +1194,6 @@ mod tests {
     #[test]
     fn a_reference_cycle_holds_each_of_its_definitions_once() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        // Definitions 0 and 1 reference each other; a record enters at 1.
         let node = |target| {
             let mut tokens = vec![Token::SubtypeOpen, Token::Ident("node".into())];
             tokens.extend(reference(target));
@@ -1231,8 +1221,6 @@ mod tests {
     #[test]
     fn reaches_kept_across_tables_admit_each_table_as_its_own_reaches_do() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        // Definitions 0 -> 1 -> 2 form a chain; one table enters it at 0, the
-        // other at 2.
         let node = |target: Option<i64>| {
             let mut tokens = vec![Token::SubtypeOpen, Token::Ident("node".into())];
             tokens.extend(target.into_iter().flat_map(reference));
@@ -1385,7 +1373,6 @@ mod tests {
 
     #[test]
     fn owned_defs_skip_nested_constructions() {
-        // The ref belongs to the nested `ref` scope.
         let toks = [
             Token::SubtypeOpen,
             ident("exactcur"),
@@ -1416,8 +1403,6 @@ mod tests {
             ident("nurbs"),
             Token::SubtypeClose,
         ];
-        // Leading open is the span's own scope: the first `nubs` is owned, the
-        // `nurbs` inside the nested scope is not.
         assert_eq!(owned_marker_positions(&toks), Some(vec![1]));
         assert_eq!(marker_at(&toks, 1), Some(BsplineMarker::Nubs));
         assert_eq!(marker_at(&toks, 3), Some(BsplineMarker::Nurbs));
@@ -1425,10 +1410,6 @@ mod tests {
 
     #[test]
     fn a_scope_yields_its_owned_markers_with_no_refusal_to_answer() {
-        // Two nested constructions inside one scope. The call binds a
-        // `Vec<usize>` directly: `SubtypeScope::owned_marker_positions` states
-        // no `Option`, because the type has already proven the balance the
-        // raw-stream walk refuses.
         let toks = [
             Token::SubtypeOpen,
             ident("exactcur"),
@@ -1471,9 +1452,6 @@ mod tests {
 
     #[test]
     fn a_first_nested_scope_does_not_own_the_outer_scopes_markers() {
-        // The interior opens with a nested marker-bearing construction. Only
-        // the outer scope's own `nurbs` is directly owned; the nested `nubs`
-        // belongs to the nested construction (`docs/formats/asm.md:395`).
         let toks = [
             Token::SubtypeOpen,
             ident("exactcur"),
@@ -1488,15 +1466,11 @@ mod tests {
         assert_eq!(scope.owned_marker_positions(), vec![6]);
         assert_eq!(scope.interior(), &toks[1..7]);
 
-        // The slice after the scope's name token opens with the nested scope,
-        // so the free walk skips that nested open and reports the nested
-        // marker as owned. That is the shape the scope type replaces.
         assert_eq!(owned_marker_positions(&toks[2..7]), Some(vec![2, 4]));
     }
 
     #[test]
     fn one_cache_bearing_scope_is_the_cache_scope_and_two_are_ambiguous() {
-        // `exactcur` owns a `nubs` marker; the `ref` scope is skipped by name.
         let one = [
             Token::SubtypeOpen,
             ident("exactcur"),
@@ -1509,7 +1483,6 @@ mod tests {
         ];
         assert_eq!(cache_scope(&one), Some(&one[0..=3]));
 
-        // A second scope owning a marker leaves no unique carrier.
         let two = [
             Token::SubtypeOpen,
             ident("exactcur"),
@@ -1522,8 +1495,6 @@ mod tests {
         ];
         assert_eq!(cache_scope(&two), None);
 
-        // A scope owning no marker is not a candidate, and leaves the one
-        // that does as the answer.
         let bare = [
             Token::SubtypeOpen,
             ident("exactcur"),
@@ -1538,8 +1509,6 @@ mod tests {
 
     #[test]
     fn an_unbalanced_close_refuses_the_cache_scope_rather_than_moving_to_another() {
-        // The stream states one close more than it opens, so no scope is
-        // chosen at all.
         let toks = [
             Token::SubtypeOpen,
             ident("exactcur"),
@@ -1557,9 +1526,6 @@ mod tests {
 
     #[test]
     fn one_unbalanced_close_refuses_the_owned_walks() {
-        // One close more than the stream opens. Everything after it sits
-        // outside every scope, so a walk that pinned the depth at zero
-        // reported the trailing `nurbs` as a marker this span owns.
         let toks = [
             Token::SubtypeOpen,
             ident("exactcur"),
@@ -1585,8 +1551,6 @@ mod tests {
             crate::kernel_header::RefWidth::Four,
             crate::kernel_header::RefWidth::Eight,
         ] {
-            // The last four payload bytes spell a definition opening. Only a walker
-            // that consumes the length prefix at `ref_width` steps past them.
             let payload = [b'0', b'1', b'2', b'3', 0x0f, 0x0d, 0x01, b'x'];
 
             let mut active = Vec::new();
@@ -1620,7 +1584,6 @@ mod tests {
             (toks.into(), 0)
         }
 
-        // Exact eager dense Tarjan oracle across every entry 0..n.
         fn dense_tarjan_reach(table: &super::SubtypeTable) -> Vec<usize> {
             let n = table.defs.len();
             let mut edges = vec![Vec::new(); n];
@@ -1698,7 +1661,6 @@ mod tests {
             (0..n).map(|i| comp_reach[comp[i]]).collect()
         }
 
-        // Build a large table (2048 defs) with chains, diamonds, self-cycle, 3-cycle, and orphans.
         let count = 2048_usize;
         let mut defs = Vec::with_capacity(count);
         for idx in 0..count {
@@ -1727,7 +1689,6 @@ mod tests {
             "lazy reach must allocate nothing before queries"
         );
 
-        // Zero-{ref} fast check: querying out-of-range allocates nothing.
         assert_eq!(sparse.of(&table, 9999), 0);
         assert!(sparse.global.is_empty());
 
@@ -1738,7 +1699,6 @@ mod tests {
                 "mismatch at definition index {probe}"
             );
         }
-        // Only the reachable neighborhood of probed entries was interned (`<< 2048`).
         assert!(sparse.global.len() < 32);
     }
 

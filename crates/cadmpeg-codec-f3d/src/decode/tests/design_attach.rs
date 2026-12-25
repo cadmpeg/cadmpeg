@@ -124,7 +124,6 @@ fn non_history_intent_keeps_embedded_canvas_and_decal_assets() {
     use crate::test_support::{body_map_fixture, reverse_normal, streams_fixture, zip_fixture};
 
     let (mut mark, offset) = decal::tests::fixture(DesignDecalScopeLayout::Compact, 0x60);
-    // The synthetic Decal scope starts at byte zero.
     mark.rotate_left(offset);
     crate::test_support::indexed_header(&mut mark, *b"303", 24);
     let (plane, canvas) = canvas::tests::fixture();

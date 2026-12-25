@@ -516,11 +516,6 @@ mod tests {
 
     #[test]
     fn the_short_closing_assemble_tail_has_two_associated_references_and_a_closing_reference() {
-        // 77 + 2 * 11 + 10 bytes; the preceding history state follows the
-        // associated references at 31 + 2 * 11. The extended form of the same
-        // length keeps its own offset 41 + 11. A tail that omits the
-        // reference slot is one byte shorter and stores the state one byte
-        // earlier; a reference in the slot adds ten bytes to both.
         for (length, expected) in [
             (107, None),
             (108, Some(52)),

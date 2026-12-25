@@ -1541,8 +1541,6 @@ pub enum LoftClosure<R = f64> {
 }
 
 /// ASM loft record, filled only by a reader of one. Every pair is U, then V.
-// A source states raw scalars; a `LoftSurfacePayload` holds the admitted
-// record, whose scalars are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -1628,8 +1626,6 @@ impl LoftSurfacePayload {
                 LoftLayout::Revision { closures, .. } => {
                     closures.iter().all(|closure| match closure {
                         LoftClosure::Open {} => true,
-                        // A reversed pair is the empty interval of an open
-                        // direction.
                         LoftClosure::Closed {
                             interval: Some([Some(lower), Some(upper)]),
                         } => lower <= upper,
@@ -2867,7 +2863,6 @@ impl BlendSurfacePayload {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_pcurve, PcurveGeometry, "pcurve");
 cadmpeg_core::named_optional_field!(
     deserialize_parameter_interval,

@@ -365,7 +365,6 @@ fn offset_width(
     )?;
     let length = take(losses, object, slots.edge_length())?;
     let mut rest = length - (offset + width) * MM_PER_M;
-    // A width that ends at the edge end leaves no setback, within rounding.
     if (-EPS_SETBACK..0.0).contains(&rest) {
         rest = 0.0;
     }

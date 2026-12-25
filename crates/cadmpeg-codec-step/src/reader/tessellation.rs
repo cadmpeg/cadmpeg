@@ -487,9 +487,6 @@ pub(super) fn decode(
             .filter(|owners| owners.len() == 1)
             .and_then(|owners| owners.iter().next())
             .cloned();
-        // A mesh of one product that represents no one body displays the
-        // product's exact bodies where the product has some, and is the
-        // product's own geometry, a part stated as triangles, where it has none.
         let body = if owner.is_some() && !body_container_items.contains(&id) {
             None
         } else {

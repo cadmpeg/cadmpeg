@@ -365,7 +365,6 @@ mod tests {
             line(&[0x16], &[2.0]),
             Some(stated([0.0, 0.0], [1.0, 0.0], [0.0, 2.0]))
         );
-        // The constant alone, and no scalar at all.
         assert_eq!(
             line(&[0x0d], &[7.0]),
             Some(stated([7.0, 0.0], [0.0, 1.0], [0.0, 0.0]))
@@ -391,7 +390,6 @@ mod tests {
         );
         let along = stated([1.0, 2.0], [0.6, 0.8], [0.0, 5.0]);
         assert_eq!(along.point(5.0), [4.0, 6.0]);
-        // A direction that is not unit, and limits that do not increase.
         assert_eq!(line(&[0, 0], &[1.0, 2.0, 0.6, 0.6, 0.0, 5.0]), None);
         assert_eq!(line(&[0x00], &[0.0, 5.0, 1.0, 2.0, 0.6, 0.6]), None);
         assert_eq!(line(&[0x08], &[-5.0, 1.0, 2.0, 0.6, 0.6]), None);

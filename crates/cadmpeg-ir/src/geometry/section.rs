@@ -129,7 +129,6 @@ pub fn plane_cylinder(
         if depth.is_nan() || depth < -limits.contact * radius {
             return None;
         }
-        // The two factors are ratios, so that no size of a model overflows.
         let share = depth.max(0.0) / radius * (1.0 + height.abs() / radius);
         let half_width = radius * share.sqrt();
         return Some(CylinderSection::Rulings {
@@ -228,8 +227,6 @@ pub fn plane_cone(
             plane_u.scale(along_u) + plane_v.scale(along_v),
         )
     });
-    // The first principal direction is the one that opens a parabola or a
-    // hyperbola.
     let opposite_signs = principal[0].0.is_sign_negative() != principal[1].0.is_sign_negative();
     let keep = if opposite_signs {
         principal[0].0.is_sign_negative()
@@ -525,9 +522,6 @@ mod tests {
                 std::f64::consts::FRAC_PI_2,
             ] {
                 for turn in [0.0, 0.9, 2.5] {
-                    // A plane parallel to a ruling cuts a parabola. The rulings of
-                    // an elliptic cone are at the half angle from the axis only in
-                    // the plane of the reference direction, at the first turn.
                     let tilt = if tilt == 0.6 {
                         std::f64::consts::FRAC_PI_2 - half_angle
                     } else {

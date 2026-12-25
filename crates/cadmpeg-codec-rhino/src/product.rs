@@ -474,7 +474,6 @@ mod tests {
                     .data(),
                 Some(record.as_slice())
             );
-            // An unresolved definition is legal in the retained native graph.
             assert!(ir.geometry.bodies.is_empty());
         }
     }
@@ -555,8 +554,6 @@ mod tests {
                 ("object-record", source.range.start),
                 Some(&record),
                 &record,
-                // The empty payload breaks the reference grammar; a singular or
-                // non-finite transform has no typed reading.
                 if index == 0 {
                     cadmpeg_ir::unknown::part::Cause::Unreadable
                 } else {

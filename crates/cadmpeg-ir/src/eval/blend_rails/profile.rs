@@ -153,8 +153,6 @@ pub(super) fn ball(point: Place, own: Sided, other: Sided, resolution: f64) -> O
         Profile::Line { normal, .. } => other.distance(point) / (side - dot(toward, normal)),
         Profile::Circle { center, radius } => {
             let arm = [point[0] - center[0], point[1] - center[1]];
-            // The product of the sum and the difference keeps the digits that
-            // the difference of two squares near each other loses.
             let size = apart(point, center);
             (size - radius) * (size + radius) / (2.0 * (side * radius - dot(arm, toward)))
         }

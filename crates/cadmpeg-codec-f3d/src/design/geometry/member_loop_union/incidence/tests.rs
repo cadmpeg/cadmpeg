@@ -19,19 +19,16 @@ fn arc(start_angle: f64, end_angle: f64) -> PlanarSegment {
 #[test]
 fn an_arc_piece_is_covered_by_edges_on_its_circle() {
     let piece = arc(FRAC_PI_2, PI);
-    // Two edges that meet cover the piece, in either direction.
     assert!(piece_is_covered(
         &piece,
         &[arc(FRAC_PI_2, 2.0), arc(PI, 2.0)],
         EPS_SAME_POINT
     ));
-    // An edge that wraps past the angle origin covers it.
     assert!(piece_is_covered(
         &arc(-1.0, 1.0),
         &[arc(TAU - 2.0, TAU + 2.0)],
         EPS_SAME_POINT
     ));
-    // A gap leaves it uncovered.
     assert!(!piece_is_covered(
         &piece,
         &[arc(FRAC_PI_2, 2.0), arc(2.5, PI)],

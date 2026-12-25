@@ -345,7 +345,6 @@ fn a_pad_runs_along_an_element_that_no_list_holds() {
 
 #[test]
 fn external_records_stay_native_skip_labels_and_nesting_and_deduplicate() {
-    // 1. External FeatureREDGE carrying an unread Label must stay native without charging DesignNamesUnstated.
     let mut operands = pad_operands(limit(10, 12.5, 0));
     operands[2] = NamedEntity::new(16, "Axis1").one("Direction", 17);
     operands.push(
@@ -371,7 +370,6 @@ fn external_records_stay_native_skip_labels_and_nesting_and_deduplicate() {
     ));
     assert!(!has_loss(&result, CatiaLossCode::DesignNamesUnstated, ""));
 
-    // 2. External unlisted GSMIntersect must not nest or charge DesignFeaturesUngrouped.
     let mut operands = pad_operands(limit(10, 12.5, 0));
     operands[2] = NamedEntity::new(16, "Axis1").one("Direction", 17);
     operands.push(NamedEntity::new(17, "GSMIntersect").one("FromExternalSpecification", 19));
@@ -396,7 +394,6 @@ fn external_records_stay_native_skip_labels_and_nesting_and_deduplicate() {
         "1 selected record(s)"
     ));
 
-    // 3. External GSMPlane listed in an unordered set stays native when picked, and repeated picks count once.
     let stream = named_stream(&[
         NamedEntity::new(2, "MechanicalPart")
             .named("Part1")
@@ -1769,7 +1766,6 @@ fn an_extract_states_its_seed_and_its_propagation() {
         let record = NamedEntity::new(USER, class)
             .one(field, 10)
             .property(mode, Property::Integer(value));
-        // The body lists the seed only where it is a feature.
         let members: &[u8] = if seed.class.starts_with("Feature") {
             &[USER]
         } else {
@@ -1904,7 +1900,6 @@ fn a_surface_feature_selects_the_records_of_its_fields() {
     let tools = &split["mode"]["tools"];
     assert_eq!(built(tools), at("current", &["datum 4"]));
 
-    // A split takes a body or a face, and a tool that cuts one.
     let records = vec![
         NamedEntity::new(10, "PRTSketch").named("Sketch"),
         NamedEntity::new(11, "GSMPoint"),

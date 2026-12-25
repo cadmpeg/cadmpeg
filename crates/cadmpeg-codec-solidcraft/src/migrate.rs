@@ -146,7 +146,6 @@ fn xz_frame(value: &mut Value) {
                         name.eq_ignore_ascii_case("XZ") || name.eq_ignore_ascii_case("FRONT")
                     });
             if old {
-                // The marker says the frame came from the upgrade, not the document.
                 *value = json!({"type": "custom", "migrated": "XZ", "plane": {
                     "origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}});
             } else {
@@ -365,7 +364,6 @@ mod tests {
             json!({"type": "construction", "feature": 3})
         );
         assert_eq!(old["features"][4]["features"], json!([2, 0]));
-        // A design of format 45 only gets the later steps.
         let later = upgraded(45, &design);
         assert_eq!(later["features"][0]["plane"]["type"], "origin");
         assert_eq!(later["features"][1]["extent"]["direction"], "negative");

@@ -61,7 +61,6 @@ impl Record {
 
     /// The bytes after the indexed header.
     pub(crate) fn payload(&self) -> Vec<u8> {
-        // The indexed header ends with eight zero bytes.
         let mut out = vec![0; 8];
         out.push(1);
         let members = std::iter::once(u64::from(self.component))
@@ -106,7 +105,6 @@ impl Record {
                 numbers(&mut out, 2);
             }
         }
-        // The root component and the attribute container.
         push_reference_u64(&mut out, 100);
         push_reference_u64(&mut out, 991);
         out

@@ -229,7 +229,6 @@ fn restate_derivation_sources_withdraws_or_updates_losses_from_resolution_state(
         ..Default::default()
     };
 
-    // Still unresolved: loss remains unchanged.
     super::super::restate_derivation_sources(&design, &mut losses);
     assert!(names(
         &losses,
@@ -237,7 +236,6 @@ fn restate_derivation_sources_withdraws_or_updates_losses_from_resolution_state(
         &format!("2 derived entities of sketch {SKETCH}")
     ));
 
-    // Resolve one of two derived entities: loss updates to 1 remaining.
     let face = cadmpeg_ir::design::refs::EntityRef::Face(
         cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#6514").unwrap(),
     );
@@ -264,7 +262,6 @@ fn restate_derivation_sources_withdraws_or_updates_losses_from_resolution_state(
         &format!("1 derived entities of sketch {SKETCH}")
     ));
 
-    // Resolve the second derived entity: loss is withdrawn completely.
     for candidate in &mut design.sketch_entities {
         if candidate.id.as_str() == entity("circle") {
             if let EntityDefinition::Defined { form, .. } = &mut candidate.definition {

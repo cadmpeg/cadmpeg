@@ -274,7 +274,6 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             ),
         ]);
         if super::next_named_object(r, r.p, 1)?.is_some() {
-            // The next feature follows the last reference's point at once.
             return Ok(done);
         }
         if let Some(len) = byref_tail_at(r, r.p) {
@@ -315,7 +314,6 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                 if r.f64()? != 1.0 {
                     return Err(bad(format!("plane transform frame scale at +{}", r.p)));
                 }
-                // Values up to the next object or the stream's end.
                 let next = if r.len() - r.p <= PLANE_FRAME_TAIL_REACH {
                     r.len()
                 } else {
@@ -338,7 +336,6 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             return Ok(done);
         }
         if r.p == r.len() {
-            // The plane is the stream's last object.
             return Ok(done);
         }
         if r.zeros(r.p, 2) && r.eq(r.p + 2, &[1, 0]) && objat(r, r.p + 4) {
@@ -717,7 +714,6 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
     r.st.sk.set_mirror(false);
     let rf = rf?;
     if !rf.is_null() && objat(r, r.p) {
-        // A line reference whose slot ends at once: the next geometry object follows.
         return Ok(V::map([("ref", V::from(rf)), ("v", V::None)]));
     }
     if !rf.is_null() && r.eq(r.p, &[0, 0, 1, 0]) && objat(r, r.p + 4) {
@@ -800,7 +796,6 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
         }
         let flag_at = r.p + PLANE_GEOM_FRAMED_LEAD + PLANE_GEOM_FRAME_FLAG;
         if plane_geom_point_at(r, r.p) {
-            // A point in place of the box, the frame and the scale: read with the values below.
         } else if r.zeros(r.p, 8)
             && r.byte(flag_at)? <= 1
             && objat(r, r.p + PLANE_GEOM_FRAMED_LEAD + PLANE_GEOM_FRAME + 24)
@@ -1060,7 +1055,6 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
             if !objat(r, r.p + z) {
                 return Err(bad(format!("plane axis: no plane frame at +{}", r.p)));
             }
-            // The reference held its own frame.
             r.skip(z);
             planes.push(V::from(plane));
             continue;
@@ -1069,7 +1063,6 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
             .find(|&q| isclass(r, q, &["moPlaneRef_w"]).unwrap_or(false))
             .filter(|_| planes.is_empty())
         {
-            // The reference held its own frame: the second plane follows.
             r.p = next;
             planes.push(V::from(plane));
             continue;

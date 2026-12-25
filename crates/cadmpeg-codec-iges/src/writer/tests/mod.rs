@@ -1047,8 +1047,6 @@ fn orthonormal_pair_repairs_skew_within_the_frame_tolerance() {
 
 #[test]
 fn orthonormal_pair_normalizes_an_admitted_axis_off_unit_length() {
-    // The frame admits an axis within 1e-9 of unit length; a Type 124 matrix
-    // is read at 17 significant digits.
     let frame = cadmpeg_ir::units::OrthonormalFrame3::new(
         Vector3::new(0.0, 0.0, 1.0 + 5.0e-10),
         Vector3::new(1.0, 0.0, 0.0),
@@ -1109,7 +1107,6 @@ fn generated_parameter_field_wider_than_a_card_is_refused() {
 
 #[test]
 fn generated_parameter_layout_uses_its_own_input_allowance() {
-    // Just over the 16 MiB retained allowance of a context with no input bytes.
     let payload_len = 16 * 1024 * 1024 + 1;
     let mut parameter_body = format!("{payload_len}H").into_bytes();
     parameter_body.extend(std::iter::repeat_n(b'A', payload_len));

@@ -1124,8 +1124,6 @@ fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
         Pcurve, PcurveGeneralForm, PcurveGeometry, PcurveMetadata, PcurveNurbs,
     };
 
-    // A cube with one tolerant coedge. Its edge states [0, 10] mm. Its line
-    // pcurve reaches the edge vertices at 2 and 3, and the coedge states that.
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let coedge = ir.geometry.coedges[0].clone();
     let face = ir
@@ -1182,7 +1180,6 @@ fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
         cadmpeg_ir::math::Point2::new(along(u_axis), along(v_axis))
     };
     let (start, end) = (uv(&ends.start), uv(&ends.end));
-    // The line through `start` at 2 and `end` at 3, over the knots [0, 3].
     let at_zero =
         cadmpeg_ir::math::Point2::new(3.0 * start.u - 2.0 * end.u, 3.0 * start.v - 2.0 * end.v);
     let nurbs =
@@ -1519,8 +1516,6 @@ fn an_edited_parameter_value_reaches_the_written_record() {
 fn a_design_stream_written_from_neutral_records_charges_no_regenerated_type_registration() {
     let mut ir = sketched();
     {
-        // The Design stream has no form for a recipe that states no record
-        // index.
         f3d_native_mut(&mut ir).construction_recipes[0].record_index = None;
     }
     let (report, decoded) = write_with_report(&ir);
@@ -1680,8 +1675,6 @@ fn unframed_design_records_precede_the_first_primary_record() {
     use crate::records::references::DesignClassTag;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    // A visible body writes the body map and its browser node, which are
-    // primary records.
     ir.geometry.bodies[0].visible = Some(true);
     {
         let mut native = f3d_native_mut(&mut ir);

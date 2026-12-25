@@ -1136,11 +1136,9 @@ fn as_built_378_alignment_reads_wide_locators() {
             ]
         );
 
-        // An `Assemble` scope of the same length has no wide locators.
         let assemble = read(&bytes, DesignFeatureKind::Assemble);
         assert!(assemble.is_none_or(|alignment| alignment.operand_path_refs().is_none()));
 
-        // A stored count other than the frame's has no alignment.
         let mut miscounted = bytes.clone();
         miscounted[43..47].copy_from_slice(&(count + 1).to_le_bytes());
         assert!(read(&miscounted, DesignFeatureKind::AsBuilt).is_none());

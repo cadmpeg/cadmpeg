@@ -414,11 +414,6 @@ mod tests {
         Ok(())
     }
 
-    // The substring assertion above admits any message that names the key.
-    // `raw_object_indices` is the case where the key appears only inside a
-    // composite path, so this pins the whole spelling the route emits:
-    // `TryFrom<DeleteReferenceFieldWire>` wraps the slot token error of
-    // `PayloadIndexToken::from_wire` in `object_indices/raw_object_indices[{slot}]: `.
     #[test]
     fn a_refused_delete_slot_token_states_its_whole_path() -> Result<(), Box<dyn std::error::Error>>
     {

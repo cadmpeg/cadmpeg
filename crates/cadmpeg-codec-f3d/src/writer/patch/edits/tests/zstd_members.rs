@@ -91,8 +91,6 @@ fn a_retained_f3d_with_zstandard_members_patches() {
         cadmpeg_ir::report::export::WritePath::Patched { .. }
     ));
 
-    // A member still at method 93 was copied as stored, so its bytes are the source's; one
-    // that an edit changed is Deflate, and the report says so by name.
     let before = stored_members(&retained);
     let after = stored_members(&patched);
     assert_eq!(

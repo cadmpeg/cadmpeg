@@ -307,13 +307,6 @@ fn project_pcurve_uses(
     Ok(projected)
 }
 
-// Validation hands back the resolved pcurve geometry instead of a verdict:
-// projection needs exactly what was just computed, from the same unmutated
-// `ir` with the same arguments, so returning it keeps each pcurve resolved
-// once instead of twice. The per-use interleave in the loop body is
-// load-bearing — `pcurve_geometry` can refuse a decode session limit, which
-// fuses the session, so a later use's geometry must not be resolved once an
-// earlier use's evaluation has already failed.
 /// One resolved pcurve use: its geometry and the parameter range it covers.
 type ResolvedPcurveUses = Vec<(PcurveGeometry, [f64; 2])>;
 
@@ -598,8 +591,6 @@ fn stage_brep_body<'a, 'entry>(
             let face_definition = &shared.faces[&face_sequence];
             let surface_id =
                 crate::ids::surface(&crate::ids::Stem::directory(face_definition.surface));
-            // A Type 128 states its parameters in the knots of its
-            // solved form, so an edge-use parameter curve reads it there.
             let Some(support_geometry) = shared
                 .surface_positions
                 .get(surface_id.as_str())
@@ -1921,12 +1912,6 @@ pub(super) fn project(
         }
     }
 
-    // The surface and curve arenas never change while bodies project: the
-    // only writer is the per-body draft commit, which appends, and a
-    // topology draft carries no surface or curve. One first-occurrence
-    // position map per arena therefore serves the whole call, replacing a
-    // linear scan per face. The emptiness guard keeps files without
-    // explicit B-rep from paying for either map.
     let mut surface_positions = BTreeMap::<String, usize>::new();
     let mut curve_positions = BTreeMap::<String, usize>::new();
     let mut exact_procedural_surfaces = BTreeSet::<String>::new();
@@ -2015,8 +2000,6 @@ pub(super) fn project(
     }
 
     let mut edges_by_curve = EdgesByCurve::default();
-    // The session holds the document's exclusive borrow. Its identity index
-    // remains unbuilt until the first body reaches commit admission.
     let mut commit_session = CommitSession::new(ir, ctx, None)?;
     for staged in pre_staged {
         commit_staged_brep_body(

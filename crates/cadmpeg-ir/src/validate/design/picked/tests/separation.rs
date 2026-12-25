@@ -62,13 +62,9 @@ fn a_patch_support_on_a_torus_meets_its_boundary_curve() {
 
 #[test]
 fn a_patch_support_on_a_cone_meets_its_boundary_curve() {
-    // The section at height 10 has radius 4 + 10 * 0.2 = 6.
     assert_eq!(off(cone(0.0, 4.0, 1.0, 0.2_f64.atan())), 0);
-    // An elliptic section of radii 6 and 3 at height 10.
     assert_eq!(off(cone(10.0, 6.0, 0.5, 0.0)), 0);
     assert_eq!(off(cone(10.0, 20.0, 1.0, 0.3)), 1);
-    // The minor radius 15 of the section at height 10 lies 10 beyond the
-    // curve's nearest point.
     assert_eq!(off(cone(10.0, 30.0, 0.5, 0.2)), 1);
 }
 
@@ -92,7 +88,6 @@ fn a_patch_support_on_a_nurbs_surface_meets_its_boundary_curve() {
         off(sheet(0.0, Some(vec![vec![1.0, 2.0], vec![0.5, 1.0]]))),
         1
     );
-    // Weights of both signs bound no hull of the poles.
     assert_eq!(
         off(sheet(0.0, Some(vec![vec![1.0, -1.0], vec![1.0, 1.0]]))),
         0

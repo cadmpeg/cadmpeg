@@ -1401,9 +1401,6 @@ fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_histor
     assert_eq!(document.owner(20), Some(1));
     assert!(document.read().1.is_empty());
 
-    // A pair without an owner, a history that no scope binds, a scope that
-    // the body history gives no inactive body, and a body of another
-    // definition leave the naming space in force.
     assert!(changed(&document, &[20], &[20], &[]).is_empty());
     assert!(changed(&document, &[], &[20], HOLDER).is_empty());
     assert!(changed(&document, &[20], &[], HOLDER).is_empty());
@@ -1416,7 +1413,6 @@ fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_histor
     document.definitions[1].bodies.push(current.clone());
     assert_eq!(changed(&document, &[20], &[20], HOLDER), owned);
 
-    // The blob of the feature has no history-only pair, and another blob has.
     let elsewhere = pair_of("BREP.b.smbh", None, 1000);
     let same = std::mem::replace(&mut document.native.design_body_bindings[0], elsewhere);
     assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
@@ -1426,12 +1422,10 @@ fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_histor
     document.definitions[0].bodies.push(current);
     assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
 
-    // The outputs of a feature decide where it has some.
     document.definitions[0].bodies.clear();
     document.result(20, 0);
     assert_eq!(document.owner(20), Some(0));
 
-    // A feature that keeps the state changes no body.
     let mut document = Document::extrusions();
     history(&mut document, 20, 8, 8);
     document.native.design_body_bindings = vec![blob_pair(None, 1000)];
@@ -1514,7 +1508,6 @@ fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
         (DesignFeatureKind::Extrude, 1, false, vec![]),
         (DesignFeatureKind::Web, 1, false, vec![assumed]),
         (DesignFeatureKind::Web, 0, false, vec![]),
-        // The outputs of a feature decide where it has some.
         (DesignFeatureKind::Web, 1, true, vec![]),
     ] {
         let mut document = Document::new([(20, kind.clone())]);
@@ -1771,12 +1764,6 @@ fn history_state(history: &str, state_id: i64, node: i64) -> crate::test_support
 
 #[test]
 fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
-    // Component 0's naming space precedes record 20, which creates its body
-    // in history "a" (state 2). Component 1's naming space follows at 30, and
-    // record 40 edits the body of component 0 again (state 2 to 3) after it;
-    // record 50 creates component 1's own body in history "b". The
-    // naming-space position puts record 40 in component 1; the body history
-    // it continues puts it in component 0.
     let mut document =
         Document::new([20, 40, 50].map(|record| (record, DesignFeatureKind::Extrude)));
     for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (50, 1, 5)] {
@@ -1816,10 +1803,6 @@ fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
 
 #[test]
 fn an_input_follows_a_feature_its_body_history_moves() {
-    // As above, with component 1's body created at record 32 and record 40 an
-    // extrusion of the sketch of record 35, which follows component 1's
-    // naming space. The body history moves record 40 into component 0, and
-    // the sketch it alone consumes moves with it.
     let mut document = Document::new([
         (20, DesignFeatureKind::Extrude),
         (32, DesignFeatureKind::Extrude),
@@ -1836,7 +1819,6 @@ fn an_input_follows_a_feature_its_body_history_moves() {
             })
             .unwrap();
     }
-    // The state edit rebuilds the scope, so the profile is set after it.
     let sketch = document.place(35, 1);
     document.extrude(40, &sketch);
     document.native.asm_histories = vec![
@@ -1866,8 +1848,6 @@ fn an_input_follows_a_feature_its_body_history_moves() {
 
 #[test]
 fn a_joint_keeps_the_component_of_its_owner_collection_beside_a_body_history() {
-    // Record 20 creates the body of component 0, and records 40 and 50
-    // continue its history after the naming space of component 1.
     let mut document = Document::new([
         (20, DesignFeatureKind::Extrude),
         (40, DesignFeatureKind::Assemble),

@@ -484,7 +484,6 @@ pub(crate) fn entity_graph(
     let Some(root) = psb::token_at(payload, 0) else {
         return Ok((Vec::new(), Vec::new()));
     };
-    // The root name ends one byte before the record ends, at its NUL.
     let root_name = root
         .length
         .checked_sub(1)

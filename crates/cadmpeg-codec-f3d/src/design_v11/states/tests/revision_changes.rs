@@ -305,7 +305,6 @@ fn a_worker_takes_no_step_from_a_target_that_the_steps_reach_later_in_the_walk()
         after.clone(),
         last.clone(),
     ];
-    // The walk hands over the wants of one state in the order of their keys.
     let walk = [second, third, first, after, last];
     assert_eq!(
         compacted(&targets, &[], &walk),
@@ -421,15 +420,11 @@ fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
     use super::super::steps::step_with_revisions;
     use cadmpeg_asm::history::SlotVersions;
 
-    // Identity head over slots 0..4: each slot maps to rev == slot.
     let head: Revisions = [(0, 0), (1, 1), (2, 2), (3, 3)].into_iter().collect();
-    // Before state updated slot 1 to archived rev 101 and inserted overflow slot 4 -> 104.
     let before: Revisions = [(0, 0), (1, 101), (2, 2), (3, 3), (4, 104)]
         .into_iter()
         .collect();
 
-    // After state keeps slot 0 == 0, updates slot 1 -> 201, deletes slot 2, keeps slot 3 == 3,
-    // updates overflow slot 4 -> 204, and inserts overflow slot 5 -> 205.
     let mut after_slots = SlotVersions::new(4);
     after_slots.insert(1, 201);
     after_slots.remove(2);
@@ -445,7 +440,6 @@ fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
     let ref_diff = RevisionDiff::from_revisions(Some(&before), Some(&after), Some(&head));
     let delta_diff = RevisionDiff::from_delta(&changed_delta, &after_slots, 4);
 
-    // Check against every slot id in 0..=5 via step_with_revisions on matching Topologies.
     let topo = Topology {
         edges: (0..=5)
             .map(|slot| Edge {

@@ -567,9 +567,6 @@ fn face_names_state_the_role_and_index_their_class_stores() {
         ))
     };
     for (face, role, index) in [
-        // A side swept from a sketch entity whose generator does not
-        // resolve keeps the entity's local id, so distinct sides stay
-        // distinct.
         (
             &[74, 7, STAMP, 0, 5][..],
             Some(GenerationRole::Side),
@@ -580,7 +577,6 @@ fn face_names_state_the_role_and_index_their_class_stores() {
             Some(GenerationRole::Side),
             Some(5),
         ),
-        // A cap: its end is the role, its region the index, zero included.
         (
             &[40, 7, STAMP, 0, 0, 0][..],
             Some(GenerationRole::Start),
@@ -591,11 +587,8 @@ fn face_names_state_the_role_and_index_their_class_stores() {
             Some(GenerationRole::End),
             Some(4),
         ),
-        // The four-word set names the producer and no role.
         (&[36, 7, STAMP, 0][..], None, None),
-        // A class whose fields' meaning is not established.
         (&[49, 7, STAMP, 0, 2, 0][..], other("sldprt:49"), None),
-        // A cap whose end is neither 0 nor 1 is no established cap.
         (&[40, 7, STAMP, 0, 2, 0][..], other("sldprt:40"), None),
     ] {
         let (ir, name) = face_name_of(face);
@@ -1636,7 +1629,6 @@ fn members_follow_the_features_they_pick() {
         </Keywords>"#,
     );
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    // Construction order already places the sketch before the extrude that picks it.
     assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
     let boss = picks(&timeline, "Boss", "Sketch1");
     let note = super::order::regeneration_order(&mut timeline, &boss, std::iter::empty());
@@ -1880,9 +1872,6 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         br#"<swSolidWorks><swModel swConfigurationName="Second"/></swSolidWorks>"#,
     ));
     let ir = decode(&source);
-    // The current state as `active_partition_bodies` falls back to it when
-    // the active partition is unresolved: every decoded body, so the other
-    // configuration's stored bodies are among the current ones.
     let every_body = ir
         .geometry
         .bodies

@@ -154,13 +154,8 @@ pub(super) fn validate_sketch_relations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Fi
 /// record of every sketch point, curve, and surface.
 pub(super) fn validate_sketch_geometry_identities(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
-    // First holder of each point identity, by incident-curve count.
     let mut sketch_point_identities = std::collections::HashMap::new();
     let mut sketch_geometry_records = HashSet::new();
-    // An unresolved owner is not one shared sketch. Enforce uniqueness only
-    // when the owning sketch reference is known. The center point of a fillet
-    // arc has one incident curve and repeats the identity of the filleted
-    // corner point, which has other incident curves.
     for point in &native.sketch_points {
         let duplicate = if let (Some(persistent_id), Some(owner_reference)) =
             (point.persistent_id(), point.owner_reference)
@@ -199,8 +194,6 @@ pub(super) fn validate_sketch_geometry_identities(ctx: &Ctx<'_, '_>, findings: &
             );
         }
     }
-    // Distinct curve records of one Sketch can carry one identity pair, so
-    // the pair is not checked for uniqueness.
     for curve in &native.sketch_curve_identities {
         if !sketch_geometry_records.insert((design_stream(&curve.id), curve.record_index)) {
             push_constant_finding(

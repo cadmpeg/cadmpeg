@@ -442,8 +442,6 @@ struct ActEntitySerde {
     channel_class_tail_offset: Option<u64>,
 }
 
-// The tail and its offset are stated together, so the refusal names which
-// half the document left unstated.
 cadmpeg_core::named_optional_field!(
     deserialize_channel_class_tail_offset,
     u64,

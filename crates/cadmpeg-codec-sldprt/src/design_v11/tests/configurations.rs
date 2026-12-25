@@ -1178,8 +1178,6 @@ fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
             true,
         ),
     ] {
-        // The base nodes bind what the configuration binds, and the active
-        // configuration has nodes of its own.
         let read = crate::design_read::DesignRead {
             nodes: vec![node(&own)],
             configuration_nodes: [("Default", &active), ("Large", &own)]

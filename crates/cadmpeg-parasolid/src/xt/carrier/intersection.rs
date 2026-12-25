@@ -610,8 +610,6 @@ fn scan_with_auxiliaries(
     } = maps;
     let referenced_curves = graph.referenced_curve_xmts();
     let mut result = CurveScan::default();
-    // Two framings of one physical record share its offset; one copy remains.
-    // Distinct records with one identity leave the identity unresolved.
     let mut records = BTreeMap::<u32, Vec<CompositeCurve>>::new();
     let mut order = Vec::new();
     for construction in constructions {
@@ -1104,8 +1102,6 @@ fn chart_source_records_from(
         if stream.get(tag..tag + 2) == Some(&[0, 40]) {
             if let Some((record, end)) = chart_source_record_at(layout, stream, tag, point_layout) {
                 out.push(record);
-                // A complete chart owns its counted point lane. Do not rescan
-                // bytes inside that lane as nested chart candidates.
                 tag = end;
                 continue;
             }
@@ -1425,8 +1421,6 @@ fn scan_support_uv_tags(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
         if stream.get(tag..tag + 2) == Some(&[0, 204]) {
             if let Some((record, end)) = support_uv_record_at(stream, tag) {
                 found.push(record);
-                // A complete counted UV lane owns its scalar payload. Do not
-                // rescan payload bytes as nested support arrays.
                 tag = end;
                 continue;
             }

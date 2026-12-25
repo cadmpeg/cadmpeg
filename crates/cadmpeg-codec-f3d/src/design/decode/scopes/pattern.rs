@@ -186,8 +186,6 @@ pub(super) fn lone_direction_two_record_loss(
     let [record] = construction.directions() else {
         return None;
     };
-    // At count one, a block without a payload V direction reads only when it
-    // names the record as the record of direction two.
     let assigned = construction.secondary_direction().is_some()
         || (construction.u_count() == 1 && construction.distribution().is_some());
     if construction.active_directions() != [false, true]
@@ -352,7 +350,6 @@ fn exact_pattern_direction_frame(
     let linked_unflagged = length == linked_extent::LEN;
     let linked_record = length == linked::LEN || linked_unflagged;
     let extent_form = length == compact_extent::LEN || linked_record;
-    // The typed spelling widens each reference before a field.
     let widened = |plain: usize| {
         let references = [
             compact::SELECTION_REFERENCE,
@@ -466,7 +463,6 @@ fn exact_pattern_direction_frame(
         displacement_offset: u64::try_from(start.checked_add(frame::DISPLACEMENT)?).ok()?,
         selection_identity: None,
     };
-    // `direction` admits the entity kinds of a linear direction.
     (circular_axis || direction.direction().is_some()).then_some(direction)
 }
 
@@ -774,8 +770,6 @@ fn exact_rectangular_pattern_distribution(
     /// Bytes a four-byte zero run after one body reference moves the fixed fields back.
     const FOUR_ZERO_SHIFT: usize = 4;
 
-    // With direction one at count one, the block names the direction-two record,
-    // or the payload states direction two by its V displacement alone.
     let first = directions.first().map(|direction| direction.record_index);
     let v_direction = first.filter(|_| {
         directions.len() == 1 && construction.u_count() == 1 && construction.v_count() > 1
@@ -902,7 +896,6 @@ fn exact_rectangular_pattern_distribution(
     {
         return None;
     }
-    // A symmetric byte other than 0 or 1 leaves the distribution unread.
     let flag = |offset: usize| {
         let at = start + form.prefix(offset);
         let value = match bytes.get(at)? {
@@ -1124,8 +1117,6 @@ fn exact_rigid_transform_candidates(
     const ONE_F64_LE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xF0, 0x3F];
     let last_exclusive = end.checked_sub(127)?;
     if start >= last_exclusive || end > bytes.len() {
-        // An exhaustive scan over this range finds nothing or aborts on its
-        // first out-of-bounds sixteen-lane read.
         return None;
     }
     let mut candidates = Vec::new();
@@ -1620,8 +1611,6 @@ fn exact_circular_pattern_axis(
     use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_axis;
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
 
-    // The linked form stores two references where the plain form stores two
-    // zero bytes.
     let link_shift = match paired_at.checked_sub(start)? {
         plain::LEN => 0,
         linked_axis::LEN => linked_axis::LEN - plain::LEN,

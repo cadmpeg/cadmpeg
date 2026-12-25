@@ -74,7 +74,6 @@ fn copy_list_at(bytes: &[u8], at: usize) -> Option<Vec<u32>> {
     let items = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let end = bytes.len().checked_sub(LIST_TRAILER_LEN)?;
     let mut next = at.checked_add(4)?.checked_add(LIST_GAP_LEN)?;
-    // An item takes at least 7 bytes.
     if items == 0 || items > end.checked_sub(next)? / (LIST_ITEM_FIXED + 1) {
         return None;
     }
@@ -361,15 +360,11 @@ const COPY_ROLE: u8 = 0x40;
 pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
     let mut live = BTreeSet::new();
     let mut repeated = BTreeSet::new();
-    // False once a layout, a copy list or a listed copy does not read: a
-    // reference that no read copy names can then still be a copy's.
     let mut complete = true;
     for pattern in cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(PATTERN_CLASS))
     {
-        // The layout states what the indices count, so without it no index
-        // repeats another.
         let layout = pattern_layout(cluster, types, &pattern).ok();
         complete &= layout.is_some();
         let circular = matches!(layout, Some(PatternLayout::Circular(_)));

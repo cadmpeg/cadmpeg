@@ -115,7 +115,6 @@ pub(crate) fn operands<'a>(
                 == type_id_string(crate::feature::PART_OPERATION_TYPE)
         })
         .ok_or(NativeReason::Slot(2))?;
-    // The face proof has no intersect case.
     let op = match BodyBoolean::from_code(code) {
         Some(op @ (BodyBoolean::NewBody | BodyBoolean::Cut | BodyBoolean::Join)) => op,
         Some(BodyBoolean::Intersect) | None => return Err(NativeReason::Operation),
@@ -318,8 +317,6 @@ pub(super) fn project(
         )
         .ok_or(NativeReason::Path)?;
     let result = index.result_model.ok_or(NativeReason::ResultTopology)?;
-    // A section of one whole circle keeps its form for a new body or a join,
-    // whatever the path.
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
     });

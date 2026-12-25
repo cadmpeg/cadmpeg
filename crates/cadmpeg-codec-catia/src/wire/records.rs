@@ -1009,7 +1009,6 @@ where
 {
     let mut records = Vec::new();
     for (source_index, extents) in sources.into_iter().enumerate() {
-        // Revalidate extents against this image before using their ranges.
         let mut source_ranges = Vec::new();
         for extent in extents {
             let range = extent.borrow().range();
@@ -1026,8 +1025,6 @@ where
             return Ok(records);
         };
         match stated_journal(&source, &journal_budget(&source), steps_address) {
-            // A frame outside the inventory keeps its place in the journal, and
-            // the allocation journal applies its step.
             Some(journal) => records.extend(
                 journal
                     .frames
@@ -1960,9 +1957,6 @@ mod width_token_admission_tests {
 
     #[test]
     fn width_four_allocation_record_continues_contiguous_journal() {
-        // Record 0: B2 (width 1, token 0x05 -> increment 1), empty payload.
-        // Record 1: B5 (width 4, flag 0x03, token 0x00_01_00_0c -> compact 3-byte u24 increment 0x00_01_00 = 256), empty payload.
-        // Record 2: B2 (width 1, token 0x05 -> increment 1), empty payload.
         let bytes = [
             0xb2, 0x03, 0x24, 0x00, 0x05, 0xb5, 0x03, 0x20, 0x00, 0x0c, 0x00, 0x01, 0x00, 0xb2,
             0x03, 0x5f, 0x00, 0x05,
@@ -1978,8 +1972,6 @@ mod width_token_admission_tests {
 
     #[test]
     fn suffixed_frame_continues_a_run_and_keeps_its_token() {
-        // Flag bit 0x08 adds two bytes after the header token. The lead byte
-        // counts them, so a one-byte token has the lead byte 0xb4.
         let suffixed = [0xb4, 0x0b, 0x5e, 0x01, 0x09, 0x70, 0x70, 0xaa];
         let next = [0xb2, 0x03, 0x5f, 0x00, 0x05];
         let bytes = [&[0xb2, 0x03, 0x24, 0x00, 0x05][..], &suffixed, &next].concat();
@@ -2008,7 +2000,6 @@ mod width_token_admission_tests {
             rest.extend_from_slice(&u32::try_from(version.len()).expect("length").to_le_bytes());
             rest.extend_from_slice(version.as_bytes());
         }
-        // The preface holds bytes that read as a closed frame.
         rest.extend_from_slice(&[0xb2, 0x03, 0x18, 0x00, 0x29, 0x17, 0x00]);
         rest.extend_from_slice(&[0xa8, 0x06, 0x7a, 1, 0, 0, 0]);
         rest.extend_from_slice(&u32::try_from(stated).expect("length").to_le_bytes());
@@ -2024,7 +2015,6 @@ mod width_token_admission_tests {
     fn stated_journal_extent_bounds_the_records_and_sets_the_address_origin() {
         let journal = [
             &[0xb2, 0x03, 0x27, 0x00, 0x05][..],
-            // A four-byte token with flag 0x13 keeps its step but no record.
             &[0xb5, 0x13, 0x5b, 0x00, 0x0c, 0x00, 0x01, 0x00],
             &[0xb2, 0x03, 0x5f, 0x00, 0x05],
         ]
@@ -2045,13 +2035,11 @@ mod width_token_admission_tests {
             addresses(&journal_source(&journal, journal.len(), &trailer)),
             [(0x27, Some(1)), (0x5f, Some(258))]
         );
-        // The first frame can also have a four-byte token.
         let wide_first = [&journal[5..], &journal[..5]].concat();
         assert_eq!(
             addresses(&journal_source(&wide_first, wide_first.len(), &trailer)),
             [(0x5f, Some(257)), (0x27, Some(258))]
         );
-        // A length that does not close on a frame leaves the source to the scan.
         assert_eq!(
             addresses(&journal_source(&journal, journal.len() - 1, &trailer))[0],
             (0x18, Some(10))
@@ -2065,7 +2053,6 @@ mod width_token_admission_tests {
         let mut preface = Vec::new();
         let journal = [0xb2, 0x03, 0x27, 0x00, 0x05].repeat(frames);
         for decoy in (0..decoys).rev() {
-            // A frame after the decoy steps over the rest of the preface.
             let rest = decoy * BLOCK + 11;
             preface.extend_from_slice(&[0xa8, 0x06, 0x7a, 1, 0, 0, 0]);
             let length = u32::try_from(5 + rest + journal.len() - 1).expect("length");
@@ -2079,7 +2066,6 @@ mod width_token_admission_tests {
         let mut bytes = vec![1];
         let remaining = u32::try_from(8 + preface.len() + journal.len()).expect("length");
         bytes.extend_from_slice(&remaining.to_le_bytes());
-        // Two empty version strings.
         bytes.extend_from_slice(&[0; 8]);
         bytes.extend_from_slice(&preface);
         bytes.extend_from_slice(&journal);
@@ -2121,7 +2107,6 @@ mod width_token_admission_tests {
     fn spanning_record_skips_interior_marker_and_preserves_journal() {
         let mut bytes = vec![0xb2, 0x03, 0x20, 0x01, 0x05, 0xaa];
         let spanning_start = bytes.len();
-        // Spanning A5_34 frame whose payload embeds a decoy `b2 03 5f 00 05` inside extent 1.
         let payload = [0x11, 0x22, 0xb2, 0x03, 0x5f, 0x00, 0x05, 0x33];
         bytes.extend_from_slice(&[0xa5, 0x03, 0x34]);
         bytes.extend_from_slice(
@@ -2131,7 +2116,7 @@ mod width_token_admission_tests {
         );
         bytes.push(0x05);
         bytes.extend_from_slice(&payload);
-        let split = spanning_start + 9; // splits inside payload before decoy
+        let split = spanning_start + 9;
         let after_start = bytes.len();
         bytes.extend_from_slice(&[0xb2, 0x03, 0x5f, 0x01, 0x05, 0xbb]);
 

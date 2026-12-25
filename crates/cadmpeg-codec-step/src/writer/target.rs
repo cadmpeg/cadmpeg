@@ -118,7 +118,6 @@ pub(crate) fn plan(
             bytes,
             outcome.census,
             WritePath::Synthesized {
-                // STEP has no retained image: a provided fidelity is never replayed.
                 consumption: Consumption::NotConsumed,
             },
             ArenaCoverage::Declared(coverage(schema)),
@@ -614,7 +613,6 @@ pub(crate) fn recover_tolerant_edges_overlay(
         .into_iter()
         .filter(|coedge| recovered_edges.contains(&coedge.edge))
         .collect::<Vec<_>>();
-    // The recovery adds a curve before the check above can reject it.
     let used: HashSet<_, FastBuildHasher> = edge_overrides
         .iter()
         .filter_map(cadmpeg_ir::topology::Edge::curve)

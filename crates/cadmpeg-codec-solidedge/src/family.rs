@@ -155,8 +155,6 @@ pub(crate) fn select(table: &[u8], named: &str) -> Option<Selection> {
             record_at(table, start, end)
         })
         .collect();
-    // The active record can be another one than the named one, so the named
-    // member needs only its name to read.
     let named_index = starts.iter().position(|&start| {
         name_at(table, start + family_member_header::LEN)
             .is_some_and(|(name, _)| name.eq_ignore_ascii_case(named))

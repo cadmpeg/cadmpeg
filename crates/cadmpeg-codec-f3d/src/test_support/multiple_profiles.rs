@@ -135,8 +135,6 @@ pub(crate) fn fixture_with_nested_records(
             tail[82] = 1;
             tail[83..87].copy_from_slice(&1u32.to_le_bytes());
             if tail_length == 82 {
-                // The 83-byte tail's fields with the later references one
-                // byte earlier.
                 let mut short = [0; 82];
                 short[0] = 1;
                 short[16..20].copy_from_slice(&0x41u32.to_le_bytes());

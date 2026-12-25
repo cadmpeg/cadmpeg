@@ -225,11 +225,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
-        // One loss counts the retained records, and the record of an untyped
-        // surface construction is one of them.
         AsmLoss::RecordRetained(_) | AsmLoss::SurfaceCacheUntyped { .. } => return None,
-        // The solved surface of each blend and the interval of each coedge are
-        // in the document. No code of this format counts unread record kinds.
         AsmLoss::SurfaceFieldsUnprojected { .. }
         | AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }

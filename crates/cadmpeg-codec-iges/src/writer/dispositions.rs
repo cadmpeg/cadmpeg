@@ -483,9 +483,6 @@ impl Held {
                 .filter_map(|id| sources.resolve(id))
                 .collect::<BTreeSet<_>>()
         };
-        // A vertex or edge list is stated again only by a written list of its
-        // type: a trimmed surface boundary states its curves with no list. A
-        // written Type 406 states only the names of the entity it names.
         for (index, entity) in entities.iter().enumerate() {
             if entity.type_code == 406 {
                 continue;
@@ -501,8 +498,6 @@ impl Held {
                 }
             }
         }
-        // A written analytic surface states its location and directions
-        // again when its emitted group holds a Type 116 or Type 123.
         let analytic = held
             .iter()
             .filter_map(|(sequence, indices)| {
@@ -529,8 +524,6 @@ impl Held {
                 }
             }
         }
-        // A written Type 406 Form 15 states each source name property of its
-        // owner whose value the decoder took as the owner's body or face name.
         for (index, entity) in entities.iter().enumerate() {
             if entity.type_code != 406 {
                 continue;
@@ -542,8 +535,6 @@ impl Held {
                 }
             }
         }
-        // A transformation is stated again as the placement of each written
-        // record that names it (§3.3: it drops with the records that use it).
         let mut pending = held.keys().copied().collect::<Vec<_>>();
         while let Some(sequence) = pending.pop() {
             let Some(record) = sources.records.get(&sequence) else {
@@ -792,9 +783,6 @@ fn display_drops(
             .get(&sequence)
             .and_then(|record| entity_type(record));
         let stated = source_display(record, &colors);
-        // The entity that carries the body or face of a source entity states
-        // its display fields. The curves of its boundary state it with the
-        // display fields of a curve.
         let presenting = holders
             .iter()
             .filter(|index| written.presented.contains_key(index))
@@ -1023,7 +1011,6 @@ struct AnalyticPointers {
 }
 
 fn analytic_surface_pointers(entity_type: i64, record: &[Token]) -> Option<AnalyticPointers> {
-    // The parameter index of each Type 123 pointer.
     let directions: &[usize] = match entity_type {
         190 => &[2, 3],
         192 => &[2, 4],

@@ -172,8 +172,6 @@ fn on_circle(
     if along <= sweep {
         return true;
     }
-    // Outside the sweep the distance to the arc is the distance to the
-    // nearer endpoint of the mathematical arc.
     let on_end = |theta: f64| {
         let x = center[0] + radius * theta.cos();
         let y = center[1] + radius * theta.sin();

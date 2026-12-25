@@ -289,7 +289,6 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         span = span.checked_sub(1).filter(|&span| span >= degree)?;
     }
     let scale = f64::from(u32::try_from(degree).ok()?);
-    // Only the slopes of the last level are derivatives of the full degree.
     let mut splines = vec![[1.0, 0.0]];
     for level in 1..=degree {
         let [mut carried, mut slope] = [0.0; 2];
@@ -405,7 +404,6 @@ fn fit<const V: usize, R: Fn(f64) -> Option<Point3>>(
 ) -> Option<NurbsSurface> {
     let mut u_points = first_points(u_breaks, division.first_spans)?;
     let mut v_points = v_breaks.to_vec();
-    // A refinement splits few spans, so most patches keep their poles.
     let mut settled = HashMap::<[u64; 4], BezierPatch<V>>::new();
     for _ in 0..=division.refinements {
         let cells = u_points

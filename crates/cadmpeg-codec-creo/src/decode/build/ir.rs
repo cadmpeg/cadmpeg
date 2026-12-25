@@ -433,7 +433,6 @@ fn transfer_display_tessellations(
             };
             TessellationMesh::ShadedStrips { strips }
         } else {
-            // An absent normal lane is an unshaded strip set.
             let Some(strips) = admitted_display_strips(positions, strip.strip_lengths()) else {
                 return Err(display_strip_error(
                     strip.offset,
@@ -643,8 +642,6 @@ pub(in super::super) fn build_ir(
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
     let mut source_carriers = SourceUnitCarriers::new(length_scale_mm);
-    // The native arenas restate scanned records for a design-depth reader; no
-    // stage of the decode reads them back, so a geometry decode omits them.
     let native_arenas = ctx.depth() >= DecodeDepth::Design;
     if native_arenas {
         emit_legacy_arenas(ctx, token, scan, &mut ir, &mut annotations)?;

@@ -139,7 +139,6 @@ fn a_placement_chain_composes_outermost_first() {
     else {
         panic!("the placed circle states a circle");
     };
-    // (1, 0, 0) -> (10, 21, 30) -> (-11, 30, 60).
     assert!(close(raw(placed.center().get()), [-11.0, 30.0, 60.0]));
     assert!(close(
         vector(*placed.frame().reference().as_raw()),
@@ -538,7 +537,6 @@ fn an_offset_support_stays_while_its_offset_is_written() {
 
     let mut ir = cube();
     let offset_over = |ir: &mut CadIr, ordinal: usize| {
-        // The writer omits an unreferenced sweep by a vector of this length.
         let sweep = ProceduralSurfaceId::mint(format!("test:model:sweep#{ordinal}"))
             .expect("identity grammar");
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -674,7 +672,6 @@ fn a_face_whose_construction_names_a_carrier_with_no_record_is_omitted() {
             ir.geometry.faces.len() - omitted,
             "case {position}"
         );
-        // The named carrier stays only where a record names it.
         let named = model
             .surfaces
             .iter()

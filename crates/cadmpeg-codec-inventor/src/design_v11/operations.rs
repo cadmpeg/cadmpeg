@@ -47,7 +47,6 @@ pub(super) fn project(
     if ir.model.product_definitions.is_empty() {
         return Ok(());
     }
-    // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let curves = reads.sketches.curve_entities();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));

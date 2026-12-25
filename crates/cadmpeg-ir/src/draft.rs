@@ -964,7 +964,6 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
                 Ok(accepted)
             },
         );
-        // A rejected candidate rolls back to the model these facts describe.
         match &result {
             Ok(Ok(_)) => self.state.admission = state,
             Ok(Err(_)) => self.state.admission = state.or(unused),
@@ -1607,7 +1606,6 @@ mod tests {
             .unwrap()
             .expect("suffix commit");
 
-        // Rolling the suffix back through an edit must forget exactly the suffix.
         let document = session.edit_appended_model(&checkpoint).unwrap();
         checkpoint.discard_appended(document).unwrap();
         assert!(session.contains(prefix).unwrap());

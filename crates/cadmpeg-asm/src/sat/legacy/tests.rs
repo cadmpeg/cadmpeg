@@ -490,7 +490,6 @@ fn legacy_tolerant_edges_normalize_base_fields_and_length_tolerance() {
             if version == 400 {
                 assert_eq!(record.chunk(4), Some(&Token::False));
                 assert_eq!(record.chunk(6), Some(&Token::False));
-                // An absent continuity field leaves the tolerance after sense.
                 assert_eq!(record.chunk(10), Some(&Token::Double(0.004)));
             } else {
                 assert_eq!(record.chunk(4), Some(&Token::Double(0.0)));

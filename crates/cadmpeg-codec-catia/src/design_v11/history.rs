@@ -527,7 +527,6 @@ impl Statements<'_, '_> {
             .current
             .map(|entity_id| member_feature_id(graph_offset, entity_id))
             .transpose()?;
-        // The count of members up to the in-work item's position.
         let mut in_work = None;
         let mut first = set.opens_empty;
         for item in &set.members {

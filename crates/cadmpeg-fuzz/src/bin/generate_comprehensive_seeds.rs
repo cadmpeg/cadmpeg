@@ -17,17 +17,9 @@ fn main() -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// F3D seeds
-// ============================================================================
-
 fn generate_f3d_seeds() {
     println!("f3d seeds already comprehensive, skipping regeneration");
 }
-
-// ============================================================================
-// SLDPRT seeds
-// ============================================================================
 
 fn generate_sldprt_seeds() -> Result<(), SeedError> {
     write_container_seeds("sldprt", || {
@@ -323,8 +315,6 @@ mod sldprt {
         b.extend(f64_array(0x80, knot_attr, &[0.0, 1.0])?);
         body.extend(b);
 
-        // The body this function just built carries the edge tag, so the
-        // patch applies to every body reaching here.
         if let Some(edge) = body.windows(2).position(|w| w == [0x00, 0x10]) {
             body[edge + 24..edge + 26].copy_from_slice(&170u16.to_be_bytes());
         }
@@ -376,8 +366,6 @@ mod sldprt {
         b.extend(f64_array(0x80, v_knot_attr, &[0.0, 1.0])?);
         body.extend(b);
 
-        // The body this function just built carries the bridge tag, so the
-        // patch applies to every body reaching here.
         if let Some(bridge) = body.windows(2).position(|w| w == [0x00, 0x0e]) {
             body[bridge + 26..bridge + 28].copy_from_slice(&180u16.to_be_bytes());
         }
@@ -398,8 +386,6 @@ mod sldprt {
     pub(super) fn triangle_with_line_curve() -> Vec<u8> {
         let mut body = triangle_body();
         body.extend(line_carrier(70, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-        // The body this function just built carries the edge tag, so the
-        // patch applies to every body reaching here.
         if let Some(edge) = body.windows(2).position(|w| w == [0x00, 0x10]) {
             body[edge + 24..edge + 26].copy_from_slice(&70u16.to_be_bytes());
         }
@@ -446,10 +432,6 @@ mod sldprt {
         }
     }
 }
-
-// ============================================================================
-// CATIA seeds - comprehensive
-// ============================================================================
 
 fn generate_catia_seeds() -> Result<(), SeedError> {
     write_container_seeds("catia", || {
@@ -583,10 +565,6 @@ mod catia {
     }
 }
 
-// ============================================================================
-// CREO seeds - comprehensive
-// ============================================================================
-
 fn generate_creo_seeds() -> Result<(), SeedError> {
     write_container_seeds("creo", || {
         Ok(vec![
@@ -627,10 +605,6 @@ mod creo {
         build_prt("c", &[("VisibGeom", payload)])
     }
 }
-
-// ============================================================================
-// NX seeds - comprehensive
-// ============================================================================
 
 fn generate_nx_seeds() -> Result<(), SeedError> {
     write_container_seeds("nx", || {

@@ -397,7 +397,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         Ok(Some(out))
     }
 
-    // With POINT false, only the returned derivatives are meaningful.
     fn sample<const POINT: bool>(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
         if let (Some(column), Chart::Canal(canal)) = (&self.canal, self.chart) {
             return Ok(column.partials(canal, s));
@@ -444,7 +443,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         {
             return Ok(None);
         }
-        // Account for the span scan even when a later span requires quadrature.
         eval.charge(isoline.controls.len())?;
         Ok(Some(AffineColumn { isoline }))
     }
@@ -943,8 +941,6 @@ impl<'a> Isoline<'a> {
             }
             eval.charge((self.degree + 1) * (self.degree + 2))?;
             if self.kind != ControlKind::Rational {
-                // Four basis terms, each at most two in magnitude, cannot
-                // overflow a sum of controls bounded by MAX/16.
                 let need_point = POINT
                     || self.kind != ControlKind::PolynomialBounded
                     || values[..=self.degree].iter().any(|value| value.abs() > 2.0);
@@ -1297,9 +1293,6 @@ fn span_basis_of(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis>
                 let inverse = 1.0 / denominator;
                 basis[r].map(|coefficient| coefficient * inverse)
             };
-            // The basis times `fraction(span + r + 1) - τ` joins the
-            // saved term; the saved term is the basis times
-            // `τ - fraction(span + 1 - j + r)`.
             let (right, left) = (fraction(span + r + 1), fraction(span + 1 - j + r));
             let mut next = saved;
             for power in 0..4 {
@@ -1373,7 +1366,6 @@ impl SpanPower {
         let mut point = [[0.0; 4]; 4];
         let mut partial = [[0.0; 4]; 4];
         if rational {
-            // Homogeneous lanes less the reference point at their weight.
             let less_reference = |lanes: [f64; 4], weight: f64| {
                 [
                     lanes[0] - weight * reference[0],
@@ -1938,9 +1930,6 @@ impl AffineSpan {
         );
         let along = Vector3::new(rise.x / wide, rise.y / wide, rise.z / wide);
         let placed = isoline.placement;
-        // Bound the products before cancellation in the rational derivative
-        // and the cross product. The squared Frobenius norm of the linear
-        // placement is 3 scale². The point bound includes translation.
         let local = point.x.abs() + point.y.abs() + point.z.abs() + l1(rise);
         let derivative = l1(across_at) + l1(turn) + local * (partial_weight / weight).abs();
         let normal_scale = 3.0 * placed.scale * placed.scale * l1(along) * derivative;
@@ -3473,8 +3462,6 @@ impl PcurveSpanPower {
             along[power][1] = order * point[power + 1][1];
         }
 
-        // Convert conservative L1 basis + Horner coefficient bounds directly
-        // into absolute rounding error bounds (eps-scaled, no FMA).
         let mut p_err = [0.0_f64; 2];
         let mut d_err = [0.0_f64; 2];
         for lane in 0..2 {
@@ -3839,8 +3826,6 @@ impl CurveSpanPower {
             }
         }
 
-        // Convert conservative L1 basis + Horner coefficient bounds directly
-        // into absolute rounding error bounds (eps-scaled, no FMA).
         let mut p_err = [0.0_f64; 4];
         let mut d_err = [0.0_f64; 4];
         for lane in 0..4 {
@@ -4656,7 +4641,6 @@ fn basis_sized<const N: usize>(
     let mut left = [0.0; N];
     let mut right = [0.0; N];
     let mut last_ratios = [0.0; N];
-    // Each entry of the previous degree has one reader. Replace it in place.
     let mut row = [0.0; N];
     row[0] = 1.0;
     for j in 1..=p {
@@ -4936,9 +4920,6 @@ mod tests {
             [0.0, 0.0, 1.0, 7.5],
         ])
         .unwrap();
-        // The largest difference relative to the vector, near the origin and
-        // far from it, where the basis evaluation keeps a rounding error of
-        // the distance in its partials.
         let mut largest = [0.0_f64; 2];
         let mut checked = 0;
         for case in 0..3000 {
@@ -5211,7 +5192,6 @@ mod tests {
     #[test]
     fn affine_errors_cover_trimmed_spans_and_signed_flux_in_both_directions() {
         use super::{AffineColumn, ControlKind, Isoline, Point3, Portable};
-        // S(t, u) = (t, u, t u/8 + 3) at u = 0, with a repeated knot.
         let mut controls = super::Controls::new(4);
         let mut across = super::Controls::new(4);
         for t in [0.0, 0.5, 0.5, 1.0] {
@@ -5610,7 +5590,6 @@ mod tests {
             }
         }
 
-        // A batch that the slice cannot pay falls back without charging.
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
             &ir.geometry.surfaces[0].geometry
         else {
@@ -5770,7 +5749,6 @@ mod tests {
             }
         }
 
-        // 1. Const-degree Cox-de Boor basis_order::<N, P> (P = 1..=5) vs reference basis_sized.
         for (p, n) in [(1_usize, 2_usize), (2, 3), (3, 4), (4, 5), (5, 6)] {
             for periodic in [false, true] {
                 let count = p + 4;
@@ -5836,7 +5814,6 @@ mod tests {
             }
         }
 
-        // 2. Fixed-degree contract_surface_partials_fixed and direct pole-grid Isoline::new.
         let ctx = service_context();
         let pass = PassAllowance::new(1 << 28);
         let slice = pass.face_slice();
@@ -5994,7 +5971,6 @@ mod tests {
                         assert_eq!(via_hint.du.y.to_bits(), generic.du.y.to_bits());
                         assert_eq!(via_hint.dv.z.to_bits(), generic.dv.z.to_bits());
 
-                        // Isoline::new vs dynamic surface.pole(row, j) / surface.weight(row, j) loop.
                         for offset_distance in [None, Some(0.5)] {
                             let iso = Isoline::new(
                                 &eval,
@@ -6227,7 +6203,6 @@ mod tests {
                             "{label} t={t}: rel={err} got={got} want={want}"
                         );
                     }
-                    // The point-only path matches pcurve_uv within the tolerance.
                     let fast_uv = pcurve_fast_eval(&eval, geometry, t, false, &mut cache)
                         .expect("fast uv")
                         .expect("fast uv hit")
@@ -6250,8 +6225,6 @@ mod tests {
         }
         assert!(max_rel <= 1.0e-12, "max_rel={max_rel}");
 
-        // An equal-weight rational pcurve and a translated rational pcurve
-        // fall back cleanly with zero charge.
         let fallback_cases = [
             PcurveGeometry::Nurbs {
                 nurbs: PcurveNurbs::new(
@@ -6311,7 +6284,6 @@ mod tests {
             assert_eq!(eval.work.slice().consumed(), before_fb);
         }
 
-        // High weight ratio (> 64) falls back cleanly with zero charge.
         let high_weight = PcurveGeometry::Nurbs {
             nurbs: PcurveNurbs::new(
                 2,
@@ -6345,7 +6317,6 @@ mod tests {
         );
         assert_eq!(eval.work.slice().consumed(), before_hw);
 
-        // Degree > 3 falls back cleanly with zero charge.
         let deg4 = PcurveGeometry::Nurbs {
             nurbs: PcurveNurbs::new(
                 4,
@@ -6364,7 +6335,6 @@ mod tests {
             .expect("d4 ok")
             .is_none());
 
-        // A slice that cannot pay one sample runs out.
         let pass_tight = PassAllowance::with_limits(1 << 26, 1, 1 << 20);
         let slice_tight = pass_tight.face_slice();
         let eval_tight = Eval {
@@ -6424,7 +6394,6 @@ mod tests {
             work: &slice,
         };
 
-        // Test CurveSpanPower for polynomial and rational degree-3 curves.
         let poly_curve = NurbsCurve::new(
             3,
             vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0],
@@ -6513,9 +6482,6 @@ mod tests {
             }
         }
 
-        // Translated rational degree-1 3D curve must be rejected by the
-        // reference-scale guard so `nurbs_curve_point_and_tangent_cached`
-        // falls back cleanly to `nurbs_curve_point_and_tangent_fast`.
         let translated_rat_curve = NurbsCurve::new(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
@@ -6578,7 +6544,6 @@ mod tests {
             tfp.x
         );
 
-        // Verify CurveSpanPower::sample_speeds_batch is bit-identical to scalar tangent norm.
         for curve in [&poly_curve, &rat_curve] {
             for placement in [Placement::identity(), placed] {
                 let power = CurveSpanPower::of(curve, 3).expect("span 3 power");
@@ -6596,7 +6561,6 @@ mod tests {
                 }
             }
         }
-        // Strictly monotone cubic curve must hit the batched speed path.
         let mono_curve = NurbsCurve::new(
             3,
             vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -6621,7 +6585,6 @@ mod tests {
             assert_eq!(speed.to_bits(), placed.vector(tangent).norm().to_bits());
         }
 
-        // Verify SpanPower::sample_batch::<15> and <7> are bit-identical to scalar sample.
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
             &ir.geometry.surfaces[0].geometry
         else {
@@ -6653,8 +6616,6 @@ mod tests {
             assert_eq!(norms_fast[i].to_bits(), ref_norm.to_bits());
         }
 
-        // Verify K ∈ {2, 3, 4, 5, 6, 8} dispatch in sample_span_partials_into
-        // and fused sample_span_orientation_flux match scalar evaluation bit-for-bit.
         let origin = Point3::new(-3.0, 2.0, -5.0);
         let all_xs = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40];
         let mut buf = [super::Partials {
@@ -6692,8 +6653,6 @@ mod tests {
             }
         }
 
-        // A range-restricted isoline contracts and charges fewer poles, and
-        // evaluates bit-identically inside the restricted range.
         let mut multi_builder = Builder::new();
         let multi_rows: Vec<Vec<([f64; 3], f64)>> = (0..7)
             .map(|i| {
@@ -6756,7 +6715,6 @@ mod tests {
                 assert_eq!(got.du.x.to_bits(), want.du.x.to_bits());
                 assert_eq!(got.dv.z.to_bits(), want.dv.z.to_bits());
             }
-            // Outside the restricted range falls back cleanly via chart.partials.
             let outside = sub.partials(&eval, 0.1).unwrap();
             let expected_outside = full.partials(&eval, 0.1).unwrap();
             assert!(rel_err(outside.point.x, expected_outside.point.x) <= 1.0e-12);

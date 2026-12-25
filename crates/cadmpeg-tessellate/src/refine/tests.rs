@@ -103,8 +103,6 @@ fn a_triangle_against_the_surface_normal_folds_the_mesh() {
         Point3::new(0.0, 1.0, 0.0),
     ]);
     assert!(!flat.folded());
-    // The fourth corner lands across the diagonal, turning the second
-    // triangle over.
     let folded = square(vec![
         Point3::new(0.0, 0.0, 0.0),
         Point3::new(1.0, 0.0, 0.0),
@@ -228,7 +226,6 @@ fn the_flip_test_agrees_with_the_summed_angles() {
         }
     };
     let threshold = std::f64::consts::PI + FLIP_SLACK_SINE;
-    // A linear congruential sequence keeps the corners reproducible.
     let mut state = 0x2545_f491_4f6c_dd1d_u64;
     let mut next = || {
         state = state

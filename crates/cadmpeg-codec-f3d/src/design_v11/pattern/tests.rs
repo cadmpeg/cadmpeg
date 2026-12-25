@@ -215,7 +215,6 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
         crate::test_support::design_facts::scalar(&edited, &dimension),
         5.0
     );
-    // Two parameters of one owner record bind neither.
     let mut duplicate = parameters[0].clone();
     duplicate.id =
         cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
@@ -474,12 +473,10 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
         targets([None, None], 8),
         ([native(), native()], true, false)
     );
-    // The Z axis does not lie along the X direction.
     assert_eq!(
         targets([Some(42), Some(41)], 8),
         ([native(), axis(PrincipalEntity::YAxis)], true, true)
     );
-    // The XY plane is no axis, and identity 39 is no origin entity.
     assert_eq!(
         targets([Some(43), Some(39)], 8),
         ([native(), native()], true, false)
@@ -489,8 +486,6 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
         targets([Some(40), Some(41)], 16),
         ([native(), native()], true, false)
     );
-    // A pick that its operand names keeps its target, and no axis of the
-    // selection identity is weighed against it.
     let named = |identities| {
         direction_targets(
             identities,
@@ -706,9 +701,7 @@ fn skipped(counts: [u32; 2], symmetric: bool, keys: Vec<u32>) -> Vec<Vec<i32>> {
 
 #[test]
 fn a_suppressed_instance_is_skipped_at_its_steps_from_the_seed() {
-    // Keys 5 and 13 are the positions [1, 1] and [2, 2].
     assert_eq!(skipped([3, 3], false, vec![5, 13]), [[1, 1], [2, 2]]);
-    // Position 2 of a symmetric direction is one step against it.
     assert_eq!(skipped([3, 3], true, vec![5, 13]), [[1, 1], [-1, 2]]);
 }
 
@@ -836,7 +829,6 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
         let stated = document(scope.clone())
             .occurrences(&["seed", "a", "b"])
             .stated();
-        // The second direction has count one and stores no record.
         assert!(!stated.marked && !stated.lost("a direction"));
         let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
             panic!("component pattern");
@@ -852,7 +844,6 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             path.0[0].occurrence,
             StepRef::Occurrence(occurrence("seed"))
         );
-        // The second position of a symmetric run lies against the direction.
         let second = if symmetric { -1 } else { 2 };
         assert_eq!(
             pattern

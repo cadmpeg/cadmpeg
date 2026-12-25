@@ -46,7 +46,6 @@ fn an_object_material_is_on_the_appearances_of_that_object_only() {
     };
     assert_eq!(named("Body face"), [Some(STORED)]);
     assert_eq!(named("Pad face"), [Some(STORED); 6]);
-    // A datum plane stores no material.
     assert_eq!(named("XY_Plane face"), [None]);
 }
 

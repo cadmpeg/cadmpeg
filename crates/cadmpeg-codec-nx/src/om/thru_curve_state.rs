@@ -55,7 +55,6 @@ impl<T> ThruCurveBranchItems<T> {
         }
     }
 
-    // Names follow the ordered source slots in this fixed-width lane.
     #[allow(clippy::many_single_char_names)]
     #[cfg(test)]
     pub(crate) fn state_lane(&self) -> Vec<u8> {

@@ -19,7 +19,6 @@ fn plane_with(values: &[u8], after: &[u8]) -> Vec<u8> {
     bytes.extend([0; 41]);
     put_u32(&mut bytes, 101);
     put_u32(&mut bytes, 303);
-    // The valued lead: no `-12345` run, four zero bytes at +42 and a version at +46.
     let mut lead = vec![0; 66];
     lead[46..50].copy_from_slice(&7000_u32.to_le_bytes());
     bytes.extend(lead);

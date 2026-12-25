@@ -300,9 +300,7 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
             EntityRef::Body(BodyId::mint("f3d:brep:entity#6").unwrap()),
         ])
     );
-    // Missing one of the two bodies leaves the pick completely unbound.
     assert_eq!(run(&["f3d:brep:entity#5"], two_nodes), None);
-    // Two nodes referencing the same slot stay unbound.
     let dup_nodes = vec![
         DesignCombineBodyNode {
             record_index: 31,
@@ -323,7 +321,6 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
 
 #[test]
 fn a_browser_node_confirms_one_of_two_disputed_bodies() {
-    // The creating state inserts body 5 beside body 6, so the node names body 5.
     let run = |recipe: i64, disputed: i64, node: bool| {
         let creator = with_states(scope_at(DesignFeatureKind::Extrude, CREATOR), 1, 0);
         let consumer = with_states(scope_at(DesignFeatureKind::ReverseNormal, SCOPE), 2, 1);

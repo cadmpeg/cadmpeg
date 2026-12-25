@@ -628,8 +628,6 @@ fn parse_with_layout(
     {
         return None;
     }
-    // Eight zero bytes, a counted run of references (empty in most scopes) and
-    // the three state bytes of the feature precede the tail reference.
     fields.zero(8)?;
     let tail_link_count = Located {
         offset: u64_from_index(fields.view.position()),
@@ -709,8 +707,6 @@ fn parse_with_layout(
                     return None;
                 }
                 fields.reference()?;
-                // Two zero bytes, or a closing reference to the scope itself and
-                // one zero byte.
                 let closing = if fields.view.position().checked_add(2) == Some(end) {
                     fields.zero(2)?;
                     0
@@ -1029,8 +1025,6 @@ fn alignment_layout_with_layout(
     if scope.reference_count_offset() != start.checked_add(u64_from_index(reference_count))? {
         return None;
     }
-    // A closing reference to the scope replaces one of the two closing zero
-    // bytes; the tail length says whether it is there.
     let tail_length = usize::try_from(
         scope
             .paired_byte_offset()

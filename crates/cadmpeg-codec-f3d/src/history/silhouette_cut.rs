@@ -219,8 +219,6 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
             (apex, across(axis, slope.mul_add(slope, 1.0)))
         }
         HistoricalFaceSurface::Sphere(sphere) => (sphere.center().get(), direction),
-        // Along the axis the outline is the two equators. Along another
-        // direction the outline of a whole ring lies in no one plane.
         HistoricalFaceSurface::Torus(torus) => {
             let axis = Vector3::from(*torus.frame().axis());
             if direction.cross(axis).norm() > EPS_SILHOUETTE_OUTLINE_SINE {

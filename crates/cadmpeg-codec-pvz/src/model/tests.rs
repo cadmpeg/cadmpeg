@@ -246,8 +246,6 @@ fn exponential_instancing_stops_at_the_occurrence_limit() {
         codes(&losses),
         [cadmpeg_ir::unknown::part::record_undecoded_kind()]
     );
-    // The walk stops at the last child of B, the occurrence that would hold
-    // id `LIMIT`; the later children of A would hold the ids after it.
     assert_given_up(&losses[0], LIMIT, LIMIT + 1..2 * LIMIT);
 }
 
@@ -400,7 +398,6 @@ fn roots_count_toward_the_occurrence_limit() {
 #[test]
 fn the_document_root_over_several_leaf_tops_is_charged_once() {
     let tops = structure(vec![definition("A", &[]), definition("B", &[])]);
-    // Two definitions, the two occurrences placing them, and the document.
     let expand_within = |max_entities| {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
@@ -439,7 +436,6 @@ fn retained_refusal(result: &Result<(), CodecError>) -> bool {
 #[test]
 fn a_shared_name_is_charged_each_time_it_enters_the_model() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    // One charge of the name fits the retained allowance, and two do not.
     let length = usize::try_from(ctx.retained_bytes_available() / 2 + 1).unwrap();
     let name: Rc<str> = "N".repeat(length).into();
     let shared: Vec<_> = (0..2)

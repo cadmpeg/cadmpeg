@@ -179,8 +179,6 @@ struct OneBasedTriangles<'a>(&'a [[u32; 3]]);
 
 impl Serialize for OneBasedTriangles<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // `try_new` refuses a zero index and stores `index - 1`, so a stored
-        // index is at most `u32::MAX - 1` and the restated index fits.
         serializer.collect_seq(
             self.0
                 .iter()

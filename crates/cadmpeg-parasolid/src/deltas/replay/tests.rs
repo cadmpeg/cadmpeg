@@ -634,8 +634,6 @@ fn every_state_writes_as_a_partition_that_reads_back_to_its_nodes() {
 
 #[test]
 fn a_state_writes_the_same_bytes_after_earlier_states_wrote_its_images() {
-    // P10 holds a different image at each of the marks D, C and B; A is the
-    // empty initial mark.
     const D: Mark = Mark {
         xmt: 99,
         preceding: 100,

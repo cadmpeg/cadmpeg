@@ -126,7 +126,6 @@ fn back_referenced_plane_object_binds_the_profile() {
         ),
         Some((datum_frame(), PlaneBinding::Stored))
     );
-    // Every pointer of the profile naming the same object binds it.
     assert_eq!(
         bind(
             &payload,
@@ -150,17 +149,13 @@ fn unsettled_plane_pointers_keep_the_assumed_binding() {
     let interval = [datum.0, start, end];
     let assumed = Some((datum_frame(), PlaneBinding::Borrowed { own_records: false }));
     for pointers in [
-        // Read outside the profile object.
         vec![pointer(start - 1, Some(front)), pointer(end, Some(front))],
-        // A null pointer, or one naming an object the walk did not read.
         vec![pointer(start + 8, None)],
         vec![pointer(start + 8, Some(front)), pointer(start + 16, None)],
-        // Two objects.
         vec![
             pointer(start + 8, Some(front)),
             pointer(start + 16, Some(datum)),
         ],
-        // An object whose own bytes hold no plane record.
         vec![pointer(start + 8, Some((start, end)))],
     ] {
         assert_eq!(
@@ -264,13 +259,11 @@ fn feature_number_of_the_named_object_names_the_plane() {
             PlaneBinding::Stored
         ))
     );
-    // A feature number no plane of the lane has, or none.
     assert_eq!(
         bind(&payload, &frames, &[named(Some(77))], interval),
         borrowed
     );
     assert_eq!(bind(&payload, &frames, &[named(None)], interval), borrowed);
-    // A record the object holds decides over its feature number.
     let pointer = SketchPlanePointer {
         site: start + 8,
         plane: Some(PlaneObject {

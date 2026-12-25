@@ -77,8 +77,6 @@ fn part((major, minor): (f64, f64), bands: &[Band]) -> String {
     for band in bands {
         let radius = band.radius((major, minor));
         let mut bounds = Vec::new();
-        // The natural normal points away from the axis on the outer sheet and
-        // toward it on the inner sheet; each bound keeps the band on its left.
         let (lower, upper) = if band.outer {
             (".T.", ".F.")
         } else {
@@ -190,8 +188,6 @@ fn assert_selects(band: Band) {
         panic!("one body row");
     };
     let area = body.area().as_ref().expect("area row");
-    // A measurer without trimmed spindle sheet domains refuses the region
-    // domain; every other measurer meets the closed form.
     let Some(area) = area.measured() else {
         assert!(
             format!("{area:?}").contains("region.domain-unsupported"),

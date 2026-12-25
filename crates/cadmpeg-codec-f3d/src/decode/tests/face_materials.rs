@@ -174,8 +174,6 @@ fn a_painted_face_of_a_copied_body_takes_no_colour_of_the_other_body() {
     let blue = assignment(FACE_GUID, VISUAL).color;
     for (own, other) in [(red(), blue), (None, blue), (red(), None)] {
         for (token, other_token) in [(VISUAL, REVISION), (VISUAL, VISUAL)] {
-            // The appearance has no colour, so the default colour of the own
-            // entry defers to another entry with that appearance.
             let expected = own.or(other.filter(|_| token == other_token));
             let mut entries = vec![
                 FaceAppearanceAssignment {
@@ -318,14 +316,12 @@ fn an_own_entry_without_a_colour_and_an_asset_yields_to_another_entry() {
             assert_ambiguous(&losses, &["selects no decoded appearance"]);
         }
     }
-    // Of two entries of the common form, the colour alone holds.
     let (visual, color, losses) = resolved(&[
         entry(own_body(), MISSING, None),
         entry(other_body("other"), VISUAL, blue),
     ]);
     assert_eq!((visual, color), (None, blue));
     assert_ambiguous(&losses, &["was not selected"]);
-    // The colour of the own entry holds without its asset.
     let (visual, color, losses) = resolved(&[
         entry(own_body(), MISSING, red()),
         entry(other_body("other"), VISUAL, blue),
@@ -349,8 +345,6 @@ fn an_own_entry_holds_over_one_whose_token_differs_in_letter_case() {
     let lower = "abcdef01-2222-3333-4444-555555555555";
     let upper = "ABCDEF01-2222-3333-4444-555555555555";
     let blue = Color::new(0.0, 0.0, 1.0, 1.0);
-    // The other entry can store a colour that an own asset without one would
-    // take from an entry with its token.
     for (asset_color, other_color) in [(blue, None), (blue, red()), (None, red())] {
         for common_form in [true, false] {
             let mut entries = [

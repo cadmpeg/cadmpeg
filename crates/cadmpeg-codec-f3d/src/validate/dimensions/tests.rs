@@ -189,7 +189,6 @@ fn annotation_after_parameter_uses_its_physical_interval() {
         });
     }
 
-    // The frame ends before the owner, and no parameter or scope precedes it.
     let unscoped = crate::design::test_support::typed_dimension_frame::unscoped_owner(
         OWNER,
         500,

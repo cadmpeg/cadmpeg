@@ -275,7 +275,6 @@ fn rows_between(payload: &[u8], start: usize, end: usize) -> Vec<RelationRow> {
 pub(crate) fn lane_tables(payload: &[u8]) -> Vec<SketchTable> {
     let markers = marker_offsets(payload);
     let mut sketches: Vec<SketchTable> = Vec::new();
-    // The marker index of each sketch's last record.
     let mut last_records: Vec<usize> = Vec::new();
     let mut index = 0;
     while index < markers.len() {
@@ -468,9 +467,6 @@ fn tag_kinds_with_declarations<'a>(
         .map(|(lane, _, _)| *lane)
         .collect::<HashSet<_>>();
     if declared.is_empty() || lanes_declaring.len() != 1 {
-        // With no single-lane declaration order to contradict it, the one
-        // unknown tag left is the point's. Where an order exists, only the
-        // order assigns: elimination can contradict it.
         if unknown.len() == 1 {
             if let Some(&tag) = unknown.iter().next() {
                 kinds.insert(HandleTag::Class(tag), ArrayKind::Point);
@@ -928,8 +924,6 @@ pub(super) fn project_relation_tables_with_cache(
             .iter()
             .map(|marker| (marker.offset(), marker))
             .collect::<HashMap<_, _>>();
-        // A configuration lane repeats the sketches of the same features, so the
-        // sketch of a feature is read from this lane's own entities first.
         let mut lane_sketches = HashMap::<&str, BTreeMap<&SketchId, usize>>::new();
         for marker in &lane.sketch_entities {
             if let (Some(feature), Some(entity)) = (
@@ -1003,8 +997,6 @@ pub(super) fn project_relation_tables_with_cache(
                     },
                     _ => continue,
                 };
-                // A feature that keeps a profile-stream sketch beside its
-                // unbound marker reading keeps its relations on that sketch.
                 let bound = sketches_by_feature.get(feature).copied();
                 let lane_sketch = lane_sketches
                     .get(feature)

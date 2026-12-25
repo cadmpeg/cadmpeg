@@ -64,7 +64,6 @@ fn a_lane_that_holds_the_face_or_one_neighbour_fits() {
 
 #[test]
 fn a_face_set_fits_as_one_region() {
-    // The back 30 touches the bottom 40 but not the front 20.
     assert_eq!(fit(&[20], &[&[30]]), LaneFit::Apart(0));
     assert_eq!(fit(&[20, 40], &[&[30]]), LaneFit::Touches);
 }
@@ -83,7 +82,6 @@ fn negative_design_references_take_no_part() {
     let mut operand = operand(&[&[10], &[20]]);
     operand.recipe_references[0].design_reference = -1;
     assert_eq!(fit_of(&operand, &[40]), LaneFit::Touches);
-    // A negative reference that names a face leaves its lane unread.
     operand.recipe_references[0].design_reference = 0;
     assert_eq!(fit_of(&operand, &[40]), LaneFit::Apart(0));
     let mut named = operand.clone();
@@ -191,7 +189,6 @@ fn a_withdrawal_keeps_its_faces_by_operand() {
     let mut withdrawals = Withdrawals::default();
     check_fallback_faces(&mut operand, &topology, &mut queries, &mut withdrawals);
     assert!(withdrawals.withdrew(&operand));
-    // A later face must hold no withdrawn face and touch the lane of 40.
     assert!(!withdrawals.admits(&operand, &[60, 20], &topology, &mut queries));
     assert!(!withdrawals.admits(&operand, &[60], &topology, &mut queries));
     assert!(withdrawals.admits(&operand, &[20], &topology, &mut queries));
@@ -206,17 +203,14 @@ fn a_withdrawal_keeps_its_faces_by_operand() {
 fn a_group_member_needs_its_own_face_to_touch_its_lanes() {
     let topology = box_topology();
     let mut queries = TopologyQueryCache::default();
-    // The back 30 touches the top 10 but not the front 20.
     let mut withdrawn = operand(&[&[30]]);
     withdrawn.resolved_face_slots = vec![60];
     let mut withdrawals = Withdrawals::default();
     check_fallback_faces(&mut withdrawn, &topology, &mut queries, &mut withdrawals);
     let mut other = operand(&[&[30]]);
     other.id = "another operand".into();
-    // Only the other member's face touches the withdrawn member's lane.
     assert!(!withdrawals.admits_pairs(&[(&withdrawn, 20), (&other, 10)], &topology, &mut queries));
     assert!(withdrawals.admits_pairs(&[(&withdrawn, 10), (&other, 20)], &topology, &mut queries));
-    // The group may not hand the withdrawn face to another member.
     assert!(!withdrawals.admits_pairs(&[(&withdrawn, 10), (&other, 60)], &topology, &mut queries));
 }
 
@@ -231,7 +225,6 @@ fn parsed_structure(fields: &[i32]) -> crate::records::topology::face::DesignFac
 #[test]
 fn a_node_without_a_parsed_structure_names_no_lane() {
     use crate::records::topology::face::DesignFaceRecipeNode;
-    // Lanes 0 and 1 touch the top 10; lane 2 names the bottom 40.
     let mut operand = operand(&[&[20], &[30], &[40]]);
     assert_eq!(fit_of(&operand, &[10]), LaneFit::Apart(2));
     let structure = parsed_structure(&[
@@ -257,7 +250,6 @@ fn a_node_without_a_parsed_structure_names_no_lane() {
 #[test]
 fn a_one_clause_node_names_its_lanes() {
     use crate::records::topology::face::DesignFaceRecipeNode;
-    // Lanes 0 and 1 touch the top 10; lane 2 names the bottom 40.
     let two_clause = parsed_structure(&[
         0, -1, 1, -1, 2, -1, 3, 0, -1, 1, -1, 1, -1, 0, 0, -1, 3, 0, -1, 1, -1, 1, -1, 0, 0, -1,
     ]);
@@ -280,7 +272,6 @@ fn a_one_clause_node_names_its_lanes() {
 fn the_nodes_of_a_recipe_share_one_numbering_of_its_operands() {
     use crate::records::topology::face::DesignFaceRecipeNode;
     let structure = parsed_structure(&[2, -1, 2, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1]);
-    // Every node names all three lanes; lane 2 names the bottom 40.
     let mut operand = operand(&[&[20], &[30], &[40]]);
     operand.recipe_nodes = (0..3)
         .map(|ordinal| DesignFaceRecipeNode {
@@ -299,7 +290,6 @@ fn the_nodes_of_a_recipe_share_one_numbering_of_its_operands() {
 #[test]
 fn a_parsed_node_with_an_ordinal_outside_the_operands_names_no_lane() {
     use crate::records::topology::face::DesignFaceRecipeNode;
-    // Lane 0 touches the top 10; lane 1 names the bottom 40.
     let mut operand = operand(&[&[20], &[40]]);
     assert_eq!(fit_of(&operand, &[10]), LaneFit::Apart(1));
     let structure = parsed_structure(&[2, -1, 2, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1]);

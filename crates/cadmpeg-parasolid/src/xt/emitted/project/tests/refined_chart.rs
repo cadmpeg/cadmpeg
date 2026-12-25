@@ -139,8 +139,6 @@ fn charted_quarter_circle() -> ProjectedBrep {
             tolerance: None,
         });
     }
-    // The ends lie a little off the arc-length parameters of the vertices,
-    // as an edge range read on the stored chart does.
     brep.edges.push(Edge {
         id: EdgeId::mint(key("edge")).unwrap(),
         carrier: EdgeCarrier::new(
@@ -300,7 +298,6 @@ fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut Projecte
     );
     let stated = pcurve.metadata.fit_tolerance().unwrap().get();
     assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
-    // The refined pcurve passes the circle within its stated tolerance.
     let span = std::f64::consts::FRAC_PI_2 * RADIUS;
     for sample in 0..=100 {
         let t = span * f64::from(sample) / 100.0;
@@ -390,8 +387,6 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut brep = floor_face_on_quarter_circle();
     let span = std::f64::consts::FRAC_PI_2 * RADIUS;
-    // Chord LinePcurve from (RADIUS, 0) to (0, RADIUS) over [0, FRAC_PI_2 * RADIUS],
-    // stating REFINED_CHORD_TOLERANCE_MM even though its midpoint chord sag exceeds 2 mm.
     brep.pcurves[0].geometry = PcurveGeometry::Line(
         LinePcurve::try_new(
             Point2::new(RADIUS, 0.0),
@@ -414,7 +409,6 @@ fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut brep = charted_quarter_circle();
-    // A trim past the end of the chart: one more stored point on the circle.
     let past = std::f64::consts::FRAC_PI_2 + 0.1;
     let angles: Vec<f64> = (0..=8)
         .map(|index| std::f64::consts::FRAC_PI_2 * f64::from(index) / 8.0)
@@ -459,7 +453,6 @@ fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
 
     let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
 
-    // The chart itself and its copy.
     assert_eq!(refined.len(), 2);
     assert_eq!(brep.curves[2].geometry, stored);
     assert_eq!(brep.curves[3].geometry, stored);

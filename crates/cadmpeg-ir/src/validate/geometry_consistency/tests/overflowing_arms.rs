@@ -9,10 +9,6 @@ use crate::math::{Point2, Point3, Vector3};
 
 #[test]
 fn a_support_side_whose_nurbs_pcurve_overflows_misses_its_contract_by_nan() {
-    // The linear NURBS pcurve through (0, 0) and (f64::MAX, 0) extrapolates
-    // past its knot interval: at 2 and 3 its u coordinate is twice and three
-    // times f64::MAX. The plane maps the infinite u to a point with no finite
-    // coordinate.
     let pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
             1,
@@ -35,8 +31,6 @@ fn a_support_side_whose_nurbs_pcurve_overflows_misses_its_contract_by_nan() {
 
 #[test]
 fn a_support_side_whose_placed_support_overflows_misses_its_contract_by_inf() {
-    // The pcurve maps the range to u = 1e300 and u = 2e300; the placement
-    // adds f64::MAX to x, which leaves the finite range at both ends.
     let mut ir = super::mapped_surface_curve([1.0e300, 2.0e300]);
     let plane = ir.geometry.surfaces[0].geometry.clone();
     let crate::geometry::SurfaceGeometry::Solved(plane) = plane else {
@@ -67,9 +61,6 @@ fn a_support_side_whose_placed_support_overflows_misses_its_contract_by_inf() {
 
 #[test]
 fn a_coedge_placed_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_nan() {
-    // The vertical line at u = MAX, placed by a transform that doubles u,
-    // reaches u = +inf at every parameter, and the face plane maps it to a
-    // point with no finite coordinate.
     super::assert_bottom_pcurve_misses_by_nan(PcurveGeometry::Transformed(
         crate::geometry::pcurve::PlacedPcurve::try_new(
             Box::new(PcurveGeometry::Line(
@@ -109,9 +100,6 @@ fn messages(findings: &[crate::report::check::Finding]) -> Vec<&str> {
 
 #[test]
 fn a_surface_curve_whose_end_overflows_misses_its_support_contract_by_nan() {
-    // The solved parabola through (2, 0, 0) at t = 0 has the coefficient
-    // 2 MAX t at t = 1, which overflows: its end reaches no coordinate, and
-    // the NaN mismatch there is the finding's measure.
     let mut ir = super::mapped_surface_curve([2.0, 3.0]);
     *ir.geometry.curves[0]
         .geometry
@@ -143,9 +131,6 @@ fn a_surface_offset_whose_solved_end_overflows_misses_its_offset_distance_by_nan
 
 #[test]
 fn a_surface_offset_whose_base_end_overflows_misses_its_contracts_by_nan() {
-    // The base parabola with focal distance MAX / 8 about (-MAX / 2,
-    // -MAX / 2, 0) reaches the origin at t = 2; at t = 3 its coefficient
-    // 9 MAX / 8 overflows.
     let mut ir = super::mapped_surface_offset();
     ir.geometry.curves[1].geometry = CurveGeometry::Solved(parabola(
         Point3::new(-f64::MAX / 2.0, -f64::MAX / 2.0, 0.0),
@@ -164,8 +149,6 @@ fn a_surface_offset_whose_base_end_overflows_misses_its_contracts_by_nan() {
 
 #[test]
 fn a_charted_tolerant_intersection_whose_end_overflows_misses_its_witnesses_by_nan() {
-    // The line pcurve u = MAX (1 + t) reaches u = 0 at t = -1 and u = +inf
-    // at t = 1, where neither plane lifts a finite point.
     let mut ir = crate::document::CadIr::empty();
     let supports = ["test:model:surface#first", "test:model:surface#second"]
         .map(|id| crate::ids::SurfaceId::mint(id).unwrap());
@@ -440,9 +423,6 @@ fn make_steep_circular_blend(ir: &mut crate::document::CadIr, surface: &crate::i
 
 #[test]
 fn a_support_side_on_a_blend_whose_support_partial_overflows_misses_its_contract_by_nan() {
-    // The surface curve's support is the blend; the side's pcurve runs over
-    // the section parameters 0.25 to 0.75 at v = 0.5, where the blend points
-    // leave the finite range with no coordinate.
     let mut ir = mapped_surface_curve_with_pcurve(
         PcurveGeometry::Line(
             crate::geometry::pcurve::LinePcurve::try_new(
@@ -467,9 +447,6 @@ fn a_support_side_on_a_blend_whose_support_partial_overflows_misses_its_contract
 #[test]
 fn a_charted_tolerant_intersection_on_a_blend_whose_support_partial_overflows_misses_its_witnesses_by_nan(
 ) {
-    // The first support is the blend and the second the plane y = 0; the
-    // line pcurve (0.25 + 0.25 t, 0.5) over t in [0, 1] stays between the
-    // blend's contacts, where the blend points have no coordinate.
     let mut ir = crate::document::CadIr::empty();
     let supports = ["test:model:surface#first", "test:model:surface#second"]
         .map(|id| crate::ids::SurfaceId::mint(id).unwrap());

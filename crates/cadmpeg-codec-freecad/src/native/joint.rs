@@ -196,7 +196,6 @@ impl JointRecord {
         body: JointBody,
         parameters: BTreeMap<String, String>,
     ) -> Result<Self, CodecError> {
-        // Identity admission scans separators, key bytes, whitespace and namespace.
         let (id, object) = admit_joint_identities(id, object).map_err(CodecError::Malformed)?;
         let parameters =
             JointParameters::from_raw(parameters, id.as_str()).map_err(CodecError::Malformed)?;

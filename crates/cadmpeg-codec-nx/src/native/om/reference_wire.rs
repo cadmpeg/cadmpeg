@@ -13,7 +13,6 @@ enum Value {
 }
 
 #[derive(Serialize, Deserialize)]
-// The target key states its own reader, so the derive adds no bound of its own.
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 struct Wire<T> {
     #[serde(flatten)]

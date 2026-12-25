@@ -186,7 +186,6 @@ pub(crate) struct AttachmentEdge {
     pub(crate) revision: Option<i64>,
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_attachment_state,
     crate::feature::history_states::StateRef,

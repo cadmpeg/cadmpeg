@@ -414,7 +414,6 @@ impl DesignTimelineFrame {
         {
             return Err("timeline.item_record_index_offsets overlap or exceed the frame".into());
         }
-        // The offset check above leaves `items` in ascending offset order.
         let mut seen = std::collections::BTreeMap::new();
         for item in &items {
             let repeated = seen.insert(item.value, true).is_some();

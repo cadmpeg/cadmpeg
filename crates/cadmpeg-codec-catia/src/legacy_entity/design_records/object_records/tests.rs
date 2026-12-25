@@ -134,7 +134,6 @@ fn a_record_that_does_not_close_states_nothing() {
 #[test]
 fn the_selectors_of_parallel_lists_are_charged() {
     const COUNT: u32 = 1 << 12;
-    // With these entries, the bytes 81 and 90 are a name and a reference.
     let texts = (10..99).map(|text| format!("N{text}")).collect::<Vec<_>>();
     let texts = texts.iter().map(String::as_str).collect::<Vec<_>>();
     let read = |ambiguous: usize, end: &[u8]| {
@@ -143,7 +142,6 @@ fn the_selectors_of_parallel_lists_are_charged() {
         run.typed_identity(2, &[0x81]).integer("Memo", 1);
         run.open_objects();
         run.raw(&[0x00, 0xfe, 0xfe]).name("Pad").raw(&[0xfe]);
-        // Two fields with an empty list, or three with one reference.
         run.raw(&[0x90, 0x81, 0x81, 0x90, 0x81, 0x81].repeat(ambiguous));
         run.raw(&[0x90, 0x7f, 0x81]);
         for _ in 0..2 {
@@ -165,7 +163,6 @@ fn the_selectors_of_parallel_lists_are_charged() {
     assert!((u64::from(2 * COUNT)..=limit).contains(&work), "{work}");
     let (stated, work, limit) = read(64, &[]);
     assert!(!stated);
-    // The reader reads the records for each of the two ends of a value.
     assert!(work <= 2 * limit, "{work} reads");
 }
 

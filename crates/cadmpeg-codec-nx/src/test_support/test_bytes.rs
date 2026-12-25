@@ -120,7 +120,6 @@ pub(crate) fn record_offset(stream: &[u8], tag: u8, xmt: u8) -> usize {
 }
 
 pub(crate) fn zlib_compress(raw: &[u8]) -> Vec<u8> {
-    // Level 1 emits the `78 01` zlib header NX/Parasolid streams use.
     zlib_compress_at_level(raw, 1)
 }
 

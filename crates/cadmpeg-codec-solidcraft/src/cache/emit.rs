@@ -196,8 +196,6 @@ pub(super) fn emit(
         return Ok(None);
     }
 
-    // Shell ownership: the first bounded material region that lists a shell
-    // owns it, and the infinite region owns the rest.
     let mut owner: Vec<Option<usize>> = vec![None; brep.shells.len()];
     for (region, record) in brep.regions.iter().enumerate().skip(1) {
         if record.void {
@@ -213,7 +211,6 @@ pub(super) fn emit(
         .map(|region| region.unwrap_or(0))
         .collect();
 
-    // Face uses: the first shell that uses a face holds it.
     let mut face_use: Vec<Option<(usize, bool)>> = vec![None; brep.faces.len()];
     let mut shared = 0;
     for (shell, record) in brep.shells.iter().enumerate() {
@@ -229,7 +226,6 @@ pub(super) fn emit(
     }
     sink.tally.add(SolidcraftLossCode::FaceShared, shared);
 
-    // Radial order: each use's partner is the next use of its edge.
     let mut radial: HashMap<(usize, usize, usize), CoedgeId> = HashMap::new();
     for record in &brep.edges {
         let uses: Vec<(usize, usize, usize)> = record
@@ -251,7 +247,6 @@ pub(super) fn emit(
         }
     }
 
-    // Vertices.
     let mut positions = Vec::with_capacity(brep.vertices.len());
     for (vertex, record) in brep.vertices.iter().enumerate() {
         let position = FinitePoint3::new(Point3::new(
@@ -271,7 +266,6 @@ pub(super) fn emit(
         positions.push(record.point);
     }
 
-    // Edges and their curves.
     let mut untyped_curves = 0;
     let mut approximated = 0;
     for (edge, record) in brep.edges.iter().enumerate() {
@@ -313,7 +307,6 @@ pub(super) fn emit(
     sink.tally
         .add(SolidcraftLossCode::CurveApproximated, approximated);
 
-    // Faces, their surfaces, loops, coedges, and pcurves.
     let mut untyped_surfaces = 0;
     let mut omitted = 0;
     for (face, record) in brep.faces.iter().enumerate() {
@@ -456,7 +449,6 @@ pub(super) fn emit(
         .add(SolidcraftLossCode::SurfaceUntyped, untyped_surfaces);
     sink.tally.add(SolidcraftLossCode::PcurveOmitted, omitted);
 
-    // Shells, regions, and the body.
     let body = ids.body();
     let mut region_shells: BTreeMap<usize, Vec<ShellId>> = BTreeMap::new();
     let mut solid = false;
@@ -500,7 +492,6 @@ pub(super) fn emit(
             .push(ids.shell(shell));
     }
     for (region, shells) in region_shells {
-        // A bounded region lists its outer shell first.
         let shells = match brep.regions.get(region) {
             Some(record) if region > 0 => record
                 .shells

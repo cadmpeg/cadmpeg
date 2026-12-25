@@ -90,7 +90,6 @@ fn a_depth_dimension_can_write_one_more_zero_before_its_points() {
     payload[marker..marker + 2].copy_from_slice(&1_u16.to_le_bytes());
     put(&mut payload, extra::DIRECTION, &DOWN);
     assert_eq!(depth_dimension_travel(&payload, VALUE), Some(DOWN));
-    // Eighteen zero bytes before the points are not a stated layout.
     payload.insert(VALUE + extra::ZERO_BEFORE_POINTS, 0);
     assert_eq!(depth_dimension_travel(&payload, VALUE), None);
 }

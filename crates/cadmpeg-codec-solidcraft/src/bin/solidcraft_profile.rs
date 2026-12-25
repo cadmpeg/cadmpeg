@@ -395,7 +395,6 @@ fn gates(fixtures: &[Fixture], write: &WriteAssertions) -> Vec<Gate> {
         gate("L8", "appearances and application data are typed or retained with identity", gaps(L8_GAPS)),
         gate("L9", "writes are deterministic, edits survive, targets are refused or generated, SolidCraft accepts the output", write_blockers),
     ];
-    // A gate passes only when every earlier one does.
     let mut open = false;
     for gate in &mut gates {
         if open {
@@ -436,7 +435,6 @@ fn main() -> Result<(), Failure> {
     let mut unsupported_edit = true;
     for path in paths(Path::new(&root))? {
         let bytes = fs::read(&path)?;
-        // A drawing container is no design: the ladder counts designs.
         let dialect = dialect(&bytes);
         if dialect.contains("drawing") {
             continue;

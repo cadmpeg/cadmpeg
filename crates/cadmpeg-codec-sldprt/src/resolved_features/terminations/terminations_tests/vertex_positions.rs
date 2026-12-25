@@ -85,7 +85,6 @@ fn the_vertex_block_gives_the_position_after_a_three_word_handle_run() {
 fn the_handle_run_of_a_point_reference_gives_no_position() {
     let payload = point_handle_bytes([0.0, 0.0, 0.285]);
     assert_eq!(stored_vertex_point(&payload, 0, payload.len()), None);
-    // The vertex that the point reference holds then names the position.
     let held = Some([0.0, 0.0, 0.285]);
     assert_eq!(
         point_reference_vertex(&payload, 0, payload.len(), held),
@@ -123,7 +122,6 @@ fn a_run_whose_tail_is_not_a_position_is_passed_over() {
         stored_vertex_point(&payload, 0, payload.len()),
         Some([-0.1545, -0.068, 0.032])
     );
-    // A run two bytes off the four-byte steps from the child start is read.
     let mut shifted = vec![0; 2];
     shifted.extend_from_slice(&payload[16..]);
     assert_eq!(

@@ -191,7 +191,6 @@ pub(super) fn rectangular(
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let active = stored.active_directions();
-    // The first generated instance of one active direction states it.
     let generated = displacement(stored, 1)
         .filter(|_| active[0] != active[1])
         .and_then(UnitVector3::normalized_by_reciprocal);
@@ -447,7 +446,6 @@ fn run(
     direction: Option<UnitVector3>,
     source: &mut Source<'_>,
 ) -> Option<LinearRun> {
-    // Generated instances are found by the distance from the seed to the last one.
     let adjacent = stored.distribution().map_or_else(
         || stored.instances().is_none(),
         |distribution| !distribution.total_extent.value,
@@ -471,7 +469,6 @@ fn run(
             let mut pick = source
                 .read
                 .pick(source.scope, record.selection_record_index);
-            // Only a pick that names nothing and caches no geometry takes the axis.
             let native = pick.target == PickTarget::Native { within: None }
                 && pick.witness.is_none()
                 && pick.resolved.is_none();

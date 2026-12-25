@@ -112,8 +112,6 @@ fn decode_stream_with_records(
         let Some(body) = bytes.get(start + 11..end) else {
             continue;
         };
-        // A path that reaches into the design an external occurrence places
-        // hides an occurrence there, not the external occurrence.
         if let Some(path) = crate::xref::contained_component_path(&bytes[start..end]) {
             let (Ok(target), Ok(ancestors)) = (
                 u32::try_from(path.placement_record_index),

@@ -16,9 +16,8 @@ pub(crate) fn summary_preview_segment() -> Vec<u8> {
           <BuildDate>03-10-2017.22.00/<BuildDate><HotFix>0/<HotFix>\0",
     );
     bytes.extend_from_slice(&[
-        0xff, 0xd8, // SOI
-        0xff, 0xc0, 0x00, 0x0b, 8, 0x01, 0x20, 0x02, 0x80, 1, 1, 0x11, 0, 0xff, 0xda, 0x00, 0x08,
-        1, 1, 0, 0, 0x3f, 0, 0x11, 0x22, 0xff, 0x00, 0x33, 0xff, 0xd9, // EOI
+        0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 8, 0x01, 0x20, 0x02, 0x80, 1, 1, 0x11, 0, 0xff, 0xda,
+        0x00, 0x08, 1, 1, 0, 0, 0x3f, 0, 0x11, 0x22, 0xff, 0x00, 0x33, 0xff, 0xd9,
     ]);
     bytes.extend_from_slice(b"summary-tail");
     bytes
@@ -151,16 +150,13 @@ pub(crate) fn fbb_only_quad_unmatched_edge_catpart() -> Vec<u8> {
 /// edge tables, and a counted table of three `05 08 01` vertex records.
 pub(crate) fn main_stream() -> Vec<u8> {
     let mut b = Vec::new();
-    // Non-planar positional packet for the first, cylindrical face.
     b.extend_from_slice(&[0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00]);
     b.extend_from_slice(&[0, 0, 0, 1, 0, 2]);
-    // Planar packet for the second face, with a byte-stored +Z normal.
     b.extend_from_slice(&[0x01, 0x49, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00]);
     for value in [0.0f32, 0.0, 1.0] {
         b.extend_from_slice(&le_f32(value));
     }
     b.extend_from_slice(&[0, 0, 0, 1, 0, 2]);
-    // Two stride-8 FBB rows (`30 04 04 ff` + 4 constant bytes).
     for _ in 0..2 {
         b.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
     }
@@ -168,7 +164,6 @@ pub(crate) fn main_stream() -> Vec<u8> {
         b.extend_from_slice(&[0x01, kind, 0]);
         b.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
     }
-    // Counted vertex table: three records (3×f32 LE, millimetres).
     b.extend_from_slice(&[0x01, 0x06, 3]);
     for xyz in [[0.0f32, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]] {
         b.extend_from_slice(&[0x05, 0x08, 0x01]);
@@ -183,18 +178,16 @@ pub(crate) fn main_stream() -> Vec<u8> {
 /// by one circle-support row.
 pub(crate) fn surf_stream() -> Vec<u8> {
     let mut b = Vec::new();
-    b.extend_from_slice(&[0xAA, 0xBB, 0xCC]); // target u24
-    b.push(0x00); // sentinel
-    b.push(0x1a); // cylinder/cone prebyte
-    b.extend_from_slice(&[0x00, 0x33, 0x33]); // `00 33 KIND` (cylinder)
-                                              // BE f32: px py pz ax ay radius
+    b.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
+    b.push(0x00);
+    b.push(0x1a);
+    b.extend_from_slice(&[0x00, 0x33, 0x33]);
     for v in [0.0f32, 0.0, 0.0, 0.0, 0.0, 5.0] {
         b.extend_from_slice(&be_f32(v));
     }
     b.resize(73, 0);
-    b[72] = 0x01; // cylinder face sense
+    b[72] = 0x01;
 
-    // The plane record stores bounds; its paired trim packet stores the normal.
     b.extend_from_slice(&[0x11, 0x22, 0x33]);
     b.push(0x00);
     b.push(0x02);
@@ -202,13 +195,13 @@ pub(crate) fn surf_stream() -> Vec<u8> {
     for v in [1.0f32, 2.0, 3.0, 0.0, 4.0, 0.0, 1.0, 2.0, 3.0, 4.0] {
         b.extend_from_slice(&le_f32(v));
     }
-    b.push(0xff); // plane face sense
+    b.push(0xff);
     b.extend_from_slice(&[0x60, 0x44, 0x55, 0x66]);
     b.extend_from_slice(&[0x00, 0x12, 0x00, 0x33, 0x37]);
     for v in [0.0f32, 0.0, 0.0, 5.0] {
         b.extend_from_slice(&be_f32(v));
     }
-    b.extend_from_slice(&[0, 1]); // adjacent face ordinals
+    b.extend_from_slice(&[0, 1]);
     b
 }
 
@@ -217,19 +210,19 @@ pub(crate) fn surf_stream() -> Vec<u8> {
 /// extent. `phys_off` is measured from the inner magic.
 pub(crate) fn descriptor(name: &str, phys_off: u32, phys_len: u32) -> Vec<u8> {
     let mut b = vec![0u8; 0x54];
-    b[0x0c..0x10].copy_from_slice(&be32(phys_len)); // logical_length == cum
+    b[0x0c..0x10].copy_from_slice(&be32(phys_len));
     let mut np = 0x10;
     for ch in name.chars() {
         b[np] = u8::try_from(ch).expect("fixture value fits u8");
         b[np + 1] = 0x00;
         np += 2;
     }
-    b[0x50..0x54].copy_from_slice(&be32(1)); // extent count k = 1
-    b.extend_from_slice(&be32(phys_off)); // phys_off
-    b.extend_from_slice(&be32(phys_len)); // phys_len
-    b.extend_from_slice(&be32(phys_len)); // log_len
-    b.extend_from_slice(&be32(0)); // log_off
-    b.extend_from_slice(&be32(0)); // flags
+    b[0x50..0x54].copy_from_slice(&be32(1));
+    b.extend_from_slice(&be32(phys_off));
+    b.extend_from_slice(&be32(phys_len));
+    b.extend_from_slice(&be32(phys_len));
+    b.extend_from_slice(&be32(0));
+    b.extend_from_slice(&be32(0));
     b
 }
 
@@ -355,13 +348,9 @@ pub(crate) fn standard_catpart_with_outer_body(body: impl IntoIterator<Item = u8
 }
 
 pub(crate) fn standard_catpart_from_streams(main: &[u8], surf: &[u8]) -> Vec<u8> {
-    // Physical stream layout, relative to the inner magic:
-    //   [0..16]  inner header (magic, A, B)
-    //   [16..]   MainDataStream, then SurfacicReps
-    //   [A..A+B] directory
     let main_off = 16u32;
     let surf_off = main_off + u32::try_from(main.len()).expect("fixture value fits u32");
-    let dir_rel = surf_off + u32::try_from(surf.len()).expect("fixture value fits u32"); // == A
+    let dir_rel = surf_off + u32::try_from(surf.len()).expect("fixture value fits u32");
 
     let mut dir = Vec::new();
     dir.extend_from_slice(DIR_MAGIC);
@@ -380,17 +369,15 @@ pub(crate) fn standard_catpart_from_streams(main: &[u8], surf: &[u8]) -> Vec<u8>
 
     let mut inner = Vec::new();
     inner.extend_from_slice(OUTER_MAGIC);
-    inner.extend_from_slice(&be32(dir_rel)); // A
-    inner.extend_from_slice(&be32(b_len)); // B
+    inner.extend_from_slice(&be32(dir_rel));
+    inner.extend_from_slice(&be32(b_len));
     inner.extend_from_slice(main);
     inner.extend_from_slice(surf);
     inner.extend_from_slice(&dir);
 
-    // Outer header: magic + a big-endian directory offset/length pair whose sum
-    // is the file size (the directory here is the inner container's tail).
     let mut f = Vec::new();
     f.extend_from_slice(OUTER_MAGIC);
-    let outer_dir_off = 16u32 + u32::try_from(inner.len()).expect("fixture value fits u32"); // placed at EOF (zero-length)
+    let outer_dir_off = 16u32 + u32::try_from(inner.len()).expect("fixture value fits u32");
     f.extend_from_slice(&be32(outer_dir_off));
     f.extend_from_slice(&be32(0));
     f.extend_from_slice(&inner);
@@ -622,7 +609,7 @@ pub(crate) fn fbb_only_catpart() -> Vec<u8> {
 pub(crate) fn zero_entity_catpart() -> Vec<u8> {
     let mut f = Vec::new();
     f.extend_from_slice(OUTER_MAGIC);
-    f.extend_from_slice(&be32(0)); // outer dir offset (unused here)
+    f.extend_from_slice(&be32(0));
     f.extend_from_slice(&be32(0));
     for _ in 0..5 {
         f.extend_from_slice(&[0xa9, 0x03, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -691,8 +678,6 @@ pub(crate) fn zero_entity_nurbs_catpart() -> Vec<u8> {
     f[..8].copy_from_slice(OUTER_MAGIC);
     let record = f.len();
     f.extend_from_slice(&[0xa9, 0x03, 0x34, 0xc8]);
-    // The nominal record is 212 bytes, but the fixed 7×7 pole grid extends
-    // past it and starts at logical offset +167.
     f.resize(record + 167 + 49 * 24, 0);
     let write_f64 = |f: &mut [u8], at: usize, value: f64| {
         f[record + at..record + at + 8].copy_from_slice(&le_f64(value));

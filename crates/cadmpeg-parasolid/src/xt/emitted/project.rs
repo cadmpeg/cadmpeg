@@ -365,7 +365,6 @@ pub(crate) fn nurbs_vertex_range_ref(
             evaluate::nurbs_curve_point(ctx, nurbs, parameter)
                 .map(|point| point.map(|point| point.get().distance(target)))
         };
-        // The closest approach of each span, in span order.
         let mut spans = Vec::with_capacity(breaks.len());
         for pair in breaks.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -413,7 +412,6 @@ pub(crate) fn nurbs_vertex_range_ref(
         else {
             return Ok(None);
         };
-        // At the seam of a closed chart the vertex has two parameters.
         if wraps && starts > 1 && (nearest == 0 || nearest + 1 == spans.len()) {
             return Ok(None);
         }
@@ -649,9 +647,6 @@ fn coordinate_scale(points: impl IntoIterator<Item = cadmpeg_ir::math::Point3>) 
 pub(crate) fn inverse_coordinate_tolerance(
     points: impl IntoIterator<Item = cadmpeg_ir::math::Point3>,
 ) -> f64 {
-    // The absolute inverse-projection tolerance against the coordinate-scaled
-    // relative one. A point set that states no coordinate scale states only the
-    // absolute bound.
     match coordinate_scale(points) {
         Some(scale) => looser_tolerance(
             INVERSE_ABSOLUTE_TOLERANCE_MM,
@@ -1626,8 +1621,6 @@ pub(crate) fn meridian_spans(
         let Some(PcurveGeometry::Line(line)) = line_at(0.0) else {
             return Ok(Vec::new());
         };
-        // A falling latitude reaches the poles where the rising one of the
-        // opposite phase does.
         let phase = line.origin().get().v * line.direction().as_raw().v;
         bounds.push(interval[0]);
         for pole in meridian_poles(interval, phase, margin) {
@@ -1726,8 +1719,6 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
         let Some(CurveImage { pcurve, departure }) = form.image(&circle, 0.0) else {
             return Ok(Vec::new());
         };
-        // Allow rounding of the frame projections as well as the existing
-        // absolute carrier fit tolerance; never form squared radii.
         let fit_tolerance = EPS_CIRCLE_RADIUS_MATCH + 64.0 * f64::EPSILON * radius;
         let about_axis = runs_along_parallel(&pcurve);
         let aligned = if about_axis {
@@ -2006,8 +1997,6 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
                         geometry,
                         fit_tolerance,
                     } => {
-                        // The tolerance also covers the edge vertices, which
-                        // the reader measures the pcurve ends against.
                         let vertex_miss = match endpoints {
                             Some(vertices) => nurbs::inverse::pcurve_vertex_miss(
                                 ctx,

@@ -276,8 +276,6 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
     let mut bound = 0usize;
 
     for surface in &mut ir.geometry.surfaces {
-        // Only bind freeform standard faces (`record: None`). Analytic unknown
-        // faces carry `record: Some(...)` and are accounted separately.
         if !matches!(
             surface.geometry,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
@@ -325,8 +323,6 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                 let Some(distance_real) = FiniteReal::new(distance) else {
                     continue;
                 };
-                // One record gives a support of a different extent to each face
-                // whose loops leave its limits.
                 let supports = support_surfaces.entry(base_pos).or_default();
                 let support_id = if let Some((_, existing)) =
                     supports.iter().find(|(geometry, _)| *geometry == base_geom)
@@ -1156,8 +1152,6 @@ impl<'a> CarrierResolver<'a> {
                 ) else {
                     return Ok(None);
                 };
-                // A fit has small tangent breaks, and an offset of the fit
-                // opens a gap at each of them.
                 let rolled = if matches!(base_chart, ConsolidatedCarrierChart::RollingBall { .. }) {
                     self.offset_rolling_ball(base_record, base_nurbs, distance, limits)
                 } else {
@@ -1177,8 +1171,6 @@ impl<'a> CarrierResolver<'a> {
             other => {
                 let offset = match other.analytic_offset(distance) {
                     Some(offset) => offset,
-                    // An elliptical cone, or an offset through the apex of a
-                    // cone, has only the construction to state the offset.
                     None if matches!(other, SolvedSurfaceGeometry::Cone(_)) => {
                         SolvedSurfaceGeometry::Unknown { record: None }
                     }
@@ -1533,7 +1525,6 @@ impl<'a> CarrierResolver<'a> {
         if !admitted(&ang_bounds) {
             return Ok(None);
         }
-        // The loops of a face can use another turn than the stored range.
         let ang_bounds = std::iter::once(extended(chart, 1, ang_bounds, None))
             .chain(chart.and_then(|chart| chart.range(1, None)))
             .find(admitted)
@@ -1834,7 +1825,6 @@ pub(in crate::families) fn guide_surface(
     limits: GuideLimits,
 ) -> Option<NurbsSurface> {
     let (knots, poles) = guide.bspline()?;
-    // Adjacent guide spans share the pole at their joint.
     let order = usize::try_from(guide.degree).ok()? + 1;
     let joint = |index: usize| index != 0 && index.is_multiple_of(order);
     let last = knots.len().checked_sub(order)?;

@@ -520,7 +520,6 @@ fn settle_needs(
             marker_cause(marker)
         }
     };
-    // `Some(needed)`: dropped with `needed`; `None`: given up on its own.
     let mut settled = BTreeMap::<u32, Option<u32>>::new();
     let mut gone = needed_by
         .keys()
@@ -567,9 +566,6 @@ fn settle_needs(
             || ids.quarantined(sequence).is_some()
             || settled.contains_key(&sequence)
     };
-    // The id by which the decode's give-ups name the gone entity `sequence`:
-    // an entity dropped without a projected record is named by what it is
-    // dropped with.
     let given_up_id = |mut sequence: u32| -> Result<Identity, CodecError> {
         loop {
             if let Some(stub) = ids.quarantined(sequence) {
@@ -645,8 +641,6 @@ fn settle_needs(
         removed.extend(why);
     }
     remove_at(losses, &removed);
-    // A subfigure or network entity has no neutral record of its own to
-    // name, so the give-up at the end of its chain states it.
     let mut unplaced = Unplaced::new();
     for (&entity, &with) in &settled {
         let (Some(mut at), Some(entry)) = (with, entries.get(&entity)) else {

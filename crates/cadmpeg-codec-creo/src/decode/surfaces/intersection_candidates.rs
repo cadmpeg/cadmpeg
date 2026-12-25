@@ -492,8 +492,6 @@ pub(in super::super) fn apex_plane_cone_generator_candidates(
     let plane_offset = std::array::from_fn(|index| apex[index] - plane.origin[index]);
     let plane_distance = dot(normal, plane_offset);
     let scale = cone.radius().max((cone.radius() / slope).abs());
-    // An apex-based cone has no reference radius. Retain only the arithmetic
-    // error bound of the plane dot product when its geometric scale is zero.
     let roundoff = normal
         .into_iter()
         .zip(plane_offset)

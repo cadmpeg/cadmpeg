@@ -190,7 +190,6 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
         Some(1)
     );
     assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
-    // The 0x01ca family supplies subtraction when its operation byte is zero.
     lane.native_payload[trailer + 4] = 0xca;
     assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
     assert!(feature_inline_operation_fields(&lane, &name).is_some());
@@ -234,7 +233,6 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
     );
     assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
 
-    // The common sparse form has its marker at +22 and final token at +38.
     lane.native_payload[trailer + 16..trailer + 40].fill(0);
     lane.native_payload[trailer + 6] = 2;
     lane.native_payload[trailer + 22..trailer + 24].copy_from_slice(&[1, 0]);
@@ -246,14 +244,12 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
     );
     assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
 
-    // The u16 at +30 is the suppression flag of the lane's configuration.
     lane.native_payload[trailer + 30] = 1;
     assert_eq!(
         feature_inline_operation_fields(&lane, &name),
         Some((0x01ca, 2))
     );
 
-    // A compact continuation may retain either secondary family word.
     lane.native_payload[trailer + 16..trailer + 40].fill(0);
     lane.native_payload[trailer + 20..trailer + 22].copy_from_slice(&0x00b3u16.to_le_bytes());
     lane.native_payload[trailer + 22..trailer + 24].copy_from_slice(&[1, 0]);

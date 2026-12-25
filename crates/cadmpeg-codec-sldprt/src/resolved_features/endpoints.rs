@@ -54,9 +54,6 @@ use crate::layout::extended_wide_104_profile_curve as wide_104;
 use crate::layout::legacy_wide_104_profile_roster_curve as legacy_wide_104_roster;
 use crate::layout::legacy_wide_112_profile_roster_curve as legacy_wide_112_roster;
 
-// Curve endpoint-index decoders, one per record layout. Their guards may
-// overlap, so the caller resolves every accepted pair through the
-// feature-local marker roster before selecting an endpoint pair.
 const EPS_ENDPOINTS_CURRENT_WIDE_ARC_DIRECT_MARKERS_E9: f64 = 1e-9;
 
 type CurveEndpointDecoder = fn(&[u8], usize) -> Option<[u32; 2]>;
@@ -1212,7 +1209,6 @@ pub(super) fn coordinate_roster_curve_endpoint_markers_at<'a>(
         };
     let main = resolve(complete_entity_roster, one_based);
     let endpoints = if main.is_some() {
-        // The complete roster takes precedence over the point-roster fallback.
         main
     } else if current_complete_roster
         && matches!(marker_native_code(payload, offset), Some(1 | 2))
@@ -1793,9 +1789,6 @@ pub(super) fn inferred_point_coordinates_by_index(
     lane: &FeatureInputLane,
     feature: &str,
 ) -> Result<HashMap<u32, [f64; 2]>, CodecError> {
-    // These tags address the solver-point namespace in the point-distance
-    // scalar form. They are admitted here only to solve omitted point
-    // coordinates; generic operand resolution still requires a marker match.
     const SOLVER_POINT_REFERENCE_TAGS: [u16; 2] = [0x8100, 0x820f];
     let mut candidates = Vec::new();
     for marker in &lane.sketch_entities {
@@ -3427,8 +3420,6 @@ fn extended_wide_repeated_circle_record(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 80..offset + 84) == Some(&1i32.to_le_bytes())
         && payload.get(offset + 86..offset + 102) == Some(&MINUS_TWO_QUAD);
-    // The trailer identities retain the circle carrier, not two curve endpoints,
-    // so a repeated identity is valid for the already-equal endpoint ordinal.
     let referenced = payload.get(offset + 102..offset + 104) == Some(&[0; 2])
         && View::u16_le_at(payload, offset + 84).is_some_and(|state| state != 0)
         && matches!(identities, [Some(first), Some(second)] if first != 0 && first != u32::MAX && second != 0 && second != u32::MAX)

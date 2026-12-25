@@ -433,16 +433,11 @@ fn a_macro_call_whose_expansion_the_caller_can_choose_leaves_the_impls_unread() 
     let plain = SPACE.replace("PLANAR", "u16");
     let walk = |helper: &str| WALK.replace("HELPER", helper);
     for source in [
-        // The helper macro implements the trait its caller names.
         walk("implement!($bound, $param);")
             + "macro_rules! implement { ($t:path, $n:ident) => { impl $t for $n {} }; }",
-        // No wire crate defines the helper macro.
         walk("external::implement!($bound);"),
-        // The caller names the macro that expands.
         walk("$param!($bound);"),
-        // A derive can implement the trait.
         walk("") + "macro_rules! walk { ($d:path) => { #[derive($d)] struct Derived; }; }",
-        // The body repeats an impl that the call spells.
         walk("")
             + "macro_rules! repeat { ($($t:tt)*) => { $($t)* }; } repeat!(impl Space for u8 {});",
     ] {

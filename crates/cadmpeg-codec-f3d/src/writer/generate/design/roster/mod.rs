@@ -594,7 +594,6 @@ impl<'a> Roster<'a> {
                 rolled.len()
             )));
         }
-        // The `Base Feature` takes one identity.
         let next_identity = if base_feature {
             identity.checked_add(1).ok_or_else(identity_overflow)?
         } else {

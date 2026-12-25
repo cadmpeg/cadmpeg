@@ -458,7 +458,6 @@ fn a_coil_support_names_its_one_registered_origin_plane() {
     use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 
-    // Each frame is given by the images of its x, y and z axes and its origin.
     let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let down = [0.0, 0.0, -1.0];
     let on_xy = ([x, y, z], [1.0, 2.0, 0.0]);

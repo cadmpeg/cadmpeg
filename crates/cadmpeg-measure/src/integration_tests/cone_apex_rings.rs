@@ -149,7 +149,6 @@ fn an_apex_ring_beside_ordinary_loops_closes_the_body() {
 
 #[test]
 fn an_apex_ring_needs_exactly_one_loop_around_the_axis() {
-    // A band: the apex is not on the face.
     let mut builder = Builder::new();
     let upper = closed_section(&mut builder, 20.0);
     let lower = closed_section(&mut builder, 10.0);
@@ -172,7 +171,6 @@ fn an_apex_ring_needs_exactly_one_loop_around_the_axis() {
         UnavailableReason::BoundaryNestingInvalid
     );
 
-    // Alone: nothing bounds the face.
     let mut builder = Builder::new();
     let apex = apex_edge(&mut builder);
     let surface = cone(&mut builder);
@@ -192,7 +190,6 @@ fn an_apex_ring_needs_exactly_one_loop_around_the_axis() {
 
 #[test]
 fn a_degenerate_ring_off_the_apex_or_off_a_cone_stays_unresolved() {
-    // On the cone, away from the apex.
     let mut builder = Builder::new();
     let rim = closed_section(&mut builder, 20.0);
     let off_apex = builder.vertex([5.0, 0.0, 10.0]);
@@ -211,7 +208,6 @@ fn a_degenerate_ring_off_the_apex_or_off_a_cone_stays_unresolved() {
     let report = measure(&ir, &faces());
     assert!(only_face(&report).measures().area().unavailable().is_some());
 
-    // At a sphere pole, where one ring around the axis leaves two regions.
     let mut builder = Builder::new();
     let rim_vertex = builder.vertex([5.0, 0.0, 0.0]);
     let rim = builder.circle(

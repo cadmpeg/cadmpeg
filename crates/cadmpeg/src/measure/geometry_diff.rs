@@ -375,7 +375,6 @@ fn row_text(row: &Row) -> String {
         (None, None) => "informational".to_owned(),
     };
     if row.a().is_none() && row.b().is_none() {
-        // A row that compares two sets states its largest difference.
         let largest = match (row.difference(), row.tolerance()) {
             (Some(difference), Some(tolerance)) => {
                 format!(

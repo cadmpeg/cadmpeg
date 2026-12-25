@@ -404,8 +404,6 @@ const CHOICE_LABELS: &[&[u8]] = &[
 ];
 
 pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usize, usize, u32)> {
-    // The raw section header is present when the caller passes the complete
-    // section extent instead of the payload after `#<name>\n`.
     let section_header_end = if payload.first() == Some(&b'#') {
         payload
             .iter()
@@ -423,9 +421,6 @@ pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usi
             continue;
         };
         let prefix_end = prefix_end.min(payload.len());
-        // Row-like identifiers inside a body are not boundaries. A compound
-        // close is the only in-body boundary; the section header is the
-        // corresponding boundary before the first row.
         let starts_at_row_boundary = offset == 0
             || section_header_end == Some(offset)
             || (offset > 0 && payload[offset - 1] == psb::token::COMPOUND_CLOSE);
@@ -443,8 +438,6 @@ pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usi
         }
     }
     starts.sort_unstable_by(Ord::cmp);
-    // One stream can expose the same feature identifier under conflicting
-    // schema classes, but one identifier/class pair is one row.
     let mut seen_ids = BTreeSet::new();
     let mut seen_schema_classes = BTreeSet::new();
     let mut retained_starts = Vec::new();
@@ -594,8 +587,6 @@ fn round_replay_token_end(body: &[u8], offset: usize, end: usize) -> Option<usiz
     let next = match head {
         0x19 | 0x28 | 0x32 | 0x37 | 0x41 => offset.checked_add(8)?,
         0x31 | 0x4f | 0x90 | 0xd5 | 0xd7 => offset.checked_add(7)?,
-        // The token is the head byte and one compact integer, so it ends where the
-        // compact integer ends.
         0x18 => psb::compact_int(body, offset + 1).1,
         _ => scalar::decode(body, offset)
             .map(|(_, scalar_end)| scalar_end)
@@ -975,8 +966,6 @@ pub(crate) fn affected_ids(
                 if cursor == from + 1 {
                     continue;
                 }
-                // Each id is a compact int of at least one byte, so the count
-                // cannot exceed the unread bytes of the row body.
                 let Some(remaining) = row.body.len().checked_sub(cursor) else {
                     continue;
                 };
@@ -1004,9 +993,6 @@ pub(crate) fn affected_ids(
             }
         }
     }
-    // A named datum-parent prototype establishes the structural prefix for
-    // positional replays in the same stream. The prototype identifies its
-    // generated entity; the replay must identify its own non-surface datum.
     let mut datums = BTreeMap::<u32, Option<u32>>::new();
     let mut generated = BTreeMap::<u32, Option<u32>>::new();
     for table in entity_tables {
@@ -1152,8 +1138,6 @@ fn replay_ids(
     count: u32,
     mut cursor: usize,
 ) -> Option<Result<(Vec<u32>, usize), CodecError>> {
-    // Each id is a compact int of at least one byte, so the count cannot exceed
-    // the unread bytes of the run.
     bounded_len(u64::from(count), 1, run.len().checked_sub(cursor)?)?;
     let mut ids = Vec::new();
     for _ in 0..count {
@@ -1275,8 +1259,6 @@ fn explicit_replay_pair_before_suffix(
     }
     let edges = arrays.pop()?;
     let geometry = arrays.pop()?;
-    // Array ends can pass the next opener (an id byte may itself be an opener),
-    // so opener order does not order the ranges: reject an inverted range.
     let pair_prefix = if let Some(preceding) = arrays.last() {
         replay_array_separator(row.body.get(preceding.2..geometry.0)?)
     } else {

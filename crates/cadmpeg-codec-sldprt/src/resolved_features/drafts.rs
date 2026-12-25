@@ -238,8 +238,6 @@ fn addressed_neutral_operands(
         let Some(_) = draft_plane_reference_marker(&prefix, 0, prefix.len()) else {
             continue;
         };
-        // A wrapper whose path does not parse would shift the roles of the
-        // wrappers after it, so the read stops.
         let path = component_vector_path_at(payload, offset + face_ref::COMPONENT_MARKER)?;
         let expected_role = if records.is_empty() { 2 } else { 3 };
         if prefix[draft_plane::PATH_KIND + 1] != expected_role {
@@ -1049,8 +1047,6 @@ mod tests {
         );
         assert!(operands.roles_assumed);
 
-        // A drafted-face wrapper whose path does not parse stops the read
-        // rather than giving its role slot to the next wrapper.
         let with_faces = |second: Vec<u8>| {
             let mut payload = addressed_reference(3);
             payload.extend_from_slice(&frame[..24]);

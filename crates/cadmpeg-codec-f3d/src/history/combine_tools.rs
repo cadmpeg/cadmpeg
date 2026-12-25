@@ -200,8 +200,6 @@ pub(crate) fn tool_occurrence_losses(
                     })
                     .map(|carrier| carrier.id.as_str())
                     .collect::<BTreeSet<_>>();
-                // An occurrence below a component that is placed several times
-                // has one carrier and several expanded instances.
                 let instances = occurrences
                     .iter()
                     .filter_map(|occurrence| occurrence.native_ref.as_ref())

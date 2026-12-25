@@ -68,8 +68,6 @@ pub(crate) fn read(
         DesignScopePayload::BoxPrimitive(Some(stored)) => {
             let (frame, placement) = box_frame(scope, stored, placements, losses)?;
             let signed = [stored.length.get(), stored.width.get(), stored.height.get()];
-            // A negative size runs against its axis: the corner moves to the
-            // other end of that edge.
             let [x, y, z] = signed.map(|value| value.min(0.0) * MM_PER_CM);
             let corner =
                 Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])?;
@@ -86,7 +84,6 @@ pub(crate) fn read(
         }
         DesignScopePayload::CylinderPrimitive(Some(stored)) => {
             let frame = match &stored.transform {
-                // A negative height runs against the axis of the stored frame.
                 Some(matrix) => {
                     let direction = stored.height.get().signum();
                     let [x, y, z, _] = matrix.value.rows();
@@ -184,8 +181,6 @@ fn box_frame(
             (translation + x * offset_x + y * offset_y) * MM_PER_CM,
         ]
     }))?;
-    // The placement precedes the first of the five owner members, whose
-    // order need not follow the box fields.
     let members: Vec<u32> = scope.reference_members().values().copied().collect();
     let owners = [
         stored.length_record_index,

@@ -1412,8 +1412,6 @@ fn parse_units_reader(
     }
     let unit_value = reader.i32()?;
     let absolute = read_finite(reader, "absolute tolerance")?;
-    // The two remaining tolerances are checked after both are read, so the
-    // refused one does not depend on the version-gated wire order.
     let (relative, relative_offset, angular, angular_offset) = if legacy {
         let relative_offset = reader.position();
         let relative = reader.f64()?;
@@ -1974,7 +1972,6 @@ pub(crate) fn parse_rendering_attributes(
         }
         let plugin = uuid(&mut material_payload)?;
         let front = uuid(&mut material_payload)?;
-        // Obsolete channels are validated and not transferred.
         let mut obsolete_mappings = Vec::new();
         for _ in 0..rendering_count(&mut material_payload)? {
             let offset = material_payload.position();
@@ -2167,7 +2164,6 @@ pub(crate) fn read_linetype_style(
     mut taper: impl FnMut([f64; 2]),
 ) -> Result<LinetypeStyle, FramingError> {
     let mut style = LinetypeStyle::default();
-    // An unknown or out-of-order item has no known width, so it ends the scan.
     let mut item = if minor >= 1 { reader.u8()? } else { 0 };
     if item == 1 {
         style.line_cap = reader.u8()?;
@@ -2350,15 +2346,8 @@ pub(crate) fn parse_direct_section_style<'a>(
                 .source
                 .range,
         );
-        // The source reader consumes the following ID to decide whether the
-        // cascade can continue, but does not need to interpret it: no later
-        // section-style item follows code 11.
         let _next_item = payload.u8()?;
     }
-    // Extension items have no length prefix. The source reader consumes only
-    // the ID and lets the anonymous-chunk boundary discard the value bytes it
-    // cannot type. A lower or duplicate known ID has the same bounded-suffix
-    // result because the cascade has passed it.
     payload.skip_remaining()?;
     if let Some(warning) = direct_checksum_note(data, &chunk, &children)? {
         warnings.push_coded(
@@ -2504,10 +2493,6 @@ fn parse_layer(
         embedded_section_style: None,
         per_viewport_settings: Vec::new(),
     };
-    // A nil serialized UUID is a valid source absence. The typed layer has no
-    // identity to expose for it, so retain the complete record for exact
-    // source recovery while using its archive index and source offset for
-    // internal disambiguation.
     let mut source_requires_opaque = serialized_id.is_some_and(super::wire::Uuid::is_nil);
     if let Some(descriptor) =
         userdata
@@ -2572,9 +2557,6 @@ fn parse_layer(
             push_layer_extension_item(&mut layer.extension_items, item);
             layer.embedded_linetype =
                 Some(parse_direct_linetype(data, &mut reader, archive, warnings)?);
-            // The direct linetype has no neutral CADIR owner. Preserve the
-            // complete layer record so its segment tags and other fields
-            // remain available through source fidelity.
             source_requires_opaque = true;
             item = reader.u8()?;
         }
@@ -2592,7 +2574,6 @@ fn parse_layer(
                     archive,
                     warnings,
                 )?);
-                // Section-style data likewise has no neutral CADIR owner.
                 source_requires_opaque = true;
                 item = reader.u8()?;
             }
@@ -2645,8 +2626,6 @@ pub(crate) fn parse_metadata(
     let mut setting_singletons = HashSet::<u32>::new();
 
     let mut opaque_records = Vec::new();
-    // Properties establish the writer encoding before layers are read. Only
-    // the first outer properties/settings tables own document metadata.
     let properties = tables
         .iter()
         .find(|table| table.typecode & !0x0000_8000 == PROPERTIES);

@@ -58,7 +58,6 @@ pub(super) fn read(
                 return Some(DesignItemName::Stored(name));
             }
             let (record, mut view) = after_properties(bytes, records, set)?;
-            // The constraints, then the scope.
             for _ in 0..view.u32_le()? {
                 skip_reference(record, &mut view)?;
             }
@@ -125,7 +124,6 @@ fn last_name(record: &[u8]) -> Option<Located<String>> {
     if record.get(end) != Some(&0) {
         return None;
     }
-    // The high half of the count is zero, and no unit of a name is.
     let (units, count_at) = (0..=NAME_UNITS).find_map(|units| {
         let at = end.checked_sub(size_of::<u32>() + 2 * units)?;
         (usize::try_from(View::u32_le_at(record, at)?).ok() == Some(units)).then_some((units, at))

@@ -279,7 +279,6 @@ impl Sampler<'_, '_> {
         if closed && period.is_none() {
             return Ok(domain);
         }
-        // A construction has its own parameter, which the angle is not.
         let conic = geometry.filter(|_| {
             self.index
                 .procedural_curves_for_curve(curve.as_str(), StandardIndex)
@@ -408,8 +407,6 @@ impl Sampler<'_, '_> {
                 Refusal::new(format!("the curve of edge {} has no point at {t}", edge.id))
             })
         };
-        // Seeds keep a closed or wiggly curve from collapsing into one chord
-        // whose midpoint happens to lie on it.
         let geometry = self
             .index
             .curves(curve.as_str(), StandardIndex)
@@ -501,7 +498,6 @@ impl Sampler<'_, '_> {
             }
         }
         if params.len() == 2 && !matches!(geometry.map(basis), Some(SolvedCurveGeometry::Line(_))) {
-            // A curved edge has at least one interior sample.
             let middle = low + span / 2.0;
             params.insert(1, middle);
             points.insert(1, point(middle)?);
@@ -523,7 +519,6 @@ impl Sampler<'_, '_> {
         depth: u32,
         output: (&mut Vec<f64>, &mut Vec<Point3>, &mut bool),
     ) -> Result<(), Refusal> {
-        // The caller refuses an edge with more samples than the cap.
         if output.0.len() > MAX_EDGE_SAMPLES {
             return Ok(());
         }
@@ -531,8 +526,6 @@ impl Sampler<'_, '_> {
         let on = point(middle)?;
         let chord_mid = mid3(a.1, b.1);
         let sag = distance(on, chord_mid);
-        // The two half chords turn by half the turn of the curve between the
-        // ends.
         let (first, second) = (sub(on, a.1), sub(b.1, on));
         let floor = TURN_LENGTH_RATIO * self.chord;
         let (a2, b2) = (dot(first, first), dot(second, second));
@@ -637,9 +630,6 @@ pub(crate) fn trace<'ir>(
             refinement_exhausted: samples.refinement_exhausted,
         });
     }
-    // The loop's first sample has no seed and can land on another turn of
-    // a surface wound many times; the loop's end seeds its first coedge
-    // again, and the trace that lies nearer its samples stands.
     let end = traced.last().and_then(|last| last.uv.last()).copied();
     if let (true, Some(end), Some(first)) = (traced.len() > 1, end, traced.first()) {
         if !first.from_pcurve && !first.degenerate {
@@ -663,17 +653,12 @@ pub(crate) fn trace<'ir>(
     closure = closure_of(&traced);
     let mut closes_at_pole = false;
     if closure != [0.0, 0.0] && pole_closure(carrier, &traced, closure, sampler.chord)? {
-        // A loop that starts on a pole restarts at a junction off it, so
-        // that its pole crossing joins two coedges inside the loop.
         if let Some(start) = regular_junction(carrier, &traced)? {
             traced.rotate_left(start);
             closure = closure_of(&traced);
         } else {
             closes_at_pole = true;
             closure = [0.0, 0.0];
-            // Every junction lies on a pole, as for a lune between two
-            // meridians: the loop takes the side of the seam its direction
-            // selects.
             let polygon: Vec<Uv> = traced
                 .iter()
                 .flat_map(|coedge| coedge.uv.iter().copied())
@@ -688,7 +673,6 @@ pub(crate) fn trace<'ir>(
             closure = snapped;
         }
     }
-    // A move by whole periods parts the coedges that meet at a pole.
     span_degenerate(carrier, &mut traced)?;
     Ok(TracedLoop {
         coedges: traced,
@@ -1012,7 +996,6 @@ fn pcurve_trace(
 /// Unwraps periodic parameters along the loop and places singular and
 /// degenerate samples.
 fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Refusal> {
-    // Singular axes per sample.
     let mut singular: Vec<Vec<[bool; 2]>> = Vec::new();
     for coedge in traced.iter() {
         if !carrier.has_singularities() {
@@ -1025,8 +1008,6 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
         }
         singular.push(lane);
     }
-    // Continuity: each sample takes the branch nearest the last sample whose
-    // parameter is defined. A pcurve trace moves as a whole.
     let mut reference: [Option<f64>; 2] = [None, None];
     for (coedge, flags) in traced.iter_mut().zip(&singular) {
         for axis in 0..2 {
@@ -1066,8 +1047,6 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
             }
         }
     }
-    // A singular parameter takes the value of its nearest regular sample in
-    // the same coedge.
     for (coedge, flags) in traced.iter_mut().zip(&singular) {
         for axis in 0..2 {
             let regular: Vec<usize> = (0..coedge.uv.len())

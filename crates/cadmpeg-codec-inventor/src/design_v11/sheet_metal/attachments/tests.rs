@@ -272,7 +272,6 @@ fn witnesses(ir: &CadIr) -> Vec<Option<cadmpeg_ir::design::selection::Witness>> 
 fn attachment_picks_witness_their_input_edges() {
     let (parent, _, _) = fixture();
     let ir = attached_plate(parent);
-    // The plate's extent, thickness, and bend stay in its controls record.
     assert_eq!(
         ir.design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)

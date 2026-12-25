@@ -98,7 +98,6 @@ fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record()
             ConstructionRecipeKind::Edge,
             &PROGRAM,
         );
-        // The next member stores its own edge recipe.
         let other = recipe_record(
             &mut bytes,
             MEMBER + 3,
@@ -135,7 +134,6 @@ fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record()
     wire["recipe_record_index"] = (MEMBER + 1).into();
     assert!(json::from_value::<DesignEdgeOperand>(wire).is_err());
 
-    // Without a status layout the reader keeps the ordinary arrangement.
     let mut payload = [0; 18];
     payload[4] = 1;
     let (bytes, recipes) = build(&payload);
@@ -399,7 +397,6 @@ fn profile_member(bytes: &mut Vec<u8>, member: u32, marker: u32, selected: Selec
     bytes.extend_from_slice(&0.0f64.to_le_bytes());
     bytes.extend_from_slice(&5u32.to_le_bytes());
     close_member(bytes, member, marker);
-    // Without the two headers that `close_member` appends.
     assert_eq!(bytes.len() - 22 - tail_at, 94);
     indexed_header(bytes, *b"449", member + 2);
     bytes.extend_from_slice(&[0; 10]);
@@ -461,9 +458,7 @@ fn a_sketch_profile_with_a_94_byte_tail_reads_its_selection_after_a_separate_mar
     let text = parse(MARKER, &[0; 18], Selected::Text).expect("text selection");
     assert!(text.region_selection.is_none());
 
-    // A region selection that does not read selects no whole Sketch.
     assert!(parse(MARKER, &[0; 18], Selected::Region(9)).is_none());
-    // The selection index is taken by the marker, or no marker is stored.
     assert!(parse(MEMBER + 2, &[0; 18], Selected::Region(3)).is_none());
     assert!(parse(MARKER, &[1; 18], Selected::Region(3)).is_none());
 }
@@ -527,7 +522,6 @@ fn one_unread_region_selection_leaves_the_profile_of_the_extrude_unread() {
 
 #[test]
 fn a_curve_member_with_a_separate_status_record_takes_no_later_recipe() {
-    // Record `N + 2` holds no recipe; a later record holds one of each kind.
     let build = |kind: ConstructionRecipeKind, next_index: u32| {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"306", MEMBER);

@@ -302,8 +302,6 @@ fn parses_work_point_across_header_and_value_count_forms() {
                 + 2 * empty_list.len()
         );
 
-        // A list that holds one reference parses and keeps it; the extrusion
-        // target refuses it.
         let list = [
             2u8, 0, 0, 0x30, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0x80,
         ];
@@ -321,7 +319,6 @@ fn parses_work_point_across_header_and_value_count_forms() {
         assert!(references[0].references()[0].qualified());
         assert!(references[1].references().is_empty());
 
-        // A byte more or fewer is not a work point.
         for variant in [
             record[..record.len() - 1].to_vec(),
             [record.clone(), vec![0]].concat(),

@@ -904,14 +904,6 @@ pub(crate) fn section_display_faces(
         let Some(tables) = parse_table_sequence(ctx, payload, start, limit)? else {
             continue;
         };
-        // The face header states the mesh of its first table when it states a
-        // mesh at all. Two zero counts state none: the primary writes that
-        // header over a face whose descriptor table still holds a mesh, and
-        // the marker then states no display face -- the disposition this
-        // decoder has always given it. A stated, positive count that disagrees
-        // with the table below it is a different thing: a contradiction inside
-        // bytes that are present, which takes the same disposition as a lane
-        // disagreement inside the same table.
         let [(table_start, _, first_mesh), ..] = tables.as_slice() else {
             return Err(cadmpeg_core::CodecError::malformed(format_args!(
                 "sldprt display-face header at byte {header} states no table"
@@ -920,8 +912,6 @@ pub(crate) fn section_display_faces(
         let Some((triangle_count, strip_count)) =
             (triangle_count != 0 || strip_count != 0).then_some((triangle_count, strip_count))
         else {
-            // The header states no mesh, so the tables below it are not the
-            // ones it describes and this marker states no display face.
             continue;
         };
         let parsed_triangles = first_mesh.triangle_count();
@@ -1537,8 +1527,6 @@ fn assign_unique_surface_owners_with_workers(
     };
 
     for &mesh_idx in &target_indices[start_serial..] {
-        // A trim or containment test cut short by the budget is not an
-        // ownership answer, so an exhausted pass assigns nothing further.
         if work.exhausted() {
             capped += 1;
             continue;
@@ -2807,8 +2795,6 @@ fn planar_trim(
             .into_iter()
             .map(TrimPolygon::new)
             .collect::<Vec<_>>();
-        // Every polygon participates in a containment pair when more than
-        // one is present. Establish simplicity once before testing pairs.
         if polygons.len() > 1
             && !polygons.iter().all(|polygon| {
                 charge_product(work, polygon.points.len(), polygon.points.len())
@@ -3268,7 +3254,6 @@ fn circular_interval_contains(start: f64, span: f64, angle: f64, tolerance: f64)
     distance <= span + tolerance || distance + tolerance >= std::f64::consts::TAU
 }
 
-// The trim grammars share the same indexed topology maps.
 fn analytic_trim(
     face: &cadmpeg_ir::topology::Face,
     surface: &SurfaceGeometry,
@@ -3369,7 +3354,6 @@ impl SweptEdge {
 /// Whether the polygon with these `edges` is simple: at least three vertices, an
 /// area above the squared tolerance, and no two non-adjacent edges that meet.
 fn is_simple_polygon(polygon: &[Point2], edges: &[SweptEdge], tolerance: f64) -> bool {
-    // The area admits only a polygon of finite vertices.
     if polygon.len() < 3
         || cadmpeg_ir::math::planar::polygon_area_twice(polygon)
             .is_none_or(|area| area.get().abs() <= tolerance * tolerance)
@@ -4059,7 +4043,6 @@ fn polygon_inside_polygon(
                     break;
                 }
             }
-            // Convexity and strict containment of the box exclude boundary contact.
             if contained {
                 return Some(true);
             }
@@ -4083,8 +4066,6 @@ fn boundaries_meet(
     work: &WorkBudget,
 ) -> Option<bool> {
     let (mut first, mut second) = (first.edges.as_slice(), second.edges.as_slice());
-    // The edge that starts at the lowest `u` meets only later edges that start
-    // within its own `u` range.
     while let (Some(left), Some(right)) = (first.first(), second.first()) {
         if !work.charge() {
             return None;

@@ -199,9 +199,6 @@ fn attempt_in_order_conflict_aware_invalidates_stale_prefetched_forks() {
                 .expect("identity grammar")
         })
         .collect();
-    // Task 0 touches surface 0 (cold). Task 1 touches [0, 1] (waits on 0).
-    // Tasks 2..30 touch surface 1 (prefetched in wave 1 while task 1 waited, then
-    // invalidated when task 1 runs serially and populates grids[1]).
     let mut tasks: Vec<[Option<usize>; 2]> = vec![[Some(0), None], [Some(0), Some(1)]];
     for _ in 0..30 {
         tasks.push([Some(1), None]);

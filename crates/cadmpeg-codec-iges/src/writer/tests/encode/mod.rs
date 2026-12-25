@@ -671,8 +671,6 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         "{:#?}",
         report.losses
     );
-    // The Type 128 output has no rails, so the two composite rails and their
-    // four constituents have no written parent.
     assert_eq!(
         report
             .losses

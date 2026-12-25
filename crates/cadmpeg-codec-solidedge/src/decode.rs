@@ -256,7 +256,6 @@ pub(crate) fn decode(
             body.losses
                 .extend(superseded_transmit_losses(false, &superseded_streams));
         }
-        // The bodies of an assembly are in the documents of its occurrences.
         let places_occurrences = ir
             .model
             .product_definitions
@@ -681,8 +680,6 @@ impl Partitions {
             delta,
             embedded,
         } = *source;
-        // The losses of a partition that does not decode leave no body
-        // to describe, so they join the report only with the partition.
         let mut partition_losses = Vec::new();
         let stream_name = cadmpeg_ir::stream_name!("solidedge:").with_suffix(entry.path());
         let part = |bytes| {
@@ -801,11 +798,7 @@ impl Partitions {
                 construction,
             } = projected;
             candidate.finalize();
-            // Past the projection, the decoder cannot tell a source defect
-            // from a form it does not decode.
             cause = Cause::Undecoded;
-            // The decoded document states one root over the bodies of every
-            // partition, so the rules of a whole document do not hold here.
             let report = admit(ctx, &candidate, DRAFT_CORE)?;
             if !report.is_ok() {
                 return Err(CodecError::Malformed(

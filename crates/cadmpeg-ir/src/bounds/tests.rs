@@ -218,7 +218,6 @@ fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
     let text = cadmpeg_core::serde_erase::json::to_string_pretty(&doc).unwrap();
     let bytes = text.as_bytes();
 
-    // Reference one-byte-at-a-time text_depth using Scan::byte.
     let mut ref_scan = super::Scan::default();
     let mut ref_deepest = 0;
     for &b in bytes {
@@ -227,7 +226,6 @@ fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
     }
     assert_eq!(text_depth(&text), ref_deepest);
 
-    // Measure in a single write vs small chunk splits (1, 3, 7, 13 bytes).
     let mut whole = Measure::new(Vec::new());
     std::io::Write::write_all(&mut whole, bytes).unwrap();
     let whole = whole.finish();

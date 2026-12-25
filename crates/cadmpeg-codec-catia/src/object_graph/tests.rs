@@ -658,8 +658,6 @@ fn a_zero_owner_slot_names_no_owner_and_no_root() {
 fn a_reference_that_opens_no_entity_is_null() {
     use crate::object_graph::PayloadField;
 
-    // Two counted fields. Each entity pairs with the persistent identity 0,
-    // so each `81` is the opener of a list or a persistent identity.
     let payload = decode_payload(&[
         0x40, 0x82, 0x81, 0x86, 0x81, 0x41, 0x82, 0x81, 0x87, 0x81, 0xfe,
     ])

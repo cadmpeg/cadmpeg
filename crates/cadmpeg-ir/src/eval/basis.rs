@@ -183,7 +183,6 @@ pub(super) fn bspline_basis(
 ) -> Option<decode::SupportValues<f64>> {
     let support = degree.checked_add(1)?;
     let mut values = if support <= decode::INLINE_SUPPORT {
-        // Preserve initialization work for support that required filled backing.
         if support > 4 {
             scratch.work(support)?;
         }
@@ -221,8 +220,6 @@ pub(super) fn fill_bspline_basis<'ctx, 'arena: 'ctx>(
         && Some(values.len()) == degree.checked_add(1)
         && fill_bspline_basis_ratios(knots, degree, span, t, values).is_some()
     {
-        // The steps that the charged recurrence below takes when every
-        // knot ratio is finite.
         let work = if degree > 1 {
             degree.checked_mul(degree + 3).map(|steps| steps / 2 + 1)
         } else {
@@ -249,12 +246,8 @@ pub(super) fn fill_bspline_basis<'ctx, 'arena: 'ctx>(
                 admission.work(1)?;
             }
             let value = values[r];
-            // Each knot distance is admitted where it is formed.
             let right = FiniteReal::new(knots[span + r + 1] - t);
             let left = FiniteReal::new(t - knots[span + 1 - j + r]);
-            // Two finite distances with a finite sum form the scaled ratio. A
-            // distance or a sum outside the finite range takes the exact knot
-            // differences instead.
             let ratio_terms = right.zip(left).and_then(|(right, left)| {
                 Some((right, left, FiniteReal::new(right.get() + left.get())?))
             });

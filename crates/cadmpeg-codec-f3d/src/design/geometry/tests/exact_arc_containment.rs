@@ -272,7 +272,6 @@ fn arrangement_certifies_a_large_circle_around_a_nurbs_profile_exactly() {
     })
     .unwrap();
 
-    // The disc of the rim and the square.
     assert_eq!(faces.map(|faces| faces.len()), Some(2));
     work.finish_selection();
     assert!(work.losses().is_empty());

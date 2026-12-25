@@ -358,7 +358,6 @@ fn append_all_zlib_streams<'a>(
                 i += packed_member_advance(offset, consumed)?;
                 continue;
             }
-            // `child` takes positions in the view's own space, which may not start at zero.
             let view_start = part_view.start();
             let source_end = following.map_or(part_view.end(), |(&offset, _)| {
                 view_start + (offset - file_start)

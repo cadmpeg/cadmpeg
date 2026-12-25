@@ -181,7 +181,6 @@ fn guide_collision_primitives_decode_as_primitive_colliders() {
         .iter()
         .zip([20.0, 30.0, 40.0])
         .all(|(found, expected)| close(found.get(), expected)));
-    // The quarter turn about z takes the box's x axis to the link's y axis.
     let rows = placement.affine_rows();
     assert!(close(rows[1][0], 1.0), "{rows:?}");
     assert_eq!(ir.geometry.bodies.len(), 1, "{:#?}", ir.geometry.bodies);

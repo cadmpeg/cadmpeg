@@ -350,10 +350,6 @@ mod tests {
 
     #[test]
     fn the_golden_frame_and_its_plaintext_are_the_committed_pair() {
-        // Pins both halves against the reference run that produced them: the frame's size and
-        // magic, and the plaintext's length and digest-by-construction.  A regenerated frame
-        // that decodes to something else fails here rather than in a decoder test, where it
-        // would read as a decoder defect.
         assert_eq!(ZSTD_GOLDEN_FRAME.len(), 405);
         assert_eq!(&ZSTD_GOLDEN_FRAME[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
         assert_eq!(
@@ -365,7 +361,6 @@ mod tests {
         assert_eq!(plain.len(), 19_968);
         assert_eq!(crc32(&plain), 0x0361_5668);
 
-        // The no-checksum twin: same plaintext, checksum bit CLEAR.
         assert_eq!(ZSTD_GOLDEN_NOCHECK_FRAME.len(), 401);
         assert_eq!(&ZSTD_GOLDEN_NOCHECK_FRAME[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
         assert_eq!(
@@ -374,7 +369,6 @@ mod tests {
             "the no-check frame must keep the content-checksum bit CLEAR"
         );
 
-        // The large pair, pinned the same way.
         assert_eq!(ZSTD_GOLDEN_LARGE_FRAME.len(), 17_876);
         assert_eq!(&ZSTD_GOLDEN_LARGE_FRAME[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
         let large = zstd_golden_large_plaintext();
@@ -395,7 +389,6 @@ mod tests {
             .concat()
         );
         assert_eq!(zstd_stored_frame(b"").len(), 4 + 1 + 8 + 3);
-        // Two full blocks and a partial one: three headers, the last one flagged.
         let frame = zstd_stored_frame(&vec![7; 300_000]);
         assert_eq!(frame.len(), 13 + 3 * 3 + 300_000);
         assert_eq!(frame[13] & 1, 0);

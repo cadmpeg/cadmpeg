@@ -1718,8 +1718,6 @@ fn shell(
         !source.read.groups(source.scope).iter().any(|group| {
             group.role() == DesignOperandRole::ROLE_0X10 && !group.members().is_empty()
         });
-    // The frame names one group. Another group of the table that does not close
-    // leaves the operand that the named group states.
     let unclosed_groups = &source.scope.unclosed_construction_operand_groups;
     let unclosed = match stored.group_record_index {
         Some(group) => unclosed_groups.contains(&group),

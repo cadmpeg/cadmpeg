@@ -163,8 +163,6 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
         site: XtProjectionSite,
         candidate: &cadmpeg_parasolid::xt::policy::IdentityCandidate<'_>,
     ) -> XtKeySources {
-        // A site whose host-composed key text the projection supplies mints
-        // that text, whatever its default source.
         if candidate.composite.is_some() {
             return XtKeySources::Composite;
         }
@@ -288,15 +286,12 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
 
     fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
         match site {
-            // The graph applies the frame field of the stored surface class.
             XtProjectionSite::Surface | XtProjectionSite::NurbsSurface => &[
                 ("geometry.u_axis", XtExactness::Derived),
                 ("geometry.ref_direction", XtExactness::Derived),
                 ("geometry.axis", XtExactness::Derived),
             ],
-            // Written when the edge range is not the stored carrier range.
             XtProjectionSite::Edge => &[("carrier.param_range", XtExactness::Derived)],
-            // Written when the blend cache is derived.
             XtProjectionSite::BlendSurface => &[("geometry.cache", XtExactness::Derived)],
             _ => &[],
         }

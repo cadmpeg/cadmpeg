@@ -372,7 +372,6 @@ fn oversized_step_is_omitted_before_or_after_history() {
             loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
                 && loss.message.contains("expanded member exceeds")
         }));
-        // The give-up of the member is the one entry for its final geometry.
         assert_eq!(
             has(&result, OnshapeLossCode::StepUnreadable, Charge::Any),
             0
@@ -432,7 +431,6 @@ fn malformed_features_retain_step() {
             }
         });
         let result = decode(&bytes);
-        // The give-up of the member is the one entry for the lost history.
         assert_eq!(has(&result, code, Charge::GivenUp(Cause::Unreadable)), 1);
         assert_eq!(naming(&result, history), 1);
         assert_eq!(given_up_entries(&result, history), 1);

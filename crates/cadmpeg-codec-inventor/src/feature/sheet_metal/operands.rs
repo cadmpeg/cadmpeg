@@ -264,12 +264,6 @@ pub(crate) fn plate<'a>(
     let first_along_u = along_u.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
     let first_along_v = along_v_axis.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
     require(first_along_u || first_along_v, PlateRefusal::FirstDirection)?;
-    // The second direction is perpendicular to the first direction. When the
-    // first direction follows U, the second direction has a positive component
-    // along V (or is antiparallel to V when the first direction reverses U).
-    // When the first direction follows V, the second direction has a positive
-    // component along `normal x first_direction` (in the sketch plane, orthogonal
-    // to the bend line).
     let along_v = second_direction.as_raw().dot(*v_axis.as_raw());
     let first_reversed = along_u < 0.0;
     let along_in_plane = second_direction
@@ -462,8 +456,6 @@ pub(crate) fn corner<'a>(
     else {
         return false;
     };
-    // The corner child feature owns these values; the plate only requires the
-    // shared control to be well formed.
     [*control, *option]
         .iter()
         .all(|reference| property(*reference).and_then(boolean).is_some())

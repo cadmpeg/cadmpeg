@@ -365,9 +365,6 @@ pub(super) fn rules(
         .flat_map(|history| &history.features)
         .filter(|feature| match feature.input_class.as_deref() {
             Some(TEMPLATE_CLASS) => true,
-            // A body's sheet-metal feature after a template holds numbered
-            // copies only; one that names its own thickness holds the
-            // defaults of a part without a template.
             Some(BODY_CLASS) => sheet_thickness_name(feature).is_some(),
             _ => false,
         })

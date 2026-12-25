@@ -76,7 +76,6 @@ impl IntersectionCarrier {
             .collect::<Vec<_>>();
         let (&(low, seam), &(high, last)) = (nodes.first()?, nodes.last()?);
         let tolerance = self.support_data.fit_tolerance_mm?;
-        // A stored point within model resolution of the chart lies on it.
         let admission = tolerance.max(LINEAR_RESOLUTION_MM);
         let ascending = parameters[0] < parameters[1];
         let ([from, mut to], [from_point, mut to_point]) = if ascending {
@@ -110,7 +109,6 @@ impl IntersectionCarrier {
         if !on_chart && !crosses_seam {
             return None;
         }
-        // A ring wrapper ends at the seam.
         if on_chart && ring {
             to = high;
             to_point = seam;
@@ -124,7 +122,6 @@ impl IntersectionCarrier {
         let mut sub_poles = vec![from_point];
         let mut turns = first_turn;
         while turns <= last_turn {
-            // The last node of one turn is the first node of the next.
             for &(knot, pole) in nodes.iter().skip(usize::from(turns > first_turn)) {
                 let at = knot + turns * period;
                 if (crosses_seam || (knot > low && knot < high))

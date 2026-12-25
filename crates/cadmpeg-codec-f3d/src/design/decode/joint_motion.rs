@@ -365,15 +365,11 @@ fn decode_stream(
     assemble_scopes: &HashMap<u32, bool>,
     as_built: &AsBuiltJoints<'_>,
 ) -> StreamMotions {
-    // A record ends at the next indexed header of any record.
     let record_end = |start: usize| records.next_offset(start + 1).unwrap_or(bytes.len());
     let (mut by_record, ungrammatical) = registered_records(bytes, records, &record_end, as_built);
     let (unnamed, external) = take_unnamed(&mut by_record);
-    // A registered record is read by its grammar and is not searched.
     let registered: crate::history_records::fast_map::FastSet<usize> =
         by_record.iter().map(|record| record.start).collect();
-    // Freedom entries of the other records, grouped by the record that holds
-    // them.
     let mut starts = memchr::memmem::find_iter(bytes, &FREEDOM_ENTRY_PREFIX)
         .chain(memchr::memmem::find_iter(
             bytes,
@@ -395,7 +391,6 @@ fn decode_stream(
         if registered.contains(&record_start) {
             continue;
         }
-        // An entry lies inside the record that holds it.
         let Some(record) = bytes.get(..record_end(record_start)) else {
             continue;
         };
@@ -446,8 +441,6 @@ fn decode_stream(
     }
     by_record.sort_by_key(|record| record.start);
     let mut out = Vec::new();
-    // Records of π entries that bind no joint, with their extents: a partner
-    // of a bound motion record is not one of them.
     let mut unbound = Vec::new();
     for record in by_record {
         let EntryRecord {
@@ -462,8 +455,6 @@ fn decode_stream(
             end: record_end(motion_start),
             index: motion_index,
         };
-        // A record found by its bytes that holds π entries stores no zero-lane
-        // entry, and none of its locked entries is read.
         let full = !searched || entries.iter().any(|entry| entry.word.maximum.is_none());
         let entries = entries
             .into_iter()
@@ -484,11 +475,8 @@ fn decode_stream(
                     false,
                 ),
             };
-            // The base level names the joint of a compact `As-built` scope too.
             joint.filter(|joint| unparented || !as_built.joints.contains(joint))
         });
-        // The state of the record belongs to the joint of an `Assemble` or
-        // `As-built` scope.
         let activation = match source {
             EntrySource::Grammar { activation, .. } => activation,
             EntrySource::Search => None,
@@ -502,7 +490,6 @@ fn decode_stream(
                 .is_some_and(|scope| assemble_scopes.get(&scope) == Some(&true))
         });
         let Some(joint_index) = joint else {
-            // A partner record repeats the entries and names a scope.
             let partner = marked_record_reference(bytes, motion.start + MOTION_JOINT_REFERENCE)
                 .is_some_and(|scope| assemble_scopes.contains_key(&scope));
             if full && !partner && !entries.is_empty() {
@@ -522,7 +509,6 @@ fn decode_stream(
         });
         let joint = JointRecord::read(bytes, joint_start, record_end(joint_start), joint_index);
         let lanes = joint.freedom_lanes(&freedoms);
-        // Only a freedom has limits.
         let limits = if freedoms.is_empty() {
             None
         } else {
@@ -562,8 +548,6 @@ fn decode_stream(
         })
         .map(|(_, _, index)| index)
         .collect();
-    // A joint record with no motion record states its freedoms in lanes. A
-    // scope whose stated joint record is withheld takes the record before it.
     let covered: HashSet<u32> = out.iter().map(|motion| motion.joint_record_index).collect();
     let mut joints: Vec<u32> = assemble_scopes
         .iter()

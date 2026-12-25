@@ -134,11 +134,8 @@ impl AdmittedState {
                 }
             }
         }
-        // Include changed annotation owners even when the candidate adds no geometry.
         if allowed.annotations() {
             for id in changes.provenance.keys().chain(changes.exactness().keys()) {
-                // Native placeholders omit source fields. Their annotations need
-                // the complete source record for field-path diagnostics.
                 if lookup(&selected, id.as_str()) != Some(false) {
                     return Ok(None);
                 }
@@ -148,7 +145,6 @@ impl AdmittedState {
         candidate.tolerances = ir.tolerances;
         (|| {
             let mut dependencies = Vec::new();
-            // Sorted into a deterministic order: `selected` iterates in hash order.
             let mut ordered: Vec<_> = selected.iter().collect();
             ordered.sort_unstable_by(|left, right| left.0.cmp(right.0));
             for (id, native) in ordered {
@@ -178,7 +174,6 @@ impl AdmittedState {
         } else {
             super::admit(ctx, &candidate, allowed)
         };
-        // No fallible operation may precede restoration after the split.
         ir.geometry.append(candidate.geometry);
         ir.model.append(candidate.model);
         result.map(|report| Some(Ok(report)))

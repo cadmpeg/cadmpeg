@@ -79,7 +79,6 @@ fn item_flagged(
 fn a_paste_object_takes_the_state_of_the_base_feature_that_it_links() {
     let base = || stored(LINKED, 44, 43);
     let of_base = Some((Some(44), Some(43), Some(HISTORY.to_owned())));
-    // The object forms no parameter scope, or one that stores no state.
     assert_eq!(item(vec![base()]), of_base);
     let object = scope(STREAM, DesignFeatureKind::CopyPasteBodies, PASTE);
     assert_eq!(item(vec![object, base()]), of_base);
@@ -90,7 +89,6 @@ fn a_paste_object_keeps_its_own_reading_where_the_link_gives_no_state() {
     let base = || stored(LINKED, 44, 43);
     let own = stored(PASTE, 9, 8);
     assert_eq!(item(vec![own, base()]), Some((Some(9), Some(8), None)));
-    // The linked scope is not read, stores no state, or flags it as no result.
     assert_eq!(item(Vec::new()), None);
     assert_eq!(
         item(vec![scope(STREAM, DesignFeatureKind::BaseFeature, LINKED)]),

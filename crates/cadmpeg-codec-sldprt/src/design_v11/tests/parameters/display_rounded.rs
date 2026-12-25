@@ -184,9 +184,6 @@ fn a_stated_length_that_the_display_does_not_round_is_not_taken() {
                 <Dimension Name="D2">1.9</Dimension>
             </Feature>
         </Keywords>"#;
-    // D1 states 2.5 mm, which `1.9` shows neither in millimetres nor in
-    // inches. D2 states 1.9 inches, which `1.9` shows in inches only, and the
-    // part's length unit is the millimetre.
     let (parameters, _) = parameters_with_records(
         keywords,
         &[],

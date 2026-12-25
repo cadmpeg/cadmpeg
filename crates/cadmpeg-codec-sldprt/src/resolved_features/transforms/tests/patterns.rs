@@ -91,16 +91,11 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
         object_id: ObjectId::try_from(object_id).ok(),
     };
     let line_ref_offset = 120usize;
-    // The lane states object names at offsets 50, 100, 500 and 600, and an
-    // object name states the payload bytes at its own offset, so the payload
-    // holds every one of them.
     let mut native_payload = vec![0; 700];
     native_payload[line_ref_offset + 136..line_ref_offset + 144]
         .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
     native_payload[line_ref_offset + 148..line_ref_offset + 152]
         .copy_from_slice(&[0xf8, 0x2a, 0, 0]);
-    // The line block at `+136`: the length of a segment, its start and the
-    // unit direction, after 16 zero bytes.
     native_payload[line_ref_offset + 168..line_ref_offset + 176]
         .copy_from_slice(&0.02_f64.to_le_bytes());
     for (index, value) in [-1.0f64, 0.0, 0.0].into_iter().enumerate() {
@@ -193,10 +188,6 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    // The lane's last two object names bind to the payload's last two hundred
-    // bytes: `PathSketch` at 500 owns 500..600 and `NextFeature` at 600 owns
-    // 600..700. Both objects state no reference-plane frame and no temporary
-    // axis, so neither object supplies either reference.
     for (start, end) in [(500usize, 600usize), (600, 700)] {
         let object = &lane.native_payload[start..end];
         assert_eq!(
@@ -261,7 +252,6 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
     .unwrap();
     let linear = &operands["pattern-native"];
     assert!(linear.seeds.is_empty());
-    // The four zero bytes before the declaration are a flag word of flag `0`.
     let [direction] = linear.directions.as_slice() else {
         panic!(
             "one line block gives one direction: {:?}",

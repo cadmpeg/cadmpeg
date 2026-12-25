@@ -1362,7 +1362,6 @@ pub(crate) fn state_current_model(
                 &ir.tolerances,
             ));
         }
-        // A manager can be the only source of a named global.
         // discarded-value: link also diagnoses missing feature dimensions, which this demand leaves out.
         let _ = equations::link(
             &mut parameters,

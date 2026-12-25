@@ -136,6 +136,5 @@ impl LinearGeneralClass {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_linear, LinearGeneral, "linear");
 cadmpeg_core::named_optional_field!(deserialize_angular, AngularGeneral, "angular");

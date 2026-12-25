@@ -362,8 +362,6 @@ fn two_declared_ranges_claiming_one_card_quarantine_both_records() {
                     .message
                     .contains(ParameterDefect::OwnershipConflict.describe())));
     }
-    // Both declared ranges start at one card, so one part holds it, and its
-    // one give-up states the defect of each record.
     assert_eq!(
         quarantined(&result, 1, ParameterDefect::OwnershipConflict).len(),
         80

@@ -402,18 +402,12 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
 fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut f: Vec<(&'static str, Vec<u8>)> = Vec::new();
 
-    // The legacy CFB container. Every other input here is a SPLMSSTR image, so
-    // this is the only golden that pins the `nx:legacy-cfb` row, its `cfb`
-    // container kind, and a decode that retains records without transferring
-    // geometry. The payload is uncompressed, so this snapshot pins no
-    // compressor output.
     f.push(("legacy_cfb_with_ug_part", legacy_cfb_with_ug_part()));
     f.push((
         "final_member_registry_heads",
         crate::test_support::final_member_registry::prt(),
     ));
 
-    // Self-contained `.prt` images.
     f.push(("single_part_prt", single_part_prt()));
     f.push((
         "studio_complete_storage_allocation",
@@ -517,7 +511,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         prt_with_weak_rmfastload_overlap(),
     ));
 
-    // Parasolid neutral-binary attribute/entity records in a partition stream.
     f.push((
         "parasolid_entity_records",
         prt_with_partition(&parasolid_entity_records_stream()),
@@ -527,7 +520,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         prt_with_partition(&parasolid_group_partition_stream()),
     ));
 
-    // Embedded DisplayJT stream: outer index, one JT document, one segment.
     f.push((
         "display_jt_basic",
         prt_with_named_payloads(&[
@@ -560,8 +552,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         ]),
     ));
 
-    // Offset-store control blocks: the plain form resolves class-registry
-    // ordinals; the handle form carries two adjacent persistent handles.
     f.push((
         "data_block_control_class_references",
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]),
@@ -580,7 +570,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
             offset_only_indexed_om_section_with_index_values(),
         )]),
     ));
-    // EXTREFSTREAM index, string table, and handle-set records.
     f.push((
         "external_reference_stream",
         prt_with_named_payloads(&[
@@ -599,7 +588,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         )])
     }));
 
-    // OM record areas / feature history, wrapped as a named UG_PART payload.
     f.push((
         "om_record_area",
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_om_record_area_payload())]),
@@ -675,7 +663,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
     }));
 
-    // Lone partition streams, each wrapped with `prt_with_partition`.
     let partitions: Vec<(&'static str, Vec<u8>)> = vec![
         (
             "topology_with_missing_tolerances",
@@ -854,7 +841,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         f.push((name, prt_with_partition(&stream)));
     }
 
-    // Deltas streams paired with an equal-schema partition via `prt_with_streams`.
     let deltas_pairs: Vec<(&'static str, Vec<u8>, Vec<u8>)> = vec![
         (
             "deltas_edge",

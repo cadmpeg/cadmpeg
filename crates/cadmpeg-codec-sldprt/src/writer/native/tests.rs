@@ -176,9 +176,6 @@ fn the_default_tree_takes_the_native_identifiers_and_user_objects_follow_it() {
     ]
     .map(|(name, id)| (name.to_owned(), id));
     assert_eq!(ids, std::collections::BTreeMap::from(expected));
-    // The sketch's two dimensions and the extrusion's depth take the three
-    // identifiers between the user features and the notes folders; each
-    // writes its identifier eleven bytes after its value.
     let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
     let parameters = walk
         .parameters
@@ -376,9 +373,6 @@ fn an_extrusion_writes_the_extrusion_family_word() {
 #[test]
 fn a_top_plane_sketch_references_its_plane_with_the_plane_rotation() {
     let (resolved, _) = extruded_top_sketch();
-    // The Top plane's feature number `3` and the time stamp, u16 `0`, the
-    // Top plane's word `2`, u16 `0`, flag `1`, the rotation row by row (its
-    // columns are the plane's axes), a zero translation and f64 `1`.
     let axes = super::tree::Plane::Top.axes();
     let mut reference = [ids::TOP_PLANE, super::TIME_STAMP]
         .iter()
@@ -391,8 +385,6 @@ fn a_top_plane_sketch_references_its_plane_with_the_plane_rotation() {
             .chain([0.0, 0.0, 0.0, 1.0])
             .flat_map(f64::to_le_bytes),
     );
-    // The trailer: three zero bytes, u32 `4`, i32 `-1`, u32 `0`, an
-    // identifier past the extruded body's `101`, u32 `1`.
     reference.extend([0, 0, 0]);
     reference.extend(
         [4_u32, u32::MAX, 0, 102, 1]
@@ -411,9 +403,6 @@ fn a_top_plane_sketch_references_its_plane_with_the_plane_rotation() {
 #[test]
 fn the_origin_sketch_holds_the_plane_reference_trailer_of_native_origin_sketches() {
     let (resolved, _) = extruded_top_sketch();
-    // After the Front plane's zero frame and f64 `1`: three zero bytes, u32
-    // `4`, i32 `-7`, u32 `0`, identifier `101`, u32 `0`, two empty hop lists
-    // and four zero bytes, before the user sketch.
     let mut trailer = 1.0_f64.to_le_bytes().to_vec();
     trailer.extend([0, 0, 0]);
     trailer.extend(4_u32.to_le_bytes());
@@ -435,9 +424,6 @@ fn the_origin_sketch_holds_the_plane_reference_trailer_of_native_origin_sketches
 #[test]
 fn chains_name_curves_by_the_chain_identifiers_their_records_store() {
     let (resolved, walk) = extruded_top_sketch();
-    // A record head: `ff ff`, schema `1f 00`, slot `3`, eight `ff` bytes and
-    // f32 `-1`; the ten bytes before a curve record hold its chain
-    // identifier at -8.
     let mut head = vec![0xff, 0xff, 0x1f, 0x00, 0x03];
     head.extend([0xff; 8]);
     head.extend((-1.0_f32).to_le_bytes());
@@ -548,7 +534,6 @@ fn the_unit_names_follow_their_count() {
 fn the_sketch_block_manager_lists_the_notes_area_view() {
     let streams = streams(0);
     let config = stream(&streams, "Contents/Config-0");
-    // The annotation views take 200 and 201; the notes-area view 202.
     let notes = cstring_at(config, "Notes Area");
     let list = (0..notes)
         .rev()
@@ -560,7 +545,6 @@ fn the_sketch_block_manager_lists_the_notes_area_view() {
         })
         .expect("the notes-area view index, u32 199, one identifier and the index");
     assert!(list < notes);
-    // The notes-area view's 50 bytes follow its 115 view bytes.
     let tail = notes + 4 + 2 * "Notes Area".len() + 1 + 115;
     assert_eq!(config[tail + 10], 4);
 }

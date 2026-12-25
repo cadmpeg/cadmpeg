@@ -92,8 +92,6 @@ pub(super) fn variable_blend_contact_track(
             (evaluated.point, tangent)
         }
     };
-    // A non-finite offset-pcurve point is evaluated on its support as a
-    // finite one is.
     let uv = match uv {
         Ok(uv) => uv.get(),
         Err(EvaluationFailure::NonFinite(uv)) => uv,

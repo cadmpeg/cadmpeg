@@ -80,7 +80,6 @@ fn a_local_current_pose_from_before_a_move_into_a_component_is_marked() {
         (&[CHILD][..], true),
         (&[MODULES[0], CHILD], false),
         (&[MODULES[1], CHILD], false),
-        // A chain that names no occurrence carrier cannot be followed.
         (&[9, CHILD], false),
         (&[], false),
     ] {

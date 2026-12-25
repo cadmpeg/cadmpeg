@@ -173,7 +173,6 @@ fn a_design_that_is_not_built_leaves_the_arenas_empty_and_charges_one_loss() {
         )
         .expect("transaction");
         context.decode_geometry().expect("the cage decodes");
-        // The document has no root product before `commit` installs it.
         let charged = context.report.typed_losses.len();
         context.state_design().expect("the failure is a loss");
         let design = &context.session.document().design;

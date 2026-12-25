@@ -282,8 +282,6 @@ fn void_region_that_owns_a_face_transfers_as_its_own_region() {
     let result = decode_partition(test_support::solid_with_cavity_partition());
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
-    // The solid region and the cavity region; the exterior void region owns
-    // no face and transfers no region.
     assert_eq!(ir.geometry.regions.len(), 2);
     assert_eq!(ir.geometry.shells.len(), 2);
     assert_eq!(ir.geometry.faces.len(), 2);
@@ -626,8 +624,6 @@ fn a_partition_with_a_broken_sector_chain_leaves_a_stub_with_the_digest_of_its_s
     let broken = test_support::sphere_partition();
     let mut bytes =
         test_support::with_partitions(&[broken.clone(), test_support::sphere_partition()]);
-    // The first partition runs from sector 2 to sector 9. The allocation table
-    // is sector 18. Sector 4 now leads back to sector 3.
     put_u32(&mut bytes, 19 * 512 + 4 * 4, 3);
     let result = test_support::decode(bytes);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -1479,7 +1475,6 @@ fn an_older_entry_states_the_construction_role_in_a_construction_partition() {
             .map(|loss| loss.message.contains("without the construction role"))
             .collect::<Vec<_>>()
     };
-    // The entry states the role of the only body, so the partition needs no note.
     assert_eq!(notes(2), [false]);
     assert_eq!(notes(1), [true]);
 }

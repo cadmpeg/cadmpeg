@@ -341,11 +341,6 @@ fn authored_with_retained_native_envelope_writer_pipeline_round_trips_a_cube_and
     semantic_writer_omits_subds_and_names_them();
 }
 
-// --------------------------------------------------------------------------
-// Resolution of a write request against the source and target-report honesty
-// on every write path.
-// --------------------------------------------------------------------------
-
 /// A part declaring `swVersion`, so its dialect is a versioned row this writer
 /// cannot synthesize and can only preserve.
 ///

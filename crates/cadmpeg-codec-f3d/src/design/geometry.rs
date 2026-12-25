@@ -2144,7 +2144,6 @@ fn arrangement_focus(
             Point2::new(left[1].u.max(right[1].u), left[1].v.max(right[1].v)),
         ]
     };
-    // Units: the profile loops, then the curves in no loop.
     let mut units = Vec::<(Vec<&SketchEntityId>, [Point2; 2], bool)>::new();
     let mut in_loop = HashSet::new();
     for profile in &sketch.profiles {
@@ -3896,12 +3895,6 @@ pub(super) fn arrangement_regions_holding_named_curves(
         if face.encloses_island || face.island_absence_assumed || selected.contains(&index) {
             return Ok(None);
         }
-        // A neighbouring face across a later curve that holds a named curve
-        // of this ring is a part of the region that the later curve divided:
-        // it joins the selection when only named, later and ignored curves
-        // bound it. Any other neighbour that holds a named curve leaves the
-        // selection native. After a choice of side, a neighbour on the other
-        // side of the axis is no part of the region.
         let mut group = vec![index];
         let mut at = 0;
         while at < group.len() {
@@ -4018,8 +4011,6 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     let regions = geometric!(atomic_sketch_regions(
         sketch, entities, tolerance, work, ctx
     )?);
-    // Boundary uses per entity of each candidate region, with consecutive
-    // pieces of one carrier counted once, as the loop lists them.
     let mut candidates = Vec::new();
     let mut candidate_regions = Vec::new();
     for region in &regions {
@@ -4032,8 +4023,6 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         if curves.len() > 1 && curves.first() == curves.last() {
             curves.pop();
         }
-        // A face that encloses an island is never selected, so it is no
-        // candidate; the other faces are still weighed.
         if !region.encloses_island && curves.iter().all(|curve| wanted.contains_key(curve)) {
             candidates.push(curves);
             candidate_regions.push(region);
@@ -4046,8 +4035,6 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     if candidates.len() < 2 {
         return Ok(None);
     }
-    // Each subset traverses the runs of its candidates and compares the
-    // counts of every wanted curve.
     let runs = candidates
         .iter()
         .map(Vec::len)
@@ -4077,7 +4064,6 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         }
     }
     let mask = geometric!(chosen);
-    // The mask indexes the same filtered candidates the search weighed.
     let mut selected = Vec::new();
     let mut island_absence_assumed = false;
     for (index, region) in candidate_regions.iter().enumerate() {
@@ -4245,8 +4231,6 @@ fn sketch_arrangement_faces_with_nodes(
     }
     for (index, range) in closed_nurbs {
         let entity = &entities[index];
-        // A closed curve without a node between its ends needs one, so that it
-        // forms two edges between distinct nodes.
         let parameters = split_parameters(&entity.geometry, range, nodes.points(), tolerance);
         if parameters.is_some_and(|parameters| parameters.len() >= 3) {
             continue;
@@ -4373,7 +4357,6 @@ fn sketch_arrangement_faces_with_nodes(
         work.arrangement_skipped.set(true);
         return Ok(None);
     }
-    // Two edges close a face: a circle split at two nodes, or a lens.
     if edges.len() < 2 {
         return Ok(None);
     }
@@ -4682,7 +4665,6 @@ fn sketch_arrangement_faces_with_nodes(
                 None => undecided.push(index),
             }
         }
-        // Containers nest, and the innermost lies inside every other one.
         let mut innermost = Vec::new();
         for candidate in &containers {
             let inner = geometric!(component_nodes.get(&face_components[*candidate]));
@@ -4735,8 +4717,6 @@ fn sketch_arrangement_faces_with_nodes(
             }
         }
     }
-    // A profile loop with a curve outside the arrangement is one closed curve
-    // to the faces.
     let mut outside = Vec::new();
     let mut in_loops = HashSet::new();
     for profile in &sketch.profiles {
@@ -5745,13 +5725,9 @@ fn arrangement_retain_cycle_edges(
     budget: &WorkBudget,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
-    // Linear Tarjan bridge-finding over the undirected multigraph: O(V + E).
-    // A work count past `usize` exhausts the slice like any count above it.
     let charged =
         arrangement_cycle_work(edges.len(), node_count).is_some_and(|work| budget.charge_by(work));
     if !charged {
-        // An exhausted budget leaves the edges as they are; the caller
-        // then projects no arrangement.
         budget.exhaust();
         return Ok(());
     }
@@ -6093,9 +6069,6 @@ fn profile_use_polyline(
     .flat_map(|point| [point.u.abs(), point.v.abs()])
     .fold(1.0_f64, f64::max);
     let target = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
-    // This bounded polyline supplies tangent order, winding sign, and
-    // intersection witnesses only. Exact output retains source parameter
-    // intervals rather than this derived representation.
     let count = if travel.is_finite() {
         geometric!(truncate_f64_to_usize(
             (travel / target).ceil().clamp(2.0, 256.0)
@@ -6509,8 +6482,6 @@ pub(super) fn region_containing_points(
                 .all(|other| other == *candidate || nesting.contains(*other, **candidate))
         }))
     };
-    // A loop that shares a part of the region with `outer` leaves the region
-    // open.
     let bounds = |index: usize| profile_entities[index].bounds;
     let clear = (0..boundaries.len()).all(|other| {
         other == outer
@@ -7520,10 +7491,6 @@ fn certified_profile_loop(
 ) -> Result<Option<CertifiedProfileLoop>, CodecError> {
     let entities = sources.entities;
     let scale = sources.scale(work, ctx)?;
-    // The tube need only separate the selected point and peer boundaries; it
-    // is not a geometric approximation exposed by the codec.  A square-root
-    // scale keeps the conservative tube practical while exact boundary tests
-    // continue to govern the source linear tolerance.
     let target_error = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
     let mut pieces = Vec::new();
     let mut previous_end = None;
@@ -7889,7 +7856,6 @@ fn ray_arc_winding(
     if end.v <= point.v && point.v < start.v {
         return turn.min(0);
     }
-    // A point level with a horizontal chord counts as above it.
     let left_of_chord = match cadmpeg_ir::math::planar::orientation(start, end, point) {
         Some(std::cmp::Ordering::Greater) => true,
         Some(std::cmp::Ordering::Less) => false,

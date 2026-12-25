@@ -183,16 +183,12 @@ fn conditions(ir: &CadIr, joint: &Joint, columns: &BTreeMap<OccurrenceId, usize>
     let first = element(ir, first);
     let second = element(ir, second);
     let separation = apart(first.origin, second.origin);
-    // The change of `a . b`, where `a` is a direction of the first occurrence
-    // and `b` a direction of the second.
     let turned = |a: [f64; 3], b: [f64; 3]| {
         let mut row = vec![0.0; columns.len() * 6];
         put(&mut row, columns[&first.body], cross(a, b), [0.0; 3]);
         put(&mut row, columns[&second.body], cross(b, a), [0.0; 3]);
         row
     };
-    // The change of `(origin2 - origin1) . a`, where `a` is a direction of the
-    // first occurrence.
     let shifted = |a: [f64; 3]| {
         let mut row = vec![0.0; columns.len() * 6];
         let own = cross(a, separation);
@@ -247,8 +243,6 @@ fn rank(rows: &[Row], free: impl Fn(usize) -> bool) -> usize {
                 .collect::<Row>()
         })
         .collect::<Vec<_>>();
-    // Each row is scaled once, so that a row that the rows before it state is
-    // small against 1 when they are taken from it.
     for row in &mut rows {
         let largest = row
             .iter()
@@ -331,8 +325,6 @@ pub(super) fn remaining(ir: &CadIr) -> BTreeMap<String, usize> {
     columns
         .iter()
         .map(|(id, at)| {
-            // The motions left when this occurrence too is held are the ones
-            // that do not move it.
             let others = freedom(&|column| ungrounded(column) && !(*at..at + 6).contains(&column));
             let name = ir
                 .model
@@ -349,16 +341,12 @@ pub(super) fn remaining(ir: &CadIr) -> BTreeMap<String, usize> {
 #[test]
 fn the_constraints_leave_the_freedom_of_their_class() {
     for (bytes, file, expected) in [
-        // A plane on a plane: two shifts and a turn.
         (M01A, "M01a", [("P01a<1>", 0), ("P01a<2>", 3)]),
         (M03A, "M03a", [("P01a<1>", 0), ("P01a<2>", 3)]),
         (M03B, "M03b", [("P01a<1>", 0), ("P01a<2>", 3)]),
         (M05A, "M05a", [("P01a<1>", 0), ("P01a<2>", 3)]),
-        // An axis on an axis: a shift along it and a turn about it.
         (M02A, "M02a", [("P03a<1>", 0), ("P16a<1>", 2)]),
-        // An insert holds the pin twice across its axis and leaves the turn.
         (M02B, "M02b", [("P03a<1>", 0), ("P16a<1>", 1)]),
-        // An angle between two normals: one condition.
         (M04A, "M04a", [("P01a<1>", 0), ("P01a<2>", 5)]),
         (M04B, "M04b", [("P01a<1>", 0), ("P01a<2>", 5)]),
     ] {

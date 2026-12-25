@@ -143,7 +143,6 @@ impl Serialize for TargetId {
 
 impl Serialize for ReferenceEdge {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
             expected: &'a ReferenceExpectation,

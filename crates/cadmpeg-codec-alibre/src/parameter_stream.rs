@@ -32,7 +32,6 @@ struct Entry<'a> {
 /// layout.
 fn parse(mut stream: View<'_>) -> Option<Vec<Entry<'_>>> {
     let count = stream.u32_le()?;
-    // An entry is at least a zero byte, a name length, and a unit code.
     let count = stream.counted(u64::from(count), 6)?.get();
     let mut heads = Vec::new();
     for _ in 0..count {
@@ -74,8 +73,6 @@ fn holds(parameter: &DesignParameter, stored: Stored) -> bool {
         return false;
     };
     let value = value.get();
-    // A stored value that is not finite, or that overflows in the conversion
-    // to millimetres, is no value that the model holds.
     parameter.kind == Some(kind)
         && number.is_finite()
         && value.is_finite()

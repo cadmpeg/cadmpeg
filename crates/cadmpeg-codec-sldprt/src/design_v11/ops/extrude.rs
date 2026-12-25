@@ -346,8 +346,6 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         .and_then(|spec| spec.travel)
         .zip(sketch.as_ref())
         .and_then(|(travel, sketch)| reader.stored_reversal(sketch, travel));
-    // An extent through all in both directions, or split evenly about the
-    // profile plane, has the same shape on either side.
     let sided = !matches!(
         termination,
         Some(Termination::Symmetric | Termination::ThroughAllBoth)
@@ -356,11 +354,6 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         && sided
         && matches!(op, Some(BooleanOp::Cut))
         && matches!(&span, Span::Between { .. });
-    // The stored travel of the first direction outranks the reversal flag and
-    // the solid outranks the travel, so a record can state one side through
-    // its travel and the other through its flag. The disagreement is charged
-    // wherever the record states both, as the side that reaches the design is
-    // then another witness's.
     if let (Some(travel_side), Some(reversed)) = (stored, spec.and_then(|spec| spec.reversed)) {
         let inward = sketch
             .as_ref()
@@ -416,16 +409,12 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             reversed: against.then_some(Dimension::Literal(true)),
         })
     } else if cut && spec.is_some() {
-        // `cut_side` has charged the unread side.
         None
     } else if let Some(stored) = stored.filter(|_| !matches!(op, Some(BooleanOp::Join))) {
         Some(ExtrudeDirection::ProfileNormal {
             reversed: stored.then_some(Dimension::Literal(true)),
         })
     } else {
-        // The stored travel of a join is one witness beside the solid and the
-        // reversal flag: it stands in for the flag, and the solid still
-        // contradicts or confirms it.
         let claim = stored.unwrap_or(reversed);
         let swept = sketch
             .as_ref()
@@ -471,8 +460,6 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let drafted = record.parameters.contains_key("D3") && !depth_is_sole;
     let second_drafted = matches!(&span, Span::Between { start, .. } if **start != Limit::AtOrigin)
         && reader.draft_angle("D4").is_some();
-    // The walls that a cut leaves bound the removed volume, and a cut outside its profile leaves
-    // the volume that the profile sweeps.
     let adds_volume = match op {
         _ if sheet => None,
         Some(BooleanOp::Cut) => Some(cuts_outside),
@@ -549,7 +536,6 @@ impl Reader<'_> {
             let length = (span[0] * span[0] + span[1] * span[1] + span[2] * span[2]).sqrt();
             (cosine.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length).then_some(cosine > 0.0)
         });
-        // An offset of zero starts on the profile plane on either side.
         let zero = self.record.parameters.get(offset.dimension.as_str());
         let zero = zero
             .and_then(|text| parse_dimension_length_mm(text))
@@ -638,7 +624,6 @@ impl Reader<'_> {
                 offset_witness::solid(self, target, travel, distance * 1000.0)
             });
             if shown.is_some() && points.is_empty() {
-                // The solid shows the side, not the record.
                 self.inferred("definition.operation.value.span");
             }
             let signed = shown.and_then(|shown| {
@@ -833,10 +818,6 @@ impl Reader<'_> {
         stored: Option<bool>,
         span: &Span<Length>,
     ) -> Option<bool> {
-        // The flag states the side against the outward normal of the face
-        // the sketch lies on, which is the opposite of the sketch normal on a
-        // sketch whose record marks its normal as pointing into that face:
-        // flag `0` travels against the sketch normal unless it is inward.
         let inward = sketch
             .and_then(|sketch| self.context.stored.get(sketch))
             .is_some_and(|stored| stored.inward);
@@ -1097,7 +1078,6 @@ impl Reader<'_> {
         if let Some(second) = walked.and_then(|spec| spec.second.as_ref()) {
             let start = match second {
                 SecondEnd::Read(second) => {
-                    // The first direction takes the one dimension where it has a size.
                     let sized = matches!(
                         termination,
                         Some(
@@ -1170,7 +1150,6 @@ impl Reader<'_> {
                 let named = entity
                     .as_ref()
                     .and_then(|entity| self.vertex_entity(entity, *point));
-                // The join to the sketch point confirms the position that the reference holds.
                 let held = match entity {
                     Some(WalkedEntity::SketchPoint { held, .. }) if named.is_some() => *held,
                     _ => None,
@@ -1217,7 +1196,6 @@ impl Reader<'_> {
             }
             Termination::Body { list, .. } => {
                 if *condition == FaceCondition::ToFace {
-                    // The end spec keeps a depth that the end does not use.
                     let depth = DEPTHS[side].into_iter().find_map(|name| {
                         self.kept(name, &LENGTH, Length::new, NativeOption::Length)
                     });

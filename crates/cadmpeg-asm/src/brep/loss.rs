@@ -327,7 +327,6 @@ fn losses<'a>(
             stats::INVALID_USE_CURVE_INTERVAL => invalid_use_curves = count,
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
-            // The retained record of each of these edges states the loss.
             stats::TEDGE_TOLERANCE_UNRESOLVED => {}
             _ => unread_records += count,
         }

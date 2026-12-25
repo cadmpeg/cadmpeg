@@ -199,14 +199,12 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         return Err(bad("count"));
     }
     if kind2 {
-        // The hops after the counted ones of the vertex are the reference's own.
         let [before, _] = r.hop_marks();
         let vertex = r.ptr(Some(&["moVertexRef_c"]))?;
         if let Ptr::Obj { value, .. } = &vertex {
             let counted = value.as_int().and_then(|n| usize::try_from(n).ok());
             *from += counted.unwrap_or(0);
         } else {
-            // A pointer to an earlier vertex repeats its hops, which are not the reference's.
             r.forget_hops(before);
         }
     }
@@ -232,7 +230,6 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
             break;
         }
         if r.zeros(r.p, 8) {
-            // Zero bytes before a further hop.
             let Some(z) = (8..=EXTRA_HOP_ZEROS).find(|&z| r.zeros(r.p, z) && hop_at(r, r.p + z))
             else {
                 break;
@@ -316,7 +313,6 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
             return Ok(V::map([("cnt", V::from(cnt))]));
         }
         if last_null && extra == 0 {
-            // A reference whose last counted hop is null ends after it, with no trailer.
             return Ok(V::map([("cnt", V::from(cnt)), ("guid", V::None)]));
         }
         return Err(bad("trailer zeros"));
@@ -403,7 +399,6 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
             // u32 `1` and eight zero bytes before further hops.
             VERTEX_HOP_SEPARATOR.len()
         } else if !vertex_trailer_at(r, r.p) || hop_at(r, r.p + 8) {
-            // Zero bytes before further hops.
             let Some(z) = (2..=EXTRA_HOP_ZEROS).find(|&z| r.zeros(r.p, z) && hop_at(r, r.p + z))
             else {
                 break;
@@ -427,8 +422,6 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
     if let Some(end) =
         own_hops.filter(|_| super::feature::isclass(r, r.p + 8, &["moEdgeRef_c"]).unwrap_or(false))
     {
-        // The next edge follows the trailer, so the trailer and the further hops are the owning
-        // edge's: the vertex ends after its counted hops, with no coordinate list.
         r.restore(end);
         return Ok(V::from(cnt));
     }

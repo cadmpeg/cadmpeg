@@ -124,7 +124,6 @@ impl<'a> Key<'a> {
     fn float(&mut self, value: f64) {
         if value.is_finite() {
             self.out.push(b'e');
-            // Adding zero turns -0.0 into 0.0 and keeps every other value.
             let value = if self.unsigned_zero {
                 value + 0.0
             } else {

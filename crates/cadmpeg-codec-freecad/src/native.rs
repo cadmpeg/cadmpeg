@@ -1510,7 +1510,6 @@ struct DrawingRecordOut<'a> {
 
 impl Serialize for DrawingRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // A non-page drawing object carries no views and no template.
         let (views, template) = match &self.kind {
             TechDrawKind::Page {
                 views, template, ..
@@ -2559,7 +2558,6 @@ struct ObjectRecordOut<'a> {
 
 impl Serialize for ObjectRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Absent object data writes all three span members absent.
         let (raw_xml, byte_start, byte_end) = match &self.data {
             Some(data) => (Some(data.text()), Some(data.start()), Some(data.end())),
             None => (None, None, None),
@@ -2793,7 +2791,6 @@ impl Serialize for LinkTarget {
         LinkTargetOut {
             document: self.document_name(),
             document_attribute: self.document_attribute(),
-            // An absent object identity writes the empty name the source carried.
             object: Some(self.object().unwrap_or("")),
             subelements: &self.subelements,
         }
@@ -3044,8 +3041,6 @@ impl Serialize for PropertyRecord {
             status: self.status,
             transient: self.is_transient(),
             payload_error: self.payload_error(),
-            // A transient declaration writes no payload: the accessors state its
-            // empty tables and absent metadata.
             dynamic: self.dynamic(),
             order: self.order,
             values: self.values(),
@@ -3772,7 +3767,6 @@ struct StringTableRecordOut<'a> {
 impl Serialize for StringTableRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         StringTableRecordOut {
-            // The identity is the written value, derived from the table index.
             id: self.id(),
             index: self.index,
             owner_property: self.owner_property.as_deref(),

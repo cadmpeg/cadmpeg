@@ -46,8 +46,6 @@ fn frame(matrix: &Affine) -> Option<([[f64; 3]; 3], [f64; 3])> {
     }
     let x = columns[0].map(|value| value / scales[0]);
     let y = columns[1].map(|value| value / scales[1]);
-    // The axes are made exactly orthonormal: z from x and y, then y from z
-    // and x.
     let z = cross(x, y);
     let y = cross(z, x);
     if dot(z, columns[2]) <= 0.0 {

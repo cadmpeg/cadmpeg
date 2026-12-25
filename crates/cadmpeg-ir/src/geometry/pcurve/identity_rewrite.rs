@@ -11,7 +11,6 @@ use super::{
 
 rewrite_record!(Pcurve, []; {id, geometry, metadata});
 rewrite_record!(PcurveGeneralForm, []; {support_surface, wrapper_reversed, parameter_range, uv_offset, fit_tolerance});
-// No form of a pcurve names an identity.
 rewrite_scalar!(PcurveGeometry);
 one_zero_enum!(PcurveGeometry; {
     Line(field0),

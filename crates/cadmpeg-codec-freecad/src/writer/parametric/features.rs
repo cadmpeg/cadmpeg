@@ -117,7 +117,6 @@ impl Bodies {
                 }
             }));
         }
-        // One loop has no inner wires. These selectors cannot affect the admitted profile.
         let unsupported_option =
             extrude
                 .native_options

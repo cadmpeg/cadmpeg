@@ -99,8 +99,6 @@ fn join<'a>(
                 && face.generators <= SUPPORT_GENERATOR_LIMIT
                 && !face.unshared_family
         })?;
-    // Each edge has exactly one face among the matched owners of the support
-    // selector; that owner is the support face of the edge.
     for (_, _, [first, second]) in &joined {
         let mut uses_edge = face
             .owners
@@ -161,8 +159,6 @@ pub(crate) fn project<'a>(
         ) else {
             continue;
         };
-        // The chamfer with an unread support side and the oriented selection
-        // of its own record.
         let Operation::Chamfer {
             edges: EdgeRead::Native(native),
             size: ChamferSize::Unread { values, .. },

@@ -538,9 +538,6 @@ pub(super) fn historical_topology(
         face_samples: super::face_samples::historical_face_samples(brep).into(),
         body_design_links: last_body_design_links(&body_design_links(brep)?).into(),
     };
-    // Transitions diff each family in key order. The decoder appends the
-    // containers it builds for saved free edges after the containers it walks,
-    // and the curves it builds for tolerant coedges after the curves it walks.
     topology.bodies.sort_unstable();
     topology.regions.sort_unstable();
     topology.shells.sort_unstable();

@@ -139,7 +139,6 @@ mod tests {
         let shown = |sides: [&[&SurfaceGeometry]; 2], angle| side(&[&chamfer], sides, angle);
         assert_eq!(shown([&[&top], &[&wall]], ANGLE), Some(0));
         assert_eq!(shown([&[&wall], &[&top]], ANGLE), Some(1));
-        // Neither face, and both faces, stand at the angle.
         assert_eq!(shown([&[&top], &[&wall]], 0.3), None);
         assert_eq!(shown([&[&top], &[&top]], ANGLE), None);
     }
@@ -160,7 +159,6 @@ mod tests {
         assert_eq!(side(&[&cone], [&[&cap], &[&wall]], ANGLE), Some(0));
         let complement = std::f64::consts::FRAC_PI_2 - ANGLE;
         assert_eq!(side(&[&cone], [&[&cap], &[&wall]], complement), Some(1));
-        // A cone whose axis the cap does not cross shows no face.
         let tilted = plane([0.6, 0.0, 0.8], [0.0, 1.0, 0.0]);
         assert_eq!(side(&[&cone], [&[&tilted], &[&wall]], ANGLE), None);
     }

@@ -50,8 +50,6 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     header(&mut bytes, *b"408", 101);
     header(&mut bytes, *b"414", 102);
     let recipe_record_at = header(&mut bytes, *b"423", 103);
-    // A recipe prefix can contain header-shaped scalar bytes. The consumer's
-    // exact closing index, not the first header-like run, closes the envelope.
     header(&mut bytes, *b"122", 0);
     let recipe_name_at = bytes.len() + 4;
     bytes.extend_from_slice(&16u32.to_le_bytes());

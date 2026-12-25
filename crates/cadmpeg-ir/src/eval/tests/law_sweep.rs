@@ -189,7 +189,6 @@ fn cacheless_law_differential_applies_elementary_functions_and_composition() {
 
 #[test]
 fn a_law_whose_derivative_has_no_value_keeps_its_value() {
-    // |x| at 0 is 0 and asin(x) at 1 is pi/2; neither has a derivative there.
     let absolute = LawExpression::Algebraic {
         operator: "ABS".into(),
         operands: vec![LawExpression::Text {
@@ -629,8 +628,6 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
 
 #[test]
 fn a_law_sweep_whose_law_overflows_reaches_no_coordinate() {
-    // exp(1000 v) at v = 1 leaves the finite range, so the section offset
-    // reaches no coordinate.
     let (ir, surface_id) = law_sweep_model(LawExpression::Algebraic {
         operator: "EXP".into(),
         operands: vec![LawExpression::Text {
@@ -667,8 +664,6 @@ fn a_law_sweep_whose_law_overflows_reaches_no_coordinate() {
 
 #[test]
 fn a_law_sweep_whose_law_derivative_has_no_value_keeps_its_point() {
-    // ABS(X) at X = 0 has the value 0 and no derivative; the section point
-    // reads the value alone and matches the sweep of the law X there.
     let (ir, surface_id) = law_sweep_model(LawExpression::Algebraic {
         operator: "ABS".into(),
         operands: vec![LawExpression::Text {

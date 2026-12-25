@@ -34,8 +34,6 @@ fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
 }
 
 /// One rational pole in parameter space: its position and its weight.
-// A source states a raw position; a `PcurveNurbs` holds the admitted row,
-// whose position is a `FinitePoint2`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -47,8 +45,6 @@ pub struct WeightedPole2<P = Point2> {
 }
 
 /// The poles of a parameter-space NURBS curve.
-// A source states raw positions; a `PcurveNurbs` holds the admitted poles,
-// whose positions are `FinitePoint2` values.
 #[derive(
     Debug,
     Clone,
@@ -1465,9 +1461,6 @@ pub enum PcurveGeometry {
 }
 
 /// One paired radial and axial pole of a polar parameter-space NURBS.
-// A source states raw values; a `PolarPcurveNurbs` holds the admitted row,
-// whose radial pole is a `FinitePoint2` and whose axial pole is a
-// `FiniteReal`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -1501,7 +1494,6 @@ pub struct WeightedPolarNurbsPole<P = Point2, S = f64> {
 }
 
 /// The poles of a polar parameter-space NURBS curve.
-// A source states raw values; a `PolarPcurveNurbs` holds the admitted poles.
 #[derive(
     Debug,
     Clone,
@@ -2896,7 +2888,6 @@ impl PcurveGeneralForm {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_support_surface, SurfaceId, "support_surface");
 cadmpeg_core::named_optional_field!(deserialize_uv_offset, [f64; 2], "uv_offset");
 cadmpeg_core::named_optional_field!(deserialize_wrapper_reversed, bool, "wrapper_reversed");

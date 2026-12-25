@@ -29,7 +29,6 @@ fn an_expansion_is_not_defeated_by_a_short_read_or_an_error() {
         DecodeContext::from_root_bytes(&plain, &arena, &DecodePolicy::default()).expect("root");
     let spec = ExpandSpec::Exact(u64_from_index(plain.len()));
 
-    // Short reads must be reassembled in full.
     for step in [1_usize, 7, 4096] {
         let mut rest = plain.as_slice();
         let mut writer = ctx.begin_expand(spec).expect("the size fits the policy");
@@ -48,7 +47,6 @@ fn an_expansion_is_not_defeated_by_a_short_read_or_an_error() {
         );
     }
 
-    // A mid-stream error must propagate, not read as end of stream.
     let mut served = 0_usize;
     let mut writer = ctx.begin_expand(spec).expect("the size fits the policy");
     let result = write_chunks(&mut writer, |chunk| {

@@ -505,7 +505,6 @@ fn a_page_written_to_step_reads_back() {
         assert!((view.scale.unwrap().get() - scale).abs() < EPS_SCALE);
         assert_eq!(view.direction.unwrap().as_raw(), &direction);
         assert_eq!(view.shows.len(), 1);
-        // The file states no model point at the origin.
         assert_eq!(view.origin, None);
     }
     let text = presentation(source.ir(), "Note").1.text.clone();

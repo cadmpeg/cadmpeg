@@ -149,7 +149,6 @@ fn the_states_of_mirrored_components_cost_no_other_state_at_a_larger_limit() {
             _ => below = entities,
         }
     }
-    // The states of the mirrored components add the evaluation of one item.
     assert!(
         counts.iter().all(|count| count + 1 >= alone),
         "{counts:?} of {alone} states in a decode that admits {above} entities"

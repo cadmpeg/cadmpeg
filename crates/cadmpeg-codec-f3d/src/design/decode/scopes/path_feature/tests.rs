@@ -543,7 +543,6 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         )
     );
 
-    // The orientation word follows the operation by 88 bytes.
     let mut oriented = bytes.clone();
     oriented[sweep_start + 109..sweep_start + 113].copy_from_slice(&1u32.to_le_bytes());
     oriented[sweep_start + 113..sweep_start + 117].copy_from_slice(&1u32.to_le_bytes());
@@ -562,7 +561,6 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         )
     );
 
-    // Sentinel at offset 25 != 1
     let mut mutated = bytes.clone();
     mutated[sweep_start + 25] = 0;
     assert_eq!(
@@ -575,7 +573,6 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         None
     );
 
-    // Operation at offset 21 invalid
     let mut mutated = bytes.clone();
     mutated[sweep_start + 21] = 0;
     assert_eq!(
@@ -588,7 +585,6 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         None
     );
 
-    // Non-zero byte in offsets 11..21
     let mut mutated = bytes.clone();
     mutated[sweep_start + 15] = 1;
     assert_eq!(
@@ -596,7 +592,6 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         None
     );
 
-    // Class tag mismatch
     let mut mutated_scope = make_scope();
     mutated_scope.class_tag =
         crate::records::references::DesignClassTag::try_from("373".to_owned()).unwrap();
@@ -605,7 +600,6 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         None
     );
 
-    // Paired class tag mismatch
     let mut mutated_scope = make_scope();
     mutated_scope.paired_class_tag =
         crate::records::references::DesignClassTag::try_from("261".to_owned()).unwrap();
@@ -614,7 +608,6 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         None
     );
 
-    // Frame length mismatch (payload length != 423)
     let mut mutated_scope = make_scope();
     mutated_scope
         .try_edit(|draft| {
@@ -628,7 +621,6 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         None
     );
 
-    // Member count mismatch != 9
     let mut mutated_scope = make_scope();
     mutated_scope
         .try_edit(|draft| {
@@ -642,7 +634,6 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         None
     );
 
-    // Non-[0, 1] scalar ordinals (e.g. ordinal 2 on second scalar)
     let mut mutated = bytes.clone();
     let second_scalar_offset = usize::try_from(value_offsets[1] - 40).expect("usize offset");
     mutated[second_scalar_offset + 35] = 2;
@@ -906,11 +897,8 @@ fn typed_reference_revolve_rejects_other_frames() {
     let members = TYPED_REVOLVE_MEMBERS.to_vec();
     let bytes = typed_revolve_bytes(4, 2, true);
     assert!(typed_revolve(&bytes, 914, members.clone(), &owners).is_some());
-    // Another frame length is another form.
     assert!(typed_revolve(&bytes, 913, members.clone(), &owners).is_none());
-    // The ordered table must hold six references.
     assert!(typed_revolve(&bytes, 914, members[..5].to_vec(), &owners).is_none());
-    // Extent kind `1` ends at targets, not at an angle.
     assert!(typed_revolve(
         &typed_revolve_bytes(4, 1, true),
         914,
@@ -918,7 +906,6 @@ fn typed_reference_revolve_rejects_other_frames() {
         &owners
     )
     .is_none());
-    // The result operation is `1` through `4`.
     assert!(typed_revolve(
         &typed_revolve_bytes(0, 2, true),
         914,
@@ -926,7 +913,6 @@ fn typed_reference_revolve_rejects_other_frames() {
         &owners
     )
     .is_none());
-    // The angle reference has the typed spelling.
     assert!(typed_revolve(
         &typed_revolve_bytes(4, 2, false),
         914,
@@ -934,7 +920,6 @@ fn typed_reference_revolve_rejects_other_frames() {
         &owners
     )
     .is_none());
-    // The angle owner is a member of the ordered table at local ordinal zero.
     let mut foreign = members.clone();
     foreign[4] = 58;
     assert!(typed_revolve(&bytes, 914, foreign, &owners).is_none());
@@ -972,16 +957,12 @@ fn six_lane_sweep_reads_its_section_orientation_after_the_operation() {
         assert_eq!(found.offset, 349);
         assert_eq!(found.kind(), Some(kind));
     }
-    // An unknown orientation value stays unread.
     assert_eq!(six_lane_sweep_orientation(&standard(0)), None);
-    // Orientations 3 and 4 belong to a Sweep with a guide rail.
     assert_eq!(six_lane_sweep_orientation(&standard(3)), None);
     assert_eq!(six_lane_sweep_orientation(&standard(4)), None);
-    // The word that follows the orientation must be one.
     let mut prologue = standard(2);
     prologue.pop();
     assert_eq!(six_lane_sweep_orientation(&prologue), None);
-    // The word must follow the end of a marked reference.
     let mut prologue = standard(2);
     prologue.push((152, 1));
     assert_eq!(six_lane_sweep_orientation(&prologue), None);
@@ -1081,12 +1062,10 @@ fn a_guide_rail_sweep_reads_its_orientation_and_profile_scaling() {
                 assert_eq!(sweep.profile_scaling, expected);
             }
         }
-        // Orientations 1 and 2 belong to a Sweep without a guide rail.
         for value in [1, 2, 5] {
             let sweep = rail_sweep_construction(&rail_sweep(operation, [1, 1], value));
             assert_eq!(sweep.orientation, None);
         }
-        // Without the lead flag the scope body has another form.
         let mut prologue = rail_sweep(operation, [1, 1], 3);
         prologue.push((operation + 5, 0));
         let sweep = rail_sweep_construction(&prologue);

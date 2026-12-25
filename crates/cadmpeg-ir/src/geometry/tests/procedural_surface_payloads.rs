@@ -84,8 +84,6 @@ fn surface_law_admission_preserves_the_depth_boundary() {
         operands: vec![expression],
     };
     assert!(law(expression).is_err());
-    // A blank law text has no spelling: the member type refuses it on the wire,
-    // so no construction can carry one. Whitespace alone is blank too.
     for blank in ["", " ", "\t"] {
         assert!(json::from_value::<LawExpression>(
             cadmpeg_core::json!({"kind": "text", "value": blank})

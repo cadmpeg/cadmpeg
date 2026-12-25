@@ -18,7 +18,6 @@ pub fn joined_planar_sheet(roster_control: u8, second_loop_tail: u8) -> Vec<u8> 
         bytes.extend(payload);
     }
     let child = |from, to| 4 * (to - from - 1) + 3;
-    // Include a standalone profile to select the freeform route.
     let mut bytes = Vec::new();
     let mut profile = Vec::new();
     for value in [1.0_f64, 2.0, 3.0, 0.0, 0.6, 0.8, 1.0, -4.0, 9.0] {

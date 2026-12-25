@@ -147,8 +147,6 @@ fn resolve<'a>(tree: &SegmentTree<'a>, id: u32) -> Result<ResolvedShell<'a>, She
             }
             Some(Object::Instance(instance)) => {
                 if affine.is_some() {
-                    // A chained instance would need a composed affine; the
-                    // stream never nests them.
                     return Err(ShellError::NotShell);
                 }
                 affine = Some(instance.matrix);

@@ -218,7 +218,6 @@ fn a_sketch_reads_the_state_that_its_user_reads() {
         NamedEntity::new(55, "BrpRsur").one("_Support", SECOND),
         NamedEntity::new(HOLE_SOLID, "Solid").owned_by(HOLE),
     ]);
-    // The hole and then the draft change the end face.
     let report = synthetic::report(
         12,
         &[
@@ -643,7 +642,6 @@ fn the_names_of_a_report_have_a_common_bound() {
     let reports = crate::naming_report::read(&data, &segments);
     with_service_context(|ctx| {
         let whole_room = NAME_NODE_FLOOR + 5 * MAX_NAME_NODES_PER_MEMBER;
-        // The blend has four nodes. The members that it derives from have four.
         for (room, blend) in [(whole_room, true), (8, true), (7, false)] {
             let mut names = Names::new(
                 ctx,
@@ -686,7 +684,6 @@ fn the_names_of_a_label_have_a_common_bound() {
             stated(),
         );
         let label = records.record(graph, 40).expect("the label");
-        // Two faces of one node, and their union of three.
         for (mut room, left) in [(6, Some(1)), (5, Some(0)), (4, None)] {
             let cell = names.evaluated(label, NameKind::Face, &mut room);
             assert_eq!(cell.map(|_| room), left);
@@ -819,7 +816,6 @@ fn a_node_of_a_generating_feature_keeps_its_generator() {
             true
         ))
     );
-    // A feature that only changes what it reads names no source alone.
     assert_eq!(
         named(swept(), label(40, "2(E,3(E,1)(E,2))", &[DRAFT, PAD, PAD])),
         None
@@ -906,7 +902,6 @@ fn a_record_tree_has_the_nodes_of_a_label() {
     let text = parse("2(E,0(E,3)(S(E,1-2)))").expect("a label");
     assert_eq!(parts(&nodes), parts(&text));
     assert_eq!(entities, [Some(20), Some(8), None, Some(21)]);
-    // A tree without an end, a merged face with a key, and a missing record.
     for root in [5, 6, 7] {
         assert!(opened(root, read).is_none(), "{root}");
     }
@@ -1050,7 +1045,6 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         .iter()
         .map(|face| (face.id.clone(), face.surface.clone()))
         .collect::<Vec<_>>();
-    // The tag of a face is that of its carrier or its own.
     for surface in &mut ir.geometry.surfaces {
         let at = faces.iter().position(|(_, id)| *id == surface.id);
         let at = u32::try_from(at.expect("a face")).unwrap();
@@ -1218,7 +1212,6 @@ fn pass_through_nodes_share_one_cell_without_cloning_names() {
         let spec = records.record(graph, 40).expect("the label");
         let mut room = MAX_LABEL_NAME_NODES;
         let _ = names.evaluated(spec, NameKind::Edge, &mut room);
-        // 10 face leaves plus the 11-node merged face = 21; pass-throughs do not clone or charge.
         assert_eq!(MAX_LABEL_NAME_NODES - room, 21);
 
         let only = Rc::new(Cell::Entity(Entity {
@@ -1425,7 +1418,6 @@ fn a_partial_label_waits_for_a_complete_report() {
             member(13, 2, "2", &[], &[2]),
             member(14, 3, "", &[12], &[3]),
             member(15, 4, "", &[13, 14], &[4]),
-            // Result 5 is missing from stated features so member 16 fails to decode.
             member(16, 5, "*1", &[], &[]),
         ],
     );
@@ -1436,7 +1428,6 @@ fn a_partial_label_waits_for_a_complete_report() {
     );
     let ir = result.ir();
     let face = |role| generated(NameKind::Face, &feature(ir, PAD), Some(role), None);
-    // Because member 16 fails to produce a cell, the partial label must not adopt Draft's change.
     assert_eq!(
         picked(ir).1,
         edge_of(face(GenerationRole::Side), face(GenerationRole::End))
@@ -1489,7 +1480,6 @@ fn stored_keys_follow_the_class_and_canonical_form() {
             st,
         );
         let mut room = MAX_LABEL_NAME_NODES;
-        // SurfaceSolid must not emit a stored Solid face even when the body also has a Solid.
         let surf_cell = names.cell(
             u32::from(SURFACE_SOLID),
             "*1F",

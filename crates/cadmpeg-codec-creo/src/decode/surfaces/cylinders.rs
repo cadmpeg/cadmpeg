@@ -1133,13 +1133,6 @@ pub(in super::super) fn transfer_positional_cylinders(
                 }
             }
         }
-        // Section-cut rows can use the same type-24 selector and scalar-frame
-        // shape as a repeated-diameter round. The row body alone does not
-        // establish a cylinder carrier in that feature context; section
-        // geometry transfer owns the interpretation.
-        // The same type-24 shape is only a neutral cylinder for class 913
-        // when its complete generated set proves one constant radius or this
-        // row has an independent cap/support-envelope cylinder proof.
         let bounded_rotation = record
             .positional_cylinder_frame()
             .filter(|frame| frame.parameter_bounds().is_some());
@@ -1242,8 +1235,6 @@ pub(in super::super) fn transfer_positional_cylinders(
         {
             continue;
         }
-        // The repair arm below and the transfer arm after it state the same
-        // carrier from the same frame.
         let cylinder_surface = cadmpeg_ir::geometry::analytic::CylinderSurface::new(
             frame.frame().finite_origin(),
             frame.frame().orthonormal_frame(),

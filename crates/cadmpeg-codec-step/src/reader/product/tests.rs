@@ -124,8 +124,6 @@ fn product_definition_views_keep_distinct_prototypes_and_metadata() {
 #8=PRODUCT_DEFINITION('manufacturing view','Manufacturing view description',#7,#5);",
     );
 
-    // Two top-level definitions: the file is the root definition and
-    // places each view once.
     let model = &result.ir().model;
     let (roots, views): (Vec<_>, Vec<_>) = model
         .product_definitions
@@ -380,7 +378,6 @@ fn assert_placement_left_opaque(
             .iter()
             .map(|record| record.id.as_str())
             .partition(|id| id.starts_with("step:source:part#"));
-    // The usage given up for its ambiguous placements is one part.
     assert_eq!(stubs.len(), 1);
     assert_eq!(unknown_ids, std::collections::BTreeSet::from(opaque));
     for id in &unknown_ids {

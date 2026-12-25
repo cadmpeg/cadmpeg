@@ -44,25 +44,21 @@ fn region_holes(bytes: &[u8], name: &str) -> Vec<usize> {
 #[test]
 fn each_selected_profile_of_a_fusion_extrude_is_one_region() {
     let cases: [(&[u8], &str, &[usize]); 4] = [
-        // One region that is one face of the sketch arrangement.
         (
             include_bytes!("../../../../corpus/f3d/region_A.f3d"),
             "Extrude1",
             &[0],
         ),
-        // One selected region of two arrangement faces: Fusion selects two profiles.
         (
             include_bytes!("../../../../corpus/f3d/region_B.f3d"),
             "Extrude1",
             &[0, 0],
         ),
-        // Two separate regions.
         (
             include_bytes!("../../../../corpus/f3d/region_D.f3d"),
             "Extrude1",
             &[0, 0],
         ),
-        // Three of the five profiles of one sketch.
         (
             include_bytes!("../../../../corpus/f3d/strip_cut.f3d"),
             "Extrude2",
@@ -91,12 +87,10 @@ fn a_selected_region_with_a_hole_keeps_its_hole() {
 #[test]
 fn the_stored_rings_of_a_fusion_extrude_state_its_profiles_without_an_assumption() {
     let cases: [(&[u8], &[usize]); 2] = [
-        // The Sketch gained a circle around the hole of the picked region.
         (
             include_bytes!("../../../../corpus/f3d/region_loop_added_later.f3d"),
             &[1, 1],
         ),
-        // Three of the four cells of a rectangle.
         (
             include_bytes!("../../../../corpus/f3d/region_three_of_four_cells.f3d"),
             &[0, 0, 0],
@@ -175,13 +169,11 @@ fn ring_area(ir: &serde_json::Value, ring: &serde_json::Value) -> f64 {
 #[test]
 fn the_regions_of_a_fusion_extrude_have_the_areas_of_its_profiles() {
     let cases: [(&[u8], &[f64], bool); 2] = [
-        // Two more lines run along the bottom side of a divided rectangle.
         (
             include_bytes!("../../../../corpus/f3d/region_overlapping_lines.f3d"),
             &[80.0, 120.0],
             true,
         ),
-        // A line joins the two holes.
         (
             include_bytes!("../../../../corpus/f3d/region_two_holes_joined_by_line.f3d"),
             &[380.0],

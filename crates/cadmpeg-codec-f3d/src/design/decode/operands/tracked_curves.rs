@@ -106,12 +106,10 @@ impl<'a> Records<'a> {
         let at = index_from_u64(tail)?;
         let mut tail = View::over_retained(self.bytes);
         tail.seek(at)?;
-        // The family ordinal, a zero word and the custom label.
         tail.skip(4)?;
         (tail.u32_le()? == 0).then_some(())?;
         let label = tail.u32_le()?;
         tail.skip(usize::try_from(label).ok()?.checked_mul(2)?)?;
-        // A zero word and three state bytes precede the reference.
         (tail.u32_le()? == 0).then_some(())?;
         tail.skip(3)?;
         let mut table = self.body(local_reference(&mut tail)?, &TABLE)?;
@@ -132,7 +130,6 @@ impl<'a> Records<'a> {
     fn curve(&self, entry: u32) -> Option<TrackedCurve> {
         let mut entry = self.body(entry, &ENTRY)?;
         (entry.take(9)? == [0; 9]).then_some(())?;
-        // The longer form stores a zero word before the reference.
         match entry.u8()? {
             0 => {}
             1 if entry.u32_le()? == 0 => {}

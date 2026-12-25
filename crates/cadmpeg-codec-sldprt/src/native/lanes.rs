@@ -21,10 +21,6 @@ pub(super) fn admit(
                 "SolidWorks feature-input class index does not match its native payload".into(),
             ));
         }
-        // Every field of an object-name record, the value included, states the
-        // payload bytes at `offset`. A rename is a write-side input, never an
-        // edit of a stored lane, so any disagreement here is a false statement
-        // about the payload and is refused.
         if !crate::resolved_features::names::object_names_structure_match(
             &lane.native_payload,
             &lane.id,
@@ -203,10 +199,6 @@ fn expected_lane_pairs_impl<'a>(
             .iter()
             .filter(|lane| is_supplemental_config_lane(lane)),
     ) {
-        // Detached supplemental objects acquire owners before later projection
-        // can replace an unresolved sketch definition. The final model does not
-        // retain that intermediate state. Treat the stored owner partition as
-        // derived provenance, then re-derive every byte-backed local link from it.
         for (expected, actual) in expected_lane
             .sketch_entities
             .iter_mut()

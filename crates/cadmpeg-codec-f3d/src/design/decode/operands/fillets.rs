@@ -236,8 +236,6 @@ pub(crate) fn decode_fillet_radius_groups(
             }
             continue;
         }
-        // A reference table that does not order the groups and owners: the
-        // edge groups pair with the radii in scope-reference order.
         let edge_groups = scope_groups
             .iter()
             .copied()

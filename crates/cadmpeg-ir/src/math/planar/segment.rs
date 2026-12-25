@@ -130,8 +130,6 @@ impl PlanarSegment {
         else {
             return chord_distance(chord, self.ends());
         };
-        // A chord wholly outside or wholly inside the circle cannot meet the
-        // arc; only a chord across it needs the exact intersection test.
         let farthest = gap(center, chord.0).max(gap(center, chord.1));
         if point_chord_distance(center, chord) <= radius.get()
             && radius.get() <= farthest
@@ -192,7 +190,6 @@ impl PlanarSegment {
         let Some(crossings) = line_circle_intersections(start, end, *center, radius) else {
             return Some(points);
         };
-        // A chord end that is not finite has no distance to measure.
         let chord = FinitePoint2::new(start).zip(FinitePoint2::new(end));
         for (_, crossing) in crossings {
             let point = crossing.get();

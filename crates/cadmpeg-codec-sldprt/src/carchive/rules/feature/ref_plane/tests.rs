@@ -69,7 +69,6 @@ fn a_plane_by_references_can_end_with_a_zero_word_and_an_object_pointer() {
     assert!(!ends(0, &object));
     assert!(!ends(0x1ff, &[]));
     assert!(!ends(0x200, &object));
-    // The component form's u16 `1` is no object index.
     assert!(!ends(1, &object));
 }
 
@@ -108,7 +107,6 @@ fn an_axis_after_a_planes_line_reference_holds_no_object() {
     let mut bytes = plane_data("moLinePtRefPlnData_c");
     bytes.extend(point_reference());
     bytes.extend([0; 4]);
-    // The second coordinate holds the bytes `a9 82`, a tag of class 0x2a9.
     let second = f64::from_le_bytes([0xde, 0xe0, 0x0b, 0x93, 0xa9, 0x82, 0x91, 0x3f]);
     for value in [0.059, 3.7e-15, second, 0.143, 0.0, 0.0, -1.0] {
         bytes.extend(value.to_le_bytes());

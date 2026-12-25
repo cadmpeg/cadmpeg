@@ -330,8 +330,6 @@ impl<'a> Catalog<'a> {
             let Some(owner) = parameter.owner.as_ref() else {
                 continue;
             };
-            // A feature that is no object's feature id is the feature of the
-            // object that holds the parameter's property.
             if !catalog.objects.contains_key(owner) {
                 let object = parameter
                     .native_ref
@@ -390,7 +388,6 @@ impl<'a> Catalog<'a> {
             let python = stored.map(|property| property_python(&property.type_name, sub));
             return Target::Parameter { id, python, value };
         }
-        // A component that the linked object does not store is one of the link.
         let (property, sub) = match (stored, named.links.last()) {
             (Some(property), _) => (property, sub),
             (None, Some(link)) => (*link, named.rest),
@@ -952,12 +949,10 @@ fn expression(
     if stated != Kind::Unknown && lookup.assumed {
         integer_assumed(parameter, losses);
     }
-    // A neutral number is a double, which does not hold each integer.
     let inexact = matches!(
         &parameter.value,
         Some(StoredValue::Integer(integer)) if f64_from_i64(*integer).is_none()
     );
-    // A parameter that states no kind has no neutral expression (§5.12).
     if kind.is_none() || inexact {
         stated = Kind::Unknown;
     }
@@ -1025,7 +1020,6 @@ fn literal(
         {
             return None;
         }
-        // A count must survive conversion to a neutral number without rounding.
         return Node::literal(f64_from_i64(*integer)?, Unit::default());
     }
     let stored = text
@@ -1094,7 +1088,6 @@ fn translated(
                     }
                     Target::Property(_) => Err("a property that no parameter holds"),
                     Target::Outside => Err("in another document or a sub-object"),
-                    // A bound expression states a name that reads nothing.
                     Target::Unresolved => {
                         if property(parameter, "expression_native_ref").is_none() {
                             continue;

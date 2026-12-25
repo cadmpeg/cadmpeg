@@ -254,8 +254,6 @@ fn native_patch_falls_back_for_a_moved_point_with_no_source_position() {
             .is_some()
     );
 
-    // A point the decoder built has no provenance, or a stream and no
-    // position: the patch declines and the writer rebuilds the BREP.
     let mut unnoted = annotations.clone();
     unnoted.provenance.remove(id.as_str());
     assert!(
@@ -642,8 +640,6 @@ fn native_patch_refuses_a_baseline_its_own_decoder_refuses() {
         .expect("a finite position is a point"),
     );
 
-    // The retained baseline carries a deltas site beside the partition the
-    // patch route edits. Both sites join the baseline decode.
     let mut image = crate::test_support::container::outer_header();
     image.extend(make_block(
         0x20,

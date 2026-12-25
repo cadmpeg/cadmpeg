@@ -51,7 +51,6 @@ fn switching_at_an_unstated_rollback_preserves_both_states() {
         .design
         .evaluations
         .retain(|evaluation| evaluation.id != id("evaluation", 6));
-    // Keep the end evaluation before the exact one to check lookup precedence.
     document.design.evaluations.push(evaluation(
         7,
         Evaluated::State(at.clone()),

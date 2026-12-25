@@ -218,11 +218,9 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
         let JointForm::RackPinion { ratio, joints } = coupling.expect("the coupling").form else {
             panic!("a rack and pinion")
         };
-        // 0.5 radians per 2.5 millimetres, in opposite senses.
         assert!((ratio.get() + 0.2).abs() < 1e-12, "{ratio:?}");
         assert_eq!(joints, ids);
     }
-    // The link names a freedom that a joint does not have.
     let (counts, coupling, _) =
         project_link([REVOLUTE, SLIDER], [ROTATE_Z, SLIDE_Z], [ROTATE_Z; 2]);
     assert_eq!((counts, coupling), ((0, 1), None));

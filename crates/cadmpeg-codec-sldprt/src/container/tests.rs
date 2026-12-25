@@ -735,8 +735,6 @@ fn directory_block_over_512_mib_reports_limit_or_follows_desktop_allowance() {
     assert_eq!(limit.limit, service_ctx.per_expand_allowance());
     assert_eq!(limit.additional, u64::from(declared));
 
-    // With 8 MiB of input accounted under desktop policy, per_expand_allowance
-    // reaches 2 GiB, so the block is no longer blocked by the former 512 MiB cap.
     let (desktop_ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::desktop()).unwrap();
     desktop_ctx
@@ -749,7 +747,6 @@ fn directory_block_over_512_mib_reports_limit_or_follows_desktop_allowance() {
     assert_eq!(scan.blocks.len(), 1);
     assert_eq!(scan.given_up.len(), 1);
 
-    // Single-block directory with no admitted blocks still reports ResourceLimit.
     let mut single_raw = outer_header();
     single_raw.extend(make_block(0x22, "OnlyHuge", b"stub"));
     let mut single = crate::test_support::container::native_envelope_fixture(&single_raw);

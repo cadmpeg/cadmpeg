@@ -498,7 +498,6 @@ fn trailing_rank_plane_support_constructs_orthogonal_directions() {
 
 #[test]
 fn orthogonal_rank_images_with_a_signed_unit_row_read_as_rotations() {
-    // `71` and `b9` are the DICT forms of +/-1/sqrt(2) in both lanes.
     const EPS_ROTATION_AXIS_TEST: f64 = 1e-12;
     const POSITIVE: [u8; 7] = [0x71, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xcd];
     const NEGATIVE: [u8; 7] = [0xb9, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xcd];
@@ -511,8 +510,6 @@ fn orthogonal_rank_images_with_a_signed_unit_row_read_as_rotations() {
         .expect("decode the plane support local system")
         .expect("complete frame")
     };
-    // Rows [0, 1, 0], [-s, 0, s], [s, 0, s] and rows [s, 0, s], [s, 0, -s],
-    // [0, 1, 0]: each prefix is a right-handed rotation about a model axis.
     let prefixed = [
         &[0x18, 0x0f, 0x18][..],
         &NEGATIVE,
@@ -546,7 +543,6 @@ fn orthogonal_rank_images_with_a_signed_unit_row_read_as_rotations() {
         assert_eq!(&slots.get()[9..], &[2.25, 0.75, 11.0]);
     }
 
-    // With `m = a` the rows are not orthogonal, so the support image stands.
     let mut support = prefixed.clone();
     support[20..27].copy_from_slice(&NEGATIVE);
     let (slots, layout) = read(&support);

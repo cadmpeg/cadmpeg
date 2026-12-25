@@ -480,8 +480,6 @@ fn a_hole_near_the_upper_meridian_of_a_torus_band_stays_in_the_band() {
 
 #[test]
 fn a_hole_across_the_tube_seam_of_a_torus_band_moves_into_the_band() {
-    // The band runs up from `BAND_LOW` across the tube angle `π`; the hole
-    // states its parameter lines one turn below its edges.
     assert_torus_face(
         3,
         |classified| {
@@ -814,8 +812,6 @@ fn patches(regions: &[[[f64; 2]; 2]]) -> CadIr {
 
 #[test]
 fn faces_that_one_turn_holds_are_all_written() {
-    // The turn from azimuth 3 holds the three faces; no turn from the first
-    // face holds the third.
     let regions = [
         [[0.0, 0.5], [0.0, 1.0]],
         [[3.0, 3.5], [0.0, 1.0]],
@@ -1051,8 +1047,6 @@ const CIRCLE_SAMPLES: u32 = 64;
 
 #[test]
 fn a_cut_band_circle_reads_back_from_the_cut_once_around_in_one_direction() {
-    // Both circles cross the end of the turn that starts at the low side of
-    // the seam hole, so the boundary of each starts at that azimuth.
     for (lower, label) in [
         (None, "circle"),
         (Some(lower_b_spline()), "b-spline"),
@@ -1335,9 +1329,6 @@ fn a_ring_whose_curves_meet_at_the_end_of_the_turn_is_written_with_its_curves_jo
         [[TAU, TAU], [0.0, 1.0]],
         [[0.0, TAU], [BAND_HEIGHT, BAND_HEIGHT]],
     ];
-    // The seam hole starts the turn at the azimuth -0.1, inside the arc at
-    // height 1, so that arc is cut there and the axial line at `2π` moves
-    // a turn down.
     for (ring, hole, classified) in [STEP, STEP_FROM_ITS_UPPER_ARC]
         .into_iter()
         .flat_map(|ring| [(ring, None), (ring, Some(SEAM_HOLE))])
@@ -1382,7 +1373,6 @@ const NOTCH: [[f64; 2]; 6] = [
 #[test]
 fn a_classified_band_whose_ring_passes_the_end_of_the_turn_more_than_once_is_written_unclassified()
 {
-    // The seam hole starts the turn at the azimuth -0.1.
     for stretch in [STRETCH, MIRROR_STRETCH] {
         let (losses, read) = written_under(ring_band(&NOTCH, Some(SEAM_HOLE), true), stretch, &[]);
         let unclassified = charged(&losses, "iges/writer.loop-classification-omitted");

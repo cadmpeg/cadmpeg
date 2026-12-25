@@ -100,7 +100,6 @@ fn resolve_with_work(
 #[test]
 fn a_split_self_crossing_loop_reports_the_assumed_interpretation() {
     let work = ProfileGeometryWork::new();
-    // Four triangles: each side once, each diagonal piece once per triangle.
     let profile =
         resolve_with_work(&[1, 6, 5, 2, 5, 6, 3, 6, 5, 4, 5, 6], &work).expect("four triangles");
     let crate::design::profiles::ProfileRef::Planar(
@@ -129,7 +128,6 @@ fn a_split_self_crossing_loop_reports_the_assumed_interpretation() {
 #[test]
 fn an_unresolved_self_crossing_loop_reports_no_assumption() {
     let work = ProfileGeometryWork::new();
-    // No set of triangles uses these counts.
     assert_eq!(resolve_with_work(&[1, 6, 5, 5, 6], &work), None);
     work.finish_selection();
     assert!(work.losses().is_empty());
@@ -200,7 +198,6 @@ fn resolve_holed(
 #[test]
 fn a_region_joined_through_its_entry_operands_reports_the_assumed_reading() {
     let work = ProfileGeometryWork::new();
-    // The hole walks clockwise, against its stored direction.
     assert!(resolve_holed(1, &work).is_some());
     work.finish_selection();
     let losses = work.losses();
@@ -218,7 +215,6 @@ fn a_region_joined_through_its_entry_operands_reports_the_assumed_reading() {
 #[test]
 fn entry_operands_that_differ_from_the_face_report_no_assumption() {
     let work = ProfileGeometryWork::new();
-    // The hole's flags say it walks with its stored direction.
     assert_eq!(resolve_holed(0, &work), None);
     work.finish_selection();
     assert!(work.losses().is_empty());
@@ -290,9 +286,6 @@ fn divided_circle_selection(record_index: u32, ordinal: u32) -> DesignProfileCur
             }]
         })
         .into();
-    // The group count precedes the first entry's u32 kind by 16 bytes; each
-    // region has a loop count, each loop an entry count and an exterior flag,
-    // and the further-region count follows the first region.
     let mut cursor = 588u64 - 16 + 4;
     let group = &mut selection.groups[0];
     for (index, region) in std::iter::once(&mut group.region)
@@ -451,9 +444,6 @@ fn union_group_selection(
     };
     selection.groups[0].region = entries(first);
     selection.groups[0].further = further.iter().map(|region| entries(region)).collect();
-    // The group count precedes the first entry's u32 kind by 16 bytes; each
-    // region has a loop count, each loop an entry count and an exterior flag,
-    // and the further-region count follows the first region.
     let mut cursor = 588u64 - 16 + 4;
     let group = &mut selection.groups[0];
     for (index, region) in std::iter::once(&mut group.region)
@@ -559,8 +549,6 @@ fn a_first_region_with_a_fragmented_line_piece_is_the_union_of_its_further_regio
 
 #[test]
 fn a_first_region_with_a_line_piece_off_the_union_boundary_stays_unresolved() {
-    // Piece 1 of 3 runs from (-1, 4) to (0, 4), outside the square; piece 3
-    // runs from (4, 4) to (5, 4).
     for piece in [1, 3] {
         assert!(resolve_divided_square(
             ((-1.0, 4.0), (5.0, 4.0)),
@@ -573,7 +561,6 @@ fn a_first_region_with_a_line_piece_off_the_union_boundary_stays_unresolved() {
 
 #[test]
 fn a_first_region_with_a_wrong_piece_count_stays_unresolved() {
-    // The other curves of the loop cut the line into three pieces.
     for (piece, count) in [(2, 2), (2, 4), (0, 3), (4, 3)] {
         assert!(resolve_divided_square(
             ((-1.0, 4.0), (5.0, 4.0)),
@@ -586,6 +573,5 @@ fn a_first_region_with_a_wrong_piece_count_stays_unresolved() {
 
 #[test]
 fn a_first_region_that_names_a_line_off_the_union_boundary_stays_unresolved() {
-    // The extra line is parallel to the top side and outside the square.
     assert!(resolve_divided_square(((4.0, 5.0), (0.0, 5.0)), (6, [0, 1, 1]), None,).is_none());
 }

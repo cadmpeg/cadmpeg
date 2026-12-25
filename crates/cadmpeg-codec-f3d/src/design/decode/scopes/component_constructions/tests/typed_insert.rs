@@ -98,13 +98,10 @@ fn typed_insert_scope_variants_read_only_as_variants() {
         [0.0, 0.0, 0.0, 1.0],
     ];
     let documented = typed_scope_prefix(20, 17, matrix);
-    // Nine zero bytes and `01 00 00 00 00` before the identity move every
-    // later field four bytes later.
     let mut marked = documented[..20].to_vec();
     marked.extend_from_slice(&[1, 0, 0, 0, 0]);
     marked.extend_from_slice(&documented[21..]);
     assert_eq!(marked.len(), 294);
-    // `01 01` stores no transform: the null GUID starts at offset 86.
     let mut identity = documented[..84].to_vec();
     identity.extend_from_slice(&[1, 1]);
     identity.extend_from_slice(&documented[214..]);
@@ -126,7 +123,6 @@ fn typed_insert_scope_variants_read_only_as_variants() {
     assert_eq!(read(&documented, true), read(&documented, false));
     assert!(read(&marked, false).is_none());
     assert!(read(&identity, false).is_none());
-    // Fourteen zero bytes, or the marker without its zero word, are no head.
     let mut fourteen = marked.clone();
     fourteen[20] = 0;
     assert!(read(&fourteen, true).is_none());

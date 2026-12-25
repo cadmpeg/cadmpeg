@@ -34,7 +34,6 @@ pub(super) fn dimension(key: &str, names: &[&str], kind: &str, members: &Value) 
         rows.insert(name.clone(), value.clone());
     }
     let mut annotation = annotation(key, &faces(names), &definition);
-    // The name of a size states its category.
     if matches!(
         kind,
         "diameter" | "radius" | "spherical_diameter" | "spherical_radius"

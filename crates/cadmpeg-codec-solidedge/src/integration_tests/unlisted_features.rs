@@ -27,7 +27,6 @@ fn stored_parts(listed: &[u32]) -> Vec<u8> {
         body,
     };
     let mut group = vec![0; 120];
-    // The carrier identifier stands at group offset 106, after the 8-byte frame.
     group[98..102].copy_from_slice(&12_u32.to_le_bytes());
     let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
     objects.push(object(10, 1, part_body("JMProtrusionFunction")));
@@ -85,7 +84,6 @@ fn named_group_results(function: &[u8], count: u32, seeds: u32, results: &[u32])
         flags: 0,
         body,
     };
-    // The frame takes the first 8 bytes of each object.
     let put = |body: &mut Vec<u8>, at: usize, value: u32| {
         body[at - 8..at - 4].copy_from_slice(&value.to_le_bytes());
     };
@@ -145,7 +143,6 @@ fn the_results_of_a_listed_group_are_not_omitted_features() {
             "{seeds} seeds"
         );
     }
-    // A named part that follows no seed or result stays an omitted feature.
     let result = decode(group_results(2, &[11, 99]));
     let found = messages(&result, "feature.unlisted");
     assert_eq!(found.len(), 1);
@@ -200,7 +197,6 @@ fn smart_pattern(function: &[u8], previous: &[u32]) -> Vec<u8> {
     let names: Vec<String> = (0..=previous.len()).map(|k| format!("OccR{k}C0")).collect();
     let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
     objects.push(object(10, 1, chained("JMCutoutFunction", 0)));
-    // The frame takes the first 8 bytes of each object.
     let mut group = vec![0; 48];
     group[32..36].copy_from_slice(&u32::try_from(names.len()).unwrap().to_le_bytes());
     group[36..40].copy_from_slice(&1_u32.to_le_bytes());
@@ -260,7 +256,6 @@ const SMART: &[u8] = b"JMSmartPatternFunction\0";
 
 #[test]
 fn the_copies_of_a_smart_pattern_are_not_omitted_features() {
-    // Eleven copies have names of two lengths and two bitmap bytes.
     let eleven: Vec<u32> = std::iter::once(10).chain(100..110).collect();
     for previous in [&[10][..], &[10, 100], &[101, 10], &eleven[..]] {
         let result = decode(smart_pattern(SMART, previous));
@@ -604,7 +599,6 @@ fn named_owner(name: &[u8], held: &[u32]) -> Vec<u8> {
     };
     let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
     objects.push(object(10, 1, part_body("JMProtrusionFunction")));
-    // The frame takes the first 8 bytes of the object.
     let mut owner = vec![0; 4];
     owner.extend_from_slice(&u32::try_from(name.len() + 1).unwrap().to_le_bytes());
     owner.extend_from_slice(name);
@@ -665,7 +659,6 @@ fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
         body,
     };
     let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
-    // The entry count stands at owner offset 33, after the 8-byte frame.
     let mut owner = vec![0; 40];
     owner[25..29].copy_from_slice(&bodies.to_le_bytes());
     objects.push(object(7, 3, owner));
@@ -763,9 +756,6 @@ fn the_ordered_section_states_the_rollback_position() {
 #[test]
 fn a_rollback_at_a_section_object_that_is_not_an_item_keeps_its_position() {
     use cadmpeg_ir::design::container::Rollback;
-    // The ordered section states no last feature, so the synchronous section
-    // states the omitted direct-edit feature. The other ordered section states
-    // its link entry.
     for last in [0, 13] {
         let ordered = NavigatorSection { last, ..ORDERED };
         let result = decode(sectioned(&[ordered, SYNCHRONOUS, FLAT], 0));

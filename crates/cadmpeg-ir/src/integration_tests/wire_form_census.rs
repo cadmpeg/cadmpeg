@@ -1071,7 +1071,6 @@ fn check_fields(
     problems: &mut Vec<String>,
 ) {
     let newtype = matches!(fields, Fields::Unnamed(_));
-    // `at` is `file:line name`: the file declares the fields.
     let from = at.split_once(':').map_or(at, |(file, _)| file);
     for (position, field) in fields.iter().enumerate() {
         let metas = serde_metas(&field.attrs);

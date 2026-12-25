@@ -725,7 +725,6 @@ fn an_edge_beside_an_unresolved_surface_is_the_lift_of_its_parameter_curve() {
     };
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 
-    // A helix on the cylinder.
     let helix = |angle: f64| Point3::new(3.0 * angle.cos(), 3.0 * angle.sin(), 0.5 * angle);
     let ends = [helix(0.0), helix(1.0)];
     let unknown = SolvedSurfaceGeometry::Unknown { record: None };
@@ -1026,7 +1025,6 @@ fn hub(spokes: u32) -> (CadIr, [Point3; 3]) {
     let path = [0.0, 1.0, 2.0].map(|x| Point3::new(10.0 * x, 0.0, 0.0));
     let sides = [plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)];
     let mut ir = edge_between(sides, &[path[0], path[2]], true);
-    // The two faces show no common boundary.
     let mesh = &ir.model.tessellations[0];
     let mut positions = mesh
         .vertices()
@@ -1075,7 +1073,6 @@ fn the_walks_along_the_display_edges_have_a_bound() {
     let (ir, path) = hub(1000);
     let outlines = Outlines::new(&ir);
     assert_eq!(hub_trace(&ir, &outlines, path), Some(vec![path[1]]));
-    // Each trace visits the spokes, and the items are the spokes twice.
     let traced = (0..3 * MAX_TRACE_STEPS_PER_ITEM)
         .take_while(|_| hub_trace(&ir, &outlines, path).is_some())
         .count();
@@ -1094,7 +1091,6 @@ fn a_lifted_pcurve_uses_its_coedge_hint_on_a_self_near_nurbs_surface() {
     use cadmpeg_ir::ids::PcurveId;
     use cadmpeg_ir::topology::PcurveUse;
 
-    // Ribbon wrapping twice around a cylinder with small radial gap between turns.
     let turns = 12;
     let mut rows = Vec::new();
     for i in 0..=turns {
@@ -1429,7 +1425,6 @@ fn an_edge_that_names_no_curve_takes_a_new_one() {
 
 #[test]
 fn an_edge_of_three_surfaces_takes_the_pair_that_fixes_it() {
-    // Two equal cylinders touch along the edge, and the plane cuts them there.
     let samples = [0.0, 4.0].map(|z| Point3::new(3.0, 0.0, z));
     let round = || cylinder(Z, X, 3.0);
     let mut ir = edge_between([round(), round()], &samples, false);

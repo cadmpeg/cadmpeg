@@ -38,7 +38,6 @@ fn cells(fill: &Value) -> Vec<Vec<Vec<u64>>> {
 
 #[test]
 fn a_fill_between_solid_bodies_names_the_bodies_as_tools() {
-    // Fusion: boxes T and B overlap; the fill keeps the part of B above T.
     let fill = fill(include_bytes!(
         "../../../../corpus/f3d/boundary_fill_solids.f3d"
     ));
@@ -51,8 +50,6 @@ fn a_fill_between_solid_bodies_names_the_bodies_as_tools() {
 
 #[test]
 fn a_fill_between_planes_names_the_planes_and_each_cell() {
-    // Fusion: an open box surface and three offset planes bound two cells that
-    // touch; the fill keeps both and makes one body.
     let fill = fill(include_bytes!(
         "../../../../corpus/f3d/boundary_fill_two_cells.f3d"
     ));

@@ -70,8 +70,6 @@ pub(crate) fn f3d_with_controlled_edge_flange(
     let mut body = vec![0; 9];
     body.push(1);
     body.extend_from_slice(&[0; 64]);
-    // Bend position 3, one edge without a wrapper, the settings, height datum
-    // 2, null angle and height owners, and side code 4 with 11 zero bytes.
     body.extend_from_slice(&3_u32.to_le_bytes());
     body.extend_from_slice(&1_u32.to_le_bytes());
     body.push(0);
@@ -83,8 +81,6 @@ pub(crate) fn f3d_with_controlled_edge_flange(
     body.extend_from_slice(&rule.thickness.to_le_bytes());
     body.extend_from_slice(&2_u32.to_le_bytes());
     body.extend_from_slice(&[0; 6]);
-    // One null result, the separator, a null aggregate group, and one null
-    // edge group.
     body.extend_from_slice(&1_u32.to_le_bytes());
     body.push(0);
     body.extend_from_slice(&0_u32.to_le_bytes());

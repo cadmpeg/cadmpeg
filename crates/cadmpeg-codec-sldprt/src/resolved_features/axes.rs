@@ -245,8 +245,6 @@ pub(super) fn line_blocks(
                     || View::u16_le_at(payload, at).is_some_and(is_class_token)
             };
             let terminated = boundary(after);
-            // A circular pattern's tail may hold a boolean flag and zero
-            // padding before the boundary.
             let flagged = !terminated
                 && payload.get(after).is_some_and(|flag| *flag <= 1)
                 && payload.get(after + 1..).is_some_and(|bytes| {

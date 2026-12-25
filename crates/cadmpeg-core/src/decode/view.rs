@@ -26,8 +26,6 @@ pub fn bounded_len(count: u64, element_size: usize, remaining: usize) -> Option<
     (bytes <= remaining).then_some(count)
 }
 
-// The proof `index_from_u32` rests on. It justifies that one widening and
-// nothing else.
 const _: () = assert!(
     usize::BITS >= 32,
     "a target whose usize is narrower than 32 bits cannot hold a u32 index"
@@ -58,8 +56,6 @@ pub const fn index_from_u32(value: u32) -> usize {
     }
 }
 
-// The proof `u64_from_index` rests on. It justifies that one widening and
-// nothing else.
 const _: () = assert!(
     usize::BITS <= 64,
     "a target whose usize is wider than 64 bits cannot hold every index in a u64"
@@ -206,9 +202,6 @@ impl<'a> View<'a> {
 
     /// Returns the absolute position within the space.
     pub fn position(self) -> usize {
-        // The unread bytes are the window suffix at or after the position, so
-        // their count is the distance from the position to `end` and never
-        // passes it. `abs_diff` is total at that distance.
         self.end.abs_diff(self.remaining())
     }
 

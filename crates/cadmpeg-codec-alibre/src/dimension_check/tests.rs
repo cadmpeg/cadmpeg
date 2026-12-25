@@ -76,7 +76,6 @@ const NO_TOLERANCE: &str = "0.,0.,0,'','','','',0";
 fn a_measurement_that_repeats_the_parameter_states_nothing_further() {
     let none: [String; 0] = [];
     assert_eq!(deviations("1.", NO_TOLERANCE, Some(10.0)), none);
-    // A value is not compared with a parameter that is no length.
     assert_eq!(deviations("2.", NO_TOLERANCE, None), none);
 }
 

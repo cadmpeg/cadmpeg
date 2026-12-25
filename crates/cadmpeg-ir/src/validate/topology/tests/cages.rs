@@ -83,7 +83,6 @@ fn a_cage_is_the_only_member_of_its_bodys_only_shell() {
 #[test]
 fn a_shell_holding_a_cage_holds_nothing_else() {
     let (mut ir, cage) = cube_with_cage();
-    // The cube's shell holds faces and now shares its region.
     ir.geometry.shells[0]
         .members
         .push(ShellMember::Subd { id: cage.clone() });

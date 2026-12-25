@@ -55,7 +55,6 @@ pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
     while let Some(node) = pending.pop() {
         let expanded = match node.get("queryString").and_then(Value::as_str) {
             Some(text) if text.contains("qCompressed(") => Some(resolved(&node)?),
-            // A plain query that this reader cannot state stays a selection by its ids.
             Some(text) if script::is_script(text) => resolved(&node).ok(),
             _ => None,
         };
@@ -303,8 +302,6 @@ impl Reader<'_> {
             }
             return self.value(depth + 1);
         }
-        // Compact JSON containers add two delimiters, commas and one colon per field.
-        // All child sizes have already been charged against CACHE_BYTES.
         let mut size = 2;
         let mut height = 0;
         let value = match tag {

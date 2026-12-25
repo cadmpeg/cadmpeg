@@ -725,8 +725,6 @@ impl<'a> E5Graph<'a> {
         let candidates = if bound {
             longest_rosters(&all)
         } else {
-            // An unnamed root is a result by itself only when it names every
-            // stored face.
             let stored = boundary_face_ids(&self.records, &self.by_id);
             (0..all.len())
                 .filter(|&index| {
@@ -848,7 +846,6 @@ impl<'a> E5Graph<'a> {
                 }
             }
         }
-        // A p-curve without a carrier states no chart.
         for pcurve in pcurves.values_mut() {
             if let Some(surface) = carrier_of(by_id, aliases, pcurve.surface_record_id()) {
                 pcurve.set_surface(surface);
@@ -1349,7 +1346,6 @@ fn resolves_to_carrier(
     let mut passed = Vec::new();
     let mut current = id;
     let carrier = loop {
-        // A record without an outcome that the chain meets again closes a cycle.
         match resolved.entry(current) {
             Entry::Occupied(known) => break *known.get(),
             Entry::Vacant(place) => place.insert(None),

@@ -160,7 +160,6 @@ fn a_fold_sketch_transform_can_end_at_the_stream_end() {
     );
     super::foldsketchxform(&mut reader).expect("transform");
     assert_eq!(reader.layout_assumptions.len(), 1);
-    // A unit component cut off before its last twenty bytes: an error, not a stream end.
     let mut truncated = 1_u16.to_le_bytes().to_vec();
     truncated.extend([0; 6]);
     truncated.extend(unit_component());

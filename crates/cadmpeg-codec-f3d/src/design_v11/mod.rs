@@ -300,7 +300,6 @@ pub(crate) fn project_with_states(
     let timelines = &records.design_feature_timelines;
     let scope_records = records.design_parameter_scopes.as_slice();
     let ordinals = features::ordinals(scope_records, timelines);
-    // The decode of each document raises the losses of this read.
     let mut stored = features::read(
         scope_records,
         &ordinals,
@@ -311,7 +310,6 @@ pub(crate) fn project_with_states(
     let merged;
     let sketches = match src_sketches.as_deref() {
         Some(sketches) => sketches,
-        // The decode of each document raises the losses of this read.
         None if !history => {
             merged = crate::design::sketches::Sketches::default();
             &merged
@@ -347,8 +345,6 @@ pub(crate) fn project_with_states(
             ..Projected::default()
         });
     }
-    // Archive composition has qualified the native identities and reads its
-    // merged records. A single document reuses its earlier parameter read.
     let merged_parameters;
     let stated = match src_parameters.as_deref() {
         Some(parameters) => parameters,
@@ -502,9 +498,6 @@ pub(crate) fn project_with_states(
         })
         .collect::<HashMap<_, _>>();
     let unstated = unstated_components(scope_records);
-    // Joint projection needs the component assignments before parameter
-    // selection. Report placement losses after parameters and configuration
-    // cells, in the document's original diagnostic order.
     let mut placement_losses = Vec::new();
     let spanned =
         settle_projected_components(ir, &mut scopes, &owners, &unstated, &mut placement_losses);
@@ -678,7 +671,6 @@ pub(crate) fn project_with_states(
         ),
         &ir.design.features,
     );
-    // A merged native namespace has no single archive that supplies `records`.
     if let Some(body_tails) = src_body_tails {
         index.body_tails = body_tails?;
     } else if !root_body_tails.is_empty() {
@@ -723,7 +715,6 @@ pub(crate) fn project_with_states(
             &component_places,
             &spanned,
         );
-        // A document whose bodies are all consumed holds them in earlier states.
         let bodiless = bodies.is_empty() && !(prefix.is_empty() && consumed_bodies);
         let (current, unproduced) = match projected.containers.first() {
             Some(timeline @ Container::Ordered { id, members, .. }) => {

@@ -749,8 +749,6 @@ fn registry_channel(
     }
     let streams =
         streams.ok_or_else(|| CodecError::malformed("paramesh channel has no stream entry"))?;
-    // A vertex-domain channel that carries an index stream addresses triangle
-    // corners; without one it stores exactly one value per vertex.
     let domain = match (domain, streams.index) {
         (MeshAttributeDomain::Vertex, Some(_)) => MeshAttributeDomain::Corner,
         (domain, _) => domain,
@@ -1697,7 +1695,6 @@ fn decode_terminal_delta_values(stream: &[u8]) -> Result<Vec<u32>, CodecError> {
     };
     let mut delta_total = 0i64;
     for word in deltas.iter() {
-        // Delta words use the same bits as signed two's-complement values.
         let delta = i64::from(word.cast_signed());
         delta_total = delta_total.checked_add(delta).ok_or_else(|| {
             CodecError::malformed("paramesh terminal-delta accumulation overflows")
@@ -2573,13 +2570,9 @@ mod tests {
             deltas.iter().flat_map(|d| d.to_le_bytes()).collect()
         }
 
-        // Three corners plus the unused terminal word. The deltas keep the
-        // sequence in `0..=2`, so the implicit start is 0.
         let triangles = decode_triangles(&stream(&[1, 1, 0]), 3).expect("a corner triple");
         assert_eq!(triangles, vec![[0, 1, 2]]);
 
-        // The same sequence needs three vertices; two leave the last corner
-        // outside the domain, so the stream states no starting index at all.
         let error = decode_triangles(&stream(&[1, 1, 0]), 2).expect_err("a refusal");
         assert!(error.to_string().contains("paramesh corner"), "{error}");
     }
@@ -2633,7 +2626,6 @@ mod tests {
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&protobuf);
 
-        // The name table: a two-entry MessagePack map.
         let mut table = vec![0x82, 0xa1, b'v', 2, 0xa1, b't', 3];
         let mut name_chunk = (u64_from_index(table.len())).to_le_bytes().to_vec();
         name_chunk.extend_from_slice(&CHUNK_NAME_TABLE.to_le_bytes());
@@ -3262,7 +3254,6 @@ mod tests {
             ELEMENT_TRIANGLE_DELTA,
             "r0",
         );
-        // Quad numbers 1, 1, -1.
         let numbers = [0i32, -2, -1]
             .into_iter()
             .flat_map(i32::to_le_bytes)
@@ -3270,7 +3261,6 @@ mod tests {
         let vertices = [
             0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.5, 2.0, 0.0,
         ];
-        // Corners 0 1 2, 0 2 3, 3 2 4.
         let corners = [1, 1, -2, 2, 1, 0, -1, 2, 4];
         let mesh = decode_mesh_container(&container_with_registry(
             &vertices,

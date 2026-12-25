@@ -98,7 +98,6 @@ impl Iterator for LocalPoleTerms<'_> {
         let [i, j] = self.at;
         let u_value = *self.values[0].get(i)?;
         let Some(&v_value) = self.values[1].get(j) else {
-            // An empty `v` window yields no term in any row.
             self.at = [self.values[0].len(), 0];
             return None;
         };
@@ -123,7 +122,6 @@ impl Iterator for LocalPoleTerms<'_> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         let [rows, columns] = [self.values[0].len(), self.values[1].len()];
         let [i, j] = self.at;
-        // A row is drawn when its first term is; `at` names the next term.
         let drawn = if j == 0 { i } else { i + 1 };
         let in_row = if j == 0 { 0 } else { columns - j };
         if drawn < rows {
@@ -467,8 +465,6 @@ fn nurbs_surface_local_unsettled(
         ))
         .flatten()
         .ok_or(no_value)?;
-    // At a finite parameter over finite knots, the basis is absent or not
-    // finite only where one of its terms left the finite range.
     let u_basis = basis::bspline_basis(scratch, surface.u_knots(), u_degree, u_span, u_at)
         .ok_or(unreached)?;
     let v_basis = basis::bspline_basis(scratch, surface.v_knots(), v_degree, v_span, v_at)
@@ -717,8 +713,6 @@ fn fast_nurbs_surface_jet(
     let local = fast_nurbs_local(surface, at, lanes.point, None);
     if let Some((first, first_work)) = lanes.first {
         if pay_at_once(scratch, lanes.point_work + first_work).is_some() {
-            // The second partials correct the exact path's first partials,
-            // whose work the fast partials have paid.
             let second = basis_pair
                 .as_ref()
                 .and_then(|bases| exact_second_with_bases(scratch, surface, bases))

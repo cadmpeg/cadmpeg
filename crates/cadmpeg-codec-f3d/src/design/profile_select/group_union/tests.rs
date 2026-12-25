@@ -233,7 +233,6 @@ fn further_regions_compose_no_first_region_with_a_wrong_piece_count() {
 
 #[test]
 fn further_regions_compose_no_first_region_that_names_an_interior_curve() {
-    // The side pieces below `mid` lie on the boundary; `mid` does not.
     let first = [
         ("bottom", [1, 1]),
         ("right", [1, 2]),
@@ -263,7 +262,6 @@ fn loops(outer: u32, holes: &[u32]) -> SketchProfileRegion {
 
 #[test]
 fn whole_loop_regions_compose_a_first_region_that_skips_a_nested_loop() {
-    // Loop 0 holds loops 1 and 3, and loop 1 holds loop 2.
     let further = [loops(0, &[1, 3]), loops(1, &[2]), loops(3, &[])];
     assert!(further_loop_regions_compose_first(
         &further,

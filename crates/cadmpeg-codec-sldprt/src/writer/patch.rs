@@ -152,7 +152,6 @@ pub(crate) fn patch(
         patcher.parameters()?;
         patcher.features()?;
         patcher.configurations()?;
-        // A sketch edit can move the rest of its lane, so it is the last.
         patcher.sketches()?;
     }
     patcher.finish(held)

@@ -546,7 +546,6 @@ impl<'p> StreamIndex<'p> {
                 }
             }
         }
-        // A window is hashed only where its first two bytes start an opening.
         let mut starts = [0u64; 1024];
         for bytes in openings.keys() {
             if let (Some(&b0), Some(&b1)) = (bytes.first(), bytes.get(1)) {
@@ -673,7 +672,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                     self.apply(&seed);
                 }
             }
-            // A declaration a tag stepped over is data inside that tag's body.
             while self
                 .index
                 .declarations
@@ -1190,7 +1188,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
 
 /// The smallest body offset in an anchor mask.
 fn first_anchor(anchors: u32) -> usize {
-    // A mask of 32 bits has at most 32 trailing zeros, which `usize` holds.
     usize::try_from(anchors.trailing_zeros()).unwrap_or(LAST_ANCHOR_OFFSET + 1)
 }
 
@@ -1265,7 +1262,6 @@ fn name_tag_first_index(payload: &[u8]) -> Option<i64> {
             at += 1;
         }
     }
-    // The index with the largest count; between equal counts, the first to occur.
     let mut best: Option<(u8, usize)> = None;
     for &(index, count) in &counts {
         if best.is_none_or(|(_, most)| count > most) {

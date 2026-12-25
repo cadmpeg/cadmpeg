@@ -271,7 +271,6 @@ fn a_body_with_one_appearance_in_every_instance_states_it_without_a_path() {
 
 #[test]
 fn the_appearance_of_a_body_holds_in_every_instance() {
-    // That another library id marks an appearance of the body is assumed.
     for (library, assumed) in [
         (APPEARANCE_LIBRARY_ID, 0),
         (MODERN_APPEARANCE_LIBRARY_IDS[0], 1),
@@ -296,7 +295,6 @@ fn the_appearance_of_a_body_holds_in_every_instance() {
 /// body is that of its material or set on it.
 #[test]
 fn a_body_with_an_appearance_of_the_material_library_charges_the_assumption() {
-    // A user library can store a name in place of a numbered material.
     for material in ["PrismMaterial-018", "Acrylic black mat"] {
         let own = BodyRecord {
             material,
@@ -326,21 +324,17 @@ fn an_unread_nearer_appearance_hides_the_outer_one() {
 fn an_unread_occurrence_appearance_charges_a_loss() {
     let set = Record::set(&[401], RED);
     let unread = [
-        // An appearance of a component that is not the root component.
         Record::set(&[], RED),
         Record {
             library: USER_LIBRARY,
             ..set.clone()
         },
-        // A member that is neither an occurrence nor a component.
         Record {
             component: 900,
             ..set.clone()
         },
-        // Occurrences that form no path.
         Record::set(&[401, 404], RED),
         Record::set(&[401, 404], RED).stored(StoredPath::Numbers),
-        // No occurrence of the design.
         Record::set(&[409], RED),
     ];
     for record in unread {

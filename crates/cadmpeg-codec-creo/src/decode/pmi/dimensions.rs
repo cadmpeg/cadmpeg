@@ -251,7 +251,6 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        // More than one annotation element claims the owner.
         if candidates.len() != 1 {
             unformed.push(record);
             continue;

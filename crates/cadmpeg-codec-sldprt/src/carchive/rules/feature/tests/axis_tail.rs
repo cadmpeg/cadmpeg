@@ -77,8 +77,6 @@ fn an_object_after_an_axis_tail_does_not_validate_an_invalid_direction() {
 
 #[test]
 fn a_two_handle_axis_block_can_hold_eight_zero_bytes_after_its_version() {
-    // A scalar of 0.5 has four zero bytes first, so twelve zero bytes follow
-    // the version.
     let values = [0.5_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut bytes = vec![1, 0, 0, 0, 0, 0, 0, 0];
     bytes.extend(3_u32.to_le_bytes());

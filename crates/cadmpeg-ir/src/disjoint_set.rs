@@ -101,7 +101,6 @@ pub fn flips(
     pairs: impl IntoIterator<Item = (usize, usize, bool)>,
 ) -> Flips {
     let mut parents: Vec<usize> = (0..seeds.len()).collect();
-    // Whether each item flips apart from its parent.
     let mut apart = vec![false; seeds.len()];
     let mut conflicts = Vec::new();
     for (position, (first, second, differ)) in pairs.into_iter().enumerate() {
@@ -299,9 +298,6 @@ mod tests {
 
     #[test]
     fn mesh_scale_face_connectivity_is_linear() {
-        // Two interleaved strips: face `i` shares an edge with face `i + 2`, and
-        // every fourth face also touches one shared hub vertex of its strip. The
-        // pairwise search needs about 2^33 set probes for this shell.
         const FACES: usize = 1 << 17;
         let uses = (0..FACES).flat_map(|face| {
             let hub = (face % 4 < 2).then(|| format!("vertex:hub-{}", face % 2));

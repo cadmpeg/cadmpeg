@@ -144,8 +144,6 @@ pub(crate) fn prove(
     };
     let near = members(profile).concat().first().copied();
     let pieces = pieces(history, path, &profile.frame, near)?;
-    // One face holds one profile curve on one piece at most, so this bounds
-    // the work by the number of faces.
     let curves = profile
         .primitives
         .iter()
@@ -241,7 +239,6 @@ fn ring(
         Unproven::Reason("a full circle of the path does not meet the plane of the profile");
     let normal = Vector3::from(profile.z);
     let middle = placed(frame, center);
-    // The height of the point at an angle is `rise + reach * cos(angle - top)`.
     let rise = height(profile, middle);
     let (along_x, along_y) = (
         radius * Vector3::from(frame.x).dot(normal),
@@ -544,7 +541,6 @@ fn along(
 /// The distance of `point` from an analytic `surface`. `None` for a surface of
 /// another kind, and for a cone whose section is no circle.
 fn distance(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<f64> {
-    // The distance along an axis and the distance from it.
     let about = |origin: Point3, axis: &Vector3| {
         let offset = point.vector_from(origin);
         let along = offset.dot(*axis);

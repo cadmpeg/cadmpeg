@@ -255,7 +255,6 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
             })
         };
         assert!(findings(&native).is_empty());
-        // A group of three members keeps every kind code.
         let mut group = native.clone();
         group.design_parameter_scopes[0]
             .try_edit(|draft| {

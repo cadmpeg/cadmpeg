@@ -48,7 +48,6 @@ pub(super) fn assign(plan: &mut AppearancePlan, graph: &Graph, properties: &[Pro
     for appearance in &mut plan.appearances {
         let id = appearance.id.as_str();
         let provider = id.strip_prefix("fcstd:appearance:object#").or_else(|| {
-            // The key after the last colon is the position in the list.
             FACE_LISTS
                 .iter()
                 .find_map(|list| id.strip_prefix(list))?

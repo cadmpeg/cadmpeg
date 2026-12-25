@@ -370,7 +370,6 @@ fn one_budget_spans_the_whole_canonical_write() {
         "{refused}"
     );
 
-    // The field is an array, so the raw payload may enter one container fewer.
     let wrapped = |containers: usize| Wrapped {
         id: "test:native:record#canon",
         nested: vec![RawValue::from_string(text(containers)).expect("legal raw JSON")],
@@ -855,7 +854,6 @@ fn in_place_member_reorder_matches_the_copying_rewrite() {
                 .collect::<Vec<_>>();
             let mut arrival = (0..count).collect::<Vec<_>>();
             permutations(&mut arrival, 0, &mut |arrival| {
-                // Member `m` in key order arrives at position `arrival[m]`.
                 let prefix = b"pre{".to_vec();
                 let mut out = prefix.clone();
                 let mut texts = vec![0..0; count];

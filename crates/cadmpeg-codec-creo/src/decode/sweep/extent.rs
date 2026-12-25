@@ -249,9 +249,6 @@ pub(in super::super) fn generated_bounded_cylinder_extent(
         Plane,
         Carrier,
     }
-    // A source-less side can be a later or differently placed result. When
-    // the table retains nonvisible caps, their ordered evidence must decide
-    // the sweep; this fallback cannot substitute the side's bounds.
     if scan.features.entity_tables.iter().any(|table| {
         table.feature_id == feature_id
             && table.ordered_extrusion_caps().is_some_and(|(start, end)| {

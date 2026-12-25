@@ -645,8 +645,6 @@ impl HistoricalIdentityIndex {
             versioned_revisions.insert(*revision);
         }
         let mut reconstructed_revisions = FastSet::default();
-        // Finalized histories retain the entity-slot membership and the
-        // bulletin-board chain after their geometry caches are compacted.
         for (history, _) in histories
             .iter()
             .zip(memberships)
@@ -1421,8 +1419,6 @@ pub(crate) fn bind_mirror_selection_planes(
         if matching_face_operands.next().is_some() {
             continue;
         }
-        // A face-recipe member keeps its recipe before the indexed header that closes an
-        // entity-selection reading of the same record, so a later recipe is not this member's.
         let matching_face_operand = matching_face_operand.filter(|face| {
             matching_operand
                 .is_none_or(|operand| face.recipe_program_offset < operand.next_byte_offset())
@@ -2505,8 +2501,6 @@ pub(super) fn prepare_edge_identity_history<'a>(
             .filter(|_| multi_history)
             .and_then(|history_index| identities_by_history.get(&history_index))
             .unwrap_or(&history_identities);
-        // The nested recipe record follows the tail marker, or takes its index
-        // when the marker is a separate record.
         let nested_recipe_index = local_id
             .checked_sub(u64::from(operands[position].record_index()))
             .is_some_and(|delta| matches!(delta, 2 | 3));
@@ -2687,9 +2681,6 @@ impl EdgeIdentityPlan<'_> {
                 if let Some(candidates) = cached.as_ref() {
                     treatment_radius_candidates.clone_from(&candidates.radii);
                     let mut treatment_edges = candidates.treatment_edges.clone();
-                    // The geometric chain is transition-scoped. The deleted-
-                    // set fallback is group-scoped because its proof depends
-                    // on this operand group's compact member count.
                     if self.lineage_scopes.contains(&scope.id) {
                         if treatment_edges.len() != 1 {
                             treatment_edges.clear();

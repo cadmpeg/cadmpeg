@@ -353,7 +353,6 @@ impl Sheet {
         } else {
             return Err("its stored body does not show which side of its bend line stays put");
         };
-        // The thicknesses the flat side of the sheet can have.
         let depths = self
             .flats
             .iter()

@@ -70,7 +70,6 @@ pub(crate) fn arithmetic(text: &str) -> Option<Node<&str>> {
     for (_, token) in tokens(text)? {
         canonical.push(' ');
         at_operand = match token {
-            // Canonical text states no positive sign.
             Token::Mark('+') if at_operand => true,
             Token::Mark(mark) => {
                 canonical.push(mark);

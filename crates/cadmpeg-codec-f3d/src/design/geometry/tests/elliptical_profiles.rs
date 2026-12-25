@@ -108,8 +108,6 @@ fn a_full_ellipse_is_a_one_curve_loop() {
 
 #[test]
 fn an_elliptical_arc_and_its_chord_close_a_loop() {
-    // The major axis runs along v: the arc runs from (0, 6) over (-2, 0) to
-    // (0, -6).
     let id = sketch_id();
     let entities = [
         ellipse(
@@ -151,8 +149,6 @@ fn two_elliptical_arcs_and_a_divider_bound_two_loops() {
 
 #[test]
 fn a_shared_tangent_orders_an_elliptical_and_a_circular_arc_by_curvature() {
-    // Both arcs leave (10, 0) along +v. The curvature there is 10 / 36 for the
-    // ellipse and 1 / 10 for the circle, so the ellipse lies inside the circle.
     let id = sketch_id();
     let entities = [
         ellipse(
@@ -184,8 +180,6 @@ fn a_shared_tangent_orders_an_elliptical_and_a_circular_arc_by_curvature() {
 
 #[test]
 fn an_elliptical_arc_and_its_osculating_circle_order_by_the_side_they_leave_to() {
-    // The curvature of the ellipse at (10, 0) is 10 / 36, that of the circle.
-    // The circle lies inside the ellipse beyond that point.
     let id = sketch_id();
     for [oval, round] in [["a-oval", "b-round"], ["b-oval", "a-round"]] {
         let entities = [
@@ -292,8 +286,6 @@ fn a_point_in_or_on_an_ellipse_selects_the_ellipse() {
     let in_plate = [rectangle(&id), vec![hole()]].concat();
     let in_ellipse = vec![full(&id, "outer", (0.0, 0.0), [20.0, 12.0]), hole()];
     let alone = vec![hole()];
-    // The chords of an ellipse run from (7, 0) to the point at the parameter
-    // 2π, which rounding puts below the axis.
     for (name, entities, points) in [
         ("the centre", &in_plate, vec![(0.0, 0.0)]),
         ("a point below the axis", &in_plate, vec![(1.0, -1.0e-16)]),
@@ -320,7 +312,6 @@ fn a_point_in_or_on_an_ellipse_selects_the_ellipse() {
 
 #[test]
 fn a_point_in_the_tube_of_an_ellipse_selects_nothing() {
-    // The chords lie within 0.0032 of the ellipse.
     let id = sketch_id();
     let hole = full(&id, "hole", (0.0, 0.0), [7.0, 4.0]);
     let entities = [rectangle(&id), vec![hole]].concat();
@@ -412,7 +403,6 @@ fn an_ellipse_inside_a_rectangle_is_a_hole_of_its_region() {
         })
         .unwrap()
     };
-    // (4, 5) lies 6.4 along the major axis and 0.2 across it.
     let inner = Some(SketchProfileRegion::loops(loop_of(1), Vec::new()).unwrap());
     let outer = Some(SketchProfileRegion::loops(loop_of(4), vec![loop_of(1)]).unwrap());
     assert_eq!(region_at(0.0, 0.0), inner);
@@ -422,7 +412,6 @@ fn an_ellipse_inside_a_rectangle_is_a_hole_of_its_region() {
 
 #[test]
 fn an_ellipse_relates_to_the_faces_of_the_other_loops_by_its_box() {
-    // The half extents of the tilted ellipse are 4.49 and 5.73.
     for (u, expected) in [
         (0.0, ExcludedIsland::Present),
         (20.0, ExcludedIsland::Absent),

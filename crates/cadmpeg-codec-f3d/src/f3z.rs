@@ -201,9 +201,6 @@ fn compose_with_workers(
         "f3d",
         [crate::decode::preserve_source_image(scan.source_image)],
     )?;
-    // The archive image holds the root member's bytes, and with them what that
-    // member's image left undecoded. At container depth no member is decoded,
-    // so it is marked with every class a member's parts can hold.
     let archive_untyped = if ctx.container_only() {
         [ArenaClass::Model, ArenaClass::Design].into()
     } else {
@@ -212,8 +209,6 @@ fn compose_with_workers(
     if !archive_untyped.is_empty() {
         fidelity.mark_untyped(crate::ids::FILE_SOURCE_IMAGE_ID, archive_untyped)?;
     }
-    // `outer_losses` already holds the loss of each part the scan or the
-    // member classification gave up.
     crate::decode::commit_parts(
         ctx,
         scan.given_up
@@ -707,8 +702,6 @@ fn finalize_result(
             }
             Ok(())
         };
-        // The states that items take from the scopes they own spend what the
-        // other states of every member leave.
         let mut held = Vec::new();
         let mut settle = |ir_mut: &mut cadmpeg_ir::CadIr,
                           job_index: usize,
@@ -878,8 +871,6 @@ fn finalize_result(
             commit_one(&mut ir, job_index, result)?;
         }
         pending_picks.sort_by_key(|member| member.job_index);
-        // Build shared base geometry only after all member projection forks have
-        // been committed and freed so peak memory does not overlap Wave 1.
         let requests: Vec<_> = pending_picks
             .iter()
             .filter(|member| member.ok)

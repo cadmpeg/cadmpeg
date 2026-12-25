@@ -14,7 +14,6 @@ use crate::math::Point3;
 use crate::scalar::PositiveI64;
 use cadmpeg_core::serde_erase::json;
 
-// One value per float field family the construction carries.
 struct Fields {
     leading_parameter: f64,
     side_surface_range: [[Option<f64>; 2]; 2],
@@ -75,8 +74,6 @@ fn side(fields: &Fields) -> RollingBallSide {
     }
 }
 
-// The fields are private, so the wire mirror is the only input `admit`
-// accepts and the only shape the deserializer builds.
 fn stored(fields: &Fields) -> RevisionG2BlendConstructionWire {
     RevisionG2BlendConstructionWire {
         revision: PositiveI64::new(1).expect("positive revision"),
@@ -211,9 +208,6 @@ fn radius_selector_diagnostic_reports_the_rejected_integer() {
 
 #[test]
 fn the_revision_g2_blend_admission_refuses_a_non_finite_scalar() {
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {

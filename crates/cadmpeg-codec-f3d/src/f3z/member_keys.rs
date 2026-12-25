@@ -87,8 +87,6 @@ impl MemberKeys {
                 .or_default()
                 .push(member_key(placing.as_str()));
         }
-        // The root file places a member before any member does; among
-        // members, the one with the least key places it.
         let placers = placing_scopes
             .into_iter()
             .filter_map(|(read_at, scopes)| {
@@ -150,8 +148,6 @@ impl MemberKeys {
                 .find(|c: char| c == '@' || c == ':' || c.is_whitespace())
                 .unwrap_or(rest.len());
             let local = rest[end..].strip_prefix('@').unwrap_or(rest);
-            // A `File` definition id ends with the scope its member was read
-            // at: the longest such scope the text continues with.
             let read_at = local.strip_prefix(definition).and_then(|tail| {
                 self.read
                     .iter()

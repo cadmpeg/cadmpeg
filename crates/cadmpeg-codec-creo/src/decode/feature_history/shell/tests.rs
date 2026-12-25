@@ -364,7 +364,6 @@ fn a_face_reference_without_any_offset_link_leaves_the_removed_face_unread() {
 #[test]
 fn an_unlinked_face_of_a_second_producer_leaves_the_removed_face_unread() {
     let mut fixture = removed_face_scan();
-    // Feature 4 makes surfaces 13 and 16. The shell offsets 13 only.
     for row in &mut fixture.scan.surfaces.rows {
         if row.id == 13 || row.id == 16 {
             row.feature_id = 4;

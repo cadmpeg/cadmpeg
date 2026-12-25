@@ -975,7 +975,6 @@ fn read_buffer<'a>(
         return Ok(None);
     }
     if declared > MAX_BUFFER_OUTPUT {
-        // The per-buffer cap rejects this mesh; the decode continues.
         return Err(error(reader.position() - 4, format!("invalid {name} size")));
     }
     let Some(admitted_document_bytes) = document_budget.admit(declared) else {
@@ -2320,8 +2319,6 @@ mod tests {
 
     #[test]
     fn dropped_compressed_buffer_keeps_its_document_budget_charge() {
-        // Wrong stored CRC: inflate succeeds, CRC fails, buffer is dropped; the
-        // document budget must still charge the retained arena bytes.
         let mut bytes = buffer(&[1, 2, 3, 4], 1);
         bytes[4..8].copy_from_slice(&0_u32.to_le_bytes());
         let mut document_budget = MeshBudget::with_limit(4);
@@ -2649,7 +2646,6 @@ mod tests {
 
     #[test]
     fn cumulative_compressed_expansion_trips_the_platform_decompression_ceiling() {
-        // Two 3-byte expansions under a shared 4-byte decompression ceiling.
         let first = buffer(&[1, 2, 3], 1);
         let second = buffer(&[4, 5, 6], 1);
         let mut data = first.clone();

@@ -108,7 +108,6 @@ impl Retention {
             if typed_stream || typed_payload {
                 continue;
             }
-            // Either class may occur in a payload of unknown family.
             self.record(record.id().as_str(), ArenaClass::Model);
             self.record(record.id().as_str(), ArenaClass::Design);
         }

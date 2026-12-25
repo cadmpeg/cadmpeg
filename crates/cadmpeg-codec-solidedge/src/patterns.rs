@@ -824,7 +824,6 @@ fn sketch_layout_with_direction(
             let [first, second, ..] = lines.as_slice() else {
                 return Err("a rectangular pattern references fewer than two lines".to_owned());
             };
-            // One row with no spacing has no second run.
             let second = if second_count == 1 && second_step == 0.0 {
                 None
             } else {

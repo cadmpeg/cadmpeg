@@ -465,15 +465,8 @@ pub(in super::super) fn round_constant_radius(
     }
     let cylinder_radii = round_placed_cylinder_radii(scan, ir, source_carriers, feature_id);
     if differing_positive_lengths(&cylinder_radii) {
-        // Independent placed cylinder samples remain decisive when an
-        // unresolved toroidal sibling prevents the complete mixed-family
-        // witness from being assembled.
         return Ok(None);
     }
-    // A complete placed set of generated cylinder carriers is an independent
-    // radius witness when the remaining generated rows are cap or support
-    // planes. A toroidal or other rolling carrier still needs its own family
-    // proof, so it must not be hidden by the cylinder subset.
     let non_radius_rows_are_planes = generated_rows.iter().all(|row| {
         matches!(
             row.kind,

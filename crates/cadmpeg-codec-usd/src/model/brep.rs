@@ -488,8 +488,6 @@ fn catalog_name(catalog: Catalog) -> &'static str {
 pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Refusal> {
     let mut out = Imported::default();
 
-    // Ownership: each loop in one face, each oriented edge in one loop, each
-    // face in one shell, each shell in at most one solid.
     let mut loop_face = vec![None; brep.loops.len()];
     for (face, record) in brep.faces.iter().enumerate() {
         for loop_ in &record.loops {
@@ -543,7 +541,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         _ => BodyKind::General,
     });
 
-    // Carriers that the topology reaches.
     let mut curve_refs: BTreeSet<(u8, usize)> = BTreeSet::new();
     let catalog_key = |catalog: Catalog| match catalog {
         Catalog::Analytic => 0_u8,
@@ -621,7 +618,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         );
     }
 
-    // Vertices that edges or vertex loops reach.
     let mut used_vertices = BTreeSet::new();
     for edge in &used_edges {
         used_vertices.extend(brep.edges[*edge].vertices);
@@ -649,8 +645,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         });
     }
 
-    // Edges. The IR edge runs from its start to its end in the direction of
-    // increasing curve parameter.
     let edge_ids: BTreeMap<usize, EdgeId> = used_edges
         .iter()
         .map(|edge| (*edge, id::edge(key, *edge)))
@@ -668,8 +662,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 let factor = curve_factor(brep, curve, scale);
                 let mut range = record.range.map(|value| value * factor);
                 if is_periodic_conic(brep, curve) {
-                    // The IR anchors a conic range in one turn; whole turns
-                    // name the same points.
                     let turns = (range[0] / std::f64::consts::TAU).floor();
                     range = range.map(|value| value - turns * std::f64::consts::TAU);
                 }
@@ -702,7 +694,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         });
     }
 
-    // Loops and their coedges.
     for (loop_, record) in brep.loops.iter().enumerate() {
         let Some(face) = loop_face[loop_] else {
             continue;
@@ -821,7 +812,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
     }
     radial_rings::link(&mut out.coedges);
 
-    // Faces, shells, regions.
     let written_loops: BTreeSet<LoopId> = out.loops.iter().map(|loop_| loop_.id.clone()).collect();
     for (face, record) in brep.faces.iter().enumerate() {
         let face_id = id::face(key, face);
@@ -832,9 +822,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             .map(|loop_| id::loop_(key, *loop_))
             .filter(|loop_| written_loops.contains(loop_))
             .collect();
-        // A loop with no edge and no vertex, or only degenerate edges, is not
-        // written. A face left with no loop on a closed surface is whole; on
-        // a plane, cylinder, or cone it states no extent and is partial.
         let loops = match loops.split_first() {
             Some((outer, inner)) => FaceLoops::classified(outer.clone(), inner.to_vec()),
             None => {
@@ -1183,7 +1170,6 @@ impl super::Builder<'_, '_, '_, '_> {
             self.drop_binding_with(prim, binding, &id);
             return Ok(());
         };
-        // The body owns the color of its display mesh.
         let of_body = self
             .ir
             .geometry
@@ -1252,8 +1238,6 @@ impl super::Builder<'_, '_, '_, '_> {
             unstated,
         } = imported;
         let geometry = &mut self.ir.geometry;
-        // A construction that does not attach gives the body up, so none of
-        // its records may stay.
         let kept = (
             geometry.curves.len(),
             geometry.surfaces.len(),

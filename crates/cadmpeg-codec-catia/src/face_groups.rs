@@ -33,7 +33,6 @@ pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     for &(face, edge) in uses {
         edges.entry(edge).or_insert((labels[face], 0)).1 += 1;
     }
-    // Whether each group has an edge, and whether each of its edges is closed.
     let mut groups = ctx.alloc_filled(count, (false, true), "catia_face_group_closure")?;
     let mut branched = false;
     for &(group, uses) in edges.values() {

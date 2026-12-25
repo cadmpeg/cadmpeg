@@ -636,8 +636,6 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     }
     let v_count = c_controls.len();
 
-    // The three carrier vector splines are linear, so every `u` row is a
-    // fixed linear combination of these three interpolated control lanes.
     let mut pole_rows = Vec::with_capacity(u_count);
     let mut weight_rows = Vec::with_capacity(u_count);
     for (weight, coeff_r, coeff_b) in u_profile {
@@ -1276,8 +1274,6 @@ mod tests {
         let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(2.0));
         assert!(geometry.is_none());
         assert_eq!(records.len(), 1);
-        // The fixture states `z = 2` at interpolation point 1, and the note
-        // names that point and that number: both are bytes of the record.
         assert_eq!(
             records[0],
             "creo saved-spline entity 11 at offset 64 sketch geometry record: interpolation \

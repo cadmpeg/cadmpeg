@@ -83,8 +83,6 @@ fn a_given_up_instance_is_one_part_and_its_dependents_drop_with_it() {
         charge.contains("DIRECTION #1 is invalid or zero"),
         "{charge}"
     );
-    // The vector is a value of no record: it keeps its exact source as an
-    // opaque record, and the charge lists no record for it.
     assert!(charge.ends_with("; dropped=[]"), "{charge}");
     let stub = charge[head.len()..]
         .split_once(": ")
@@ -92,7 +90,6 @@ fn a_given_up_instance_is_one_part_and_its_dependents_drop_with_it() {
         .expect("the stub");
     let (_, _, fidelity) = decoded.into_parts();
     assert!(fidelity.retained_record("step:data:vector#2").is_some());
-    // The untyped instance keeps its exact source as an opaque record.
     assert_eq!(
         fidelity
             .retained_record(&stub)
@@ -112,8 +109,6 @@ fn an_anchor_whose_name_holds_a_space_drops_with_its_bounded_part() {
     let source = format!(
         "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;{anchors}ENDSEC;DATA;#1=ITEM(<#x 23>);ENDSEC;END-ISO-10303-21;"
     );
-    // The parser keeps the exact source of the dropped anchor as an omitted
-    // record, and the charge names that record.
     let anchor = source.find("<y z>=#1;").expect("the dropped anchor");
     let decoded = decode_source(source);
     let dropped = format!("; dropped=[step:file:omitted#{anchor}]");
@@ -929,9 +924,6 @@ fn strict_decode_rejects_noncanonical_complex_partial_order() {
 
 #[test]
 fn strict_decode_rejects_omitted_entity_name_recovery() {
-    // The schema is a declared dialect so that the refusal this test asserts is
-    // the omitted-name one. A bare 'AP242' declares no registry row and would
-    // refuse first on `source.dialect-unverified`.
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;#1=CARTESIAN_POINT((0.,0.,0.));ENDSEC;END-ISO-10303-21;";
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;

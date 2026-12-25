@@ -61,7 +61,6 @@ fn divide(
 
 #[test]
 fn region_whose_hole_skips_a_nested_loop_divides_at_that_loop() {
-    // Loop 0 holds loop 2, loop 2 holds loop 1.
     let (sketch, entities) = circles(&[(0.0, 9.0), (0.0, 1.0), (0.0, 4.0)]);
     assert_eq!(
         divide(&sketch, &entities, &[loops(0, &[1])]),
@@ -71,7 +70,6 @@ fn region_whose_hole_skips_a_nested_loop_divides_at_that_loop() {
 
 #[test]
 fn region_that_lists_no_hole_for_an_inner_loop_covers_that_loop() {
-    // Loop 0 holds loop 1, and loop 2 lies apart.
     let (sketch, entities) = circles(&[(0.0, 4.0), (0.0, 1.0), (20.0, 1.0)]);
     assert_eq!(
         divide(&sketch, &entities, &[loops(0, &[]), loops(2, &[])]),
@@ -100,7 +98,6 @@ fn hole_outside_its_exterior_leaves_the_regions_undivided() {
 
 #[test]
 fn loop_that_crosses_the_exterior_leaves_the_regions_undivided() {
-    // Loop 2 crosses loop 0, and loop 0 holds loop 1.
     let (sketch, entities) = circles(&[(0.0, 4.0), (0.0, 1.0), (4.0, 2.0)]);
     assert_eq!(divide(&sketch, &entities, &[loops(0, &[])]), None);
 }

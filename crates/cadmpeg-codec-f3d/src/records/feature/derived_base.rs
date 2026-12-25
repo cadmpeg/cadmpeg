@@ -200,7 +200,6 @@ impl DesignDerivedBaseRun {
     pub(crate) fn frame_holds(&self, byte_offset: u64, end: u64) -> bool {
         use crate::layout::derived_base_source_pair_prefix as prefix;
 
-        // Whether `elements` plain or typed elements fill `from..to`.
         let fill = |from: u64, to: u64, elements: u64| {
             elements
                 .checked_mul(BODY_ELEMENT)
@@ -211,7 +210,6 @@ impl DesignDerivedBaseRun {
         else {
             return false;
         };
-        // The byte one and a zero u32 stand between the run and the owner.
         let Some(run_end) = self.owner.offset.checked_sub(5) else {
             return false;
         };

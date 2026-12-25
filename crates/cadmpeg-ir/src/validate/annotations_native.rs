@@ -32,8 +32,6 @@ impl Requested<'_, '_> {
     fn include(&mut self, value: &serde_json::Value) {
         let paths = self.note.fields().keys();
         if let Some(Candidate::Model(matches)) = &mut self.candidate {
-            // A design scope and its definition share an id. A field of
-            // either satisfies the annotation.
             for (found, path) in matches.iter_mut().zip(paths) {
                 *found = *found || field_path_resolves(value, path.as_str());
             }
@@ -384,9 +382,6 @@ pub(super) fn check_native_links(
     all_ids: &crate::index::ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
-    // `unknowns` has a shared identity-link contract. Other arenas own their
-    // field shapes; only an array made entirely of strings follows the generic
-    // identity-link convention.
     view.for_each(|_, arena, records| {
         for entity in records.records() {
             let NativeEntity::Product(record) = entity else {

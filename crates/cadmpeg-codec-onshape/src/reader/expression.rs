@@ -234,7 +234,6 @@ pub(super) fn parse<R: Clone>(
         text.push(' ');
         if matches!(first, '+' | '-' | '*' | '/' | '(' | ')') {
             rest = rest[1..].trim_start();
-            // Canonical text states no positive sign.
             if first != '+' || !at_operand {
                 text.push(first);
                 at_operand = first != ')';

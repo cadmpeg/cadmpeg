@@ -113,7 +113,6 @@ fn line_use_records(
         tokens.extend(tail);
         tokens
     };
-    // Knots are stored in order; the poles give (t, 0) at every knot.
     let mut pcurve = then(vec![
         Token::Long(0),
         if reversed { Token::True } else { Token::False },
@@ -252,7 +251,6 @@ fn a_line_pcurve_reaches_the_vertices_past_its_knots() {
 
 #[test]
 fn a_line_pcurve_stays_when_its_held_interval_meets_the_vertices() {
-    // The vertices are at the poles; the stated interval is elsewhere.
     let fixture = LineUseFixture {
         stated: Some([2.0, 3.0]),
         edge: [2.0, 3.0],
@@ -261,7 +259,6 @@ fn a_line_pcurve_stays_when_its_held_interval_meets_the_vertices() {
     let (knots, ranges) = line_pcurve_uses([0.0, 1.0], false, &[fixture]);
     assert_eq!(knots, [0.0, 0.0, 1.0, 1.0]);
     assert_eq!(ranges, [[0.0, 1.0]]);
-    // The stated sign leaves the span and the negated one lies inside it.
     let fixture = LineUseFixture {
         stated: Some([2.0, 3.0]),
         edge: [2.0, 3.0],
@@ -269,7 +266,6 @@ fn a_line_pcurve_stays_when_its_held_interval_meets_the_vertices() {
     };
     let (knots, ranges) = line_pcurve_uses([-3.0, -2.0], false, &[fixture]);
     assert_eq!(knots, [-3.0, -3.0, -2.0, -2.0]);
-    // The negated edge interval, in the order of the edge ends.
     assert_eq!(ranges, [[-2.0, -3.0]]);
 }
 
@@ -342,8 +338,6 @@ fn a_line_pcurve_stays_when_neither_interval_meets_the_vertices() {
 
 #[test]
 fn a_line_pcurve_stays_when_both_orders_meet_the_vertices() {
-    // Both ends of the edge are at one point, and the stated interval is
-    // shorter than the allowance, so no vertex gives its direction.
     let fixture = LineUseFixture {
         stated: Some([2.0, 2.0005]),
         edge: [2.0, 2.0005],
@@ -386,7 +380,6 @@ fn a_shared_line_pcurve_keeps_its_span_for_a_use_without_a_range() {
     restate_line_pcurves(&ctx, &mut brep, &stated, None).expect("the pass runs");
     assert_eq!(brep.pcurves, before);
 
-    // With a range on the other use, the same interval applies.
     let mut brep = decoded_line_uses([0.0, 1.0], false, &[moved(), ordinary()]);
     restate_line_pcurves(&ctx, &mut brep, &stated, None).expect("the pass runs");
     let (knots, ranges) = knots_and_ranges(&brep, 2);
@@ -457,15 +450,12 @@ fn a_stored_state_decode_restates_the_line_pcurve() {
 
 #[test]
 fn a_held_interval_within_the_fit_tolerances_stays() {
-    // The vertices are 1.5 mm from the images of the held interval [0, 1].
     let near = || LineUseFixture {
         stated: None,
         edge: [0.15, 1.15],
         vertices: [0.15, 1.15],
     };
     let stated = [(coedge_id(0), [0.15, 1.15])];
-    // A fit of 1 mm gives the held interval an allowance of 2 mm: the binding
-    // allowance of 1 mm and the fit on top of it. A fit of 0.1 mm does not.
     for (fit, knots, range) in [
         (1.0, [0.0, 0.0, 1.0, 1.0], [0.0, 1.0]),
         (0.1, [0.0, 0.0, 1.15, 1.15], [0.15, 1.15]),
@@ -504,7 +494,6 @@ fn a_surface_with_a_procedural_construction_keeps_its_line_pcurve() {
 
 #[test]
 fn a_line_pcurve_on_a_periodic_surface_is_restated() {
-    // On a cylinder the pcurve parameter u = 10 t is an angle in radians.
     let mut brep = decoded_line_uses([0.0, 1.0], false, &[moved_use()]);
     brep.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         CylinderSurface::try_new(
@@ -518,7 +507,6 @@ fn a_line_pcurve_on_a_periodic_surface_is_restated() {
     let surface = brep.surfaces[0].geometry.clone();
     with_context(|ctx| {
         for point in &mut brep.points {
-            // The plane points lie at x = 10 t.
             let angle = point.position().get().x;
             let position = cadmpeg_ir::eval::decode::surface_point(ctx, &surface, angle, 0.0)
                 .expect("the cylinder has a point at every angle");
@@ -534,8 +522,6 @@ fn a_line_pcurve_on_a_periodic_surface_is_restated() {
 
 #[test]
 fn a_line_pcurve_over_a_longer_span_takes_the_stated_interval() {
-    // The stated interval lies inside the knots and the edge states [0, 1],
-    // which the walk selects and which misses the vertices.
     let fixture = LineUseFixture {
         stated: Some([2.0, 3.0]),
         edge: [0.0, 1.0],

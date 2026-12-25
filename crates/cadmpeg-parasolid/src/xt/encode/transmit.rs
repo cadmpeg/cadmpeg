@@ -1257,7 +1257,6 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
             })
             .ok_or_else(|| CodecError::malformed("XT transmit pcurve has no carrier"))?;
         let derived = derived.get(&coedge.id).copied();
-        // A FIN that runs forward along the whole carrier domain states no trim.
         let whole = stated.is_none()
             && derived.is_none_or(|interval| {
                 interval.map(|value| Some(parameters.written(value))) == domain
@@ -1984,8 +1983,6 @@ fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErro
             })?;
         }
         if !has_coedge_starts {
-            // The partner of a single coedge runs the other way and ends where
-            // the coedge begins, so the reader starts the coedge there.
             let ends = edge_ends(edge)?;
             let (vertex, sense) = match use_senses.get(&edge.id).map(Vec::as_slice) {
                 Some([Sense::Reversed]) => (&ends.end, Sense::Forward),

@@ -94,7 +94,6 @@ fn a_work_point_names_an_origin_plane_only_when_coincident() {
         picks.as_slice()[0].target.clone()
     };
 
-    // Origin run starting at 39 => axes 39, 40, 41; planes 42 (XY), 43 (XZ), 44 (YZ).
     assert_eq!(
         check([0.0, 0.0, 0.0], 1, 43),
         PickTarget::Principal {
@@ -102,12 +101,10 @@ fn a_work_point_names_an_origin_plane_only_when_coincident() {
             container: None,
         }
     );
-    // Misaligned point (y = 50 mm != 0) must stay native.
     assert_eq!(
         check([0.0, 5.0, 0.0], 1, 43),
         PickTarget::Native { within: None }
     );
-    // Mismatched plane ordinal (says XY=0 for identity 43 which is XZ=1) must stay native.
     assert_eq!(
         check([0.0, 0.0, 0.0], 0, 43),
         PickTarget::Native { within: None }

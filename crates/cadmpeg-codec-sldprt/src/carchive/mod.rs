@@ -426,7 +426,6 @@ fn read<'b>(
         }
     };
     if status == Status::End && r.p > resolved.len() {
-        // A rule moved past the end of the stream, so the walk misread its last object.
         status = Status::Stop(reader::Stop::End(r.p));
     }
     let stop_site = r.stop_site.clone().or_else(|| {
@@ -436,7 +435,6 @@ fn read<'b>(
             tag,
         })
     });
-    // Profile recovery restores the reader and clears the stop. Take the chamfer first.
     let stopped_in = if matches!(status, Status::Stop(_)) {
         r.stopped_chamfer_after_short_end()
     } else {

@@ -210,8 +210,6 @@ impl Layout {
                 })?;
             fields.push(field);
         }
-        // A spec with no field is refused above, and every field is at least one
-        // byte wide, so the size of a parsed layout is not zero.
         let Some(size) = NonZeroUsize::new(size) else {
             return Err(LayoutError::EmptySpec);
         };
@@ -265,7 +263,6 @@ impl<'a> Record<'a> {
                 let Field::Named { name, kind } = field else {
                     return None;
                 };
-                // `bytes` spans the whole layout: `split` is the only mint.
                 let value = match *kind {
                     FieldKind::Scalar(ty, endian) => {
                         let width = ty.width();
@@ -644,7 +641,6 @@ mod tests {
     fn decode_reads_hand_built_bytes_and_drops_pad() {
         let layout = Layout::parse("u32le:count,pad2,i16be:delta,bytes2:tag").unwrap();
         assert_eq!(layout.size().get(), 10);
-        // count = 0x0000002a = 42, pad, delta = 0xfffe = -2, tag = ab cd.
         let record = [0x2a, 0x00, 0x00, 0x00, 0xee, 0xee, 0xff, 0xfe, 0xab, 0xcd];
         let records: Vec<_> = layout.split(&record).collect();
         assert_eq!(records.len(), 1);

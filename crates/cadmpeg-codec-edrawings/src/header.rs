@@ -646,8 +646,6 @@ mod tests {
             assert_eq!(parsed.consumed, block.len(), "{name} framing length");
         }
 
-        // Dropped configuration encoding flags must not leak when tail fails,
-        // while prefix encoding flags remain reported.
         let mixed = build_block(&BlockSpec {
             writer: b"2026-\xe9\x07.00",
             config: b"Cfg-\xe9\x08\x09",
@@ -659,7 +657,6 @@ mod tests {
         assert!(parsed_mixed.encoding_assumed);
         assert_eq!(parsed_mixed.removed_control_chars, 1);
 
-        // Prefix validation failures drop metadata and still set tail_unverified.
         for (name, spec) in [
             (
                 "flag_0",
@@ -684,14 +681,12 @@ mod tests {
             assert_eq!(parsed.consumed, block.len(), "{name} framing length");
         }
 
-        // Truncated 0xbe prefix framed by general bracket rule sets tail_unverified.
         let short_be = b"[\x03\x00\x00\x00\xbe\x05a]";
         let parsed_short = parse(View::over_retained(short_be)).unwrap();
         assert!(parsed_short.tail_unverified);
         assert!(parsed_short.header.is_none());
         assert_eq!(parsed_short.consumed, short_be.len());
 
-        // Non-0xbe block framed by general bracket rule succeeds with no header or loss flag.
         let other = parse(View::over_retained(b"[\x03\x00\x00\x00\x00\x00\x00]")).unwrap();
         assert!(other.header.is_none());
         assert!(!other.tail_unverified);
@@ -713,7 +708,6 @@ mod tests {
         payload.push(0);
         payload.extend_from_slice(&[0_u8; 64]);
         payload.extend_from_slice(&99_u32.to_le_bytes());
-        // Changed layout: shorter tail that fails `parse_tail`.
         payload.extend_from_slice(&[0xaa_u8; 10]);
         let declared = u32::try_from(payload.len() - 2).unwrap();
         let mut stream = vec![b'['];
@@ -739,7 +733,6 @@ mod tests {
             })
         );
 
-        // Non-UTF-8 writer bytes and control characters set loss flags.
         let mut latin = build_block(&BlockSpec {
             writer: b"2026-\xe9\x07.00",
             flag_0: 0,
@@ -753,7 +746,6 @@ mod tests {
         assert_eq!(parsed_latin.removed_control_chars, 1);
         assert!(!parsed_latin.tail_unverified);
 
-        // A bracket at a positive delta followed by an unknown opcode is rejected.
         let mut bad_follower = stream;
         *bad_follower.last_mut().unwrap() = 0x99;
         assert!(matches!(

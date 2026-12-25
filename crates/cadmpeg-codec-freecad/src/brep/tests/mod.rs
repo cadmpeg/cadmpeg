@@ -369,7 +369,6 @@ fn indirect_surface_frames_turn_the_neutral_normal_around() {
         parse_analytic_surface(kind, &mut TextLexer::new(&tokens.join(" ")))
             .expect("analytic surface")
     };
-    // Origin, axis, x direction, then a y direction along or against axis × x.
     let direct = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "1", "0"];
     let indirect = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0"];
     assert!(!parse(AnalyticSurfaceKind::Plane, &direct).normal_reversed());
@@ -382,7 +381,6 @@ fn indirect_surface_frames_turn_the_neutral_normal_around() {
     assert!(!cylinder(&direct).normal_reversed());
     let indirect_cylinder = cylinder(&indirect);
     assert!(indirect_cylinder.normal_reversed());
-    // A trimmed or offset surface keeps its basis's normal.
     let trimmed = crate::brep::TextSurface::Trimmed {
         parameter_ranges: [[0.0, 1.0], [0.0, 1.0]]
             .map(|range| range.map(|value| FiniteReal::new(value).unwrap())),

@@ -68,8 +68,6 @@ fn rejected_candidates_keep_the_reusable_admission_facts() {
         point: "test:model:point#missing".try_into().unwrap(),
         tolerance: None,
     });
-    // An invalid candidate and a valid one its caller refuses both roll
-    // back; the facts still describe the one admitted asset.
     assert_eq!(append(dangling, true), Err(false));
     assert_eq!(append(asset(1), false), Err(true));
     assert_eq!(admitted_assets(&session), Some(1));

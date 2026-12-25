@@ -193,9 +193,6 @@ fn fit_points(
     })
 }
 
-// Mesh coordinates are an approximation of the analytic helix. This fixed
-// relative bound is the decoder's promotion policy, not a value inferred from
-// the mesh spacing.
 const HELIX_MAX_RELATIVE_RESIDUAL: f64 = 5.0e-4;
 
 /// The linear model of a helix in the chord-length fraction `t` of its points:
@@ -787,8 +784,6 @@ mod tests {
             }
         }
 
-        // Points of the helix `radius + growth * height` about the axis, from
-        // the plane of the centre, with 24 points in each turn.
         fn points(&self) -> Vec<cadmpeg_ir::math::Point3> {
             use cadmpeg_ir::math::{Point3, Vector3};
             let helper = Vector3::new(0.0, 0.0, 1.0);
@@ -932,9 +927,6 @@ mod tests {
         );
     }
 
-    // The cubic B-spline through points of a helix at uniform parameters, with
-    // averaged interior knots: the curve follows the helix and its control
-    // vertices do not.
     fn interpolating_helix_stream(points: usize) -> Vec<u8> {
         use std::f64::consts::TAU;
         let last = f64::from(u32::try_from(points - 1).unwrap());

@@ -97,8 +97,6 @@ fn a_fit_tolerance_is_finite_and_non_negative() {
         let mut surface = ProceduralSurface::new(surface_id(), definition.clone(), None);
         assert!(surface.set_cache_fit_tolerance(Some(value)).is_err());
     }
-    // The scale is positive by type, so a scaled tolerance is refused only
-    // when it overflows.
     let mut surface = ProceduralSurface::new(surface_id(), law(full_tail(4.0)), None);
     assert!(matches!(
         surface.scale_cache_fit_tolerance(

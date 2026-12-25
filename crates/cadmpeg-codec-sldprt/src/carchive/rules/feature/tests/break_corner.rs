@@ -130,7 +130,6 @@ fn the_object_in_a_break_corner_tail_takes_one_map_index() {
     feature(&mut head, "moBreakCornerFeat_c").expect("feature");
     let (result, _, with_tail) = read(&bytes, 17000, false);
     assert_eq!(result, Ok(()));
-    // The tail's object and the display object read after it take one index each.
     assert_eq!(with_tail, head.counter + 2);
 }
 

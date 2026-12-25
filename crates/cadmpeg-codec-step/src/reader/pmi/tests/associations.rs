@@ -269,7 +269,6 @@ fn a_value_format_is_that_of_the_one_presentation_of_the_dimension() {
     assert_eq!((format.decimals, format.trim_zeros), (Some(3), Some(true)));
     assert_eq!((&format.prefix, &format.suffix), (&None, &None));
     assert!(annotation(&result, 60).source_settings.is_empty());
-    // The format also states two digits before the decimal mark.
     assert!(retains_record_number(result.ir(), 52));
 }
 

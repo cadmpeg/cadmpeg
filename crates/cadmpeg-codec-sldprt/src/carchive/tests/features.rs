@@ -159,23 +159,15 @@ fn null_end_spec_extrusion() -> Vec<u8> {
     bytes.extend_from_slice(&u16::try_from(NODE_NAME.len()).unwrap().to_le_bytes());
     bytes.extend_from_slice(NODE_NAME.as_bytes());
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'A', 0x00]);
-    // Named-object header: u32, family, boolean, schema, identifier, u32 and
-    // the empty string.
     bytes.extend_from_slice(&[0; 16]);
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-    // Feature-object block: u32, u16, no children, twelve zero bytes and the
-    // 37 fixed bytes.
     bytes.extend_from_slice(&[0; 8 + 12 + 37]);
-    // The +55 string and the block's 64-byte tail.
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
     bytes.extend_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
     bytes.extend_from_slice(&[0; 49]);
     bytes.extend_from_slice(&[0x02, 0x00]);
     bytes.extend_from_slice(&[0; 8]);
-    // The four bytes after the block tail.
     bytes.extend_from_slice(&[0; 4]);
-    // The body head: head `1`, one child, no flag, the mask word `105`, kind
-    // `3`, no groups, entry `0` and x `1`.
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 2]);
@@ -189,17 +181,13 @@ fn null_end_spec_extrusion() -> Vec<u8> {
     put_u32(&mut bytes, 0);
     put_u32(&mut bytes, 0);
     bytes.extend_from_slice(&1_u16.to_le_bytes());
-    // Units: the u16, a back-reference, its repeat and the closing pointer.
     bytes.extend_from_slice(&[0; 2]);
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&[1, 0]);
     put_u32(&mut bytes, 1);
     bytes.extend_from_slice(&[0; 2]);
-    // The null mark record and end specification, then no end block.
     bytes.extend_from_slice(&[0; 4]);
-    // The null from-end specification and its two null pointers.
     bytes.extend_from_slice(&[0; 6]);
-    // A non-object word after the extrusion ends the unit scan's zero run.
     bytes.extend_from_slice(&[0x34, 0x12]);
     bytes
 }

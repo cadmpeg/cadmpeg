@@ -102,9 +102,6 @@ pub(super) fn expand<'a>(
             ExpandSpec::Exact(cadmpeg_core::decode::u64_from_index(size)),
         ),
         Size::AtMost(limit) => {
-            // One input byte yields at most `MAX_RATIO` output bytes, so the
-            // output is charged against the expansion allowance before it
-            // exists.
             let reach = input
                 .remaining()
                 .checked_mul(MAX_RATIO)

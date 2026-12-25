@@ -282,8 +282,6 @@ impl<'de> Visitor<'de> for Text<'_> {
     }
 
     fn visit_f64<E: de::Error>(self, value: f64) -> Result<(), E> {
-        // `serde_json` prints a float with a point or an exponent, so the
-        // text reads back as the same float.
         match serde_json::Number::from_f64(value) {
             Some(number) => write!(self.0, "{number}").map_err(E::custom),
             None => Err(E::invalid_value(Unexpected::Float(value), &self)),

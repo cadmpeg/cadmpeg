@@ -100,7 +100,6 @@ fn errors(result: &DecodeResult) -> Vec<String> {
 fn rule_names_a_stated_scope_when_the_navigator_does_not_parse() {
     let mut bytes = base_tab_document(0.002, 2.0, Some(variable_table(12, &records(0.0))));
     let name = b"JMFeatureNavigatorPartModified\0";
-    // 68 constant bytes and six words stand between the name and the count.
     let at = bytes
         .windows(name.len())
         .position(|window| window == name)
@@ -280,7 +279,6 @@ fn unreadable_table_stream_adds_a_loss_and_keeps_the_feature() {
 #[test]
 fn invalid_key_adds_a_loss() {
     let mut table = variable_table(12, &records(0.0));
-    // Group 1 is not a valid physical-property (group 2) or sheet-metal (group 0) key.
     table[8..12].copy_from_slice(&0x0100_0001_u32.to_le_bytes());
     let result = base_tab(0.002, 2.0, Some(table));
     assert!(result.ir().design.sheet_metal_rules.is_empty());
@@ -696,7 +694,6 @@ fn insert_bend_reads_single_line_and_refuses_zero_or_two_lines() {
 #[test]
 fn insert_bend_reports_unreadable_optional_slot() {
     use crate::test_support::Member2d;
-    // Point the optional neutral_factor slot (index 6) at a missing object.
     let result = insert_bend_document_with(&[Member2d::Line([0.0, 0.0, 0.05, 0.0])], Some(6));
     assert!(result
         .report()

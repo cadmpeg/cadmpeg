@@ -406,8 +406,6 @@ impl<'a> Reader<'a> {
             };
             let axes = placement2(self.exchange, item, unit.get());
             if self.origins.contains(&(id, item)) || axes.is_some_and(Placement2::is_frame) {
-                // The origin of the view's own map is where its listing puts
-                // it, and the axes of the frame state no more than the frame.
             } else if is_camera_image(record) {
                 cameras.push(item);
             } else if record.partial("ANNOTATION_CURVE_OCCURRENCE").is_some() {
@@ -429,8 +427,6 @@ impl<'a> Reader<'a> {
         }
         let scale = view.scale.map_or(1.0, PositiveReal::get);
         let angle = self.angle_unit(area.context)?.get();
-        // Without a scale the view frame is the sheet's, so the strokes are
-        // stored at scale one.
         if view.scale.is_none() && !strokes.is_empty() && cameras.is_empty() {
             view.scale = Some(PositiveReal::ONE);
         }
@@ -538,8 +534,6 @@ impl<'a> Reader<'a> {
             .and_then(|eye| self.geometry.points.get(&eye))
             .map(|eye| eye.get());
         let plane = projection.plane.map(|plane| plane * unit.get());
-        // The eye lies in front of the plane or behind it, so the z axis
-        // points to the viewer or away from them. The y axis is up.
         let from_plane = eye.zip(plane).and_then(|(eye, plane)| {
             let distance = eye.z - plane;
             let least = RELATIVE_TOLERANCE * eye.z.abs().max(plane.abs());
@@ -564,7 +558,6 @@ impl<'a> Reader<'a> {
             return;
         };
         view.x_direction = turned(x);
-        // The image's centre shows the window's.
         let stated = view.scale.filter(|_| !projection.origin_assumed);
         view.origin = stated.and_then(|scale| {
             let (y, at) = (z.cross(x), at.get());
@@ -648,8 +641,6 @@ impl<'a> Reader<'a> {
         let unit = self.length_unit(area.context)?;
         let mut unstated = Vec::new();
         let size = self.sheet_size(id, unit, &mut unstated);
-        // Positions are from the sheet's lower-left corner: the area's origin
-        // where no size is assigned, and unread where an assigned size is.
         let corner = match size {
             Some((_, corner)) => Some(corner),
             None => (!self.sizes.contains_key(&id)).then_some([0.0; 2]),
@@ -781,8 +772,6 @@ impl<'a> Reader<'a> {
             Some(((origin, target), corner)) => {
                 let [tx, ty] = target.x_axis;
                 let [ox, oy] = origin.x_axis;
-                // The rotation that carries the origin's x axis onto the
-                // target's, and the view's own origin under the mapping.
                 let (cos, sin) = (tx * ox + ty * oy, ty * ox - tx * oy);
                 let [x, y] = origin.origin;
                 let position = FiniteVector::new([

@@ -98,7 +98,6 @@ fn scaled_patch() -> CadIr {
             LineCurve::try_new(Point3::new(x, y, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         )
     };
-    // (side, curve, edge range, ends, coedge sense, pcurve origin, pcurve direction)
     let sides = [
         (
             "bottom",

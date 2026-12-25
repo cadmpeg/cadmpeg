@@ -891,7 +891,6 @@ const STRUCTURAL: [bool; 256] = {
     let mut table = [false; 256];
     let mut at = 0;
     while at < table.len() {
-        // `"`, `{`, `}`, `[`, `]`, `,` and `:`.
         table[at] = matches!(at, 0x22 | 0x7B | 0x7D | 0x5B | 0x5D | 0x2C | 0x3A);
         at += 1;
     }
@@ -1008,8 +1007,6 @@ impl Serialize for DigestNativeRecord<'_, '_> {
         let nesting = self.record.nesting();
         let max_depth = nesting.levels;
         let probing = crate::bounds::probe::probing();
-        // A deep record needs the full walk only to write its text or to
-        // locate a refusal that can interrupt the record.
         let headroom = if probing {
             crate::bounds::probe::current_headroom()
         } else {
@@ -1029,7 +1026,6 @@ impl Serialize for DigestNativeRecord<'_, '_> {
         {
             return self.record.serialize(serializer);
         }
-        // The raw struct and its string each consume a serializer level.
         if !probing {
             if let Some(ctx) = self.ctx.filter(|_| max_depth > 2) {
                 let extra = max_depth - 2;
@@ -1524,8 +1520,6 @@ mod tests {
         )
         .is_err());
 
-        // Source retention fields belong to the sidecar. They cannot be
-        // silently reduced out of a reserved product unknown record.
         let serde_json::Value::Object(source_fields) = cadmpeg_core::json!({
             "links": [], "offset": 4096, "byte_len": 12,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -2379,7 +2373,6 @@ mod tests {
         assert_eq!(content_digest, serial_digest);
         assert!(measured.records.is_empty());
 
-        // Depth exhaustion refusal falls back cleanly and matches bounded probe.
         let deep = crate::bounds::MAX_DOCUMENT_DEPTH - 4;
         let deep_json = format!(
             "{{\"id\":\"test:scope:item#9999\",\"x\":{}{}}}",
@@ -2400,7 +2393,6 @@ mod tests {
         deep_res.unwrap();
         assert!(!deep_measured.records.is_empty());
 
-        // DecodeSidecar::write_bound parallel chunk path byte-identical to serial.
         let mut fidelity = SourceFidelity::new(content_digest.clone());
         let mut builder = AnnotationBuilder::new();
         for i in 0..900_usize {

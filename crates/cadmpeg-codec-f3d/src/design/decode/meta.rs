@@ -347,8 +347,6 @@ fn insert_component_naming_space(
         .iter_mut()
         .find(|(existing, _)| existing.context_uuid == context_uuid)
     {
-        // A named hit is the binding in the definition record, so its site
-        // replaces the unnamed hit's.
         if existing.name.is_none() && name.is_some() {
             existing.name = name.map(|(name, _)| name);
             existing.name_offset = name_offset;
@@ -1021,7 +1019,6 @@ pub(crate) fn primary_frames_given_up(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        // Keep structural index errors with the reader that needs this stream.
         if let Err(error) =
             collect_design_primary_frames_with_cache(bytes, &meta, &entry.name, &mut given_up)
         {
@@ -1440,7 +1437,6 @@ pub(crate) fn classify_origin_entity(
         let components = summary.components;
         let member = |first, ordinal| origin_member(roles, first, ordinal);
         let is_complete = |first: u64| is_complete_origin(roles, first);
-        // A partial run needs one listed member, and no listed member can contradict it.
         let is_partial = |first: u64| {
             let compatible = (0..6).all(|ordinal| {
                 member(first, ordinal).is_some_and(|(role, expected)| {
@@ -1466,8 +1462,6 @@ pub(crate) fn classify_origin_entity(
                 OriginEntity::Plane(ordinal - 3)
             });
         }
-        // A stream stores one origin per component, so as many complete runs as
-        // components leave no origin for a partial run to hold.
         let every_origin_listed = components > 0 && summary.complete_runs == components;
         if roles.get(&identity) == Some(&OriginRole::Conflict)
             || (!every_origin_listed && candidate_runs().any(|(_, first)| is_partial(first)))

@@ -295,7 +295,6 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
                     vec![major, minor],
                 );
             }
-            // Re-seat on the longer axis: X' = Z × X and t' = t − π/2.
             Some((
                 CurveRecord::Analytic(AnalyticCurve {
                     kind: CurveKind::Ellipse,
@@ -364,8 +363,6 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
                     for param in &mut analytic.params {
                         *param *= scale;
                     }
-                    // A line parameter is arc length, so it scales with the
-                    // transform.
                     let map = if line {
                         map.then(Affine1 { scale, offset: 0.0 })
                     } else {
@@ -1075,8 +1072,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             }
         });
         let range = use_range(use_, &pcurve.geometry, edge_range);
-        // On a plane, the edge curve in the plane frame is the trim of a
-        // placed pcurve.
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
             self.placed_skipped |= !planar;
             return None;
@@ -1112,9 +1107,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     fn derived_use(&mut self, face_id: &FaceId) -> Option<DerivedUse> {
         let face = self.index.faces(face_id.as_str(), StandardIndex)?;
         let carrier = self.index.surfaces(face.surface.as_str(), StandardIndex)?;
-        // An ordinary solved carrier needs no temporary control net or
-        // knot vectors to classify its pcurves. A transform or construction
-        // can change the record kind, so use the exporter for those.
         if let SurfaceGeometry::Solved(solved) = &carrier.geometry {
             match solved {
                 SolvedSurfaceGeometry::Plane(_) => return None,
@@ -1174,7 +1166,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let tessellated = if planar {
             None
         } else {
-            // A face that two shells list keeps the mesh of its first use.
             self.pending
                 .remove(face_id)
                 .or_else(|| self.meshes.get(face_id).cloned())
@@ -1228,8 +1219,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                             continue;
                         };
                         let trace = traces.get(coedge_id).copied();
-                        // A pcurve that the tessellator found off its edge is
-                        // replaced by the traced one.
                         let trusted = trace.is_none_or(|trace| trace.from_pcurve);
                         let pcurve = trusted
                             .then(|| self.pcurve(coedge, chart, planar))
@@ -1350,8 +1339,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         if periods.iter().all(Option::is_none) {
             return;
         }
-        // A loop that jumps at a pole starts after the pole, so that the jump
-        // is its closing pair.
         if let Some(start) = (1..oriented.len()).find(|at| {
             matches!(self.brep.oriented_edges[oriented[at - 1]].pcurve, Some((Catalog::Nurbs, index))
                 if self.brep.nurbs_pcurves[index].points.last().is_some_and(|end| self.at_pole(surface, *end)))
@@ -1378,8 +1365,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                     *point = [point[0] + shift[0], point[1] + shift[1]];
                 }
             }
-            // At a pole the parameter jumps between branches; joining there
-            // would fold a seam onto one branch.
             if self.at_pole(surface, last) {
                 walk.break_off();
             }
@@ -1452,7 +1437,6 @@ fn analytic_pcurve(axes: [Point2; 3], range: [f64; 2]) -> Option<AnalyticPcurve>
     if (x[0] * y[0] + x[1] * y[1]).abs() > SIMILARITY_TOLERANCE || length_a < length_b {
         return None;
     }
-    // A second axis at −90° is the reflection: c(−t) on the +90° axis.
     let reflected = x[0] * y[1] - x[1] * y[0] < 0.0;
     let range = if reflected {
         range.map(|value| -value)
@@ -1520,8 +1504,6 @@ fn meshed_faces<'ir>(
     index: &ModelIndex<'ir>,
     complete: &[Vec<&[&'ir cadmpeg_ir::topology::Face]>],
 ) -> Vec<(&'ir FaceId, DerivedUse)> {
-    // A surface record can add curve records, so the faces that need a mesh
-    // are found by an exporter whose records are discarded.
     let mut scratch = Exporter::new(index);
     complete
         .iter()
@@ -1606,8 +1588,6 @@ fn export_from<'ir>(
     if exporter.brep.faces.is_empty() {
         return None;
     }
-    // `brep:tolerance` bounds every vertex-on-face and edge-on-face
-    // deviation, so it is the largest entity tolerance of the body.
     let mut tolerance = exporter.brep.tolerance;
     for face in &exporter.faces {
         if let Some(value) = index
@@ -1630,8 +1610,6 @@ fn export_from<'ir>(
             tolerance = tolerance.max(value);
         }
     }
-    // A source whose vertices and edges lie off their surfaces states that
-    // distance as its tolerance.
     for mesh in exporter.meshes.values().flatten() {
         tolerance = tolerance.max(mesh.deviation * DEVIATION_MARGIN);
     }

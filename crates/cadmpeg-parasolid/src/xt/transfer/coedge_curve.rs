@@ -103,14 +103,10 @@ pub(crate) fn stream_coedge_curves(
                 (basis, parameters, is_curve)
             }
             None => {
-                // A direct 3D curve reference keeps no local interval; the
-                // shared projection already states it as the edge carrier.
                 continue;
             }
         };
         if !trimmed_basis_is_curve {
-            // A trimmed surface curve states a pcurve, which the shared
-            // projection reads.
             continue;
         }
         let Some((id, geometry)) = curves.get(&basis) else {

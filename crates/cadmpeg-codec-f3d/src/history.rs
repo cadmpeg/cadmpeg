@@ -338,7 +338,6 @@ fn read_states(
     let mut states = Vec::new();
     for (ordinal, &offset) in framing.delta_offsets.iter().enumerate() {
         let state_record_id = delta_state_record_id(offset, stream);
-        // The boards and records of the state share the text of its id.
         let parent = crate::history_records::SharedText::from(state_record_id.as_str());
         let mut bulletin_boards = Vec::new();
         let Some((header, body_end)) = state_at(bytes, offset, stream, width, |item| {

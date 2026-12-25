@@ -210,7 +210,6 @@ fn a_walk_that_moves_past_the_end_of_the_stream_does_not_count() {
     stream.extend(declaration("gcCurvatureObject_c"));
     stream.extend_from_slice(&[0; 48]);
     stream.extend_from_slice(&(0x8000_u16 | 0xb).to_le_bytes());
-    // A name of 44 bytes, fewer than the 48 bytes of a curvature body.
     stream.extend(cstring(&"N".repeat(20)));
     assert!(
         matches!(pinned(&stream), CompoundCount::Pinned(11)),

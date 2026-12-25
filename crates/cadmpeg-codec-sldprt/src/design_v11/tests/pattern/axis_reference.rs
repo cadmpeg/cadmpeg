@@ -7,7 +7,6 @@ use super::*;
 /// datum that the document does not hold leaves the native reference.
 #[test]
 fn a_circular_axis_picks_the_datum_that_its_reference_names() {
-    // Feature 8 is the datum plane where `plane_source` holds, else a sketch.
     for (source, plane_source, known) in [(8, true, true), (8, false, false), (999, true, false)] {
         let stored = Stored {
             plane_source,

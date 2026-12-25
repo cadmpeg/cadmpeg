@@ -260,7 +260,6 @@ fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
     );
     assert_eq!(value(&entries, "D2"), None);
 
-    // An expression keeps the parameter of its own feature.
     let (parameters, _, _) = entries.parameters(&ir.design.scopes[0].definition, &readings);
     let [d1, d3] = ["D1", "D3"].map(|name| owned(&entries, record("Last"), name));
     let expression = parameters.iter().find(|parameter| parameter.id == d3);
@@ -309,7 +308,6 @@ fn plain_reals_of_one_value_type_an_unbound_dimension() {
         value: Some(value),
         class: Some(class),
     };
-    // The record of a scalar can state its class as well.
     let parameter = Statement::Parameter;
     let stating = |stated| NamedScalar {
         stated: Some(stated),

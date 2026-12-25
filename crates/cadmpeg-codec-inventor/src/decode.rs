@@ -79,9 +79,6 @@ fn decode_container<'a>(
     root: View<'a>,
     container: &InventorContainer<'a>,
 ) -> Result<Decoded, CodecError> {
-    // One predicate, read once from the parsed declarations: it decides the
-    // admission in `primary` and the dialect-unverified loss below, and neither
-    // recomputes the other.
     let recovery = DialectRecovery::of(container);
     let matched = recovery.classify();
     let dialects = crate::dialect::layers(&matched, &container.rse.active_carrier)?;
@@ -105,8 +102,6 @@ fn decode_container<'a>(
     let history_framing = std::cell::OnceCell::new();
     let history = History::new(&container.rse.active_carrier, &history_framing);
     let mut feature_inventory = crate::feature::inventory(ctx, &container.rse, &history)?;
-    // A record of a segment major version with class-offset words that does
-    // not parse keeps its stored bytes as a loss, not as a record issue.
     let unparsed_derived_records = [
         &mut design_inventory.issues,
         &mut sketch_inventory.issues,
@@ -116,9 +111,6 @@ fn decode_container<'a>(
     .map(|issues| crate::pmdc::class_offsets::take_derived_issues(&container.rse, issues))
     .sum::<usize>();
     let mut ir = CadIr::empty();
-    // Design projection derives only design-class records (features,
-    // sketches, parameters) and the native records behind them, so a geometry
-    // request stops before it.
     let delivered = if ctx.container_only() {
         DecodeDepth::Container
     } else {
@@ -554,8 +546,6 @@ fn decode_container<'a>(
             .map(|record| (record.token.as_str(), record.ordinal)),
         &container.rse.segment_majors(),
     );
-    // A document without `UFRxDoc` occurrences and with `AmRx` component
-    // instances keeps its occurrence table in those instances.
     let assembly_projection = if ufrx_occurrences.is_empty() && !component_instances.is_empty() {
         crate::assembly::project_component_instances(
             ctx,
@@ -640,8 +630,6 @@ fn decode_container<'a>(
             &design_inventory.assembly.feature_items,
         )?;
     }
-    // The assembly's own work-geometry records. A history datum names the
-    // record it projects, and the copies a constraint side stores stay here.
     if !design_inventory.assembly.work_planes.is_empty() {
         namespace.set_arena(
             ctx,
@@ -1206,8 +1194,6 @@ fn decode_container<'a>(
                 losses.extend(crate::feature::history_states::losses(&history));
                 if let Some(unread) = history.unread {
                     let why = crate::feature::history_states::unread_note(unread.reason);
-                    // A carrier given up whole already holds the chain bytes;
-                    // the note records the history the chain held.
                     if given_up_carrier.is_some() {
                         losses.push(why);
                     } else {
@@ -1312,10 +1298,8 @@ fn decode_container<'a>(
         })
         .collect::<HashMap<_, _>>();
     colour_faces(&mut ir.geometry, &mut decoded_states, &face_colors);
-    // Read before `geometry_failure` is consumed by the loss message below.
     let carrier_read_no_geometry = geometry_failure.is_some();
     if let Some((part, cause, error)) = history_chain {
-        // The decode retains the whole carrier it read no geometry out of.
         let part = if carrier_read_no_geometry {
             part.digest_only()
         } else {
@@ -1346,10 +1330,6 @@ fn decode_container<'a>(
     {
         losses.extend(kernel_dialect_loss(kernel));
     }
-    // The changed solids of an assembly's own features move into the IR as
-    // instance bodies of the root definition, after the definition bodies are
-    // listed above and before the root definition states its own bodies, so
-    // no definition lists a changed solid among its own.
     let mut changed_solid_stats = None;
     if document_kind == DocumentKind::Assembly
         && !ctx.container_only()
@@ -1389,7 +1369,6 @@ fn decode_container<'a>(
                 }
             },
         };
-        // A carrier given up whole states the lost geometry in its give-up.
         match given_up_carrier {
             Some((part, record)) => {
                 if issue_records.insert(record) {
@@ -1561,7 +1540,6 @@ fn decode_container<'a>(
                 "{replaced_names} feature label name(s) store unpaired UTF-16 surrogates; their neutral names replace each with U+FFFD, and their exact native code units are retained."
             )));
         }
-        // A pattern whose suppression operand fails its check is kept.
         let patterns: std::collections::HashSet<_> = feature_inventory
             .pattern_features
             .iter()
@@ -1851,8 +1829,6 @@ fn decode_container<'a>(
         losses.extend(crate::sketch::spline::point_relation_loss(
             unresolved.native_spline_points,
         ));
-        // A property set whose stream does not read is given up; an issue
-        // of a set that reads keeps the set.
         let kept = property_set_issues.len() - malformed_property_set_count;
         if kept != 0 {
             losses.push(
@@ -1939,8 +1915,6 @@ fn decode_container<'a>(
                 )),
             );
         }
-        // A rejected part of a record the document keeps has no record id
-        // to give up.
         let kept = ufrx_issue_count - ufrx_issue_records.len();
         if kept != 0 {
             losses.push(
@@ -1958,8 +1932,6 @@ fn decode_container<'a>(
                 .loss(),
             );
         }
-        // The `UFRxDoc` tables, or the `RSeDb` reference table and the `AmRx`
-        // component instances, hold the occurrence table of an assembly.
         let occurrence_table =
             matches!(container.ufrx, UfrxState::Parsed(_)) || !component_instances.is_empty();
         if occurrence_table && matches!(document_kind, DocumentKind::Assembly) {
@@ -1993,7 +1965,6 @@ fn decode_container<'a>(
                     )));
                 }
             }
-            // An occurrence given up below has its one loss there.
             let mut kept = assembly_projection
                 .unresolved_placements
                 .iter()
@@ -2048,9 +2019,6 @@ fn decode_container<'a>(
     }
     source_fidelity.annotations = annotations.build();
     if let ActiveCarrierState::Selected(carrier) = &container.rse.active_carrier {
-        // Retention is keyed on the outcome, not on a version band: a carrier
-        // this decode read no geometry out of keeps its bytes verbatim, whatever
-        // its save format declared.
         if carrier_read_no_geometry && !carrier_given_up {
             ctx.retain_bytes(
                 cadmpeg_core::decode::u64_from_index(carrier.bytes.window().len()),
@@ -2351,8 +2319,6 @@ fn decode_container<'a>(
                     operations: &projected_operations,
                 },
             },
-            // A container delivery never ran the record read. Design then
-            // states no parameters and no sketches.
             None => crate::design_v11::Reads::EMPTY,
         };
         project_layer(
@@ -2711,7 +2677,6 @@ fn project_design(
             result_states,
         },
     )?;
-    // Flat-pattern models follow every projected document feature.
     let first_model_ordinal = features
         .nodes
         .iter()
@@ -4191,10 +4156,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread
         }
-        // The coverage of the report counts the retained records.
         AsmLoss::RecordRetained(_) => return None,
-        // The solved surface of each construction is in the document. No code
-        // of this format counts unread record kinds.
         AsmLoss::SurfaceCacheUntyped { .. }
         | AsmLoss::SurfaceFieldsUnprojected { .. }
         | AsmLoss::BlendSupportPartial { .. }

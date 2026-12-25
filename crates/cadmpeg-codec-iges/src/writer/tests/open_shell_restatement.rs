@@ -131,7 +131,6 @@ fn an_open_shell_before_5_3_writes_each_face_as_its_own_trimmed_surface() {
             .filter(|line| line.starts_with("144,"))
             .count();
         assert_eq!(trimmed_surfaces, 2);
-        // The reader joins the two faces again along the rim that they share.
         let read = decoded_with(&bytes, &[]);
         assert_eq!(read.geometry.faces.len(), 2);
         assert_eq!(read.geometry.bodies.len(), 1);
@@ -635,8 +634,6 @@ fn a_cylinder_face_with_a_slanted_parameter_curve_keeps_its_model_space_boundary
     );
     let omitted = charged(&losses, "iges/writer.pcurve-omitted");
     assert_eq!(omitted.len(), 4, "{losses:#?}");
-    // A boundary with no parameter curves on a curved support keeps its
-    // written traversal on read.
     let read = decoded_with(&bytes, &["iges/topology.boundary-winding-unresolved"]);
     assert_eq!(read.geometry.faces.len(), 2);
     let side = read

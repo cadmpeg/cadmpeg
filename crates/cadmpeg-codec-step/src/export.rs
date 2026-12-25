@@ -1840,9 +1840,6 @@ impl<'a> Builder<'a> {
             self.attach_tessellations(representation, &meshes, context);
         }
 
-        // Every instance emitted from here on writes a record of the
-        // document. Before it, a document that states no structure has only
-        // the writer's context and default product structure in the file.
         self.scaffolding = self.emitter.instance_count();
 
         self.emit_visibility(context);
@@ -2145,8 +2142,6 @@ impl<'a> Builder<'a> {
             };
             let body = display.body(*face_id);
             let own = look.on == AsRef::<Identity>::as_ref(*face_id);
-            // The body color is only counted as represented when a face without
-            // its own override receives it.
             if own || body.is_some_and(|body| styled_bodies.insert(body)) {
                 self.note_written_look(&display, look);
             }
@@ -2277,10 +2272,6 @@ impl<'a> Builder<'a> {
             );
             styled_bodies.insert(body.id.as_ref());
         }
-        // A color is unrepresented when no emitted ADVANCED_FACE could carry it:
-        // a face override whose face was skipped, or a body whose faces were all
-        // skipped (hidden bodies or faces without an explicit STEP surface),
-        // and no whole-body carrier was emitted.
         let unstyled_faces = ir
             .geometry
             .faces
@@ -2719,7 +2710,6 @@ impl<'a> Builder<'a> {
                 );
             }
         }
-        // A definition of a document that was not read has no product here.
         let (external_products, products): (Vec<_>, Vec<_>) = graph
             .definitions
             .iter()
@@ -2734,8 +2724,6 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|occurrence| &**occurrence)
             .collect::<Vec<_>>();
-        // Whether each external definition names no document; the first
-        // definition of an id decides it.
         let mut external_unnamed = HashMap::<&ProductDefinitionId, Option<bool>>::new();
         for product in &graph.definitions {
             external_unnamed
@@ -2775,8 +2763,6 @@ impl<'a> Builder<'a> {
             .filter(|occurrence| emitted_product_definitions.contains(&occurrence.prototype))
             .map(|occurrence| (occurrence.id.clone(), occurrence.prototype.clone()))
             .collect::<HashMap<OccurrenceId, ProductDefinitionId>>();
-        // Each occurrence's owning definition and its place among the
-        // definition's occurrences.
         let mut owners = HashMap::<OccurrenceId, (ProductDefinitionId, usize)>::new();
         for product in &graph.definitions {
             for (position, occurrence) in product.occurrences.iter().enumerate() {
@@ -2892,10 +2878,6 @@ impl<'a> Builder<'a> {
                     .unwrap_or(product.id.as_str())
             };
             let description = product.description.as_deref().unwrap_or("");
-            // A split instance's definition is a further definition of its
-            // prototype's product.
-            // When every instance of the prototype was split, the first of
-            // those definitions states the product and keeps its identifier.
             let base = graph
                 .shared_products
                 .get(&product.id)
@@ -3023,8 +3005,6 @@ impl<'a> Builder<'a> {
                 self.attach_tessellations(representation, &meshes, context);
             }
         }
-        // An omitted prototype's bodies are charged below, not written at
-        // the root.
         let owned = graph
             .definitions
             .iter()
@@ -3069,7 +3049,6 @@ impl<'a> Builder<'a> {
             };
             let (parent_definition, parent_representation) = parent;
             if external_products.contains(&occurrence.prototype) {
-                // Charged once, by the external-product summary.
                 continue;
             }
             let Some(child_product) = occurrence_products.get(&occurrence.id) else {
@@ -4053,8 +4032,6 @@ impl<'a> Builder<'a> {
         if self.advanced_brep_items.contains(&item) {
             self.advanced_brep_items.insert(mapped);
         }
-        // A placed set's mapped item stays in the product's plain shape
-        // representation: its map already names the bounded-surface one.
         mapped
     }
 
@@ -4928,7 +4905,6 @@ impl<'a> Builder<'a> {
                                 if let Some(curve) = edge.curve() {
                                     walker.visit_curve(curve.as_str(), 0);
                                 }
-                                // `emit_pcurve_with` resolves each associated pcurve's surface.
                                 if let Some(occ) =
                                     self.tables.coedge_edge_occurrences.get(coedge.id.as_str())
                                 {
@@ -5845,11 +5821,6 @@ impl Builder<'_> {
                 ),
             );
         }
-        // EDGE_CURVE carries its bounded domain through the two vertex
-        // endpoints. The IR parameter interval is a derived parameterization
-        // detail, not a separate STEP attribute, so it is not a loss here.
-        // The file states one global uncertainty, so the largest dropped
-        // tolerance is how far a reader can be wrong to take the geometry as exact.
         let census = |tolerances: Vec<f64>| {
             let largest = tolerances.iter().copied().fold(0.0, f64::max);
             (tolerances.len(), largest)
@@ -6002,10 +5973,6 @@ impl Builder<'_> {
                 ),
             );
         }
-        // STEP-native source associations identify records already represented
-        // by the writer's own STEP graph. They are not lossy foreign-source
-        // metadata. Keep strict-mode rejection for associations from other
-        // codecs, which this writer cannot reproduce.
         let source_object_count = self
             .ir
             .geometry
@@ -6459,8 +6426,6 @@ fn will_emit_procedural_surface(
                 && payload.revision_form().is_none()
         }
         ProceduralSurfaceDefinition::Offset(payload) => {
-            // The linear extension continues a B-spline support past its knot
-            // rectangle, so it states nothing on a linear sweep.
             payload.asm().is_none()
                 && (payload.linear_support_extension() != Some(true)
                     || offsets_a_linear_sweep(payload.support().as_str(), procedural_surfaces))

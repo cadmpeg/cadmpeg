@@ -203,7 +203,6 @@ pub(crate) fn f3d_with_xref_placements_and_records(
             .iter()
             .zip(&trailing_ids)
             .map(|((guid, _, _), ids)| {
-                // The component path is the only trailing type of another module.
                 let module = if *guid == crate::xref::COMPONENT_PATH_TYPE_GUID {
                     "CommonData"
                 } else {
@@ -343,7 +342,7 @@ pub(crate) fn synthetic_ambiguous_multi_brep_f3d() -> Vec<u8> {
     write_synthetic_manifests(&mut zip, stored);
     for name in ["first", "second"] {
         let mut smb = synthetic_smbh();
-        smb[39..47].copy_from_slice(&2u64.to_le_bytes()); // no history partition
+        smb[39..47].copy_from_slice(&2u64.to_le_bytes());
         smb.truncate(60);
         zip.start_file(
             format!("FusionAssetName[Active]/Breps.BlobParts/BREP.{name}.smb"),

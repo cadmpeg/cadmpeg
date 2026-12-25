@@ -69,8 +69,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 continue;
             };
             let values = crate::schema::physx::read(prim, schema, freedom, &mut self.issues);
-            // A built-in schema with no authored property states nothing of
-            // its own.
             if values.is_empty() && !authored.contains(schema) {
                 continue;
             }
@@ -165,8 +163,6 @@ impl super::Builder<'_, '_, '_, '_> {
             .collect();
         for pending in std::mem::take(&mut self.pending_physx) {
             let Some(target) = pending.target else {
-                // A schema applied with no authored property is lost as the
-                // schema itself.
                 let names = if pending.values.is_empty() {
                     vec![pending.schema]
                 } else {

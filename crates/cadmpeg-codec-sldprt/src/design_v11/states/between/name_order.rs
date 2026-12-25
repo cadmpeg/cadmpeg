@@ -58,8 +58,6 @@ impl<'a> Timeline<'a> {
     }
 }
 
-// Keep the native names through cutoff changes, since an older native
-// state can be after a later member of the shared timeline.
 #[derive(Default)]
 struct Names {
     native: BTreeMap<EntityRef, NameEntry>,

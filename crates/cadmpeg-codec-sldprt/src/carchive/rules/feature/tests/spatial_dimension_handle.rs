@@ -70,8 +70,6 @@ fn spatial_handle(version: Option<u32>, extra: bool, gap: usize) -> Vec<u8> {
     bytes.extend(declaration("moCompSketchEntHandle_c"));
     bytes.extend(operand_body(true, (0, 0), version, 0, 2));
     bytes.extend(13_u16.to_le_bytes());
-    // The classes of the walk are the handle (index 0), the operand (2), the unit component (4) and the entity
-    // handle (6).
     bytes.extend((0x8000_u16 | 2).to_le_bytes());
     bytes.extend(operand_body(false, (4, 6), version, 1, 3));
     bytes.extend(vec![0; gap]);

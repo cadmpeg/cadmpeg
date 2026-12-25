@@ -593,7 +593,6 @@ pub(super) fn project<'a>(
             &format!("{reason}; the design states the constraint native"),
         );
     }
-    // The STEP export states the root definition, or none.
     let part_studio = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
         cadmpeg_ir::identity_key!("part-studio"),
@@ -1043,8 +1042,6 @@ fn install_scope(
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    // The bar stands before the first kept member at or after the stored
-    // rollback feature. The current state is the state before the bar.
     let barred = bar.0.iter().find_map(|native| {
         let member = id("feature", native);
         ir.design

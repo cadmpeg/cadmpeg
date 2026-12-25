@@ -469,8 +469,6 @@ fn entity_lookups_follow_the_entities_of_each_call() {
         found(&work, &entities),
         Some(std::ptr::from_ref(&entities[1]).addr())
     );
-    // A reordered slice at the same address, with the same length and the
-    // same first and last entities, answers from its own order.
     entities.swap(1, 2);
     assert_eq!(
         found(&work, &entities),

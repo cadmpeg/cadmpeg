@@ -156,7 +156,6 @@ impl StateChange<'_> {
     }
 
     fn supports_alone_along(&self, limit: &Limit<'_>, along: Along, face: i64, other: i64) -> bool {
-        // The caps are planes, so they show nothing about a curved other face.
         let (Ok(Some(other_plane)), Ok(plane)) = (
             self.limit_plane(other, limit.offset, along),
             self.limit_plane(face, limit.offset, along),
@@ -166,8 +165,6 @@ impl StateChange<'_> {
         if self.changed.contains(&other) || self.has_cap(other_plane) {
             return false;
         }
-        // Neither the cap at the start of an extrusion nor a side wall supports
-        // its end.
         let ahead = |(origin, normal): Plane| {
             limit.start
                 || limit.travel.is_some_and(|(start, direction)| {

@@ -57,7 +57,6 @@ impl RecordArchive {
         self.types[row]
             .2
             .extend(records.iter().map(|record| u64::from(*record)));
-        // The timeline type stands between the common types and these.
         let tag = (256 + self.common_types + 1 + row).to_string();
         tag.as_bytes().try_into().expect("a three-digit class tag")
     }
@@ -138,7 +137,6 @@ impl RecordArchive {
             rows.push((guid, base, *version, "Fusion", records));
         }
         let mut metastream = design_metastream_with_records(&rows, &self.primary);
-        // The segment ends with the count of its secondary index and 16 bytes.
         let count_at = metastream.len() - 20;
         assert_eq!(metastream.split_off(count_at), [0; 20]);
         let count = u32::try_from(self.secondary.len()).expect("secondary count");

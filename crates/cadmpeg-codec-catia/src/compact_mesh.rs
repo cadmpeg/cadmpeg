@@ -73,8 +73,6 @@ pub(crate) fn attach(
     }
     let boxes = vertex_boxes(ir).all();
     let charged = |code: CatiaLossCode| report.losses.iter().any(|loss| loss.code == code.kind());
-    // A result without a body has a display mesh that no transferred surface
-    // holds. A mesh also shows the faces that a result leaves out.
     let unread_result = charged(CatiaLossCode::TopologyE5ResultUnread);
     let surfaces = ModelSurfaces::new(ctx, ir, charged(CatiaLossCode::TopologyE5FaceUnread))?;
     let mut tessellations = Vec::new();
@@ -503,7 +501,6 @@ fn collect_records(file: &[u8], start: usize, end: usize) -> Vec<usize> {
             found.push(hit);
         }
     }
-    // The headers of each form are in increasing order.
     let colored = found.len();
     let mut pos = start;
     while let Some(tag) = find_from(window, pos, &FACE_TAG) {
@@ -1479,8 +1476,6 @@ mod tests {
     #[test]
     fn a_mesh_that_shows_a_left_out_face_holds_the_stored_vertices() {
         use cadmpeg_ir::math::Point3;
-        // The transferred face lies on `z = 0`. The third corner of the mesh
-        // lies on a face that the result leaves out.
         let mut bytes = prefix(9, 0x01);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 5.0]));
         bytes.extend_from_slice(&face_51([0, 1, 2]));

@@ -2530,9 +2530,6 @@ mod tests {
     }
     #[test]
     fn support_loci_with_an_overflowing_site_do_not_agree() {
-        // The plane's origin is the largest finite x coordinate: the site
-        // u = MAX lifts to a point without a finite x, and u = -MAX lifts to
-        // the model origin.
         let plane = crate::families::b2::records::B2PlaneCarrier {
             pos: 7,
             end: 0,

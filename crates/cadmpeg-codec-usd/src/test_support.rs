@@ -91,7 +91,6 @@ pub(crate) fn try_encode(
     let mut bytes = Vec::new();
     let report = plan.write_to(&mut bytes)?;
     if bytes.starts_with(b"PXR-USDC") {
-        // A crate layer is written from the text layer of the same model.
         let text = try_encode(ir, TargetRequest::Explicit("usda-1.0"))?.0;
         return Ok((text, report));
     }

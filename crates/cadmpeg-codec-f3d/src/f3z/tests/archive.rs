@@ -126,10 +126,6 @@ fn f3z_archive_merges_identity_occurrences() {
         .provenance
         .keys()
         .all(|id| id.as_str().starts_with(prefix)));
-    // A merged F3Z has no retained image of itself, so there is nothing to
-    // preserve, and `f3d:f3z-multi-document` is not a row the generator can
-    // synthesize. A request that names no target writes the catalog default and
-    // says so.
     let report = crate::test_support::assert_written_with_loss(
         decoded.ir(),
         Some(decoded.source_fidelity()),
@@ -157,8 +153,6 @@ fn f3z_archive_merges_identity_occurrences() {
         "the report names the row the bytes are written as"
     );
 
-    // An explicit request for the F3Z row is written as the single-document
-    // row, with the request's displacement charged.
     let mut displaced = Vec::new();
     let report = F3dCodec
         .plan(
@@ -186,8 +180,6 @@ fn f3z_archive_merges_identity_occurrences() {
     )
     .expect("the displaced write decodes");
 
-    // Naming the row is the escape, and it still regenerates the merged model
-    // as a single-document archive — now with the report saying so.
     let mut regenerated = Vec::new();
     let report = F3dCodec
         .plan(
@@ -480,7 +472,6 @@ fn f3z_nested_member_reference_obeys_session_depth_limit() {
         ],
     );
     let mut options = DecodeOptions::default();
-    // The session ceiling includes member frames and decoded entity reconstruction.
     options.policy.limits.max_recursion_depth = 6;
     let error =
         crate::test_support::archive_session::decode(&mut Cursor::new(archive.clone()), &options)
@@ -592,8 +583,6 @@ fn f3z_archive_composes_nonidentity_nested_occurrence_placements() {
 #[test]
 fn f3z_archive_preserves_noncommuting_parent_and_child_placements() {
     const CHILD_ROLE: &str = "11112222-3333-4444-5555-666677778888";
-    // The outer quarter-turn maps the inner +X translation to +Y. Reversing
-    // composition instead leaves that translation on +X.
     let inner = [
         [1.0, 0.0, 0.0, 2.0],
         [0.0, 1.0, 0.0, 0.0],

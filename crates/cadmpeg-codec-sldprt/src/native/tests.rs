@@ -934,8 +934,6 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
     )
     .unwrap();
 
-    // Byte five of an object-name record is its UTF-16 length; the name's own
-    // `value` and every later record's offset derive from it.
     let length_byte = usize::try_from(typed.feature_input_lanes[0].names[0].offset).unwrap() + 5;
     let stated = typed.feature_input_lanes[0].native_payload[length_byte];
     typed.feature_input_lanes[0].native_payload[length_byte] = stated + 1;

@@ -86,7 +86,6 @@ fn payload_side_files(
     if property.type_name == EXACT_SHAPE_TYPE {
         return match crate::brep::direct_shape_entry(ctx, property) {
             Ok(entry) => Ok(entry.into_iter().collect()),
-            // The shape read names the carrier that it cannot read.
             Err(error) if crate::brep::pipeline::costs_one_shape(&error) => Ok(Vec::new()),
             Err(error) => Err(error),
         };
@@ -202,13 +201,6 @@ pub(crate) fn parse_document(
 ) -> Result<Graph, CodecError> {
     let root = xml.root_element();
     let mut losses = Vec::new();
-    // Schema 2 is its own element vocabulary. Every other declared schema, and
-    // every undeclared one, is read with the Objects/ObjectData/Object
-    // vocabulary: the nearest declared strategy is attempted rather than
-    // refused on a discriminant allowlist, and the attempt is self-limiting
-    // because an element vocabulary that does not fit fails below exactly as a
-    // corrupt schema-4 document does. `crate::dialect` charges the
-    // dialect-unverified loss for the undeclared case.
     let (declarations_tag, data_tag, record_tag) = schema.tags();
     let objects_node = required_section(root, declarations_tag)?;
     let data_node = required_section(root, data_tag)?;
@@ -647,8 +639,6 @@ fn parse_properties(
         } else {
             Vec::new()
         };
-        // Nested value elements copy overlapping XML ranges, so their total
-        // is bounded per property. A larger payload stays as its exact XML.
         let value_xml_bytes = node
             .descendants()
             .filter(|value| payload_error.is_none() && value.is_element() && *value != node)

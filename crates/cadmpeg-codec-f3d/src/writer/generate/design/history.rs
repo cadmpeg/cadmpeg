@@ -170,7 +170,6 @@ fn boards(records: &[Record], states: &[usize]) -> Result<(Vec<Vec<i64>>, Vec<us
             start.ok_or_else(|| CodecError::malformed(format_args!("no ASM body {body}")))?;
         let mut stack = vec![start];
         while let Some(index) = stack.pop() {
-            // A record that an earlier body reaches is in that body's state.
             if owner.get(index).copied().flatten().is_some() {
                 continue;
             }

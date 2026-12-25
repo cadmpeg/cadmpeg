@@ -285,10 +285,8 @@ mod tests {
             .iter()
             .map(|entity| stated(entity).unwrap())
             .collect::<Vec<_>>();
-        // The order of the records is not the order of the inclusions.
         assert_eq!(difference(&records, references.iter()), None);
 
-        // A length that does not reach the end, and two copies that differ.
         bytes.pop();
         assert_eq!(constituents(View::over_retained(&bytes)), None);
         let odd = framed(&format!(

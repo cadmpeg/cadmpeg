@@ -328,7 +328,6 @@ fn spatial_transition_skips_an_elliptical_profile_that_cannot_hold_the_face() {
         ]),
         Some(0)
     );
-    // Points in the box of the ellipse, whose major axis is along y.
     assert_eq!(
         selected(&[
             Point3::new(10.0, 12.5, 0.0),
@@ -394,7 +393,6 @@ fn members_that_name_two_profiles_select_none_beside_an_unresolved_member() {
             .unwrap()
         };
         let (first, second) = (Some(100), Some(200));
-        // One curve of no profile, and one member without geometry.
         for unresolved in [Some(300), None] {
             assert_eq!(selected([first, unresolved, first]), Some(0));
             assert_eq!(selected([first, second, unresolved]), None);

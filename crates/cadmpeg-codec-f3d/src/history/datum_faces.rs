@@ -131,7 +131,6 @@ pub(crate) fn bind_datum_face_history(
             let state_id = *datum_scopes.get(&(stream, operand.scope_record_index))?;
             let record_index = i64::from(*record_indices.get(operand.recipe_id.as_str())?);
             let (history_index, state_index) = locate_state(histories, state_id)?;
-            // The state must be of the B-rep that holds the current faces.
             let same_brep =
                 historical_brep_source(&histories[history_index].id).is_none_or(|source| {
                     operand
@@ -188,7 +187,6 @@ pub(crate) fn bind_datum_face_history(
     );
     for (position, candidates) in batches.into_iter().flatten() {
         let (faces, unreferenced) = candidates?;
-        // Two referenced faces select none, so the final faces stay the better claim.
         if faces.len() == unreferenced.len() + 1 {
             operands[position].candidate_faces = faces;
             operands[position].unreferenced_candidate_faces = unreferenced;

@@ -371,8 +371,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
             RetainedKind::Edge => AlibreLossCode::EdgeToleranceUnresolved,
             RetainedKind::Shell => AlibreLossCode::TopologyShellUnprojected,
             RetainedKind::Unnamed => AlibreLossCode::SourceRecordNameUnresolved,
-            // The loss of a carrier names the faces, edges, or coedges that
-            // rest on it.
             RetainedKind::Carrier => return None,
         },
         AsmLoss::FaceBoundaryUnstated(_) => AlibreLossCode::TopologyFaceBoundaryUnstated,
@@ -388,8 +386,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::PcurveUndecoded { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => AlibreLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => AlibreLossCode::GeometryHelixAxisAssumed,
-        // The solved surface of each blend and the interval of each coedge are
-        // in the document. No code of this format counts unread record kinds.
         AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }

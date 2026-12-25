@@ -127,8 +127,6 @@ fn run(ir: &mut CadIr, scope: &Scope, pairs: &[(u64, &str)]) -> (Restated, Vec<L
     for (suffix, key) in pairs {
         pair(&mut held, STREAM, *suffix, &body(key));
     }
-    // The losses of an archive member's states join the document's losses
-    // only after the states are committed.
     let mut found = Vec::new();
     let restated = restate(&ctx, ir, scope, &held, &mut found).unwrap();
     let mut losses = losses();
@@ -189,19 +187,14 @@ fn a_base_feature_that_keeps_other_native_options_is_not_cleared() {
 #[test]
 fn a_base_feature_stays_native_where_the_states_do_not_prove_its_bodies() {
     for (states, pairs) in [
-        // No state after the feature.
         (&[("before", &["x"][..])][..], &[(7, "a")][..]),
-        // The state after the feature lacks the body.
         (&[("base", &["x"][..])][..], &[(7, "a")][..]),
-        // The state before the feature holds the body.
         (
             &[("before", &["a"][..]), ("base", &["a"][..])][..],
             &[(7, "a")][..],
         ),
-        // No pair names the suffix, and the state adds two bodies or none.
         (&[("base", &["a", "b"][..])][..], &[][..]),
         (&[("before", &["a"][..]), ("base", &["a"][..])][..], &[][..]),
-        // The suffix selects two bodies.
         (&[("base", &["a", "b"][..])][..], &[(7, "a"), (7, "b")][..]),
     ] {
         let (mut ir, scope) = document(base(&[7]), states);
@@ -240,7 +233,6 @@ fn a_suffix_that_no_pair_names_is_the_one_body_that_the_state_adds() {
         F3dLossCode::FeatureBaseFeatureStateBodyAssumed.kind()
     );
 
-    // Two such suffixes leave the order of the bodies open.
     let (mut ir, scope) = document(base(&[7, 8]), &[("base", &["a", "b"])]);
     let before = ir.design.features[1].clone();
     run(&mut ir, &scope, &[]);
@@ -323,7 +315,6 @@ fn body_states_resolves_multi_hop_and_current_chains_and_deltas() {
         unproduced: BTreeSet::new(),
         unstated: None,
     });
-    // Chain: base -> before (adds "a", removes "seed") -> Current(["seed", "missing_from_geom"])
     ir.design.evaluations = vec![
         eval_with_base(
             "before",
@@ -351,7 +342,6 @@ fn body_states_resolves_multi_hop_and_current_chains_and_deltas() {
     ));
     assert!(losses.is_empty());
 
-    // Direct ScopeBodies check confirms missing_from_geom is excluded and removed drops "tmp"/"seed".
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
@@ -371,7 +361,6 @@ fn body_states_rejects_cycles_missing_targets_and_depth_over_limit() {
     let def = scope.definition.clone();
     let id_a = EvaluationId::mint("f3d:eval:evaluation#a").unwrap();
     let id_b = EvaluationId::mint("f3d:eval:evaluation#b").unwrap();
-    // Cycle a -> b -> a
     ir.design.evaluations = vec![
         eval_with_base(
             "a",
@@ -426,11 +415,11 @@ fn body_states_rejects_cycles_missing_targets_and_depth_over_limit() {
     policy.limits.max_state_chain_depth = 1;
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut resolver = ScopeBodies::new(&ctx, &ir, &scope);
-    assert!(resolver.resolve(0).is_none()); // cycle
-    assert!(resolver.resolve(1).is_none()); // cycle
-    assert!(resolver.resolve(2).is_none()); // missing content
-    assert!(resolver.resolve(3).is_none()); // missing eval
-    assert!(resolver.resolve(4).is_none()); // missing current
-    assert!(resolver.resolve(5).is_some()); // depth 1 == limit
-    assert!(resolver.resolve(6).is_none()); // depth 2 > limit
+    assert!(resolver.resolve(0).is_none());
+    assert!(resolver.resolve(1).is_none());
+    assert!(resolver.resolve(2).is_none());
+    assert!(resolver.resolve(3).is_none());
+    assert!(resolver.resolve(4).is_none());
+    assert!(resolver.resolve(5).is_some());
+    assert!(resolver.resolve(6).is_none());
 }

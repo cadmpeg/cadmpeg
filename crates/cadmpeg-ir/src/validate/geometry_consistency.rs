@@ -251,7 +251,6 @@ pub(super) fn check_procedural_support_consistency(
                 .parameter_range()
                 .endpoints()
                 .map(|parameter| model.curve_point(ctx, owner, parameter));
-            // The pass reports an evaluation its work cap skipped.
             if evaluated
                 .iter()
                 .any(|evaluation| matches!(evaluation, Err(EvaluationFailure::WorkExhausted)))
@@ -654,9 +653,6 @@ fn visit_support_failures(
         };
         let surface_fit = surface_cache_fit(model.index, surface_id.as_str());
         let linear = model.index.ir().tolerances.linear;
-        // A non-finite pcurve or support point is measured as a finite one
-        // is: the mismatch it produces is the finding's measure. The bound
-        // goes with the positions compared.
         let mismatch_at = |constrained: [Point3; 2],
                            parameters: [f64; 2],
                            witness: bool|
@@ -705,8 +701,6 @@ fn visit_support_failures(
         if meets((mismatch, bound)) {
             continue;
         }
-        // A symmetric interval holds both signs of a hull, so the range
-        // does not show whether the curve is reversed.
         let negated = parameters.map(|parameter| -parameter);
         if on_construction(context, negated)
             && mismatch_at(constrained, negated, false)?.is_some_and(meets)
@@ -1396,9 +1390,6 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
     let coedges = &ir.geometry.coedges;
     let mut done = 0;
     if workers > 1 && !cfg!(target_arch = "wasm32") && coedges.len() > CHUNK {
-        // Both callers start a fresh shared pass here. Try each chunk's total
-        // against a second pass first. If it fits one evaluation, each of
-        // its evaluations also fits, including the last slice of the pass.
         let shadow = ModelEvaluationPass::new();
         let charge = |pass: &ModelEvaluationPass, consumed| {
             pass.evaluate::<_, Point3>(EvaluationAdmission::Decode(ctx), |admission| {
@@ -1490,10 +1481,6 @@ fn compare_images<'ir>(
         else {
             continue;
         };
-        // A procedural construction defines its own UV space. Its solved
-        // surface is a model-space cache, not the carrier of that UV
-        // parameterization, so mapping the pcurve through the cache is not a
-        // valid consistency test.
         if procedurally_parameterized_surfaces.contains(face.surface.as_str()) {
             continue;
         }
@@ -1508,10 +1495,6 @@ fn compare_images<'ir>(
         else {
             continue;
         };
-        // A single parameter-space image is checked over its candidate
-        // intervals, honoring an opposite-sign parameterization and a stored
-        // range. Multiple images are checked from the first image's start
-        // extreme to the last image's end extreme.
         let curve_geometry = match edge.curve() {
             Some(curve) => index
                 .curves(curve.as_str(), StandardIndex)
@@ -1528,8 +1511,6 @@ fn compare_images<'ir>(
             ],
         );
         let surface_fit = surface_cache_fit(index, face.surface.as_str());
-        // The image at the start is evaluated through the first pcurve and
-        // the one at the end through the last.
         let image_fits = [
             first.fit_tolerance().map(FitTolerance::get),
             last.fit_tolerance().map(FitTolerance::get),
@@ -1562,10 +1543,6 @@ fn compare_images<'ir>(
                 )
                 .max(binding),
             };
-        // Recovering an occurrence interval is a topological operation. A
-        // carrier fit tolerance may qualify the final image, but must not let
-        // inverse recovery move an explicitly ranged occurrence onto a
-        // different, merely nearby part of the carrier.
         let recovery_bound = binding_allowance(ir.tolerances.linear, &topology);
         // A malformed STEP export can retain a stale TRIMMED_CURVE interval
         // even though its carrier still reaches the edge vertices on another
@@ -1620,8 +1597,6 @@ fn compare_images<'ir>(
          -> Result<bool, ResourceLimit> {
             let ranges = ranges.iter().flat_map(|ranges| ranges.iter()).copied();
             for (place, [t0, t1]) in ranges.enumerate() {
-                // A non-finite pcurve or surface point is measured as a finite
-                // one is: the distance it produces is the finding's measure.
                 let pcurve_point = |geometry, parameter| match crate::eval::decode::pcurve_uv(
                     ctx, geometry, parameter,
                 ) {
@@ -1681,8 +1656,6 @@ fn compare_images<'ir>(
             }
             Ok(false)
         };
-        // A forward-evaluated declared interval already proves consistency.
-        // Recover another interval only when no declared candidate qualifies.
         if !qualifies(&declared, states_interval)? {
             let recovered = edge_pcurve_parameter_ranges(
                 ctx,
@@ -1957,7 +1930,6 @@ fn pcurve_parameter_seeds_on_surface(
             Some(SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_))
         )
     {
-        // An antipodal vertex can be stationary for the projection from t=0.
         let quarter_turn = std::f64::consts::FRAC_PI_2 / direction.u;
         seeds.extend([quarter_turn, -quarter_turn]);
     }

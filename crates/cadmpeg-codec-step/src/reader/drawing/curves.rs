@@ -155,7 +155,6 @@ fn curve_geometry(
             };
             conic.piece(Some([start, start + sweep]))?
         } else {
-            // A piece of a NURBS curve would need poles of its own.
             let nurbs = nurbs(exchange, basis_id, basis, unit, losses)?;
             let knots = nurbs.knots().as_slice();
             let degree = usize::try_from(nurbs.degree()).ok()?;

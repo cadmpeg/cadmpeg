@@ -514,7 +514,6 @@ fn a_repeated_component_is_one_definition_with_two_occurrences() {
         named(ir, "asm_box<1>").prototype,
         named(ir, "asm_cylinder<1>").prototype
     );
-    // Two part definitions and one root: the box is decoded once.
     assert_eq!(ir.model.product_definitions.len(), 3);
     assert_eq!(ir.geometry.bodies.len(), 2);
 }
@@ -538,7 +537,6 @@ fn a_subassembly_is_decoded_below_its_occurrence() {
     let result = decode_assembly(ASM_NESTED);
     assert_valid(&result, "asm_nested");
     let ir = result.ir();
-    // The top assembly places two occurrences, the subassembly two more.
     assert_eq!(ir.model.occurrences.len(), 4);
     let records = &ir.native.namespace_any("alibre").unwrap().arenas()
         [&cadmpeg_core::nonblank_literal!("inclusions")];
@@ -585,21 +583,17 @@ fn a_subassembly_is_decoded_below_its_occurrence() {
         .unwrap();
     assert_eq!(translation(box_inside), [0.0, 0.0, 0.0]);
     assert_eq!(translation(cylinder_inside), [40.0, 0.0, 0.0]);
-    // The cylinder of the top assembly and the cylinder of the subassembly
-    // come from one file but are decoded in two scopes.
     assert_eq!(ir.geometry.bodies.len(), 3);
     assert!(result.report().geometry_transferred());
 }
 
 #[test]
 fn the_assembled_boxes_match_the_step_exports() {
-    // asm_two: the box and a cylinder 40 mm along x.
     let two = decode_assembly(ASM_TWO);
     let expected = ([-10.0, -15.0, 0.0], [50.0, 15.0, 15.0]);
     assert_extent(assembled_extent(two.ir(), |_| true), expected, "asm_two");
     assert_extent(twin_extent(TWO_TWIN, |_| true), expected, "asm_two twin");
 
-    // asm_nested: the cylinder at the origin and asm_two lifted by 50 mm.
     let nested = decode_assembly(ASM_NESTED);
     let expected = ([-10.0, -15.0, 0.0], [50.0, 15.0, 65.0]);
     assert_extent(
@@ -613,8 +607,6 @@ fn the_assembled_boxes_match_the_step_exports() {
         "asm_nested twin",
     );
 
-    // asm_repeat: the export keeps the hidden cylinder and leaves out the
-    // suppressed one.
     let repeat = decode_assembly(ASM_REPEAT);
     let expected = ([-50.0, -15.0, 0.0], [10.0, 55.0, 20.0]);
     assert_extent(
@@ -640,7 +632,6 @@ fn components_that_are_not_available_stay_external() {
     assert_at(ir, "asm_cylinder<2>", [0.0, -40.0, 0.0]);
     assert!(ir.geometry.bodies.is_empty());
     assert!(!result.report().geometry_transferred());
-    // One loss per distinct component, not per occurrence.
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyMemberUnavailable),
         2
@@ -713,7 +704,6 @@ fn a_component_brings_its_digest_and_its_new_ids_into_what_it_gives_up() {
 
 #[test]
 fn an_assembly_that_places_itself_is_cut_at_the_cycle() {
-    // The file of the box request is the assembly that requests it.
     #[derive(Debug)]
     struct Loop;
     impl Companions for Loop {
@@ -738,8 +728,6 @@ fn an_assembly_that_places_itself_is_cut_at_the_cycle() {
 
 #[test]
 fn nesting_is_cut_at_the_limit() {
-    // The root is not asm_two, whose bytes every box request serves: a
-    // component equal to the root would be cut as a cycle at once.
     let result = decode_with(ASM_REPEAT, &Endless::new());
     assert_valid(&result, "asm_repeat endless");
     let truncated: Vec<_> = result
@@ -749,7 +737,6 @@ fn nesting_is_cut_at_the_limit() {
         .filter(|loss| loss.code == AlibreLossCode::AssemblyExpansionTruncated.kind())
         .map(|loss| loss.message.clone())
         .collect();
-    // The box and the cylinder of the deepest assembly are both past the limit.
     assert_eq!(truncated.len(), 2, "{truncated:#?}");
 }
 
@@ -759,8 +746,6 @@ fn the_decode_is_deterministic_and_keeps_its_streams_in_the_loss_report() {
     let second = decode_assembly(ASM_TWO);
     assert_eq!(first.ir(), second.ir());
     assert!(loss_kinds(&first).contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
-    // The reader maps everything the specimens state: one configuration of
-    // the default name leaves nothing to report.
     for code in [
         AlibreLossCode::AssemblyConfigurationUnmapped,
         AlibreLossCode::AssemblyRecordUnreadable,
@@ -850,7 +835,6 @@ fn rotated_occurrences_carry_the_world_transform_of_the_api() {
     assert_world(ir, "asm_box<1>", ROTATED_BOX_1);
     assert_world(ir, "asm_cylinder<1>", ROTATED_CYLINDER_1);
     assert_world(ir, "asm_box<2>", ROTATED_BOX_2);
-    // The anchored box is grounded where its rotated frame places it.
     let scope = root_scope(ir);
     let box_1 = named(ir, "asm_box<1>");
     assert_eq!(scope.occurrences[&box_1.id].grounded, Some(true));
@@ -867,7 +851,6 @@ fn the_rotated_assembly_matches_the_step_export() {
     let actual = assembled_extent(result.ir(), |_| true);
     let twin = twin_extent(ROTATED_TWIN, |_| true);
     assert_extent(actual, twin, "asm_rotated against its twin");
-    // The first box alone: x 25..55, y -10..10, z 0..10.
     let first = named(result.ir(), "asm_box<1>").id.clone();
     let alone = occurrence_extent(result.ir(), &first).expect("the box has geometry");
     assert_extent(
@@ -905,7 +888,6 @@ fn only_the_flexible_instance_of_two_is_stated_flexible() {
     let ir = result.ir();
     assert_eq!(flexible_of(ir, named(ir, "sub3<1>")), None);
     assert_eq!(flexible_of(ir, named(ir, "sub3<2>")), Some(true));
-    // One definition places both instances.
     assert_eq!(
         named(ir, "sub3<1>").prototype,
         named(ir, "sub3<2>").prototype
@@ -947,7 +929,6 @@ fn a_hidden_nested_member_hides_its_nested_occurrence() {
         count_loss(&result, AlibreLossCode::AssemblyNestedStateUnread),
         0
     );
-    // The subassembly itself and the other nested occurrences state nothing.
     let plain = decode_assembly(TOP_FLEX);
     assert!(named(plain.ir(), "sub3<1>").overrides.is_empty());
 }
@@ -1027,8 +1008,6 @@ fn corpus_component_designs_equal_their_standalone_decodes() {
             0
         );
         let actual = cadmpeg_core::serde_erase::json::to_value(&result.ir().design).unwrap();
-        // Codec names are no entity identities: a merged design keeps
-        // `alibre:guid` and `alibre:LF` as the standalone decode states them.
         let text = actual.to_string();
         for codec_name in ["guid", "LF"] {
             assert!(

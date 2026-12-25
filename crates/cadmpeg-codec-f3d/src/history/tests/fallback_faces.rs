@@ -173,7 +173,6 @@ fn a_fallback_face_outside_an_extrude_is_kept() {
 
 #[test]
 fn a_face_recipe_fallback_is_kept() {
-    // A face recipe takes its candidates from its references: 40 and 10.
     let lanes: &[&[i64]] = &[&[40], &[10]];
     let mut operands = vec![operand(lanes)];
     operands[0].recipe_kind = crate::records::recipes::ConstructionRecipeKind::Face;

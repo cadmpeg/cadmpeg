@@ -75,7 +75,6 @@ pub(super) fn decode(
         .and_then(|bits| bits.checked_add(7))
         .ok_or_else(overflow)?
         / 8;
-    // The codes bound the count by the coded bytes.
     let codes = view.req_take(codes_length)?;
     let mut out = ctx.alloc_filled(count, 0_i64, "usdc_integers")?;
     let mut previous = 0_i64;

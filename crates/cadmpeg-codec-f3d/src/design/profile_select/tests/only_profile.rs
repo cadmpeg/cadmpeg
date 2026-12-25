@@ -136,8 +136,6 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
                 construction: None,
                 fixed: None,
             };
-            // The full curve carries the identity of the arc as its secondary
-            // identity.
             let curves = [curve(20, 100, 0), curve(21, 101, 0), curve(22, 200, 100)];
             let entity = |ordinal: usize, geometry: Option<SpatialSketchGeometry>| {
                 SpatialSketchEntity::new(
@@ -214,13 +212,9 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
             };
             assert_eq!(selection(101, Some(1)), None);
             assert_eq!(selection(200, Some(2)), Some(0));
-            // Without a resolved record.
             assert_eq!(selection(101, None), None);
             assert_eq!(selection(200, None), Some(0));
-            // The arc and the full curve both carry this identity.
             assert_eq!(selection(100, None), None);
-            // A member that matches no curve of the Sketch leaves the only
-            // profile as the selection.
             assert_eq!(selection(900, None), Some(0));
         }
     });

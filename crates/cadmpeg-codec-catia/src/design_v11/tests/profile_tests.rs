@@ -408,7 +408,6 @@ fn an_earlier_sketch_that_no_profile_selects_keeps_the_profile() {
 #[test]
 fn an_earlier_unread_member_keeps_the_selected_sketch_profile() {
     let mut records = profile_of_five(PAD, &[9]);
-    // Tag 0x37 selects a blank catalog entry.
     records.push(feature(13, 0x37, &[0xfe]));
     records.push(feature(15, PAD, &profile_keys(&[16])));
     records.push(owned(16, 15, PROFILE_CLASS, &profile_list(&[13])));

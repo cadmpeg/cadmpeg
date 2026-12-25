@@ -316,7 +316,6 @@ fn a_handle_block_can_write_three_words_in_place_of_its_minus_12345_run() {
 
 #[test]
 fn only_the_ten_zero_form_takes_three_words_in_place_of_its_minus_12345_run() {
-    // The form that opens with zero bytes, u32 `1`, u32 `0`, an identifier and twelve zero bytes.
     let mut bytes = vec![0; 4];
     for word in [1_u32, 0, 0x65] {
         bytes.extend(word.to_le_bytes());
@@ -364,7 +363,6 @@ fn hops_between_a_vertex_and_the_next_edge_belong_to_the_edge_that_holds_the_ver
             super::vertexref(reader).map(|_| (reader.p, reader.counter))
         })
     };
-    // Two declarations and their objects: the further hop's two objects belong to the edge.
     let (bytes, further, _) = vertex_then("moEdgeRef_c");
     assert_eq!(read(&bytes), Ok((further, 4)));
 }
@@ -396,7 +394,6 @@ fn an_edge_reference_leaves_out_the_hops_of_the_vertex_that_it_holds() {
     let mut bytes = declare("moEdgeRef_c");
     bytes.extend(reference(1, &vertex.concat()));
     let second = bytes.len();
-    // The class of the first reference, then the vertex, the fourth object from zero.
     bytes.extend([0, 0x80]);
     bytes.extend(reference(2, &[3, 0]));
     bytes.extend(declare("moEdgeRef_c"));

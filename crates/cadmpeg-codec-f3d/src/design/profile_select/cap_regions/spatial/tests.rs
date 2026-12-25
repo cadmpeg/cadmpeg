@@ -29,7 +29,6 @@ fn two_squares() -> (SpatialSketch, Vec<SpatialSketchEntity>) {
             let start = corners[usize::try_from(k).unwrap()];
             let end = corners[usize::try_from((k + 1) % 4).unwrap()];
             let entity = neutral_spatial_sketch_curve_id(&id, primary, 0);
-            // The last side is stored backwards and used reversed.
             let (stored_start, stored_end, reversed) = if k == 3 {
                 (end, start, true)
             } else {
@@ -96,7 +95,6 @@ fn far_caps_that_trace_the_selected_profiles_certify_them() {
         )
     };
     assert!(agree(&[0]));
-    // Every profile is more than the far cap holds.
     assert!(!agree(&[0, 1]));
     assert!(!agree(&[1]));
 }

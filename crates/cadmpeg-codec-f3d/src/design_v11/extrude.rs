@@ -710,7 +710,6 @@ fn extent(
             (Some(span), Sides::Symmetric)
         }
         StoredExtent::Between { start, end, sides } => {
-            // The sign of the direction along the profile normal.
             let along = if reversed == Some(true) { -1.0 } else { 1.0 };
             let settled = reversed.is_some() && assumed.is_none();
             let mut limit = |end: StoredEnd<'_, ParameterId>, sign| match end {
@@ -781,7 +780,6 @@ fn in_profile_frame(group: &Group, source: &Source<'_>) -> bool {
             read.shares_profile_component(scope, plane)
                 || (plane.product_owner == scope.product_owner && shared())
         }
-        // A face and an origin plane have the frame of the extrusion.
         None => shared(),
     }
 }
@@ -967,7 +965,6 @@ fn origin(
             offset: stored.and_then(|offset| offset.length(1.0)),
         });
     };
-    // The stored offset runs along the outward normal of the start face.
     let offset = stored.and_then(|offset| match cosine {
         Some(cosine) if 1.0 - cosine.abs() > EPS_PARALLEL => {
             Length::new(offset.value / (cosine * sign)).map(Dimension::Literal)
@@ -1215,7 +1212,6 @@ fn unused(
             | Form::TwoSidedDistanceToFaceControlOne
             | Form::TwoSidedToFaces
     ) && groups.iter().any(|group| LimitGroups::shape(group));
-    // Without a start group, the seventh slot names the bodies of the side.
     let (ended, body) = (
         ended && !faces.start_absent,
         body || ended && faces.start_absent,

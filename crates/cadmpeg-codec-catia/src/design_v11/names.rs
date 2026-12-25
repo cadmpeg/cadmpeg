@@ -959,7 +959,6 @@ impl<'r, 'a> Names<'r, 'a> {
         let (nodes, entities) = self.nodes(location)?;
         let mut kinds = vec![None; nodes.len()];
         kinds[0] = Some(kind);
-        // A node opens before its children.
         for (index, node) in nodes.iter().enumerate() {
             let kind = kinds[index]?;
             let kind = self.source_kind(entities[index], kind, node.children.len());
@@ -1009,7 +1008,6 @@ impl<'r, 'a> Names<'r, 'a> {
         let text = std::str::from_utf8(stored).ok()?;
         let nodes = parse(text)?;
         let mut listed = location.fields().entities("_SpecList").iter();
-        // The nodes take their entities in the order in which they open.
         let entities = nodes
             .iter()
             .map(|node| match node.kind {

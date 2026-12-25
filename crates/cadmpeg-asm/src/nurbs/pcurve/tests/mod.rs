@@ -112,7 +112,6 @@ fn exact_cache_first_curve(int_width: RefWidth) -> Vec<u8> {
     bytes.extend_from_slice(&curve_block(int_width));
     push_f64(&mut bytes, 0.0);
 
-    // Slot 1 is an inline plane support with one paired UV curve.
     push_ident(&mut bytes, "plane");
     push_position(&mut bytes, [0.0, 0.0, 0.0]);
     push_vector(&mut bytes, [0.0, 0.0, 1.0]);
@@ -120,7 +119,6 @@ fn exact_cache_first_curve(int_width: RefWidth) -> Vec<u8> {
     bytes.extend_from_slice(&[0x0b; 5]);
     push_ident(&mut bytes, "null_surface");
 
-    // Slot 1 has one paired UV curve; slot 2 has pcurve absence.
     bytes.extend_from_slice(&pcurve_block(int_width));
     push_ident(&mut bytes, "nullbs");
     bytes.extend_from_slice(&[0x0b; 2]);
@@ -129,7 +127,6 @@ fn exact_cache_first_curve(int_width: RefWidth) -> Vec<u8> {
     }
     put_int(&mut bytes, int_width, 0x04, 0);
 
-    // Exact-curve fields after the shared cache-first context.
     bytes.push(0x0a);
     push_f64(&mut bytes, 1.0);
     bytes.push(0x0a);
@@ -278,8 +275,6 @@ fn exact_curve_selector_uses_its_cache_first_support_slot() {
         .transpose()
         .expect("decode the selected pcurve with its chart")
         .unwrap_or_else(|| panic!("exact curve pcurve at width {int_width}"));
-        // A `forward_v` plane stores native lengths along `u_dir` and
-        // `normal × u_dir`.
         assert_eq!(
             pcurve.control_points()[1],
             cadmpeg_ir::math::Point2::new(10.0, 10.0)

@@ -1103,8 +1103,6 @@ fn a_two_row_limit_without_term_use_reads_the_one_byte_t_form() {
 
 #[test]
 fn declared_intersection_requires_its_own_complete_schema() {
-    // Compact first instance: XMT12, node7, five common references, sense,
-    // then six construction references. Z terminates the declaration.
     let mut instance = Vec::new();
     instance.extend_from_slice(&12u16.to_be_bytes());
     instance.extend_from_slice(&7u32.to_be_bytes());
@@ -1117,7 +1115,6 @@ fn declared_intersection_requires_its_own_complete_schema() {
     }
     let mut source = crate::xt::layout_profile::TYPE_38_SCHEMA_HEADER.to_vec();
     source.extend_from_slice(&instance);
-    // A later compact-shaped Z is not a second record.
     source.extend_from_slice(&[0xa5; 100]);
     source.push(b'Z');
     source.extend_from_slice(&instance);
@@ -1196,7 +1193,6 @@ fn a_declared_intersection_keeps_a_sixth_reference_that_reads_as_a_record_tag() 
         panic!("the fixture has one intersection");
     };
     let record = curve.pos;
-    // The sixth reference spells a REGION tag, and the bytes after the record start no record.
     stream[record + 29..record + 31].copy_from_slice(&[0, NodeKind::Region.code()]);
     stream.splice(record + 31..record + 31, [0, 0x2a]);
     let undeclared = profile_graph(&stream).composite_curves();

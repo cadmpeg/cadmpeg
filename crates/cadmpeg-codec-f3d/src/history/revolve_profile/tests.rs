@@ -110,7 +110,6 @@ fn topology(normal: Vector3, forward: bool, corners: [Point3; 3]) -> AsmHistoric
 
 #[test]
 fn a_face_on_the_positive_side_is_turned_by_the_axis_as_stored() {
-    // A right-handed turn about +x carries +y toward +z, the outward normal.
     let topology = topology(plane_z(), true, above_axis());
     assert_eq!(
         against(&topology, &[10], along_x(), false, TOLERANCES),

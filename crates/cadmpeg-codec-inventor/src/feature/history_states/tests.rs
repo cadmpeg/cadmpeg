@@ -152,15 +152,6 @@ fn body_records_classify_by_key() {
     );
 }
 
-// A carrier stream of three states, built byte by byte.
-//
-// Live records, newest state: 0 asmheader, 1 body key 7, 2 naming tag for
-// source 5, 3 schema-44 tag for source 6. Archived revision 4 is a body with
-// key 9. State chain from the head: H (inserts entity 3), M (replaces entity 1
-// with revision 4 and inserts entity 2), L (inserts entity 1). From the oldest
-// state the models are: L {asmheader, body 9}; M {asmheader, body 7, tag 5};
-// H adds tag 6.
-
 const BINARY_FILE_8_LEN: usize = 47;
 const BINARY_FILE_4_LEN: usize = 31;
 
@@ -233,8 +224,6 @@ fn carrier(width: RefWidth, flaw: Break) -> Vec<u8> {
     let oldest: &[(i64, i64)] = if flaw.open_chain { &[] } else { &[(-1, 1)] };
     put_state(&mut out, width, (11, 1, -1, 2), oldest);
     if flaw.bad_header {
-        // The identifier name of the record is 13 bytes; the tag of the first
-        // header integer follows it.
         out[middle + 13] = 0x7f;
     }
     out
@@ -276,7 +265,6 @@ fn the_state_index_gives_the_oldest_state_of_each_source_in_both_reference_width
         assert_eq!(index.first.get(&5), Some(&1));
         assert_eq!(index.first.get(&6), Some(&2));
         assert_eq!(index.first.len(), 2);
-        // The fixture reads as a schema-44 carrier, and the tag of source 5 stores 38.
         assert_eq!(index.schema_mismatch, BTreeSet::from([5]));
     }
 }
@@ -406,8 +394,6 @@ fn a_scan_over_the_work_cap_is_bounded() {
 #[test]
 fn a_scan_charges_an_older_state_for_its_changes_and_body_keys() {
     let bytes = carrier(RefWidth::Eight, Break::default());
-    // The head state holds four records, one change leads to the middle state
-    // and two to the oldest, and each state holds one body.
     let work = (4 + 1) + (1 + 1) + (2 + 1);
     assert!(matches!(
         read(&bytes, RefWidth::Eight, work),
@@ -488,7 +474,6 @@ fn a_split_needs_a_body_key_that_leaves_between_the_two_states() {
     let bound = bind(&index(), blank(5), Check::Split, Some(9), None);
     assert_eq!(bound.binding, Binding::Bound);
     assert_eq!(bound.body_key, Some(9));
-    // The key stays in both states, or is in neither, or only appears.
     for key in [7, 3] {
         let record = bind(&index(), blank(5), Check::Split, Some(key), None);
         assert_eq!(
@@ -517,8 +502,6 @@ fn a_base_needs_a_body_key_that_appears_between_the_two_states() {
             "{key}"
         );
     }
-    // Source 6 is added in the newest state, which keeps key 7 from the state
-    // before it.
     let kept = bind(&index(), blank(6), Check::Base, Some(7), None);
     assert_eq!(kept.binding, unbound(UnboundReason::BodyKeyMismatch));
 }
@@ -535,17 +518,13 @@ fn a_body_check_at_the_oldest_state_has_no_predecessor() {
 
 #[test]
 fn a_stated_result_key_records_a_body_key_the_state_after_holds() {
-    // Source 5 first appears in state 1, whose body records hold key 7.
     let bound = bind(&index(), blank(5), Check::None, None, Some(7));
     assert_eq!(bound.binding, Binding::Bound);
     assert_eq!(bound.result_key, Some(7));
     assert_eq!(bound.body_key, None);
-    // A stated key that no body record of the state has states nothing.
     let absent = bind(&index(), blank(5), Check::None, None, Some(9));
     assert_eq!(absent.binding, Binding::Bound);
     assert_eq!(absent.result_key, None);
-    // A stated key that shares the state with another body still states the
-    // result. The other key does too, and a key the state does not hold does not.
     let mut shared = index();
     shared.states[1].body_keys.push(9);
     let among = bind(&shared, blank(5), Check::None, None, Some(7));
@@ -559,7 +538,6 @@ fn a_stated_result_key_records_a_body_key_the_state_after_holds() {
 
 #[test]
 fn a_stated_result_key_records_the_sole_body_at_the_oldest_state() {
-    // Source 8 first appears in the oldest state, whose body records hold key 9.
     let bound = bind(&index(), blank(8), Check::None, None, Some(9));
     assert_eq!(bound.binding, Binding::Bound);
     assert_eq!(bound.state_before, None);
@@ -703,8 +681,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         .iter()
         .map(|record| (record.kind.as_str(), record.binding, record.body_key))
         .collect();
-    // Source 5 first appears in state 1, which gains key 7 and loses key 9.
-    // Source 6 first appears in state 2, which keeps key 7.
     assert_eq!(
         summary,
         [
@@ -726,8 +702,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         .iter()
         .all(|finding| finding.contains("active carrier")));
 
-    // Without a link join the body key is unresolved. A Split or Base is never
-    // bound by the movement of a key alone.
     let unjoined = join(&index(), &inputs(&[]));
     assert_eq!(
         unjoined[0].binding,
@@ -738,7 +712,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         unbound(UnboundReason::BodyKeyUnresolved)
     );
 
-    // A Base whose property vector is not the two-wrapper form has no result wrapper.
     let short = source(2, 5, &[(0, 11)]);
     let features = [short];
     let model = [node(&features[0], "Base")];
@@ -800,7 +773,6 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
             properties: &wrappers,
         },
     );
-    // Source 5 first appears in state 1, which loses key 9.
     assert_eq!(records[0].binding, Binding::Bound);
     assert_eq!(records[0].body_key, Some(9));
 }
@@ -835,21 +807,16 @@ fn the_join_records_a_stated_result_key_that_is_the_sole_body() {
             },
         )
     };
-    // The wrapper joins to key 7, which state 1 holds: source 5 first appears
-    // in state 1.
     let kernel_link = body_entity_link(token(), 20, 7);
     let joins = [wrapper_link(wrapper, &kernel_link)];
     let records = join_with(std::slice::from_ref(&kernel_link), &joins);
     assert_eq!(records[0].binding, Binding::Bound);
     assert_eq!(records[0].result_key, Some(7));
-    // A wrapper that joins to key 9, which no body record of state 1 has,
-    // states nothing.
     let far_link = body_entity_link(token(), 21, 9);
     let far_joins = [wrapper_link(wrapper, &far_link)];
     let records = join_with(std::slice::from_ref(&far_link), &far_joins);
     assert_eq!(records[0].binding, Binding::Bound);
     assert_eq!(records[0].result_key, None);
-    // A result whose wrapper has no link join states nothing.
     let records = join_with(std::slice::from_ref(&kernel_link), &[]);
     assert_eq!(records[0].binding, Binding::Bound);
     assert_eq!(records[0].result_key, None);
@@ -929,11 +896,9 @@ fn the_schema_assumption_counts_retained_states_whether_bound_or_not() {
     unresolved.source_index = 6;
     unresolved.state_after = Some(state);
     unresolved.binding = unbound(UnboundReason::BodyKeyUnresolved);
-    // A feature with a retained state from a tag of the carrier schema.
     let mut matching = blank(3);
     matching.source_index = 8;
     matching.state_after = Some(state);
-    // A listed source with no retained state.
     let mut stateless = blank(4);
     stateless.source_index = 5;
     stateless.state_after = None;
@@ -946,7 +911,6 @@ fn the_schema_assumption_counts_retained_states_whether_bound_or_not() {
 
 #[test]
 fn a_binding_through_a_tag_of_another_schema_states_the_assumption() {
-    // A tag keeps its stored schema, which classify reports with its sources.
     let tag = tagged(
         "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib",
         &[

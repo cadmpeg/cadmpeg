@@ -31,8 +31,6 @@ impl<'ir> Carrier<'ir> {
         body: Placement,
     ) -> Measure<Self> {
         let carrier = Self::resolve_procedural(owners, surface, body, true)?;
-        // A sampled patch takes its domain from the stored pcurves, which bound
-        // the holes of an implicit-outer construction, not its patch.
         if matches!(carrier.shape, Shape::Unsupported { .. }) && !carrier.implicit_outer {
             if let Some((geometry, fit)) = owners
                 .sampled
@@ -189,9 +187,6 @@ impl<'ir> Carrier<'ir> {
                 if let (2, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(net))) =
                     (seen.len(), &support.geometry)
                 {
-                    // The column offsets along the cross product of the
-                    // support's partials, the construction along its oriented
-                    // normal.
                     nurbs.column_offset = Some(if net.normal_reversed() {
                         -distance
                     } else {

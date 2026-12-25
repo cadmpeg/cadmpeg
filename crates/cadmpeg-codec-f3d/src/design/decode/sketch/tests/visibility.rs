@@ -522,8 +522,6 @@ fn folder_sketch_uses_parent_collection() {
 
 #[test]
 fn unread_folder_charges_one_loss_for_its_sketches() {
-    // The folder flag must be 0 or 1, so this folder frame is unread. The
-    // sketch and the parent collection both name it.
     let (mut bytes, mut metadata) = collection_stream(500, &[(300, &[500])]);
     append_folder(&mut bytes, &mut metadata, "Folder Name", 2, 8);
     let (visibilities, losses, given_up) = decode_with_given_up(&bytes, &metadata);

@@ -182,7 +182,6 @@ fn depth_owner(result: &EditableDecodeResult) -> u32 {
 
 #[test]
 fn a_value_of_a_nested_object_is_a_parameter_of_the_first_feature_that_owns_it() {
-    // Pad 5 owns constraint 8, which owns length 9. The part root owns 10.
     let bytes = part_with_values(&[
         (8, CONSTRAINT, 5, None),
         (9, DEPTH, 8, Some(12.5)),
@@ -193,7 +192,6 @@ fn a_value_of_a_nested_object_is_a_parameter_of_the_first_feature_that_owns_it()
 
 #[test]
 fn a_value_of_a_sketch_that_a_feature_owns_is_a_parameter_of_the_sketch() {
-    // Pad 5 owns sketch 8, which owns constraint 9, which owns length 10.
     let bytes = part_with_values(&[
         (8, [0, 0x08, 0x46, 0x47], 5, None),
         (9, CONSTRAINT, 8, None),
@@ -1671,8 +1669,6 @@ fn a_compact_sketch_transfers_point_and_line_curves_in_sketch_coordinates() {
         value: field_packet(line_packet()),
         suffix: Vec::new(),
     });
-    // A second sketch names the same point record. Each sketch keeps the
-    // shared curve under its own entity identity.
     records.push(ValuedEntity {
         entity_id: 11,
         prefix: vec![0x00, 0x08, SKETCH, SKETCH + 1],
@@ -1691,8 +1687,6 @@ fn a_compact_sketch_transfers_point_and_line_curves_in_sketch_coordinates() {
         .iter()
         .find(|sketch| entity(sketch.id.as_str()) == 5)
         .expect("the compact sketch");
-    // The fixture holds no design object for the sketch entity, so the
-    // paired object record is the native record.
     assert!(sketch
         .native_ref
         .as_ref()

@@ -223,7 +223,6 @@ impl Patcher<'_> {
                 geometry,
             );
         }
-        // The patcher validates all lanes before applying any writes.
         let result = patch_spatial_sketch(&self.source, sketch, &mut self.native);
         for (at, geometry) in changes.into_iter().rev() {
             self.source.spatial_sketch_entities[at].geometry = geometry;

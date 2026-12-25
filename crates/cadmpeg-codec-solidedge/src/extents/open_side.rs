@@ -92,8 +92,6 @@ fn chain_side(
         degree[edge[0]] += 1;
         degree[edge[1]] += 1;
     }
-    // Closed loops, touching ones too, meet every point an even number of
-    // times.
     if degree.iter().all(|d| d % 2 == 0) {
         return Ok(None);
     }
@@ -371,8 +369,6 @@ mod tests {
         let b = [1., 0.];
         let c = [2., 1.];
         let d = [3., 1.];
-        // Each side is relative to the line with key 1, which the sketch
-        // states first.
         for (curves, expected) in [
             (vec![line(1, a, b), line(2, c, b)], false),
             (vec![line(1, b, a), line(2, b, c)], true),

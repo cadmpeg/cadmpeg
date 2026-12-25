@@ -408,7 +408,6 @@ fn trimmed_nurbs_region_resolves_via_fallback() {
             .unwrap(),
         )),
     );
-    // Extending bottom chord cut by the arch at (0,0) and (4,0) -> fragment 1 of 3.
     let base = SketchEntity::new(
         curve(1),
         sk.id.clone(),
@@ -488,7 +487,6 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
     let sk = sketch(3);
     let entities = [left, inner, disjoint];
 
-    // Loops 1 and 2 contain zero inner loops: both resolve cleanly with holes: [].
     let leaf_pair = PlanarProfileRef::SketchProfiles {
         sketch: sk.id.clone(),
         profiles: vec![1, 2].try_into().unwrap(),
@@ -504,7 +502,6 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
         .iter()
         .all(|region| region.holes.is_empty()));
 
-    // Loop 0 encloses loop 1 with no exterior flags: MUST remain unresolved.
     let enclosing = PlanarProfileRef::SketchProfiles {
         sketch: sk.id.clone(),
         profiles: vec![0].try_into().unwrap(),

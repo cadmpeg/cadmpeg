@@ -44,7 +44,6 @@ fn a_circle_center_record_binds_only_the_stored_center_point() {
     inventory
         .entities
         .push(located(twin, POINT_TYPE, TWIN_ORDINAL));
-    // The stored center, a second point at the center, and a corner point.
     for (ordinal, point) in [(13, 3), (14, TWIN_ORDINAL), (15, 4)] {
         inventory.constraints.push(center_record(ordinal, point));
     }

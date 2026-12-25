@@ -369,7 +369,6 @@ fn assert_compact_placement(
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()],
         );
     }
-    // Two translations are no joint kind.
     let unmapped = project(&[freed(&motion, &[6, 7])], &model_occurrences);
     assert!(unmapped.joints.is_empty());
     assert_eq!(
@@ -443,7 +442,6 @@ fn rigid_as_built_stream() -> Vec<u8> {
     push_header(&mut bytes, b"262", 10);
     bytes.resize(257 + 30, 0);
     push_wide_operand_path(&mut bytes, 64, 10, "11111111-1111-1111-1111-111111111111");
-    // The second operand names a different construction record.
     let second = bytes.len();
     push_wide_operand_path(&mut bytes, 67, 10, "66666666-6666-6666-6666-666666666666");
     bytes[second + 57..second + 61].copy_from_slice(&901_u32.to_le_bytes());
@@ -469,8 +467,6 @@ fn rigid_as_built_scope_reads_its_two_wide_operand_paths_without_owners() {
     );
     assert_eq!(scope.frame_length(), 257);
     assert_eq!(scope.reference_members().len(), 0);
-    // Class tags are per-file dynamic values: the same scope under other tags
-    // is the same rigid form, and the kind and frame length identify it.
     let mut retagged = bytes.clone();
     retagged[4..7].copy_from_slice(b"328");
     retagged[257 + 4..257 + 7].copy_from_slice(b"264");
@@ -488,7 +484,6 @@ fn rigid_as_built_scope_reads_its_two_wide_operand_paths_without_owners() {
     .expect("the rigid form under other class tags");
     assert_eq!(retagged_scope.frame_length(), 257);
     assert_eq!(retagged_scope.reference_members().len(), 0);
-    // The empty table is read only for the `As-built` kind.
     let mut other = bytes.clone();
     let kind_at = other
         .windows(4)
@@ -581,9 +576,6 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
     };
     *slot = Some(alignment.clone());
     let paths = alignment.operand_path_refs().unwrap();
-    // The second carrier is in the root component (entity 1). `first_owner`
-    // is the entity that contains the first carrier, and `posed` states
-    // whether a component path stores its current pose.
     let project = |first_owner: u64, posed: bool| {
         let mut occurrences =
             [(100, paths[0], first_owner), (101, paths[1], 1)].map(|(index, path, owner)| {
@@ -674,8 +666,6 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
     let (x, applied) = project(1, true);
     assert!((x - 40.0).abs() < f64::EPSILON);
     assert!(applied);
-    // The first carrier inside the second carrier's component keeps its
-    // stored placement.
     let (x, applied) = project(104, true);
     assert!(x.abs() < f64::EPSILON);
     assert!(!applied);
@@ -731,7 +721,6 @@ fn rigid_group_reads_every_member_after_its_first_two() {
     .expect("a three-member rigid group");
     assert_eq!(scope.frame_length(), 268);
     assert_eq!(scope.reference_members().len(), 0);
-    // The empty table's count sits 11 bytes past a two-member group's.
     let mut moved = scope.clone();
     assert!(moved
         .try_edit(|draft| draft.reference_count_offset = 153)
@@ -781,7 +770,6 @@ fn rigid_group_reads_every_member_after_its_first_two() {
         cadmpeg_ir::transform::Transform::identity().rows()
     );
 
-    // A locator count that disagrees with the frame length is no rigid group.
     let mut miscounted = bytes.clone();
     miscounted[37..41].copy_from_slice(&2_u32.to_le_bytes());
     let miscounted_records = crate::metastream::IndexedRecordOffsets::build(&miscounted);

@@ -309,7 +309,6 @@ mod tests {
         );
         assert_eq!(parsed.face(1).unwrap().code, FaceCode::Front);
         assert_eq!(parsed.face(2).unwrap().code, FaceCode::Back);
-        // A fillet face record is not a face the decoder names.
         assert_eq!(parsed.face(3), None);
         assert_eq!(parsed.target("#0"), Some(Target::Edge(0, 2)));
         assert_eq!(parsed.target("#1"), Some(Target::Face(2)));
@@ -361,8 +360,6 @@ mod tests {
         ]);
         let parsed = Autograph::parse(View::over_retained(&bytes)).unwrap();
         assert_eq!(parsed.piece(16), Some(&PieceRecord { state: 4, wall: 10 }));
-        // A piece record without the face it is bounded by, and a record of
-        // another kind, are not piece records.
         assert_eq!(parsed.piece(17), None);
         assert_eq!(parsed.piece(18), None);
         assert_eq!(parsed.face(16), None);
@@ -385,8 +382,6 @@ mod tests {
             );
             assert_eq!(parsed.face(record), None);
         }
-        // A record of another kind, of a face in place of an edge, and of no
-        // edge are not fillet-face records.
         for record in [8, 9, 10] {
             assert_eq!(parsed.fillet(record), None);
         }

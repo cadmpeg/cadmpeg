@@ -81,7 +81,6 @@ fn a_cfb_stream_whose_chain_cannot_be_followed_costs_that_stream() {
     assert!(loss.message.contains("part compound-stream \"Payload\""));
     assert!(loss.message.contains("cyclic"));
     assert!(names_a_stub(&decoded, loss));
-    // The chain locates sector 1 before it returns to it.
     assert!(loss.message.contains(" offset=0 length=512 "));
     assert!(loss.message.contains(
         "the stream declares 4096 bytes; its length counts the 512 bytes its sector chain located"

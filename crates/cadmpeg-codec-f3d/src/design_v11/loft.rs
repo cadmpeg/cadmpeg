@@ -25,7 +25,6 @@ pub(super) fn loft(
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let groups = source.read.groups(source.scope);
-    // The timeline charges the loss of groups that the lists do not assign.
     let LoftGroups {
         sections,
         rails,

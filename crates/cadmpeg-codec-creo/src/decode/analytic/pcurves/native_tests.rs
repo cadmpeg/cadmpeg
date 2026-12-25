@@ -162,7 +162,6 @@ fn maps_linear_pcurves_to_exact_analytic_carriers() {
 
     let diagonal = line(&plane, [[1.0, 2.0], [3.0, 4.0]]);
     assert_eq!(diagonal.origin().get(), Point3::new(1.0, 2.0, 0.0));
-    // A ruling starts at the first endpoint and runs toward increasing v.
     let axis = Vector3::new(0.0, 0.0, 1.0);
     for endpoints in [[[1.0, 2.0], [1.0, 4.0]], [[1.0, 2.0], [1.0, -4.0]]] {
         let ruling = line(&cylinder, endpoints);

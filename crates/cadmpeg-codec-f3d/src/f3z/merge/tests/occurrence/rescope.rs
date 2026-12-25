@@ -33,7 +33,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             NativeRecord::new(id.try_into().unwrap(), obj).unwrap()
         };
 
-        // 1. body_visibilities
         let r1 = make_rec(
             "f3d:Design/BulkStream.dat:body-visibility#1",
             cadmpeg_core::json!({
@@ -53,7 +52,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("body_visibilities", r1, t1);
 
-        // 2. creation_timestamps
         let r2 = make_rec(
             "f3d:Design/BulkStream.dat:creation-timestamp#1",
             cadmpeg_core::json!({
@@ -68,7 +66,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("creation_timestamps", r2, t2);
 
-        // 3. design_body_bindings
         let r3 = make_rec(
             "f3d:Design/BulkStream.dat:body-binding#1",
             cadmpeg_core::json!({
@@ -89,7 +86,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("design_body_bindings", r3, t3);
 
-        // 4. design_body_recipe_operands
         let r4 = make_rec(
             "f3d:Design/BulkStream.dat:body-recipe#1",
             cadmpeg_core::json!({
@@ -120,7 +116,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("design_body_recipe_operands", r4, t4);
 
-        // 5. design_dimension_recipe_records
         let r5 = make_rec(
             "f3d:Design/BulkStream.dat:dim-recipe#1",
             cadmpeg_core::json!({
@@ -161,7 +156,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("design_dimension_recipe_records", r5, t5);
 
-        // 6. design_edge_operands
         let r6 = make_rec(
             "f3d:Design/BulkStream.dat:edge-op#1",
             cadmpeg_core::json!({
@@ -209,7 +203,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("design_edge_operands", r6, t6);
 
-        // 7. design_edge_treatment_vertex_operands
         let r7 = make_rec(
             "f3d:Design/BulkStream.dat:vertex-op#1",
             cadmpeg_core::json!({
@@ -243,7 +236,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("design_edge_treatment_vertex_operands", r7, t7);
 
-        // 8. design_face_operands
         let r8 = make_rec(
             "f3d:Design/BulkStream.dat:face-op#1",
             cadmpeg_core::json!({
@@ -286,7 +278,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("design_face_operands", r8, t8);
 
-        // 9. design_mesh_features
         let r9 = make_rec(
             "f3d:Design/BulkStream.dat:mesh-feature#1",
             cadmpeg_core::json!({
@@ -304,7 +295,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("design_mesh_features", r9, t9);
 
-        // 10. design_parameter_scopes
         let r10 = make_rec(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
             cadmpeg_core::json!({
@@ -455,7 +445,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("design_parameter_scopes", r10, t10);
 
-        // 11. persistent_design_links
         let r11 = make_rec(
             "f3d:Design/BulkStream.dat:persistent-design-link#1",
             cadmpeg_core::json!({
@@ -474,7 +463,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("persistent_design_links", r11, t11);
 
-        // 12. persistent_subentity_tags
         let r12 = make_rec(
             "f3d:Design/BulkStream.dat:persistent-subentity-tag#1",
             cadmpeg_core::json!({
@@ -494,7 +482,6 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
             .unwrap();
         push_case("persistent_subentity_tags", r12, t12);
 
-        // 13. sketch_curve_links
         let r13 = make_rec(
             "f3d:Design/BulkStream.dat:sketch-curve-link#1",
             cadmpeg_core::json!({
@@ -589,7 +576,6 @@ fn rescope_record_zero_dom_fast_path_matches_dom_with_escapes_and_nested_transit
         cadmpeg_core::serde_erase::to_json_string(&expected_delta).unwrap(),
     );
 
-    // Typed scalar arena `body_visibilities` validates Identity and matches DOM byte-for-byte.
     let vis_record = {
         let mut m = Map::new();
         m.insert(
@@ -617,7 +603,6 @@ fn rescope_record_zero_dom_fast_path_matches_dom_with_escapes_and_nested_transit
         cadmpeg_core::serde_erase::to_json_string(&expected_vis).unwrap(),
     );
 
-    // Multi-field scalar arena `edge_ownerships` matches DOM byte-for-byte.
     let edge_record = {
         let mut m = Map::new();
         m.insert("edge".to_owned(), Value::String("f3d:edge#1".to_owned()));
@@ -679,7 +664,6 @@ fn rescope_record_new_scalar_and_attribute_target_arenas_match_dom_byte_for_byte
         );
     };
 
-    // 1. design_hidden_occurrences (`stream` native string).
     let mut hidden = Map::new();
     hidden.insert(
         "stream".to_owned(),
@@ -692,7 +676,6 @@ fn rescope_record_new_scalar_and_attribute_target_arenas_match_dom_byte_for_byte
         hidden,
     );
 
-    // 2. design_body_bounds (empty and multi-element `body_binding_ids` arrays).
     for bindings in [
         vec![],
         vec![Value::String(
@@ -713,7 +696,6 @@ fn rescope_record_new_scalar_and_attribute_target_arenas_match_dom_byte_for_byte
         );
     }
 
-    // 3-6. Attribute-target arenas across document, record, entity target kinds and escaped strings.
     for arena_name in [
         "creation_timestamps",
         "persistent_design_links",

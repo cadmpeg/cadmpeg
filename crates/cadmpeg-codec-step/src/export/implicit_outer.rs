@@ -78,7 +78,6 @@ impl<'a> Builder<'a> {
         )?;
         for ((id, face, _), bound) in rect_jobs.into_iter().zip(rectangles) {
             match bound {
-                // A whole spline without a bound can be a member of a geometric set.
                 Some(OuterBound::Unwritable(_))
                     if !self.procedural_surfaces.contains_key(face.surface.as_str()) => {}
                 Some(bound) => {

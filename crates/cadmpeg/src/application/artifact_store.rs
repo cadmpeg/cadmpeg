@@ -317,9 +317,6 @@ pub(crate) fn load_matching_sidecar(
 
 /// Refuse to overwrite the input path, or an existing output without force.
 fn check_output_path(input: &Path, output: &Path, force: bool) -> Result<()> {
-    // A missing source is diagnosed by the loader. It cannot alias an
-    // existing source file, so output preflight must not replace that
-    // input error with a canonicalization failure.
     let input = input
         .exists()
         .then(|| {
@@ -797,8 +794,6 @@ impl Spool for PayloadSpool {
                 return;
             }
         }
-        // Promote buffered storage to SpoolWriter at parallelism > 1 so writes
-        // overlap digest compression and formatting without copying.
         if matches!(&*storage, SpoolStorage::Buffered { .. }) {
             let SpoolStorage::Buffered { mut file, buf } =
                 std::mem::replace(&mut *storage, SpoolStorage::Closed)

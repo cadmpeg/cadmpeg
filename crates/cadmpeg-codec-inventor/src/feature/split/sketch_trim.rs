@@ -63,7 +63,6 @@ pub(super) fn definition<'a>(
         targets: super::super::maps::BodyOperand::one(name),
         native,
         curves,
-        // A set of sketch curves states no oriented normal to name a side by.
         keep: super::super::operation::TrimSide::Unread,
     })
 }

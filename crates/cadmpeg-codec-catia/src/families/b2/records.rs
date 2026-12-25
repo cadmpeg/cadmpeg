@@ -2520,8 +2520,6 @@ pub(in crate::families) fn b2_cone_charts<'a>(
         {
             continue;
         }
-        // The angular check admits a strictly increasing range inside a
-        // strictly increasing full-turn domain.
         let (Some(angular_range), Some(angular_domain)) = (
             IncreasingParameterInterval::new(angular_range),
             IncreasingParameterInterval::new(angular_domain),
@@ -2624,9 +2622,6 @@ pub(crate) fn b2_revolutions_from_records<'a>(
         else {
             continue;
         };
-        // The cyclic form of the right-handed frame (direction_x,
-        // direction_y, axis): direction_y is perpendicular to the axis and
-        // their cross product is direction_x.
         let Some(profile_frame) = UnitFrame3::right_handed(direction_x, direction_y, axis) else {
             continue;
         };
@@ -2793,8 +2788,6 @@ fn torus_charts<'a>(
             && periodic_angular_range_is_valid(minor_angular_range, minor_angular_domain)
             && values[24] == 0.0)
             .then_some(())?;
-        // Each angular check admits a strictly increasing range inside a
-        // strictly increasing full-turn domain.
         Some((
             B2Torus {
                 pos: frame.pos,
@@ -2865,8 +2858,6 @@ pub(crate) fn b2_spheres_from_records<'a>(
             direction_y,
             radius,
             construction_radius,
-            // The sphere chart check admits strictly increasing azimuth
-            // and latitude ranges.
             azimuth_range: IncreasingParameterInterval::new(azimuth_range)?,
             latitude_range: IncreasingParameterInterval::new(latitude_range)?,
         })

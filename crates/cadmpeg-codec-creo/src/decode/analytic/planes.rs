@@ -1907,7 +1907,6 @@ pub(super) fn topology_bound_plane(
             })
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    // A point outside the finite range agrees with no point.
     points.dedup_by(|left, right| {
         finite_model_point(*left)
             .zip(finite_model_point(*right))

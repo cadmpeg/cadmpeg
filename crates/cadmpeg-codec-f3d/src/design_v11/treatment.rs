@@ -304,8 +304,6 @@ fn edge_set(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> FilletSet {
-    // The form with the continuity byte is the form whose chain byte and
-    // reversal byte are read.
     let curvature = round.stored.and_then(|set| set.curvature_continuity);
     let chain = curvature.and(round.stored.and_then(|set| set.tangent_chain));
     let two_offsets = matches!(round.law, Law::Offsets { .. });

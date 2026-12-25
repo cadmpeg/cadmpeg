@@ -321,15 +321,12 @@ fn display_key_names_one_active_configuration_whatever_display_state_it_states()
     ] {
         assert!(state_bodies(&configurations, &[key]).is_none());
     }
-    // The keys of several display states name one configuration.
     assert_eq!(
         state_bodies(&configurations, &["<Variant_A>_Bright", "<Variant_A>_Dim"])
             .unwrap()
             .len(),
         1
     );
-    // A key that names no configuration adds none, and two configurations
-    // supply no unique scope.
     assert_eq!(
         state_bodies(&configurations, &["<Variant_A>_Bright", "Dim"])
             .unwrap()
@@ -449,8 +446,6 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
         face(17).as_str()
     );
-    // Path fields after the identity's own word extend the list; the list
-    // still carries that word, so the face is named either way.
     let later = [NativeIdentity {
         target: face(17),
         values: vec![74, 37, 0x5856_43d3, 0, 2, 0, 1],
@@ -464,8 +459,6 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         face_scope(&bytes, &BTreeMap::new(), &later, &ir, 0x00ff_ffff),
         face(17).as_str()
     );
-    // The whole run names no face; the longest shorter run of the own words
-    // that names one does.
     let shorter = [NativeIdentity {
         target: face(17),
         values: vec![74, 37, 0x5856_43d3, 0, 2],
@@ -475,7 +468,6 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         face_scope(&three, &BTreeMap::new(), &shorter, &ir, 0x00ff_ffff),
         face(17).as_str()
     );
-    // A list that carries none of the words of any run of them names no face.
     let disjoint = [
         NativeIdentity {
             target: face(17),
@@ -587,7 +579,6 @@ fn face_scope_record_names_the_face_its_words_name_before_a_trailing_word() {
     ir.geometry
         .faces
         .push(topology_face(17, Some([0xff, 0xff, 0xff])));
-    // One and two words between the own words and the record name no own word.
     for tail in [&[0_u32][..], &[0, 0]] {
         let bytes = face_record_with_tail(37, 0x5856_43d3, &[2], tail, 0x00ff_ffff);
         assert_eq!(
@@ -600,7 +591,6 @@ fn face_scope_record_names_the_face_its_words_name_before_a_trailing_word() {
             face(17).as_str()
         );
     }
-    // The tail of a run of two words names the face its first word names.
     let bytes = face_record_with_tail(37, 0x5856_43d3, &[2, 7], &[0], 0x00ff_ffff);
     assert_eq!(
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
@@ -616,9 +606,6 @@ fn face_scope_record_whose_run_carries_no_word_names_no_face() {
     ir.geometry
         .faces
         .push(topology_face(17, Some([0xff, 0xff, 0xff])));
-    // The one face that carries the producer and the timestamp stores another
-    // surface word, and the identity object writes no own word: the producer
-    // and the timestamp alone name no face.
     let bytes = face_record(37, 0x5856_43d3, &[], 0x00ff_ffff);
     let faces = [NativeIdentity {
         target: face(17),
@@ -628,7 +615,6 @@ fn face_scope_record_whose_run_carries_no_word_names_no_face() {
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff)
             .contains("no single current face")
     );
-    // The same face names the record where the list carries its own word.
     let bytes = face_record(37, 0x5856_43d3, &[2], 0x00ff_ffff);
     let faces = [NativeIdentity {
         target: face(17),

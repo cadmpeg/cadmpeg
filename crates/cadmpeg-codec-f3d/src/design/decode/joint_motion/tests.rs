@@ -202,7 +202,6 @@ fn current_generation_motion_names_its_joint_and_limits() {
     assert_eq!((limits.first_flag, limits.second_flag), (1, 1));
     assert_eq!((limits.maximum, limits.minimum), (1.5, -1.5));
 
-    // The record after the joint is a decoded scope of another family.
     let scopes = HashMap::from([(11, false), (13, true)]);
     assert!(codes(&bytes, &scopes).is_empty());
 }
@@ -248,7 +247,6 @@ fn a_word_one_freedom_entry_keeps_its_word_and_value() {
         ]
     );
 
-    // Word-`3` entries keep no words.
     let mut usual = Vec::new();
     joint(&mut usual, 10, None);
     scope(&mut usual, 11, 10);
@@ -355,7 +353,6 @@ fn a_zero_lane_entry_and_a_rest_position_are_read() {
         })
     );
 
-    // Beside a π entry, a zero-lane match is not an entry.
     let mut mixed = Vec::new();
     joint(&mut mixed, 10, None);
     scope(&mut mixed, 11, 10);
@@ -855,7 +852,6 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     scope(&mut bytes, 11, 10);
     header(&mut bytes, *b"368", 20);
     bytes.extend_from_slice(&[0; 8]);
-    // One parent, no property, no child.
     bytes.push(1);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     reference(&mut bytes, 10);
@@ -900,7 +896,6 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     assert!(read(&as_built, HashMap::from([(11, false)]))
         .activation
         .is_none());
-    // The joint of a compact `As-built` scope.
     as_built.joints.insert(10);
     assert_eq!(read(&as_built, HashMap::from([(11, true)])), motion);
 }
@@ -941,7 +936,6 @@ fn registered_motion(
 
 #[test]
 fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_level() {
-    // Each copy is a record's index, its parent, and its light bulb.
     let decode = |copies: &[(u32, Option<u32>, bool)], named: u32, compact: bool| {
         let mut bytes = Vec::new();
         joint(&mut bytes, 10, None);
@@ -984,14 +978,12 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
         assert!(state.locked.expect("a lock byte").value);
         assert!(!state.suppressed.value && !state.light_bulb.value);
     }
-    // Two records of one joint that agree give their values.
     let decoded = decode(&[(20, None, false), (21, None, false)], 10, false);
     assert!(decoded.unnamed.is_empty());
     let [motion] = decoded.motions.as_slice() else {
         panic!("one motion: {:?}", decoded.motions)
     };
     assert!(!motion.activation.expect("a state").light_bulb.value);
-    // A record with a joint parent stands for one without.
     let decoded = decode(&[(20, None, false), (21, Some(10), true)], 10, false);
     assert!(decoded.unnamed.is_empty());
     let [motion] = decoded.motions.as_slice() else {
@@ -999,7 +991,6 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
     };
     assert_eq!(motion.motion_record_index, 21);
     assert!(motion.activation.expect("a state").light_bulb.value);
-    // Two records that differ, and a base level that names no joint.
     let decoded = decode(&[(20, None, false), (21, None, true)], 10, false);
     assert!(decoded.motions.is_empty());
     assert_eq!(decoded.unnamed, [20, 21]);
@@ -1037,8 +1028,6 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
         parent.extend_from_slice(&36_u32.to_le_bytes());
         parent.extend_from_slice(JOINT_TYPE_GUID.as_bytes());
         parent.push(0);
-        // The lock byte follows the parent entry, nine bytes, two empty slots,
-        // and the count of the third one.
         let at = start + super::MOTION_JOINT_REFERENCE;
         let locked = at + 11 + 4 + 9 + 8 + 4;
         assert_eq!(bytes[locked], 1);
@@ -1060,8 +1049,6 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
             },
         )
     };
-    // Offsets from the lock byte: the first f64 at 5, the word at 13, and the
-    // state at 41, after the entry and three empty slots.
     let limit = 1.0_f64.to_le_bytes();
     for (offset, stored, external) in [
         (0, &[0][..], &[][..]),

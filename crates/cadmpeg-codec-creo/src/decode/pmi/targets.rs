@@ -183,7 +183,6 @@ pub(super) fn dimension_targets<'a>(
             let (Some(8), Some(slot)) = (element.annotation_type, element.annotation) else {
                 continue;
             };
-            // Null slots are omitted, so slot numbers need not be contiguous.
             let Some(span) = usize::try_from(slot)
                 .ok()
                 .and_then(|i| spans.binary_search_by_key(&i, |span| span.slot).ok())

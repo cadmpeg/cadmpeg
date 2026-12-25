@@ -439,7 +439,6 @@ impl Scope {
             parsed.value.v *= parameter.scale;
             parsed.value.kind = parameter.kind;
             parsed.node = parsed.node.and_then(|node| {
-                // A bare reference with a different declared kind stays native.
                 if matches!(*node, Node::Reference(_)) {
                     return None;
                 }
@@ -474,7 +473,6 @@ struct Parser<'p> {
 }
 
 fn combine(a: Value, b: Value) -> Option<(f64, f64, Kind)> {
-    // A unitless operand of a sum takes the other operand's unit.
     Some(match (a.kind, b.kind) {
         (Kind::Unitless, other) => (a.as_kind(other), b.v, other),
         (kind, Kind::Unitless) => (a.v, b.as_kind(kind), kind),
@@ -509,7 +507,6 @@ impl Parser<'_> {
                     self.at += 1;
                     op
                 }
-                // Juxtaposition multiplies: `2 width`, `3 (a + b)`.
                 Some(Token::Name(_) | Token::Number(_) | Token::Open) => '*',
                 _ => break,
             };
@@ -645,7 +642,6 @@ impl Parser<'_> {
                         node: self.project.then(|| Box::new(Node::Constant(Constant::Pi))),
                     }),
                     _ => match unit(&name) {
-                        // A bare unit is one of it: `in` is one inch.
                         Some((kind, size)) if !self.scope.parameters.contains_key(&name) => {
                             Some(Parsed {
                                 value: Value { v: size, kind },
@@ -759,7 +755,6 @@ fn function(name: &str, arguments: &[Value]) -> Option<Value> {
         }
         "sign" => {
             let value = one()?.v;
-            // The sign of zero is zero.
             number(if value == 0.0 { 0.0 } else { value.signum() })
         }
         "floor" | "ceil" | "round" | "trunc" => {

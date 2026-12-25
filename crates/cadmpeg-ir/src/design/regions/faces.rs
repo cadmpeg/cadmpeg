@@ -150,8 +150,6 @@ impl Faces {
             beside.entry(start).or_default().push((*curve, end));
             beside.entry(end).or_default().push((*curve, start));
         }
-        // How many curves from its root each joint is reached, and by which
-        // curve from which joint.
         let mut reached = BTreeMap::<usize, (usize, Option<(usize, usize)>)>::new();
         let mut closing = curves.clone();
         for root in beside.keys() {
@@ -170,8 +168,6 @@ impl Faces {
                 }
             }
         }
-        // Each other curve closes a loop with the ways from its ends to the
-        // joint where they come together.
         let mut sets = Sets::new(self.ends.len());
         let mut closed = closing.clone();
         for curve in closing {
@@ -286,7 +282,6 @@ impl Faces {
         {
             taken[*edge] = true;
         }
-        // A cell is the faces that no taken edge separates.
         let mut cells = Sets::new(self.bounded.len() + 1);
         for (at, edge) in self.edges.iter().enumerate() {
             if !taken[at] {
@@ -310,8 +305,6 @@ impl Faces {
         if self.met_inside(curves, &parts) {
             return Err(LOOPS_MEET);
         }
-        // The cells beside each connected part of the loops, and the parts
-        // beside each cell.
         let mut beside = BTreeMap::<usize, BTreeSet<usize>>::new();
         let mut within = BTreeMap::<usize, BTreeSet<usize>>::new();
         for (edge, sides) in &separating {
@@ -327,7 +320,6 @@ impl Faces {
         let mut island = false;
         while let Some((cell, taken)) = open.pop_front() {
             for part in within.get(&cell).into_iter().flatten() {
-                // A part is reached first from the cell that surrounds it.
                 for inner in beside.remove(part).into_iter().flatten() {
                     if let Entry::Vacant(region) = region.entry(inner) {
                         region.insert(!taken);
@@ -583,8 +575,6 @@ impl Curve {
         };
         let swept = (angle(to) - angle(from)).rem_euclid(TAU);
         if inside {
-            // From inside its conic an arc turns one way, by a whole turn
-            // where it is the whole conic.
             if self.full_turn((to - from).abs(), near) {
                 TAU.copysign(to - from)
             } else if to > from {
@@ -987,7 +977,6 @@ impl Arrangement {
             }
         }
         let Nearness { end: end_gap, .. } = self.near;
-        // The face that holds a point, of the faces not in the part `but`.
         let mut order: Vec<_> = (0..outer.len()).collect();
         order.sort_unstable_by(|&a, &b| outer[a].bounds.low.u.total_cmp(&outer[b].bounds.low.u));
         let mut high = f64::NEG_INFINITY;
@@ -1027,7 +1016,6 @@ impl Arrangement {
                 pinched_outside |= graph.pinched(walk);
             }
         }
-        // The edges that bound a face, by their position in the graph.
         let mut kept = walks
             .iter()
             .flat_map(|walk| &walk.halves)
@@ -1215,7 +1203,6 @@ impl Arrangement {
             let curve = self.slot(&usage.entity)?;
             let pieces = &faces.pieces[curve];
             if usage.fragment.is_some() {
-                // The count of pieces holds only where every cut is known.
                 self.cuts(curve)?;
             }
             let used = match usage.fragment {

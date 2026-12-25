@@ -151,9 +151,6 @@ fn line_perpendicular_and_line_point_plane_data_read_a_matrix_frame() {
 #[test]
 fn a_face_point_plane_reads_its_matrix_frame_before_its_fixed_frame() {
     let class = "moFacePtRefPlnData_c";
-    // Columns u = (0, 1, 0), v = (-1, 0, 0) and n = (0, 0, 1), in rows. The
-    // first two rows also read as a pairwise-orthogonal fixed frame, with
-    // another u-axis.
     let mut frame = [0; matrix_plane::LEN];
     put_f64_fields(
         &mut frame,
@@ -177,8 +174,6 @@ fn a_face_point_plane_reads_its_matrix_frame_before_its_fixed_frame() {
         ))
     );
 
-    // A third column that is not the stored normal is no matrix frame: the
-    // fixed frame reads.
     frame[113..121].copy_from_slice(&(-1.0_f64).to_le_bytes());
     let (payload, root) = class_payload(class, &frame);
     assert_eq!(

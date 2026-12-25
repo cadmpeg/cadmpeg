@@ -119,7 +119,6 @@ impl<'a> Reader<'a> {
                 });
             }
             WalkedEntity::Face(list) => return self.named_face(list),
-            // The slot of the point is not joined; `sketch_point` finds it by its position.
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Sketch(source) => {
                 let (record, _) = self.preceding(*source)?;

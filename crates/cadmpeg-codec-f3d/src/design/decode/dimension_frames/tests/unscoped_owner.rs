@@ -145,7 +145,6 @@ fn a_frame_that_is_read_only_across_a_position_is_counted() {
         (&[PositionBeforeFrame][..], 0),
         (&[PositionAfterFrame], 1),
         (&[PositionBeforeFrame, PositionAfterFrame], 1),
-        // The interval after the parameter also holds the frame.
         (&[Parameter], 0),
         (&[Parameter, PositionBeforeFrame], 0),
         (&[Parameter, PositionAfterFrame], 0),

@@ -371,7 +371,6 @@ fn consumed_nodes(
         });
     consumed.extend(ended);
     let items = removal_items(bytes, meta, &frames, &timeline);
-    // A removal scope with an owner stands where its owner stands.
     for named in &mut consumed {
         named.item = named.item.filter(|_| !items.contains_key(&named.scope));
     }

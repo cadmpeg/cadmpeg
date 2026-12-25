@@ -866,11 +866,6 @@ pub(crate) fn build_metadata_fallback(
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
 
-    // Preserve the reconstructed BREP stream, or the whole file when the scan
-    // recovered no stream, as an unknown passthrough so no source byte is
-    // dropped. A container-only decode transfers no model, so this record is
-    // the only place the payload survives. The BREP stream holds model
-    // content; the whole file holds model and design content.
     let (bytes, stream, key, untyped) = match scan.brep.as_ref() {
         Some(brep) => (
             brep.as_slice(),
@@ -1395,7 +1390,6 @@ mod route_tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn neutral_model_admissibility_includes_pending_unknown_records() {
         let record_id = UnknownId::mint("catia:test:unknown#0").expect("identity grammar");
         let mut ir = CadIr::empty();

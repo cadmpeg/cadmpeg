@@ -283,9 +283,6 @@ impl ParasolidDeltasInstance {
         Ok(())
     }
 
-    // The schema is shared directly with the owner at extraction. Reopened source
-    // validation must re-read and compare every schema, including prefix declarations;
-    // a matching declaration hash alone does not authenticate a serialized plan.
     fn validate_source(
         &self,
         schema: &ParasolidDeltasSchema,

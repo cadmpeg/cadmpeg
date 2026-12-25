@@ -145,7 +145,6 @@ pub(crate) fn project(
     if features.is_empty() {
         return Ok(());
     }
-    // The scope that holds the group, created when the decode stated none.
     let scope_index = match ir
         .design
         .scopes
@@ -379,7 +378,6 @@ fn project_joint(
             let (joint_kind, alignment) = angle_pair(node, &placed, value.value)?;
             (joint_kind, alignment, false)
         }
-        // Frame kinds return above, before the value-parameter gate.
         ProjectedKind::Rotational | ProjectedKind::Rigid | ProjectedKind::Cylindrical => {
             return Err(Rejection::new(
                 InventorLossCode::AssemblyConstraintKindNative,
@@ -1030,10 +1028,6 @@ fn feature(
         unstated: None,
     })
 }
-
-// The rule checks on the placed geometry. Each check applies the occurrence
-// placement to the copy geometry, in millimetres, and compares the result
-// with the sense and the value the constraint states.
 
 /// The placed origin of a copy point, in millimetres.
 fn placed_point(transform: &Transform, point: [f64; 3]) -> [f64; 3] {
@@ -1898,7 +1892,6 @@ mod tests {
             }
         ));
         assert_eq!(joint.alignment, Some(Alignment::Opposed));
-        // The turned side states its negated normal as its resolved value.
         let JointConnector::Plane(second) = &joint.connectors[1] else {
             panic!("plane connector expected")
         };
@@ -1918,7 +1911,6 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // A tangent has no neutral joint mapping in this projection.
         let mut ir = assembly_ir();
         let nodes = [node(4, 0, 0.0)];
         let mut losses = Vec::new();
@@ -1929,7 +1921,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-kind-native"));
-        // A mate whose placed planes have the same sense holds no rule.
         let mut ir = assembly_ir();
         let nodes = [node(KIND_MATE, 0, 0.0)];
         let mut losses = Vec::new();
@@ -1965,7 +1956,6 @@ mod tests {
             assert!(construction.resolved.is_some());
         }
         assert!(design_errors(&ir).is_empty());
-        // A nonzero offset states a relation with no neutral mapping.
         let mut ir = assembly_ir();
         let nodes = [line_node(KIND_MATE, 0, 0.5)];
         let mut losses = Vec::new();
@@ -1976,7 +1966,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-operands-native"));
-        // Only side 2 turned stays native.
         let mut ir = assembly_ir();
         let nodes = [line_node(KIND_MATE, TURNED_SECOND_FLAG, 0.0)];
         let mut losses = Vec::new();
@@ -1994,7 +1983,6 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // Side 1 turned on two agreeing directions: the placed directions oppose.
         let mut ir = assembly_ir();
         let nodes = [line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0)];
         let mut losses = Vec::new();
@@ -2020,7 +2008,6 @@ mod tests {
             UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit")
         );
         assert!(design_errors(&ir).is_empty());
-        // Both turn bits on opposing raw directions also oppose once turned.
         let mut ir = assembly_ir();
         let mut opposed = line_node(KIND_MATE, TURNED_FIRST_FLAG | TURNED_SECOND_FLAG, 0.0);
         opposed.sides[1].geometry = GeometryCopy::Line {
@@ -2035,7 +2022,6 @@ mod tests {
             panic!("joint operation expected")
         };
         assert_eq!(joint.alignment, Some(Alignment::Opposed));
-        // A nonzero status stays native even when the placed lines would hold.
         let mut ir = assembly_ir();
         let mut unsolved = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
         unsolved.status = 3;
@@ -2047,8 +2033,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-operands-native"));
-        // A longer path composes its level matrix. An identity level leaves
-        // the agreeing lines opposed after the side-1 turn.
         let mut ir = assembly_ir();
         let mut deep = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
         deep.sides[1].path = vec![2, 9];
@@ -2063,7 +2047,6 @@ mod tests {
         assert_eq!(joint.kind, JointKind::Concentric);
         assert_eq!(joint.alignment, Some(Alignment::Opposed));
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // A level shift that separates the axes holds no rule.
         let mut ir = assembly_ir();
         let mut apart = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
         apart.sides[1].path = vec![2, 9];
@@ -2076,7 +2059,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // An empty path is the assembly's own geometry and uses the same rule.
         let mut ir = assembly_ir();
         let mut rooted = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
         rooted.sides[0].path.clear();
@@ -2120,7 +2102,6 @@ mod tests {
         assert!(matches!(joint.connectors[0], JointConnector::Plane(_)));
         assert!(matches!(joint.connectors[1], JointConnector::Axis(_)));
         assert!(design_errors(&ir).is_empty());
-        // The plane is the first connector when the line side is stored first.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.2);
         node.sides = vec![line.clone(), plane_side(1)];
@@ -2133,7 +2114,6 @@ mod tests {
         };
         assert!(matches!(joint.connectors[0], JointConnector::Plane(_)));
         assert!(matches!(joint.connectors[1], JointConnector::Axis(_)));
-        // An empty path is the assembly's own geometry and projects the same way.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.2);
         let mut plane = plane_side(1);
@@ -2143,7 +2123,6 @@ mod tests {
         let mut losses = Vec::new();
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(losses.is_empty(), "{losses:?}");
-        // A line normal to the plane holds no rule.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.0);
         node.sides = vec![
@@ -2164,8 +2143,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // A path longer than one step stays native even when the placed
-        // geometry would hold.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.0);
         let mut deep = line_side(1);
@@ -2194,8 +2171,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-path-native"));
-        // A suppressed mate projects with no resolved values, and its rule
-        // need not hold.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, SUPPRESSED_FLAG, 0.0);
         node.sides = vec![
@@ -2243,8 +2218,6 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // A directed angle of 0 with anti-parallel placed directions holds no
-        // rule: the supplement is accepted only for an undirected angle.
         let mut ir = assembly_ir();
         let nodes = [angle_node(0, 0.0, [0.0, 0.0, 1.0], [0.0, 0.0, -1.0])];
         let mut losses = Vec::new();
@@ -2255,7 +2228,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // The same placement satisfies an undirected angle of 0.
         let mut ir = assembly_ir();
         let nodes = [angle_node(
             OPPOSED_OR_UNDIRECTED_FLAG,
@@ -2267,7 +2239,6 @@ mod tests {
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(ir.design.features.len(), 1);
-        // A directed angle holds when the placed directions make it.
         let mut ir = assembly_ir();
         let nodes = [angle_node(
             0,
@@ -2299,7 +2270,6 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // From +x to +y about +z is a positive quarter turn.
         let mut ir = assembly_ir();
         let nodes = [explicit_node(
             std::f64::consts::FRAC_PI_2,
@@ -2337,7 +2307,6 @@ mod tests {
             Some(UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("unit"))
         );
         assert!(design_errors(&ir).is_empty());
-        // The opposite sign does not hold on the same placement.
         let mut ir = assembly_ir();
         let nodes = [explicit_node(
             -std::f64::consts::FRAC_PI_2,
@@ -2352,7 +2321,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // A negative stored angle projects as its absolute value when it holds.
         let mut ir = assembly_ir();
         let nodes = [explicit_node(
             -std::f64::consts::FRAC_PI_2,
@@ -2374,7 +2342,6 @@ mod tests {
             panic!("angle joint expected")
         };
         assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
-        // An empty path stays native and does not charge an unsatisfied rule.
         let mut ir = assembly_ir();
         let mut empty = explicit_node(
             std::f64::consts::FRAC_PI_2,
@@ -2391,7 +2358,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-operands-native"));
-        // A path longer than one step stays native.
         let mut ir = assembly_ir();
         let mut deep = explicit_node(
             std::f64::consts::FRAC_PI_2,
@@ -2426,7 +2392,6 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // A directed half turn on two +z directions with side 2 turned.
         let mut ir = assembly_ir();
         let nodes = [angle_node(
             TURNED_SECOND_FLAG,
@@ -2441,8 +2406,6 @@ mod tests {
         let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
             panic!("joint operation expected")
         };
-        // The turned side states its negated, normalized direction, the way a
-        // plane connector states its turned normal.
         let JointConnector::Direction(second) = &joint.connectors[1] else {
             panic!("direction connector expected")
         };
@@ -2458,7 +2421,6 @@ mod tests {
             Some(UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit"))
         );
         assert!(design_errors(&ir).is_empty());
-        // A suppressed angle states no resolved direction.
         let mut ir = assembly_ir();
         let nodes = [angle_node(
             SUPPRESSED_FLAG,
@@ -2485,8 +2447,6 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // A mate on two plane copies whose axes are not unit: the cross
-        // product has length 6, and the reader normalizes it.
         let mut ir = assembly_ir();
         let first = plane_side_axes(1, [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]);
         let second = plane_side_axes(2, [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]);
@@ -2512,7 +2472,6 @@ mod tests {
             resolved.x_axis,
             UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("unit")
         );
-        // A line mate on non-unit directions projects concentric axes.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.0);
         node.sides = vec![
@@ -2559,8 +2518,6 @@ mod tests {
         let zero_direction = direction_side(1, [0.0, 0.0, 0.0]);
         let unit_direction = direction_side(2, [0.0, 0.0, 1.0]);
         let identity = Some(Transform::identity());
-        // A zero placed direction states no angle; every tolerance comparison
-        // against a NaN sense would otherwise pass.
         assert!(verify_directions(
             (&zero_direction, identity, false),
             (&unit_direction, identity, false),
@@ -2575,7 +2532,6 @@ mod tests {
             true,
         )
         .is_err());
-        // A zero placed plane normal states no sense and no offset.
         let flat = plane_side_axes(1, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
         let plane = plane_side(2);
         assert!(verify_planes(
@@ -2585,7 +2541,6 @@ mod tests {
             false
         )
         .is_err());
-        // A zero placed line direction states no parallel sense.
         let zero_line = ConstraintSide {
             geometry: GeometryCopy::Line {
                 point: [0.0, 0.0, 0.0],
@@ -2599,7 +2554,6 @@ mod tests {
             false
         )
         .is_err());
-        // A zero placed circle normal states no sense.
         let zero_circle = ConstraintSide {
             geometry: GeometryCopy::Circle {
                 centre: [0.0, 0.0, 0.0],
@@ -2633,8 +2587,6 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut ir = assembly_ir();
-        // The suppressed mate's planes have the same sense: its rule need not
-        // hold on the current placement.
         let nodes = [node(KIND_MATE, SUPPRESSED_FLAG, 0.0)];
         let mut losses = Vec::new();
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
@@ -2739,8 +2691,6 @@ mod tests {
 
     #[test]
     fn a_nested_path_composes_its_level_matrix() {
-        // The leaf plane sits 1 cm before the level shift, so the placed
-        // origins coincide and the turned mate holds with offset 0.
         let mut deep = plane_side(1);
         deep.path = vec![1, 9];
         deep.levels = Some(vec![x_shift_cm(1.0)]);
@@ -2769,8 +2719,6 @@ mod tests {
         };
         assert!(matches!(path.0[1].occurrence, StepRef::Native(_)));
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // A one-step path ignores a level matrix. Applying this shift would
-        // separate the planes and fail the mate.
         let mut shifted = plane_side(1);
         shifted.levels = Some(vec![x_shift_cm(5.0)]);
         let mut ignored = node(KIND_MATE, TURNED_SECOND_FLAG, 0.0);
@@ -2778,8 +2726,6 @@ mod tests {
         let (ir, losses) = project_nodes(&[ignored]);
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(ir.design.features.len(), 1);
-        // A longer path with no level matrices stays native, even when the
-        // occurrence transforms alone would satisfy the mate.
         let mut bare = plane_side(1);
         bare.path = vec![1, 9];
         bare.levels = None;
@@ -2822,8 +2768,6 @@ mod tests {
 
     #[test]
     fn a_longer_angle_path_uses_the_composed_placement() {
-        // A quarter turn about z takes +x to +y, so a stored angle of 0 holds
-        // only when the level matrix is applied.
         let mut held = angle_node(0, 0.0, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         held.sides[0].path = vec![1, 9];
         held.sides[0].levels = Some(vec![z_quarter_turn()]);
@@ -2849,7 +2793,6 @@ mod tests {
         };
         assert!(matches!(path.0[1].occurrence, StepRef::Native(_)));
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // The same turn against a second +x does not make a stored angle of 0.
         let mut missed = angle_node(0, 0.0, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
         missed.sides[0].path = vec![1, 9];
         missed.sides[0].levels = Some(vec![z_quarter_turn()]);
@@ -2859,7 +2802,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // An angle outside one half turn stays native on a longer path.
         let mut wide = angle_node(
             0,
             3.0 * std::f64::consts::FRAC_PI_2,
@@ -2905,7 +2847,6 @@ mod tests {
         assert_eq!(offset.z, Some(Dimension::Literal(Length::ZERO)));
         assert_eq!(offset.angle, Some(Dimension::Literal(Angle::default())));
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // A 1 cm level shift cancels a leaf origin of −1 cm.
         let mut deep = frame_side(vec![1, 9], [0.0, 0.0, -1.0]);
         deep.levels = Some(vec![CompactMatrix::try_from_rows(
             0x8421,
@@ -2926,7 +2867,6 @@ mod tests {
         let (ir, losses) = project_nodes(&[nested]);
         assert!(losses.is_empty(), "{losses:?}");
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // Origins 1 cm apart across x do not hold a zero separation.
         let apart = frame_node(
             KIND_RIGID,
             0.0,
@@ -2941,7 +2881,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // A quarter turn about z does not hold a rigid joint.
         let mut turned = frame_side(vec![2], [0.0, 0.0, 0.0]);
         turned.geometry = GeometryCopy::Frame {
             origin: [0.0, 0.0, 0.0],
@@ -2964,8 +2903,6 @@ mod tests {
 
     #[test]
     fn a_rotational_joint_states_the_signed_separation() {
-        // The first origin is 1 cm along the shared +z. Aligned frames state
-        // the second origin in the first frame, so the offset z is −10 mm.
         let node = frame_node(
             KIND_ROTATIONAL,
             1.0,
@@ -3022,7 +2959,6 @@ mod tests {
         assert_eq!(offset.z, None);
         assert_eq!(offset.angle, None);
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // A stored length is not the cylindrical separation.
         let stated = frame_node(
             KIND_CYLINDRICAL,
             5.0,
@@ -3122,7 +3058,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-operands-native"));
-        // An empty path charged path-native before the copy check.
         let mut rooted = frame_node(
             KIND_RIGID,
             0.0,
@@ -3158,8 +3093,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-kind-native"));
-        // The origins disagree with the stored length. Suppression skips that
-        // placement check and still states no resolved frame.
         let mut held = frame_node(
             KIND_ROTATIONAL,
             0.0,

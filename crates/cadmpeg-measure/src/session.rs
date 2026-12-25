@@ -2056,7 +2056,6 @@ mod tests {
         let carriers = |selection: Selection| {
             let mut rows = measurer.resolve_rows(&selection).unwrap();
             if selection.face_level() {
-                // Test carrier selection without shell witness expansion.
                 rows.needed_faces = rows.face_rows.clone();
             }
             measurer.procedural_carriers(&rows, &selection).unwrap()

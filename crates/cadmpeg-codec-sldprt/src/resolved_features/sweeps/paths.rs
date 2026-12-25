@@ -190,9 +190,6 @@ pub(super) fn planar(
             Some(ListedRecord::Curve { later: false, .. }) => {}
             _ => return None,
         }
-        // The record's own geometry from the point records of its sketch, with
-        // no chord test: the projection only scales, so it cannot move an arc's
-        // ends off its endpoint point records.
         let entity = off_chord_arc(
             &lane.native_payload,
             &lists,
@@ -283,8 +280,6 @@ pub(super) fn spatial(
         };
         let form = curve_form(payload, offset);
         let CurveForm::Line { start, end } = (match (form, sketch) {
-            // An unlisted primary point record is read through the point roster; any
-            // other unlisted selected record may be a path member, so the path stays native.
             (None, None) if record_selector(payload, offset)? & 15 == 4 => {
                 continue;
             }

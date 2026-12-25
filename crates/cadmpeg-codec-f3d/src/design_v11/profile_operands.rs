@@ -22,7 +22,6 @@ pub(super) fn charge(source: &mut Source<'_>) {
     if shown.is_some_and(|profile| !matches!(profile, DesignSelectedProfile::Sketch(_))) {
         return;
     }
-    // The profile of a swept scope without a shown one has its own charge.
     let swept = shown.is_none()
         && matches!(
             scope.payload(),

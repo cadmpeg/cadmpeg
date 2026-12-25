@@ -70,7 +70,6 @@ fn a_line_tail_reads_its_values_whatever_their_bytes() {
     let mut lead = vec![0; 62];
     lead.extend([1, 0, 0, 0, 0, 0, 0, 0, 0xe1, 0, 0, 0]);
     lead.extend([0; 12]);
-    // The first value opens with the bytes of a class tag.
     let first = f64::from_le_bytes([0x24, 0x80, 0xf2, 0x96, 0xc0, 0xb1, 0xaa, 0x3f]);
     let values = [first, -0.239, 0.017, 0.405, -0.391, 0.061, -0.918];
     let (bytes, end) = line(&lead, &values);

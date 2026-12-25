@@ -103,7 +103,6 @@ fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usiz
         if sources.variable_rows.is_empty() || !assigned(parameter) {
             return Some(parameter.row.index);
         }
-        // The table has one row for a name that two features assign.
         (uses.get(parameter.name.as_str()) == Some(&1))
             .then(|| sources.variable_rows.get(&parameter.name).copied())
             .flatten()

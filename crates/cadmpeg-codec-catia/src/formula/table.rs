@@ -70,8 +70,6 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
                 read.extend(table(self.ctx, record, &sheet, &columns, row, candidates)?);
             }
         }
-        // Several tables are several selectors, and no row of one of them is a
-        // configuration of the part.
         transfer.table = read.pop().filter(|_| bound == 1);
         if transfer.table.is_none() {
             transfer.unstated_table_count += bound;

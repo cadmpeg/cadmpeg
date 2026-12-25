@@ -335,11 +335,6 @@ fn the_declaration_is_recorded_verbatim_and_only_when_the_source_makes_one() {
 
 #[test]
 fn the_identity_row_never_reads_the_declaration_a_second_time() {
-    // Identity and declaration are different statements. `SW2019` is a
-    // SolidWorks release name and is recorded as one, and it classifies as
-    // `sldprt:unknown` because the row's discriminant is a usable numeric
-    // declaration. A consumer that joins the two gets the wrong answer for
-    // exactly the files whose declarations are wrong.
     let matched = SldprtDialect::classify(Some("SW2019"));
 
     assert_eq!(matched.declared()[DECLARED_SW_VERSION], "SW2019");
@@ -348,10 +343,6 @@ fn the_identity_row_never_reads_the_declaration_a_second_time() {
 
 #[test]
 fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
-    // The biconditional the decode policy requires. `host_loss` reads the
-    // admission the report carries rather than reclassifying, so this holds
-    // structurally; the test states the contract and fails if either side is
-    // ever given its own predicate.
     let charged = SldprtLossCode::SourceDialectUnverified
         .note(String::new())
         .code;
@@ -375,12 +366,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
 
 #[test]
 fn the_versioned_rows_verify_a_declaration_and_the_residual_row_cannot() {
-    // Admission verifies a *declared* identity. A part declaring 11999 or
-    // 12000 is read with the padding its own declaration selects, so it is
-    // `Admitted`. A part declaring nothing usable has no declaration to verify
-    // against, so it is `Residual`: read without any declared grammar. The
-    // residual fallback does not claim another row's strategy.
-    // The pair (`sldprt:unknown`, `Admitted`) must be unreachable.
     for case in CASES {
         let matched = SldprtDialect::classify(case.declaration);
         let context = format!("swVersion {:?}", case.declaration);
@@ -402,9 +387,6 @@ fn the_versioned_rows_verify_a_declaration_and_the_residual_row_cannot() {
 
 #[test]
 fn the_unverified_note_records_the_declaration_that_failed_to_verify() {
-    // A declaration the padding rule cannot use is named in the note; an
-    // absent one is described as absent. The two are different states and a
-    // reader must be able to tell them apart.
     let named = host_loss(&SldprtDialect::classify(Some("SW2019")), &[])
         .expect("a non-numeric declaration is unverified");
     assert!(
@@ -442,9 +424,6 @@ fn a_declaration_in_a_given_up_section_is_not_reported_absent() {
 
 #[test]
 fn classification_is_total_over_the_padding_rule() {
-    // B4: every outcome of the discriminant reaches a declared row, and the
-    // rows are disjoint. `from_declaration` is a total function of
-    // `form_code_padding`, whose three outcomes are the three rows.
     let reached = CASES
         .iter()
         .map(|case| SldprtDialect::from_declaration(case.declaration))
@@ -465,9 +444,6 @@ fn classification_is_total_over_the_padding_rule() {
 
 #[test]
 fn the_scan_read_and_the_report_classify_the_same_declaration() {
-    // `classify_scan` reads through `container::declared_sw_version`.
-    // This checks the report wiring end to end over a real container rather
-    // than the identity of two expressions.
     for declaration in ["11999", "12000", "SW2019"] {
         let bytes = container_declaring(declaration);
         let scan = scan(&bytes);

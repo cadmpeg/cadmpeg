@@ -312,7 +312,6 @@ fn read_kinds(
         let Some(versions) = tables.at(position, want, history, cached) else {
             continue;
         };
-        // The subtype table of an archive is built once.
         if kinds.len() >= MAX_HISTORY_BODIES
             || !work.charge_by(work_units(versions.len()))
             || (archives.insert(want.source) && !work.charge_by(work_units(archive.0.len())))

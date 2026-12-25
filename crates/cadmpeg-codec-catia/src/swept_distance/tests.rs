@@ -108,7 +108,6 @@ fn a_revolution_holds_the_points_of_its_turned_profile() {
         point([0.0, 0.0, 0.0]),
         UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit axis"),
     );
-    // The parabola states the radius 2 + 4t(1 - t) at the height 2t.
     let t = 0.3;
     let radius = 2.0 + 4.0 * t * (1.0 - t);
     let (sine, cosine) = 2.5_f64.sin_cos();

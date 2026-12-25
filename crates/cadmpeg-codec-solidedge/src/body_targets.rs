@@ -123,7 +123,6 @@ fn effect(entry: &Listed) -> BodyEffect {
     }
     match &entry.kind {
         Kind::Folder(_) => BodyEffect::None,
-        // A construction surface or curve is not a design body.
         Kind::Construction(Some(name))
             if matches!(name.as_str(), EXTRUDE_FUNCTION | INTERSECTION_FUNCTION) =>
         {
@@ -141,7 +140,6 @@ fn effect(entry: &Listed) -> BodyEffect {
             | "JMMultiSweepProtrusionFunction"
             | "JMHelixProtrusionFunction"
             | "JMLoftedProtrusionFunction" => BodyEffect::MayMergeOrRemove,
-            // A design body can have separate regions, so a cut adds no design body.
             "JMCutoutFunction"
             | "JMRevolvedCutoutFunction"
             | crate::features::SHEET_CUTOUT_FUNCTION

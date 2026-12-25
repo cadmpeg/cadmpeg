@@ -383,8 +383,6 @@ pub(crate) fn imploded_literals(bytes: &[u8]) -> Vec<u8> {
         put(0, 1);
         put(u32::from(byte), 8);
     }
-    // A copy flag, length symbol 15 (canonical code 1111111, stored
-    // inverted) and the extra bits 255: the end length 519.
     put(1, 1);
     put(0, 7);
     put(255, 8);

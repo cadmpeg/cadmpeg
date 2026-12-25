@@ -44,8 +44,6 @@ fn setbacks(ir: &Value, set: &Value, normals: [[f64; 3]; 2]) -> [Vector3; 2] {
     };
     let along = (vector(end) - vector(start)).unit().expect("a direction");
     let [one, other] = normals.map(|[x, y, z]| Vector3::new(x, y, z).unit().expect("a normal"));
-    // The material is on the left of a coedge seen from outside, and each face
-    // of a convex edge lies behind the other.
     let (with, against) = if one.cross(along).dot(other) < 0.0 {
         (one, other)
     } else {

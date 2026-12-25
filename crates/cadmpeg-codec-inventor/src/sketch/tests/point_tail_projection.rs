@@ -93,7 +93,6 @@ fn assert_closed_square(projected: &SketchProjection, inventory: &SketchInventor
 
 #[test]
 fn a_paired_point_on_two_lines_is_coincident_with_each() {
-    // Scalars 0.25 and 0.75 are not the endpoint parameters 0 and 1.
     let inventory = paired_on_square([0x8000_0008, 0x8000_000b]);
     let projected = projection(&inventory);
     assert_closed_square(&projected, &inventory);

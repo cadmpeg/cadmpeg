@@ -137,7 +137,6 @@ fn sweep_guide_rail_slot_is_retained() {
         partial.rail.map(|record| record.identity.record_ordinal),
         Some(5)
     );
-    // A rail slot that selects no zero-control profile selection refuses.
     let mut changed = properties;
     prop_mut(&mut changed, 5).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::ProfileSelection {
@@ -151,13 +150,10 @@ fn sweep_guide_rail_slot_is_retained() {
 #[test]
 fn sweep_refuses_changed_slots_and_selections() {
     let (source, properties) = sweep_fixture();
-    // A non-null slot outside the operand slots keeps the sweep native.
     let slotted = test_feature(20, 16, &[(0, 0), (1, 2), (2, 1), (6, 4), (15, 4)]);
     assert!(sweep_operands(&slotted, lookup(&properties)).is_none());
-    // A short property vector keeps the sweep native.
     let short = test_feature(20, 15, &[(0, 0), (1, 2), (2, 1), (14, 4)]);
     assert!(sweep_operands(&short, lookup(&properties)).is_none());
-    // A result collection without one body keeps the sweep native.
     let mut changed = properties;
     prop_mut(&mut changed, 4).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::References {
@@ -166,7 +162,6 @@ fn sweep_refuses_changed_slots_and_selections() {
         }
     });
     assert!(sweep_operands(&source, lookup(&changed)).is_none());
-    // A boundary patch without a profile selection keeps the sweep native.
     let mut changed = sweep_fixture().1;
     prop_mut(&mut changed, 0).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::References {
@@ -175,7 +170,6 @@ fn sweep_refuses_changed_slots_and_selections() {
         }
     });
     assert!(sweep_operands(&source, lookup(&changed)).is_none());
-    // A path slot that selects no zero-control profile selection refuses.
     let mut changed = sweep_fixture().1;
     prop_mut(&mut changed, 2).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::ProfileSelection {

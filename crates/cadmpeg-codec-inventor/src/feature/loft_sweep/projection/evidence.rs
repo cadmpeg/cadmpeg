@@ -152,10 +152,6 @@ fn owned_faces_in(
             continue;
         };
         if attribute.name == LEGACY_SWEEP_CLASS {
-            // A malformed record that does not name this generator first
-            // leaves its face unowned, so one bad record elsewhere does not
-            // stop the check. A record that names the generator first but
-            // lacks the owned form refuses the sweep.
             match legacy_name_tail(&attribute.values, generator) {
                 LegacyOwner::Generator(tail) => {
                     if names
@@ -429,8 +425,6 @@ pub(in crate::feature::loft_sweep) fn sweep_partition(
     let normal = plane.1.unit()?;
     let in_plane =
         |point: Point3| point.vector_from(plane.0).dot(normal).abs() <= EPS_SWEEP_PATH_MM;
-    // Both ends lie in the plane when the path leaves it and comes back; the
-    // faces then say which end is the start.
     [
         (in_plane(path.first()?.from), false),
         (in_plane(path.last()?.to), true),
@@ -476,14 +470,11 @@ fn partition_from(
     end: Transform,
 ) -> Option<()> {
     let new_body = op == BodyBoolean::NewBody;
-    // The section lists every edge; an edge cut by other curves repeats its
-    // name.
     let names = section
         .iter()
         .map(|(name, _)| name)
         .collect::<HashSet<_>>()
         .len();
-    // A cut or join leaves faces of the bodies it works on in the result.
     let faces = sweep_faces(ir, generator, !new_body)?;
     let mut caps: Vec<(i64, &PlaneSurface)> = Vec::new();
     let mut pairs = HashSet::new();
@@ -518,8 +509,6 @@ fn partition_from(
     if pairs.is_empty() {
         return None;
     }
-    // A cap holds the section when its plane is the plane of the moved
-    // section: parallel to the moved section normal and through every edge.
     let holds = |pose: Transform, plane: &PlaneSurface| {
         let edges = section
             .iter()
@@ -539,8 +528,6 @@ fn partition_from(
     {
         return None;
     }
-    // A cut or join splits and merges faces, so it can own several faces
-    // for one pair or cap role. A new body owns each exactly once.
     if new_body
         && (repeated
             || caps.len() != 2
@@ -688,7 +675,6 @@ fn on_cone_about(cone: &ConeSurface, pivot: Point3, axis: Vector3, ends: [Point3
         let radial = distance_to_line(*end, pivot, axis);
         (radial - (cone.radius().get() + height * slope)).abs() <= EPS_SWEEP_PATH_MM
     });
-    // The radius is zero at the apex height below the origin.
     let apex = cone.origin().get().translated(
         cone_axis.scale(1.0 / cone_axis.norm()),
         -cone.radius().get() / slope,
@@ -1049,8 +1035,6 @@ fn loft_owned_consistent(
                 _ => false,
             }
         } else if name == LEGACY_CAP_CLASS || name == LEGACY_SIDE_CLASS {
-            // `legacy_owned_faces` refuses the whole loft for a legacy
-            // attribute of another form, so the screen does too.
             let Some(record) = legacy_record(&attribute.values) else {
                 return false;
             };
@@ -1632,9 +1616,6 @@ fn unconstrained_loft(
 ) -> bool {
     use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
 
-    // The section members state the constraints of both layouts. Only the
-    // legacy record also holds a mode and a bridge. The closure of a revision
-    // record is that of its sections, so it constrains nothing.
     if let LoftLayout::Legacy {
         closures,
         mode,

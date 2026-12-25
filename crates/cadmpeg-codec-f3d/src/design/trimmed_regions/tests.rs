@@ -74,8 +74,6 @@ fn the_tolerance_of_the_document_cuts_what_the_neutral_one_leaves_whole() {
 
 #[test]
 fn the_neutral_tolerance_comes_first() {
-    // At the coarser tolerance `short` cuts the bottom too, and the bottom use
-    // is two of its three pieces.
     let mut entities = square(0.0);
     entities.push(line("short", (7.0, 10.0), (7.0, 6.0e-5)));
     let right_half = [
@@ -98,7 +96,6 @@ fn the_neutral_tolerance_comes_first() {
 
 #[test]
 fn a_clockwise_arc_bounds_the_side_that_it_runs_along() {
-    // The arc runs from (1, 0) through (0, -1) to (-1, 0).
     let arc = SketchGeometry::arc(
         Point2::new(0.0, 0.0),
         Length::new(1.0).unwrap(),
@@ -119,7 +116,6 @@ fn a_clockwise_arc_bounds_the_side_that_it_runs_along() {
         .iter()
         .map(|usage| (usage.entity.clone(), usage.reversed))
         .collect::<Vec<_>>();
-    // Counterclockwise: along the neutral arc, then back along the chord.
     assert_eq!(uses.len(), 2);
     assert!(uses.contains(&(id("arc"), Some(false))));
     assert!(uses.contains(&(id("chord"), Some(true))));

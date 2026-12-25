@@ -370,8 +370,6 @@ impl HomogeneousSpline {
     fn cut(&self, [lo, hi]: [f64; 2]) -> Option<Self> {
         let degree = index_from_u32(self.degree);
         let last = self.poles.len() - 1;
-        // Only the spans that the range meets take part in the insertion. At a
-        // full knot they are the ones inside the range.
         let from = (self.knots.partition_point(|knot| *knot <= lo) - 1).clamp(degree, last);
         let to = (self.knots.partition_point(|knot| *knot < hi) - 1).clamp(degree, last);
         let mut part = BezierWorkingSpline {
@@ -470,7 +468,6 @@ impl HomogeneousSpline {
             return None;
         }
         let degree = index_from_u32(self.degree);
-        // A spline of degree zero has no pole at its ends to share.
         let shared = usize::from(degree > 0);
         self.knots.truncate(self.knots.len() - shared);
         self.knots.extend_from_slice(&next.knots[degree + 1..]);
@@ -621,8 +618,6 @@ impl NurbsSurface {
                 Some((self.pole(u, v)?.get(), weight))
             })
         }));
-        // Each cut takes the lines of one parameter and gives them back as the
-        // columns of the next grid, so two passes keep the order of the grid.
         let mut cut = |width: usize,
                        degree: u32,
                        knots: &KnotVector,

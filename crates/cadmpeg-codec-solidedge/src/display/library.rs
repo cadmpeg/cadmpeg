@@ -394,12 +394,10 @@ pub(crate) fn synthetic_face_style(
         out.extend_from_slice(&24u32.to_le_bytes());
         out.extend_from_slice(&[0u8; 24]);
     }
-    // common 96 bytes
     out.extend_from_slice(&4u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&COMMON_SIG);
     out.extend_from_slice(&[0u8; 76]);
-    // one counted trailing block then 0xED
     out.extend_from_slice(&4u32.to_le_bytes());
     out.extend_from_slice(&[1, 2, 3, 4]);
     out.push(RECORD_END);
@@ -471,7 +469,6 @@ mod tests {
     #[test]
     fn parses_view_style_v2_with_counted_block_and_no_env_slot() {
         let mut out = synthetic_view_style(0x8000_000d, false);
-        // Upgrade version byte to 2 and append a 388-byte counted block before 0xED.
         out[2] = 2;
         out.pop();
         out.extend_from_slice(&388u32.to_le_bytes());

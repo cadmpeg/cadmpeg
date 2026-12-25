@@ -1337,7 +1337,6 @@ impl PmiAnnotation {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_magnitude, PmiMagnitude, "magnitude");
 cadmpeg_core::named_optional_field!(deserialize_defined_unit, PmiValue, "defined_unit");
 cadmpeg_core::named_optional_field!(

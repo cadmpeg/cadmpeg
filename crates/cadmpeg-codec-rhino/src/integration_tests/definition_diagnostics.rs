@@ -100,7 +100,6 @@ fn definition_record(
     for coordinate in [0.0_f64, 0.0, 0.0, 1.0, 2.0, 3.0] {
         tail.extend(coordinate.to_le_bytes());
     }
-    // The member-array presence is a Boolean. 2 fails after unit admission.
     tail.push(if malformed_tail { 2 } else { 0 });
     tail.push(0); // no linked-type payload
     let mut direct = versions.clone();
@@ -111,7 +110,6 @@ fn definition_record(
     payload.extend(kind);
     payload.extend(units);
     payload.extend(tail);
-    // Parent checksums cover only parent-level bytes, independently assembled here.
     payload.extend(crc32fast::hash(&direct).to_le_bytes());
     let definition = bytes::long_chunk(archive, 0x4000_8000, &payload);
     let mut class_data = definition;

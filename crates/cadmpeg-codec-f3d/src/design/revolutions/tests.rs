@@ -242,7 +242,6 @@ fn an_axis_whose_profile_shows_no_side_has_an_assumed_direction() {
         let selection = drawn(places, named);
         let profile = native(&selection);
         assert_eq!(directed(&quarter(), selection, profile), expected);
-        // The selection names its sketch where no profile is bound.
         assert_eq!(directed(&quarter(), drawn(places, named), None), expected);
     }
     let selected = (Some(axis_value(1.0)), Some(DesignAxisSense::SelectedLine));
@@ -326,7 +325,6 @@ fn an_entity_selection_of_a_curve_in_two_loops_directs_the_axis() {
         let read = directed_by(&quarter(), shared(places), None, &picks);
         assert_eq!(read, (Some(axis_value(y)), Some(sense)), "{places:?}");
     }
-    // The selections name no Sketch, or two.
     let selected = (Some(axis_value(1.0)), Some(DesignAxisSense::SelectedLine));
     for picks in [vec![picked(43, 1)], vec![picked(42, 1), picked(43, 1)]] {
         let read = directed_by(&quarter(), shared(&[2.0, 3.0]), None, &picks);
@@ -406,7 +404,6 @@ fn a_trimmed_profile_is_on_the_side_of_its_own_parts() {
     ];
     assert_eq!(oriented_by(&quarter, &triangle), positive);
 
-    // The whole circle and the whole arc of a profile that no curve cuts.
     assert_eq!(oriented_by(&quarter, &[(circle(-6.0), None)]), negative);
     let half_disc = [
         (arc(-FRAC_PI_2, FRAC_PI_2), None),

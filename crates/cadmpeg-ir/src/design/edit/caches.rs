@@ -608,7 +608,6 @@ impl CadIr {
     fn recompute_overrides(&mut self, targets: &BTreeSet<ParameterId>) {
         let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
         let position = first_places(&self.design.configurations, |record| &record.id);
-        // Settling changes no parent, so each chain keeps its places.
         let mut order: Vec<(usize, usize, Option<Vec<usize>>)> = Vec::new();
         for (at, configuration) in self.design.configurations.iter().enumerate() {
             let chain = self.design.configuration_chain(&configuration.id).ok();

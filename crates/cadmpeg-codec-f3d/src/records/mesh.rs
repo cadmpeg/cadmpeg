@@ -396,7 +396,6 @@ impl DesignMeshTextureTable {
             + u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN)
             + MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64_from_index(self.resources.len())
     }
-    // Output cardinalities are bounded by already-materialized input vectors.
     fn from_wire(
         record: DesignMeshRecordIdentity,
         flags_count_offset: u64,
@@ -2658,7 +2657,6 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
 
 #[cfg(test)]
 impl From<DesignMeshFeature> for DesignMeshFeatureWire {
-    // Output cardinalities are bounded by already-materialized input vectors.
     #[allow(clippy::disallowed_methods)]
     fn from(value: DesignMeshFeature) -> Self {
         let mut body_record_indices = Vec::with_capacity(value.bodies.len());

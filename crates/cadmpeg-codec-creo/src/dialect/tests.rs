@@ -227,8 +227,6 @@ fn each_container_classifies_into_the_row_its_discriminants_match() {
 
 #[test]
 fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
-    // Over the closed `Layout` enum, not only over the synthetic containers:
-    // the biconditional is a property of the predicate, and both facts read it.
     for layout in [
         Layout::Nd,
         Layout::Depdb,
@@ -290,9 +288,6 @@ fn malformed_depdb_loss_does_not_deny_present_nd_evidence() {
 
 #[test]
 fn the_totality_row_never_carries_a_verified_admission() {
-    // `creo:unknown` states that no layout discriminant matched. A document
-    // there necessarily skipped every layout-specific decode gate, so the pair
-    // (unknown, Admitted) must be unreachable.
     for case in cases() {
         let bytes = (case.bytes)();
         let scan = scan_bytes_ok(bytes.as_slice());
@@ -308,9 +303,6 @@ fn the_totality_row_never_carries_a_verified_admission() {
 
 #[test]
 fn the_layout_token_vocabulary_is_not_the_registry_vocabulary() {
-    // The inspect note is pinned on `Layout::token`; the registry ids are
-    // pinned here. They are separate contracts and neither may be derived from
-    // the other by string surgery.
     for layout in [
         Layout::Nd,
         Layout::Depdb,

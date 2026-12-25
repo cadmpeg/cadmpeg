@@ -60,8 +60,6 @@ pub(super) fn cyl_spl_sur(
     // final surface cache is the last surface block in the scope.
     if matches!(cur.peek(), Some(Token::Long(_))) {
         let revision = PositiveI64::new(cur.take_long()?)?;
-        // Sense flag of the embedded directrix curve. It is the carrier's
-        // whole boolean run, so it travels in the revision form's `flags`.
         let directrix_start = cur.pos();
         let directrix_sense = if matches!(cur.peek(), Some(Token::True | Token::False)) {
             matches!(cur.peek(), Some(Token::True))
@@ -289,7 +287,6 @@ fn read_rolling_ball_side(
         propagate_resource!(read_rolling_ball_curve(cur, caches)?).map(Some)
     };
     let mut pcurve = nullable_embedded_pcurve(cur)?.value();
-    // The primary pcurve is the contact track in the support chart.
     if let Some(pcurve) = &mut pcurve {
         chart.normalize(pcurve)?;
     }
@@ -545,7 +542,6 @@ fn blend_head(
 }
 
 pub(super) fn rolling_ball_third_side(cur: &mut Cur<'_>) -> Option<EmbeddedRollingBallThirdSide> {
-    // A third side starts with the fields of a G2 side.
     let EmbeddedG2Side {
         label,
         surface,
@@ -628,10 +624,6 @@ fn variable_blend_value(
             parameters: [cur.take_f64()?, cur.take_f64()?],
             radii: [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
         },
-        // The payload is the law-domain parameter range and one offset, so the
-        // second field is a parameter and only the third is a length. The
-        // sub-discriminator selects no layout here; it is still read and written
-        // as the format stores it, and no value outside `0` and `1` is defined.
         "edge_offset" => VariableBlendValuePayload::EdgeOffset {
             discriminator: EdgeOffsetDiscriminator::from_code(discriminator)?,
             scalars: [cur.take_f64()?, cur.take_f64()?],
@@ -800,8 +792,6 @@ pub(super) fn var_blend_spl_sur(
     } else {
         cadmpeg_ir::geometry::variable_blends::VariableBlendRadii::Single { value: first_value }
     };
-    // The cross-section clause follows the complete one- or two-radius law
-    // sequence. An absent enum is the elided circular default.
     let cross_section = if matches!(cur.peek(), Some(Token::Enum(_))) {
         let selector = cur.take_enum()?;
         match selector {
@@ -986,22 +976,17 @@ fn zero_revision_variable_blend(
     cur.take_optional_range_value()?;
     cur.take_optional_range_value()?;
     take_idents(cur, "null_curve", 4)?;
-    // Signed offsets would displace the supports; the neutral law has no field
-    // for them.
     (cur.take_f64()? == 0.0 && cur.take_f64()? == 0.0).then_some(())?;
-    // One radius law.
     (cur.take_enum()? == 0).then_some(())?;
     take_idents(cur, "two_ends", 1)?;
     cur.take_enum()?;
     let [t0, t1] = [cur.take_f64()?, cur.take_f64()?];
     let radius_offsets = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
     (t0 < t1 && radius_offsets.iter().all(|radius| *radius > 0.0)).then_some(())?;
-    // Circular cross-section.
     (cur.take_enum()? == 0).then_some(())?;
     for _ in 0..4 {
         cur.take_optional_range_value()?;
     }
-    // A zero approximation flag marks the solved surface as stale.
     (cur.take_long()? != 0).then_some(())?;
     cur.take_f64()?;
     cur.take_f64()?;
@@ -1137,8 +1122,6 @@ fn vertex_blend_boundary(cur: &mut Cur<'_>) -> Option<EmbeddedVertexBlendBoundar
     };
     Some(EmbeddedVertexBlendBoundary {
         boundary_type,
-        // The magic item is a unit direction or the zero vector, not a
-        // length-bearing location, so it takes no unit conversion.
         magic: Vector3::new(magic[0], magic[1], magic[2]),
         u_smoothing,
         v_smoothing,
@@ -1227,8 +1210,6 @@ fn revision_vertex_blend_boundary(
     };
     Some(Ok(EmbeddedVertexBlendBoundary {
         boundary_type,
-        // The magic item is a unit direction or the zero vector, not a
-        // length-bearing location, so it takes no unit conversion.
         magic: Vector3::new(magic[0], magic[1], magic[2]),
         u_smoothing,
         v_smoothing,
@@ -1598,7 +1579,6 @@ mod variable_blend_value_tests {
         text(&mut bytes, "fixed_width");
         integer(&mut bytes, 0x15, 0);
         bytes.push(0x0a);
-        // Distinct parameter-range bounds and a distinct chamfer width.
         for value in [0.5, 3.5, 0.1905] {
             double(&mut bytes, value);
         }
@@ -1624,7 +1604,6 @@ mod variable_blend_value_tests {
         bytes.push(flag);
         double(&mut bytes, 0.0);
         double(&mut bytes, 1.0);
-        // Minimal degree-1 BS2 function block.
         bytes.push(0x0d);
         bytes.push(4);
         bytes.extend_from_slice(b"nubs");
@@ -1662,7 +1641,6 @@ mod variable_blend_value_tests {
     #[test]
     fn decodes_generated_enum_tagged_interp_counts() {
         let bytes = interp_value_bytes(|bytes| {
-            // Enum-tagged extension enum, then the radius-point count.
             integer(bytes, 0x15, 2);
             integer(bytes, 0x04, 1);
             double(bytes, 0.5);
@@ -1671,9 +1649,6 @@ mod variable_blend_value_tests {
             double(bytes, 1.0);
         });
         let (decoded, pos, len) = decode_value(&bytes);
-        // The value ends at the last radius point. A following enum belongs to
-        // the enclosing record's cross-section clause, so it must be left
-        // unconsumed.
         assert_eq!(pos, len - 1);
         let VariableBlendValuePayload::Interpolated {
             enum_count,
@@ -1704,7 +1679,6 @@ mod variable_blend_value_tests {
     #[test]
     fn decodes_interp_point_with_unset_derivatives() {
         let bytes = interp_value_bytes(|bytes| {
-            // One interpolation control whose two derivatives are unset.
             integer(bytes, 0x15, 1);
             integer(bytes, 0x04, 1);
             double(bytes, 0.5);
@@ -1713,7 +1687,6 @@ mod variable_blend_value_tests {
             double(bytes, UNSET_VARIABLE_BLEND_TANGENT);
         });
         let (decoded, pos, len) = decode_value(&bytes);
-        // The enclosing record's cross-section enum, left unconsumed.
         assert_eq!(pos, len - 1);
         let VariableBlendValuePayload::Interpolated { points, .. } = decoded.payload else {
             panic!("expected interpolated payload")
@@ -1727,7 +1700,6 @@ mod variable_blend_value_tests {
         if let Some(value) = terminal {
             double(&mut bytes, value);
         }
-        // The enclosing record's cross-section enum, left unconsumed.
         integer(&mut bytes, 0x15, 0);
         bytes
     }
@@ -1919,7 +1891,6 @@ mod variable_blend_value_tests {
     #[test]
     fn truncated_or_inconsistent_zero_revision_blend_stays_undecoded() {
         let whole = zero_revision_tokens();
-        // Each cut drops at least one token before the closing marker.
         for length in 3..whole.len() - 1 {
             let mut cut = whole[..length].to_vec();
             cut.push(Token::SubtypeClose);
@@ -1927,8 +1898,6 @@ mod variable_blend_value_tests {
         }
         let position = |wanted: &Token| whole.iter().position(|token| token == wanted).unwrap();
         for (at, replacement) in [
-            // A stale solved surface, a second radius law, a nonzero offset,
-            // and a descending law interval.
             (position(&Token::Double(0.02)) - 1, Token::Long(0)),
             (
                 position(&Token::Ident("two_ends".into())) - 1,

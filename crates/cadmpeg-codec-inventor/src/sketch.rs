@@ -1389,7 +1389,6 @@ fn edge_prefix(
             cursor.u32("edge list gate 1")?,
         ];
         match gate {
-            // A closed gate stores no auxiliary list.
             [0, 0] => return close_edge_prefix(cursor, fixed_tail, field, points, auxiliary),
             [1, 0] => {}
             _ => {
@@ -1880,8 +1879,6 @@ pub(crate) fn project(
             record,
         )
     }));
-    // Projection links join a curve record to the source index of the edge
-    // naming selector that names the model edge the curve was projected from.
     let projection_links = unique_index(inventory.projection_links.iter().filter_map(|record| {
         let ordinal = record.curve.index().checked_sub(1)?;
         Some(((record.identity.segment_token.as_str(), ordinal), record))
@@ -1905,7 +1902,6 @@ pub(crate) fn project(
         let token = entity.identity.segment_token.as_str();
         let key = (token, entity.identity.record_ordinal);
         let link = projection_links.get(&key).and_then(Option::as_ref)?;
-        // The kind code names the curve's record type.
         if Some(link.kind) != projection::kind_code(&entity.identity.type_id) {
             return None;
         }
@@ -1913,8 +1909,6 @@ pub(crate) fn project(
         let item = edge_items
             .get(&(token, item_ordinal))
             .and_then(Option::as_ref)?;
-        // An explicit edge item lists one selector source index, carries the
-        // index value -1, and ends with the value 0.
         if item.index_value != -1 || item.value != 0 {
             return None;
         }
@@ -2133,7 +2127,6 @@ pub(crate) fn project(
         match line_decision(entity) {
             read::LineDecision::Project => {}
             read::LineDecision::CarrierConflict => {
-                // The line stays native: no neutral geometry and no guessed line.
                 unresolved_entities += 1;
                 if let Some(id) = sketch_id(sketch) {
                     carrier_conflicts.push(id);
@@ -2633,9 +2626,6 @@ pub(crate) fn exclude_face_placed(
         .filter(|entity| face_ids.contains(&entity.sketch))
         .filter_map(|entity| entity.native_ref.clone())
         .collect();
-    // A projection link of an excluded curve names a source edge that does
-    // not resolve; the curve stays native with its sketch instead of
-    // projecting as free geometry, so the generic count gives the curve back.
     let resolved: HashSet<&str> = reads
         .projected_edges
         .iter()
@@ -3109,7 +3099,6 @@ fn native_fallback(
         })
         .collect::<Option<Vec<_>>>()?;
     let flags = match &constraint.kind {
-        // The angle relation carries its flags in the kind word.
         PmDcSketchConstraintKind::Angle { flags, .. } => u64::from(*flags),
         _ => u64::from(constraint.header.content.flags),
     };
@@ -3241,8 +3230,6 @@ fn project_constraint(
     let maps_ok = constraint_maps_supported(constraint);
     let parameter_ok = !dimension_parameter_unresolved(constraint, parameters);
     if !maps_ok || !parameter_ok {
-        // Group relations and circle parameters state no operands a native
-        // relation could carry; they keep their refusal.
         if matches!(
             constraint.kind,
             PmDcSketchConstraintKind::CircleParameter { .. }
@@ -3346,7 +3333,6 @@ fn project_constraint(
             second,
             extension,
         } => {
-            // The solver hint locates the tangency; it does not change the relation.
             let members = [resolve(first)?, resolve(second)?];
             (
                 read::RelationDecision::Tangent([members[0].id.clone(), members[1].id.clone()]),
@@ -3890,7 +3876,6 @@ fn read_placed_geometry(
                 (CurveEnds::Bounded(start, end), CIRCLE_STATE_ARC) => {
                     let start = resolve_point(token, start.index())?;
                     let end = resolve_point(token, end.index())?;
-                    // A mirror reverses the arc's counterclockwise sense.
                     let (start, end) = if placement.mirrored() {
                         (end, start)
                     } else {
@@ -3941,7 +3926,6 @@ fn read_placed_geometry(
                 };
                 let start = resolve_point(token, start.index())?;
                 let end = resolve_point(token, end.index())?;
-                // A mirror reverses the arc's counterclockwise sense.
                 let (start, end) = if placement.mirrored() {
                     (end, start)
                 } else {
@@ -4078,11 +4062,6 @@ fn line_carrier_matches(
     if parallel_error > EPS_SKETCH_LINE_CARRIER_MATCHES_E10 {
         return false;
     }
-    // A parallel span whose endpoints lie inside the kernel linear tolerance,
-    // and closer than the span is long, is the same segment as the carrier.
-    // The scale-free ratio below rejects that segment when the span is short
-    // relative to a still-tiny offset, and it rejects a parallel copy
-    // displaced by its own length at every scale.
     if endpoints_lie_on_carrier(origin, direction, start, end) {
         return true;
     }
@@ -5113,8 +5092,6 @@ pub(crate) mod tests {
 
     #[test]
     fn parses_newer_segment_version_entity_forms() {
-        // A version 29 point: a u32 after the flags, two stamps, and a link
-        // list after the association list.
         let mut point = content_at(4, 29, &[-1, 2908]);
         point.extend_from_slice(&0u32.to_le_bytes());
         point.extend_from_slice(&0x8000_0003u32.to_le_bytes());
@@ -5139,7 +5116,6 @@ pub(crate) mod tests {
                 if links.references().iter().map(|value| value.index()).collect::<Vec<_>>() == [6]
         ));
 
-        // A version 25 line whose closed gate stores no auxiliary list.
         let line = |gate: [u32; 2]| {
             let mut bytes = content_at(7, 25, &[-1, 2502]);
             bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -5165,7 +5141,6 @@ pub(crate) mod tests {
             assert!(parse_entity(SketchEntityTag::Line, source, 25).is_err());
         });
 
-        // A version 25 circle whose closed gate stores no auxiliary list.
         let mut circle = content_at(8, 25, &[-1, 2502]);
         circle.extend_from_slice(&0u32.to_le_bytes());
         circle.extend_from_slice(&0x8000_0003u32.to_le_bytes());
@@ -5183,7 +5158,6 @@ pub(crate) mod tests {
                 if auxiliary.is_empty() && radius.get() == 2.5
         ));
 
-        // A version 23 entity stores one stamp; a stamp below -1 is refused.
         let one_stamp = |stamp: i32| {
             let mut bytes = content_at(7, 23, &[stamp]);
             bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -5203,7 +5177,6 @@ pub(crate) mod tests {
             assert!(parse_entity(SketchEntityTag::Line, source, 23).is_err());
         });
 
-        // From version 28 the u32 after the flags is 0.
         let mut extended = content_at(4, 29, &[-1, 2908]);
         extended[14..18].copy_from_slice(&1u32.to_le_bytes());
         extended.extend_from_slice(&0u32.to_le_bytes());
@@ -5461,8 +5434,6 @@ pub(crate) mod tests {
             PmDcSketchEntityKind::Polygon { reference, value: 0 } if reference.index() == 4
         ));
 
-        // A block instance with a translation-only 3-by-3 placement, a member
-        // link, and the block group, which has no parameter reference.
         let mut instance = entity_prefix(8, 3, 0);
         instance.extend(references(&[30, 10]));
         instance.extend_from_slice(&0x0111u16.to_le_bytes());
@@ -5774,7 +5745,6 @@ pub(crate) mod tests {
         mapped_constraint.extend_from_slice(&0x3000u16.to_le_bytes());
         mapped_constraint.extend_from_slice(&1u32.to_le_bytes());
         mapped_constraint.extend_from_slice(&[0; 8]);
-        // The scalar-map key is not an operand, so the map is not a solver hint.
         mapped_constraint.extend_from_slice(&6u32.to_le_bytes());
         mapped_constraint.extend_from_slice(&0.5f64.to_le_bytes());
         mapped_constraint.extend(list(6, &[]));
@@ -5878,7 +5848,6 @@ pub(crate) mod tests {
             )
         })
         .collect();
-        // The origin is the midpoint of the closing line.
         let mut midpoint = constraint_header(8, 0);
         midpoint.extend_from_slice(&(0x8000_0000u32 | 7).to_le_bytes());
         midpoint.extend_from_slice(&(0x8000_0000u32 | 4).to_le_bytes());
@@ -5997,7 +5966,6 @@ pub(crate) mod tests {
             cadmpeg_ir::identity_key!("segment"),
             2,
         );
-        // A quarter turn counterclockwise, then 5 cm along the sketch u axis.
         inventory
             .entities
             .push(block_instance(9, [0x010a, 0x00d3], &[5.0, 0.0]));
@@ -6040,7 +6008,6 @@ pub(crate) mod tests {
             Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { start, end })
                 if start.get() == Point2::new(50.0, 10.0) && end.get() == Point2::new(50.0, 30.0)
         ));
-        // The placed circle is a profile loop of the consuming sketch.
         assert!(projected.reads.sketches[0]
             .profiles
             .iter()
@@ -6064,8 +6031,6 @@ pub(crate) mod tests {
         let placement = BlockPlacement::new(&mirror).expect("rigid placement");
         let geometry =
             read_placed_geometry(arc, &entities, &placement).expect("placed arc geometry");
-        // The upper half arc from (1, 0) to (-1, 0) becomes the lower half arc
-        // from (-1, 0) to (1, 0).
         assert!(matches!(
             geometry.planar,
             Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Arc { start, end, .. })
@@ -6105,8 +6070,6 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>(),
             [21, 24, 25, 26]
         );
-        // Circles 21 and 26 take 0 and 1; line 24 takes 2 and its end points
-        // 3 and 4; the arc takes 5 and its new end point 6.
         assert_eq!(block_curve_offsets(&curves), Some(vec![0, 2, 5, 1]));
     }
 
@@ -6176,7 +6139,6 @@ pub(crate) mod tests {
     #[test]
     fn a_tangent_hint_can_name_a_curve_end() {
         assert!(solver_hint(&hinted_relation(0)));
-        // Only a tangent hint names a curve end.
         assert!(!solver_hint(&hinted_relation(2)));
         assert!(solver_hint(&as_tangent(&hinted_relation(2))));
         assert!(solver_hint(&as_tangent(&hinted_relation(1))));
@@ -6262,8 +6224,6 @@ pub(crate) mod tests {
         let coincident = hinted_relation(2);
         let tangent = as_tangent(&coincident);
         let references = crate::validate::sketch_constraint_references;
-        // Both kinds store the same operands; only the coincident map value
-        // counts as a reference.
         assert_eq!(
             references(&coincident).len(),
             references(&tangent).len() + 1
@@ -6299,8 +6259,6 @@ pub(crate) mod tests {
     #[test]
     fn a_coincident_relation_with_a_solver_hint_projects() {
         let (mut inventory, mut sketch) = closed_square_inventory();
-        // Point 4 lies at the start of line 7; the maps hold the hint keyed
-        // by the line.
         let mut hinted = content(11);
         hinted.extend_from_slice(&(-1i32).to_le_bytes());
         hinted.extend_from_slice(&0u32.to_le_bytes());

@@ -242,7 +242,6 @@ fn state(
                     *stated = SplitTool::Plane(Box::new(on(plane, reach)?));
                 }
                 tools => {
-                    // A datum alone is no geometry that cuts.
                     let field = match tools {
                         [_] => Field::Geometry,
                         _ => Field::Any,

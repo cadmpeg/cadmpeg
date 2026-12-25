@@ -657,7 +657,6 @@ pub(crate) fn selected_standard_run(
 ) -> Result<Option<FbbFaceRun>, CodecError> {
     let ranges = crate::container::fbb_run_ranges(bytes);
     if let [range] = ranges.as_slice() {
-        // A single marker run has no competing population to disambiguate.
         return Ok(FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN));
     }
     let groups = standard_fbb_groups(ctx, bytes)?;
@@ -748,17 +747,12 @@ pub(crate) fn parse_edge_tables(bytes: &[u8], position: usize) -> Option<EdgeTab
 
 /// The counted edge tables of a standard spine at `position`.
 pub(super) fn parse_standard_edge_tables(bytes: &[u8], position: usize) -> Option<EdgeTables> {
-    // The full standard spine uses u16be rows and may contain one or more
-    // counted tables. Keep that grammar first so a malformed standard walk
-    // cannot silently enter the compact form below.
     if let Some(tables) = parse_standard_edge_tables_width(bytes, position, 2) {
         if vertex_table_end(bytes, tables.vertex_table).is_some() {
             return Some(tables);
         }
     }
 
-    // One table is the compact standard form. Two tables are the FBB-only
-    // grammar.
     tables_of_one_width(bytes, |handle_width| {
         parse_standard_edge_tables_width(bytes, position, handle_width)
     })
@@ -982,7 +976,6 @@ fn parse_trim_chain_with_length_encoding(
         });
         frame_had_solution.push(false);
     }
-    // An interrupted search has not shown that its one chain is unique.
     if budget.exhausted() {
         return None;
     }
@@ -1000,9 +993,6 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             .map_or(triangles.len(), |edges| edges / 2 + 1),
         FastBuildHasher::default(),
     );
-    // Map each oriented edge `(a, b)` to the third vertex `c` of its unique
-    // oriented triangle `[a, b, c]` so pinch vertices can be decomposed by
-    // walking the local triangle fan.
     let mut half_edge_opp = HashMap::<(u32, u32), u32, _>::with_capacity_and_hasher(
         triangles
             .len()
@@ -1051,10 +1041,6 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             out_map.entry(start).or_default().push(end);
         }
     }
-    // Pair every incoming boundary half-edge `(prev, v)` with its unique
-    // outgoing boundary half-edge `(v, next)`: directly when `out_deg(v) == 1`,
-    // or by walking the oriented triangle fan around `v` across shared interior
-    // edges when `out_deg(v) > 1` (pinch vertex).
     let mut next_edge = HashMap::<(u32, u32), (u32, u32), _>::with_capacity_and_hasher(
         boundary_edges.len(),
         FastBuildHasher::default(),
@@ -1078,7 +1064,6 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
                 if steps > triangles.len() {
                     return None;
                 }
-                // Cross interior edge `(v, cur_other)` to twin `(cur_other, v)`.
                 cur_other = *half_edge_opp.get(&(cur_other, v))?;
             }
         };
@@ -1342,7 +1327,6 @@ mod cycle_cover_tests {
             })
             .expect("bounded coverage")
         };
-        // The ends of a row of three or more handles are flanking corners.
         let flanked = vec![90, 5, 6, 91];
         assert!(covers(&[flanked.clone(), vec![4, 7]]));
         assert!(covers(&[vec![6, 5], vec![6, 7], vec![4, 7], vec![5, 4]]));
@@ -1383,8 +1367,6 @@ mod tests {
 
     #[test]
     fn boundary_cycles_decompose_pinch_vertex_fan_into_disjoint_loops() {
-        // Two triangles sharing only pinch vertex 0 form two separate loops
-        // around the pinch vertex.
         let triangles = [[0, 1, 2], [0, 3, 4]];
         let mut cycles = boundary_cycles(&triangles).expect("pinch vertex loops decompose cleanly");
         cycles.sort();

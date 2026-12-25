@@ -2009,9 +2009,6 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                         if let Some((value, item_id)) = value.zip(item_id) {
                             let mut referenced_relation = relation.clone();
                             referenced_relation.operand_vectors = None;
-                            // Only a reference binding that passes every check replaces
-                            // the operand reading. A failed join or a disagreement leaves
-                            // the relation as the operand reading stated it.
                             if let Some(candidate) = reference_distance_constraint(
                                 definition,
                                 sketch,
@@ -2222,7 +2219,6 @@ mod tests {
             (10, [Some(0.0), Some(0.0)]),
             (11, [Some(3.0), Some(4.0)]),
         ]);
-        // (value, item, dimension type, resolved, reference binds)
         for (value, item, dimension_type, resolved, expected) in [
             (5.0, 7, 1, true, true),
             (8.0, 7, 1, true, false),
@@ -2264,8 +2260,6 @@ mod tests {
             )
             .expect("constraints");
             assert_eq!(rows.len(), 1);
-            // A reference that does not bind leaves the untyped relation as it was:
-            // native, with its parameter, and without a contradiction loss.
             match &rows[0].0.kind {
                 SectionRelationKind::Native { parameter, .. } => {
                     assert!(!expected);

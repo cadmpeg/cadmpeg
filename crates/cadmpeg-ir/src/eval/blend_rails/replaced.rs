@@ -154,8 +154,6 @@ fn edge_near(
                 radius: place[0],
             };
             let [first, second] = section.axes();
-            // The point of the circle at the angle `t` lies in the plane where
-            // `x cos t + y sin t = gap`.
             let corner = |end: &PlaneSurface, border: Point3| {
                 let normal = *end.frame().axis().as_raw();
                 let x = circle.radius * first.dot(normal);

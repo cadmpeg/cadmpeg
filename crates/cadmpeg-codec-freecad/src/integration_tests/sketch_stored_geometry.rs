@@ -196,7 +196,6 @@ impl<'a> Solved<'a> {
                 let turn = if *second_reversed { TAU / 2.0 } else { 0.0 };
                 let expected = self.value(value).rem_euclid(TAU);
                 let measured = (direction(b) + turn - direction(a)).rem_euclid(TAU);
-                // The two sides of a full turn are one angle.
                 let measured = if (measured - expected).abs() > TAU / 2.0 {
                     measured - TAU * (measured - expected).signum()
                 } else {
@@ -320,8 +319,6 @@ fn stored_conics_end_at_the_vertices_of_the_stored_shape() {
     };
     let mut conics = 0;
     for curve in Solved::of(&ir).curves.into_values() {
-        // The origin, the axis, the bounds, and the point in the frame of the
-        // conic at a parameter.
         type Local = Box<dyn Fn(f64) -> [f64; 2]>;
         let (origin, axis, bounds, local): (_, _, _, Local) = match curve {
             PlanarCurve::Ellipse {

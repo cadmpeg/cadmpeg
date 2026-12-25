@@ -339,8 +339,6 @@ impl RevolvedForm {
                         (sine.portable_hypot(cosine) - radius.abs()).abs(),
                     )
                 };
-                // The circle meets the plane of the profile on both sides of
-                // the axis. The side of the profile center comes first.
                 let near = conic.semiaxes[0].copysign(if offset == 0.0 { radius } else { offset });
                 let (near, far) = (station(near), station(-near));
                 let (v, local, mismatch) = if far.2 < near.2 { far } else { near };
@@ -352,7 +350,6 @@ impl RevolvedForm {
             (side * (conic.x.dot(self.y) / ratio) + 0.0).portable_atan2(side * conic.x.dot(self.x));
         let turn = 1.0_f64.copysign(conic.axis.dot(self.z));
         let (sin, cos) = u.portable_sin_cos();
-        // The semiaxes of the conic turned level, against those of the section.
         let level = Point2::new(conic.x.dot(self.x), conic.x.dot(self.y));
         let length = level.u.portable_hypot(level.v);
         let (x, y) = (level.u / length, level.v / length);
@@ -382,8 +379,6 @@ impl RevolvedForm {
         let side = 1.0_f64.copysign(radius);
         let relative = circle.center.vector_from(self.origin);
         let (outward, gap) = if offset == 0.0 {
-            // Both halves of the great circle have an angle. The image takes
-            // the one that the circle is on at `at`, or enters from a pole.
             let equator = self.z.cross(circle.axis).unit()?;
             let (sin, cos) = at.portable_sin_cos();
             let (x, y) = (circle.x.dot(equator), circle.y.dot(equator));
@@ -431,7 +426,6 @@ impl RevolvedForm {
         let height = rate.mul_add(at, start);
         let local = self.radius_at(height);
         let radial = relative + direction.scale(at) - self.z.scale(height);
-        // The point has no angle at the apex. There the direction states it.
         let lean = slope * rate;
         let (witness, side) = if local.abs() > EPS_APEX * lean.abs() {
             (radial, 1.0_f64.copysign(local))

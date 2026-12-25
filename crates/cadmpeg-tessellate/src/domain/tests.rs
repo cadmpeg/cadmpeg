@@ -166,8 +166,6 @@ fn two_wrapping_loops_bound_the_strip_through_a_periodic_seam() {
         poles: Vec::new(),
         narrow: 0.0,
     };
-    // The falling ring lies below the rising one: the face runs up from
-    // the rising ring through the seam of `v` to the falling ring.
     let found = regions(vec![circle(1.0, false), circle(2.0, true)], &frame).unwrap();
     assert_eq!(found.len(), 1);
     let outer: Vec<_> = found[0].outer.iter().map(|node| node.uv).collect();
@@ -176,8 +174,6 @@ fn two_wrapping_loops_bound_the_strip_through_a_periodic_seam() {
 
 #[test]
 fn a_hole_two_periods_from_its_strip_lies_in_the_strip() {
-    // The strip starts at the rising ring's first sample, `u = 5`, and spans
-    // one period; the hole's samples lie two periods below its place there.
     let start = 5.0;
     let rising = Ring {
         nodes: nodes(
@@ -241,7 +237,6 @@ fn plane(narrow: f64) -> Frame {
 
 #[test]
 fn an_unclosed_loop_around_a_strip_narrower_than_the_frame_width_bounds_no_region() {
-    // Twice the area over the perimeter: 2 × 0.004 / 2.008.
     let found = regions(vec![unclosed_strip(0.004, 0.5)], &plane(0.01)).unwrap();
     assert!(found.is_empty());
 }

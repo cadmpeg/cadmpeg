@@ -44,8 +44,6 @@ fn rolling_ball_jet_station_rows_preserve_the_flat_wire() {
         wire["stations"][1]["site"]["center"],
         json!({"x": 0.0, "y": 0.0, "z": 4.0})
     );
-    // The three columns travel as one row each, so a knot without its
-    // multiplicity or its site has no spelling.
     assert!(wire.get("knots").is_none());
     assert!(wire.get("multiplicities").is_none());
     assert!(wire.get("sites").is_none());

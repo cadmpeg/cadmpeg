@@ -803,8 +803,6 @@ impl<'ir> CanalChart<'ir> {
                 }
                 None => tangent,
             };
-            // The moves in the section plane that change one distance by one;
-            // the distances fix the centre along them to `resolution` only.
             let det = tangent.dot(contacts.cross());
             let [first, second] = contacts.normals();
             let duals = [
@@ -827,7 +825,6 @@ impl<'ir> CanalChart<'ir> {
             }
             previous = length;
             let next = offset(centre, step);
-            // The next iteration would repeat this one and stop on its step.
             if solved
                 && bits(<[f64; 3]>::from(next)) == bits(centre.into())
                 && !reseeded.contains(&true)
@@ -1295,8 +1292,6 @@ impl<'ir> CanalChart<'ir> {
             Err(failure) if skipped(&failure) => {}
             Err(failure) => return Err(failure),
         }
-        // The start at the nearest spine parameter runs before the spine
-        // grid is evaluated.
         let nearest = starts.first().map(|&(_, start)| start);
         if let Some(start) = nearest {
             if let Some(uv) = attempt(start)? {
@@ -1330,8 +1325,6 @@ impl<'ir> CanalChart<'ir> {
                 }
             }
         }
-        // The first start keeps its place among the closest starts, so that
-        // it takes one of their attempts.
         let mut starts: Vec<(usize, (f64, [f64; 2]))> = starts.into_iter().enumerate().collect();
         starts.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
         for (position, (_, start)) in starts.into_iter().take(MAX_CANAL_INVERSION_STARTS) {
@@ -1531,7 +1524,6 @@ mod tests {
             work: &slice,
         };
 
-        // 1. The foot grid holds the chart's own points, for less work than the partials there.
         let before_grid = eval.work.slice().consumed();
         let got_grid = foot_grid(&eval, &floor_chart).unwrap();
         let grid_work = eval.work.slice().consumed() - before_grid;
@@ -1547,7 +1539,6 @@ mod tests {
         let partials_grid_work = eval.work.slice().consumed() - before_partials_grid;
         assert!(0 < grid_work && grid_work < partials_grid_work);
 
-        // 1b. invert_with_partials returns the partials at the parameters it inverts to.
         let target_pt = floor_chart.partials(&eval, 0.37, 0.61).unwrap().point;
         let (inv_uv, inv_partials) = floor_chart
             .invert_with_partials(&eval, target_pt, None, 1.0e-6)
@@ -1565,14 +1556,11 @@ mod tests {
             sep_partials.point.x.to_bits()
         );
 
-        // 2. nearest_parameter fused point_and_tangent matches separate calls bit-for-bit.
         let spine_chart = canal.spine().unwrap();
         let probe = Point3::new(2.0, 5.5, 2.1);
         let t_near = nearest_parameter(&eval, &spine_chart, probe, None).unwrap();
         assert!(t_near.is_finite());
 
-        // 3. Rates and feet from kept second partials equal those from evaluating them again, and
-        // charge nothing for them.
         let mut saw_cached = false;
         for t in [0.25, 0.5, 0.75] {
             let (frame_cached, cache) = canal.frame_with_cache(&eval, t, [None, None]).unwrap();
@@ -1627,7 +1615,6 @@ mod tests {
                     rates_uncached.beta.to_bits(),
                 ]
             );
-            // Also verify direct follow() with cached second partials vs None.
             let raw_foot = canal
                 .foot(&eval, 0, frame_cached.centre, frame_cached.seeds[0])
                 .unwrap();
@@ -1672,7 +1659,6 @@ mod tests {
         }
         assert!(saw_cached);
 
-        // 4. invert() wraps section parameter s modulo 2*pi/|beta| around 0.5.
         let sample_t = 0.5;
         let sample_s = 1.0;
         let sample_frame = canal.frame(&eval, sample_t, [None, None]).unwrap();
@@ -1749,8 +1735,6 @@ mod tests {
     #[test]
     fn a_closed_non_periodic_spine_wraps_parameters_into_its_domain() {
         use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
-        // A rolling ball along a closed, non-periodic rational circle (radius 10 at z = 2)
-        // between plane z = 0 and a cylinder of radius 12 about the z axis.
         let mut builder = Builder::new();
         let floor = builder.plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let wall = builder.cylinder(
@@ -1993,7 +1977,6 @@ mod tests {
         assert_eq!(cached_pass.used(), before_hit);
         assert_frames_bit_eq(&hit, &expected);
 
-        // A kept column holds its frame.
         let col = canal.column(&cached_eval, 0.65).unwrap();
         let col_frame_expected = canal.frame(&fresh_eval, 0.65, [None, None]).unwrap();
         let before_col_frame = cached_pass.used();
@@ -2002,7 +1985,6 @@ mod tests {
         assert_frames_bit_eq(&col_frame, &col.centre);
         assert_frames_bit_eq(&col_frame, &col_frame_expected);
 
-        // ahead_slice admits and commits cached_frame, then rejects stale records.
         let target_pass = PassAllowance::new(1 << 24);
         let target_slice = target_pass.face_slice();
         let ahead_pass = PassAllowance::new(1 << 24);

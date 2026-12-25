@@ -1248,7 +1248,6 @@ fn traced(
     end: f64,
     tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
-    // A division reads the places at which its span was checked again.
     let known = RefCell::new(HashMap::new());
     let image_at = |t: f64| -> Result<[f64; 2], NoImage> {
         if let Some(value) = known.borrow().get(&t.to_bits()) {
@@ -1376,8 +1375,6 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
     let radial = dx.portable_hypot(dy);
     let branch = |angle: f64, near: f64| nearest_turn(angle, near, std::f64::consts::TAU);
     let param = |position: usize| surface.params.get(position).copied();
-    // A section of negative radius has at `u` the point opposite to the one
-    // that a positive radius has there.
     let side = match surface.kind {
         SurfaceKind::Cone => 1.0_f64.copysign(param(0)? + dz * param(1)?.portable_tan()),
         SurfaceKind::Cylinder | SurfaceKind::Sphere => 1.0_f64.copysign(param(0)?),
@@ -1642,7 +1639,6 @@ fn basis<'b, const PARTIALS: bool>(
             } else {
                 values[index] / denominator
             };
-            // The knot interval in the denominator is constant in t.
             if PARTIALS {
                 let change = if denominator == 0.0 {
                     0.0
@@ -1756,8 +1752,6 @@ fn project(surface: &NurbsSurfaceRecord, point: V3, start: [f64; 2]) -> Option<[
     if let Some(foot) = exact.filter(near) {
         return Some(foot.parameters.map(FiniteReal::get));
     }
-    // An exact partial vanishes at a singular pole and holds for one side
-    // only at a knot kink. A difference quotient reaches past both.
     foot(exact.map_or(start, |foot| foot.parameters), &|uv| {
         differenced_jet(surface, domain, uv)
     })
@@ -1997,8 +1991,6 @@ fn derived_guide(
             continue;
         }
         let rising = points.last()?[other] > points.first()?[other];
-        // Seen from the side toward N, a counterclockwise boundary runs up
-        // the high-u side and along the low-v side.
         let high = if axis == 0 { rising } else { !rising };
         let side = if high == counterclockwise {
             domain[axis][1]
@@ -2263,7 +2255,6 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
-    // The oriented edges of each degenerate edge, in record order.
     let mut degenerate_uses: HashMap<usize, Vec<usize>> = degenerate
         .iter()
         .map(|index| (*index, Vec::new()))
@@ -2281,8 +2272,6 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             return Err(format!("edge {index} has no curve"));
         }
     }
-    // Pcurves after the first that has no exact image are not read, so
-    // they are not traced.
     let first_missing = std::sync::atomic::AtomicUsize::new(usize::MAX);
     let edge_seeds: Vec<std::sync::OnceLock<Option<super::nurbs::OwnedSeeds<3>>>> =
         (0..out.edges.len())
@@ -2308,8 +2297,6 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         }
         mapped
     };
-    // A large body's pcurves run on idle workers once the calling thread
-    // has spent the serial span on them.
     let mapped = Schedule::default().map(owners.len(), pcurve);
     let mut untrimmed = None;
     for (oriented, mapped) in mapped.into_iter().enumerate() {
@@ -2322,7 +2309,6 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
-    // A degenerate edge reads back as a pole only with its trim curve.
     if let (Some(oriented), Some(index)) = (untrimmed, degenerate.first()) {
         let edge = brep
             .oriented_edges
@@ -2774,8 +2760,6 @@ fn boundary_loop(
     let surface = brep.nurbs_surfaces.get(face).cloned().ok_or_else(refused)?;
     let domain = surface_domain(&surface).ok_or_else(refused)?;
     let tolerance = brep.tolerance;
-    // The free axis of each side and whether it lies at the high end of the
-    // other one.
     let curves: Vec<NurbsCurveRecord<3>> = [(0, false), (1, true), (0, true), (1, false)]
         .into_iter()
         .map(|(axis, high)| boundary_curve(&surface, axis, high))

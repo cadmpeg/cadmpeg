@@ -70,7 +70,6 @@ fn a_blend_on_a_blend_solves_after_its_support() {
     };
     let inner = SurfaceId::mint(key("inner")).unwrap();
     let corner = SurfaceId::mint(key("corner")).unwrap();
-    // Faces 0 and 1 roll on the blends that faces 2 and 3 carry.
     add_blend(&mut brep, "outer", [&floor_id, &inner], 1.0);
     add_blend(&mut brep, "inner", [&wall_id, &corner], 2.0);
     add_blend(&mut brep, "corner", [&floor_id, &wall_id], 5.0);

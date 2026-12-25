@@ -206,7 +206,6 @@ mod tests {
         assert_eq!(reached.placement, Some(lifted(70.0)));
         assert_eq!(reached.file, "part");
         assert!(reached.hidden);
-        // One occurrence without a placement leaves the component without one.
         assert_eq!(below.through(&outer, None).placement, None);
     }
 }

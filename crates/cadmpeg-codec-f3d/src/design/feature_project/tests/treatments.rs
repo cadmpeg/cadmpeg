@@ -215,7 +215,6 @@ fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
         localized_fillet_owner(10, 11, 0),
         localized_fillet_owner(20, 21, 1),
     ];
-    // Two groups and a chord length pair no group with a law.
     let assignments =
         decode_fillet_radius_groups(std::slice::from_ref(&scope), &groups, &owners, &parameters);
     assert!(assignments.is_empty());
@@ -225,7 +224,6 @@ fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
         &assignments,
         &owners
     ));
-    // Without owned parameters nothing is retained for lack of a set list.
     assert!(!fillet_set_list_is_unadmitted(
         &scope,
         &groups,

@@ -1418,14 +1418,10 @@ fn prepare_write(
     let compounds = convert::CompoundIndex::new(ir);
     let components = compounds.components(topology_curves.iter().copied().collect::<Vec<_>>());
     topology_curves.extend(components);
-    // The curve of a coedge has no field in a 3DM Brep and is no object of
-    // its own; a loss names the coedge.
     topology_curves.extend(
         (geometry.coedges.iter())
             .filter_map(|coedge| Some(coedge.use_curve.as_ref()?.curve.as_str())),
     );
-    // The point of a loop at one vertex belongs to the face, as the curves of
-    // its edges do, also where the face is left out with a loss.
     let loop_vertices = (breps.iter())
         .flat_map(|scope| &scope.ir.geometry.loops)
         .flat_map(Loop::vertices)
@@ -1437,7 +1433,6 @@ fn prepare_write(
     );
     let mut materials = materials::MaterialPlan::prepare(ir)?;
     let mut point_bodies = point_scopes(ir);
-    // One point object has one material.
     point_bodies.retain(|scope| {
         !scope
             .vertices
@@ -1453,7 +1448,6 @@ fn prepare_write(
         CarrierRef::Surface(id) => topology_surfaces.contains(id.as_str()),
         CarrierRef::Point(id) => topology_points.contains(id.as_str()),
     };
-    // Topology with no Brep or point object is written as its carriers.
     let used = UsedCarriers::of(geometry, WireCarriers::OfTheBody);
     let loose =
         LooseCarriers::beside_left_out(ctx, geometry, &used, |carrier| !in_an_object(carrier))?;
@@ -1721,7 +1715,6 @@ fn prepare_write(
         .copied()
         .filter(|curve| !nested.contains(curve.id.as_str()))
         .collect::<Vec<_>>();
-    // The joined curves that are done, and the curves inside the written ones.
     let mut covered = BTreeSet::new();
     let mut pieces = BTreeSet::new();
     while let Some(curve) = pending.pop() {

@@ -537,7 +537,6 @@ mod tests {
             })
             .collect();
 
-        // Populate the 64 shards across 8 threads, then verify bit-for-bit parity on hits.
         std::thread::scope(|threads| {
             for chunk in queries.chunks(16) {
                 let shared = Arc::clone(&shared);
@@ -653,13 +652,11 @@ mod tests {
         let token_a = token.expect("token cached for store_a");
         assert_eq!(token_a.surface_id, 0);
 
-        // Register s2 first in store_b so s2 gets surface_id 0 in store_b.
         let mut token_b_s2: Option<SurfaceToken> = None;
         let foot9 = (Point3::new(9.0, 9.0, 9.0), [0.9, 0.9]);
         foot_in(&store_b, &ctx, &s2, point, &mut token_b_s2, (3, foot9));
         assert_eq!(token_b_s2.unwrap().surface_id, 0);
 
-        // Using s1's token from store_a inside store_b must NOT hit s2's entry!
         let foot_b_s1 = foot_in(&store_b, &ctx, &s1, point, &mut token, (4, foot1));
         assert_eq!(foot_b_s1, Some(foot1));
         assert_eq!(token.unwrap().store_id, store_b.store_id);
@@ -678,7 +675,6 @@ mod tests {
         foot_in(&store, &ctx, &s1, point, &mut token1, (2, foot1));
         let initial_id = token1.unwrap().surface_id;
 
-        // Fill registry past MAX_REGISTRY_BYTES (512 KiB) with 64x64 surfaces (~98 KiB each).
         for idx in 1..=16 {
             let filler = sample_surface(f64::from(idx) + 10.0, 64);
             let mut filler_token = None;
@@ -690,7 +686,6 @@ mod tests {
             "surface_id must stay strictly monotonic across registry clears"
         );
 
-        // Live token1 for s1 must still resolve s1's foot (never colliding with new surfaces).
         let resolved = foot_in(&store, &ctx, &s1, point, &mut token1, (2, foot1));
         assert_eq!(token1.unwrap().surface_id, initial_id);
         assert_eq!(resolved, Some(foot1));

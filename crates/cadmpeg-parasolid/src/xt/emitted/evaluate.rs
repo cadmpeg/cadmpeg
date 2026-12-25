@@ -261,9 +261,6 @@ pub(super) fn local_nurbs_surface_foot(
                 Some(second.map(cadmpeg_ir::units::FiniteVector3::get)),
             )));
         }
-        // Recover exact second partials when the fast Hessian rejects on an
-        // off-surface or stalled step so strongly curved blends do not drop to
-        // Gauss-Newton and trigger global nearest-point search.
         let Some(exact) = cadmpeg_ir::eval::finite_or_refusal(
             cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(
                 ctx, nurbs, uv.0, uv.1, span_hint,
@@ -389,8 +386,6 @@ pub(super) fn local_nurbs_surface_foot(
         if !(step_u.is_finite() && step_v.is_finite()) {
             return Ok(None);
         }
-        // If a non-periodic coordinate is already on a domain wall and wants to
-        // step outside, solve the 1D step along the remaining free axis.
         let clamped_u = !nurbs.u_periodic()
             && ((uv.0 <= u_start && step_u < 0.0) || (uv.0 >= u_end && step_u > 0.0));
         let clamped_v = !nurbs.v_periodic()
@@ -733,8 +728,6 @@ fn analytic_first_partials(
             let reference = *torus.frame().reference().as_raw();
             let transverse = axis.cross(reference);
             let minor = torus.minor_radius().get();
-            // A reversed parameter frame turns the azimuth by `π` and
-            // reflects the latitude, as `analytic_surface_parameters` reads.
             let (u, v, direction) = if torus.parameter_frame_reversed() {
                 (u + std::f64::consts::PI, std::f64::consts::PI - v, -1.0)
             } else {

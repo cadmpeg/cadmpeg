@@ -531,7 +531,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
     /// that starts at `seed`. The closed form of a placed carrier stands only
     /// where the carrier's own point at its parameters lands on `point`.
     pub(crate) fn invert(&self, point: Point3, seed: Option<Uv>) -> Result<Option<Uv>, Refusal> {
-        // A projection that starts on a pole cannot leave it.
         let seed = match seed {
             Some(uv) if self.at_pole(uv)? => None,
             seed => seed,
@@ -600,10 +599,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 .point(uv)?
                 .map_or(f64::INFINITY, |on| distance(on, point)))
         };
-        // A projection can stop short of its point: from its seed in a local
-        // minimum, or with no seed from a coarse grid in the wrong turn of a
-        // surface wound many times. A miss starts again from the nearest
-        // point of a dense grid.
         let miss = if seed.is_some() {
             SEEDED_MISS_RATIO
         } else {

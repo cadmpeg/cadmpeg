@@ -49,15 +49,12 @@ fn dialects_joins_identity_capability_and_the_compiled_catalog() {
                     predicate::str::is_match(r"rhino:archive-50\s+L\d+\s+emitted \(target\)")
                         .unwrap(),
                 )
-                // A read-side row is present and is not marked a target.
                 .and(
                     predicate::str::is_match(r"rhino:unknown\s+unclassified-recovered\s+none\s")
                         .unwrap(),
                 ),
         );
 
-    // The bare command covers every format the registry declares, including
-    // the two with no owning crate.
     cadmpeg().arg("dialects").assert().success().stdout(
         predicate::str::contains("acis  (no encoder in this build)")
             .and(predicate::str::contains("parasolid"))

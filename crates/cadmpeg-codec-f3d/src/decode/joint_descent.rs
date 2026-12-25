@@ -320,8 +320,6 @@ pub(crate) fn rebind_joints(
         }
         for connector in &mut joint.connectors {
             let operand = &mut connector.operand;
-            // An operand that already names a nested document path is not
-            // rebound: its path is relative to the current container.
             let OperandContainer::Occurrence {
                 occurrence,
                 occurrence_path,

@@ -152,8 +152,6 @@ fn both_encodings_decode_the_same_solid() {
         assert_eq!(result.ir().geometry.surfaces.len(), 1);
         assert!(result.report().geometry_transferred());
     }
-    // 25 stream units at scale 1 (mm) and 2.5 binary centimetres are both
-    // 25 mm in the model.
     assert!((sphere_radius(&text) - 25.0).abs() < 1.0e-9);
     assert!((sphere_radius(&asm_binary) - 25.0).abs() < 1.0e-9);
     assert!((sphere_radius(&acis_binary) - 25.0).abs() < 1.0e-9);
@@ -380,8 +378,6 @@ fn native_arenas_live_under_the_sat_namespace() {
 
 #[test]
 fn an_unverified_acis_binary_band_is_decoded_and_marked() {
-    // A band no row verifies takes the same framing and record decode as a
-    // verified one; only the mark on the result differs.
     let result = decode_bytes(&binary_sphere_stream(BinaryFixtureKind::AcisUnverifiedBand));
     assert!(result.report().geometry_transferred());
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -401,9 +397,6 @@ fn an_unverified_acis_binary_band_is_decoded_and_marked() {
 
 #[test]
 fn binary_base_extension_integers_are_dropped_and_charged() {
-    // The extended entity base stores an integer in every record and one more
-    // in `body`. The decoder reads the shared fields at their usual offsets,
-    // so the solid is the sphere of the stream without them.
     let extensions = |result: &DecodeResult| {
         result
             .report()
@@ -450,9 +443,6 @@ fn an_unverified_acis_text_band_is_decoded_and_marked() {
 
 #[test]
 fn an_unverified_band_that_decodes_nothing_reports_honest_coverage() {
-    // Recovery is not a promise of content: an unverified band whose records
-    // this codec does not type keeps both marks and reports what it did not
-    // read.
     let mut text = String::new();
     text.push_str("70000 0 1 0 \n");
     text.push_str("16 Autodesk Neutron 21 ASM 232.4.0.65535 OSX 9 Synthetic \n");
@@ -616,8 +606,6 @@ fn zero_header_resabs_preserves_default_and_records_loss() {
 #[test]
 fn sat_encodings_admit_declared_and_actual_entities_once() {
     let mut options = cadmpeg_ir::codec::DecodeOptions::default();
-    // Six native records, five emitted neutral entities, and the root
-    // definition.
     options.policy.limits.max_entities = 12;
     for bytes in [
         text_sphere_stream(1.0),

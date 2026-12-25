@@ -130,7 +130,6 @@ impl<'a> FaceChoice<'a> {
         {
             return rest;
         }
-        // The appearance can have no colour that the entry defers to.
         let needs_color =
             own.colors_differ || asset.is_none_or(|appearance| appearance.base_color.is_none());
         let color = rest.color.filter(|_| {

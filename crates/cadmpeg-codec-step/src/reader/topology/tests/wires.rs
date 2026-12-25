@@ -324,8 +324,6 @@ fn a_wireframe_model_whose_shells_all_fail_drops_them_with_it() {
         charge.code,
         cadmpeg_ir::unknown::part::record_undecoded_kind()
     );
-    // The wire shell drops with the model and has no charge of its own. The
-    // charge names it by the shell id that the model mints for it.
     assert!(charge.message.starts_with(&head), "{}", charge.message);
     assert!(
         charge.message.ends_with("; dropped=[step:data:shell#33]"),

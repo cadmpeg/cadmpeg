@@ -699,8 +699,6 @@ fn lift(
         let Ok(range) = ParameterInterval::new([low, high]) else {
             continue;
         };
-        // Forward geometry with increasing parameter fits directly; reversed
-        // direction waits until exact sectioning fails.
         if forward_geom && start_param < end_param {
             if let Some(found) = fitted_lift(sides, target, range, along, &hints()?, at_raw)? {
                 return Ok(Some(Lift::Curve(found)));
@@ -934,14 +932,12 @@ fn section(
         .windows(2)
         .map(|pair| pair[0].distance(pair[1]))
         .fold(0.0, f64::max);
-    // The middle of a chord is at most half the chord from its arc.
     let reach = LARGEST_TOLERANCE_MM + 0.5 * longest;
     let mut track = Vec::<SectionPoint>::new();
     for seed in seeds {
         let Some(at) = sides.section_point(seed, starts(track.last()), reach)? else {
             return Ok(None);
         };
-        // A display point away from the section shows another edge curve.
         if at.point.distance(seed) > LARGEST_TOLERANCE_MM {
             return Ok(None);
         }
@@ -1037,7 +1033,6 @@ fn undisplayed(
     let Some(found) = section(ir, sides, target, &chord, !contact)? else {
         return Ok(None);
     };
-    // Two points of a common surface also select curves that pass between them.
     if contact && !meets(sides.ctx, &found, target.ends)? {
         return Ok(None);
     }
@@ -1218,7 +1213,6 @@ fn store(
         let context = support_context(procedure.definition())
             .filter(|context| context.parameter_range() != found.range)
             .and_then(|context| {
-                // A stored parameter curve keeps its own interval.
                 let stored = DirectedParameterRange::new(context.parameter_range().endpoints());
                 let mut sides = context.sides().clone();
                 for pcurve in sides.iter_mut().filter_map(|side| side.pcurve.as_mut()) {

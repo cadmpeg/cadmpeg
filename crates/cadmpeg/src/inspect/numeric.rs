@@ -356,7 +356,6 @@ mod tests {
 
     #[test]
     fn unsigned_reads_follow_byte_order() {
-        // 0x0102 big-endian is 258; the same bytes little-endian are 0x0201.
         let bytes = [0x01, 0x02];
         assert_eq!(
             read(ScalarType::U16, &bytes, Endian::Be),
@@ -390,13 +389,11 @@ mod tests {
 
     #[test]
     fn float_reads_match_hand_built_bit_patterns() {
-        // 1.5f64 is sign 0, exponent 0x3ff, mantissa 0x8000000000000.
         let one_point_five = 0x3ff8_0000_0000_0000u64.to_le_bytes();
         assert_eq!(
             read(ScalarType::F64, &one_point_five, Endian::Le),
             ScalarValue::F64(1.5)
         );
-        // -2.0f32 is sign 1, exponent 0x80, mantissa 0.
         let minus_two = 0xc000_0000u32.to_be_bytes();
         assert_eq!(
             read(ScalarType::F32, &minus_two, Endian::Be),

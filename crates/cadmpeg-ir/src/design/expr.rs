@@ -900,7 +900,6 @@ mod tests {
     fn a_reference_with_no_range_in_the_source_text_is_unplaced() {
         let text = |text: &str| ExpressionToken::Text(text.to_owned());
         let reference = ExpressionToken::Reference;
-        // Before the last range, inside a character, past the end, and empty.
         assert_eq!(
             source(
                 vec![(4..5, 1), (0..1, 2), (5..6, 3), (7..9, 4), (7..7, 5)],

@@ -337,7 +337,6 @@ fn a_locked_joint_and_a_joint_without_its_light_bulb_state_it_and_charge_it() {
     let [motion] = motions.as_mut_slice() else {
         panic!("one motion")
     };
-    // The feature states the suppression itself.
     for (suppressed, locked, light_bulb) in [
         (false, Some(false), true),
         (true, Some(false), true),
@@ -436,7 +435,6 @@ fn an_as_built_joint_and_a_rigid_group_state_the_state_of_their_motion_record() 
         if locked.is_some() || !light_bulb {
             charged.push(F3dLossCode::AssemblyJointStateNative.kind());
         }
-        // The light-bulb byte is that of a joint.
         if group && !light_bulb {
             charged.push(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.kind());
         }
@@ -465,7 +463,6 @@ fn a_range_with_two_maxima_charges_that_the_joint_record_gives_it() {
         [F3dLossCode::AssemblyJointLimitsAssumed.kind()]
     );
 
-    // The motion record of another occurrence stores the other maximum.
     let entry_words = motion.entry_words.clone();
     motion.entry_words[0].maximum = Some(1.25);
     motion.instances = vec![crate::records::feature::joint_motion::DesignJointInstance {
@@ -548,8 +545,6 @@ fn a_range_from_the_scope_is_not_unread_without_a_lane() {
             maximum: finite(1.25),
         })
     };
-    // The scope gives the range of the rotation, and none of the slide or of
-    // one of two freedoms.
     for (freedoms, stated) in [
         (vec![free(2)], true),
         (vec![free(8)], false),

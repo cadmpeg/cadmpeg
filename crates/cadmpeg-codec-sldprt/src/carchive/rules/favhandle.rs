@@ -220,8 +220,6 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         return Ok(list(s));
     }
     if fill_rings_at(r, r.p) {
-        // A fill pattern's ring block follows the last dimension's handle at
-        // once.
         return Ok(list(s));
     }
     if led_string_flag(r) {
@@ -346,7 +344,6 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     .then_some(l + 4);
     let tail = short.or(later).unwrap_or(l);
     if r.p + tail > r.len() && r.zeros(r.p, r.len() - r.p) {
-        // The handle is the stream's last object.
         r.p = r.len();
         return Ok(list(s));
     }

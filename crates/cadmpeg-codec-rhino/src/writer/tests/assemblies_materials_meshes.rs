@@ -128,7 +128,6 @@ fn single_level_assembly_round_trips_across_v8_and_v5() {
             Occurrence {
                 id: occ_b,
                 prototype: part_id,
-                // 90 deg rotation around Z + translation (0, 50, 0)
                 transform: Some(
                     Transform::affine([
                         [0.0, -1.0, 0.0, 0.0],
@@ -180,7 +179,6 @@ fn single_level_assembly_round_trips_across_v8_and_v5() {
         assert!(occ_names.iter().any(|n| n == "Widget-A"));
         assert!(occ_names.iter().any(|n| n == "Widget-B"));
 
-        // Expanded decoded bodies reflect both placements (cubes translated/rotated)
         assert_eq!(decoded.ir().geometry.bodies.len(), 2);
         let min_xs: Vec<f64> = decoded
             .ir()
@@ -368,7 +366,6 @@ fn nested_assembly_with_definition_appearance_round_trips() {
         assert_eq!(rhino.arenas()["materials"].len(), 1);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
         assert_eq!(decoded.ir().geometry.bodies[0].color, Some(bronze));
-        // Cube vertices originally in [0, 10]^3, composed translation = (15, 20, 5)
         let first_pt = decoded.ir().geometry.points[0].position().get();
         assert!(first_pt.x >= 14.9 && first_pt.y >= 19.9 && first_pt.z >= 4.9);
     }
@@ -615,7 +612,6 @@ fn materials_pbr_face_channels_and_face_colors_round_trip() {
     ];
     base.finalize();
 
-    // V8: full PBR, material channels, body color, and per-face colors (preserving None on unset faces)
     let (decoded_v8, losses_v8) = encode_and_decode(&base, RhinoArchiveVersion::V8);
     assert!(
         !losses_v8
@@ -666,7 +662,6 @@ fn materials_pbr_face_channels_and_face_colors_round_trip() {
     assert_eq!(faces_v8[2].color, None);
     assert_eq!(faces_v8[5].color, None);
 
-    // V5: material channels work, direct face.color reported as omitted
     let (decoded_v5, losses_v5) = encode_and_decode(&base, RhinoArchiveVersion::V5);
     assert!(losses_v5
         .iter()

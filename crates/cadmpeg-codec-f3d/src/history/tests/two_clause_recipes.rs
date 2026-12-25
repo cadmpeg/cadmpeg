@@ -203,8 +203,6 @@ const NAMES: [(i64, &str, &[i64]); 6] = [
 
 #[test]
 fn a_clause_names_the_faces_around_an_end_by_zero_based_ordinals() {
-    // The first clause holds the values 1 and 3. As one-based ordinals they
-    // would name the top face and the end face, which share `TOP_END`.
     assert_eq!(
         read(
             &program(&PLAIN, [&[1, 3, 0], &[0, 2, 1]]),
@@ -218,7 +216,6 @@ fn a_clause_names_the_faces_around_an_end_by_zero_based_ordinals() {
 
 #[test]
 fn a_clause_runs_against_the_loops_of_its_faces() {
-    // The two edges have the same faces and mirrored ends.
     for (clauses, edge) in [
         ([[0, 2, 1], [1, 3, 0]], LEFT),
         ([[1, 2, 0], [0, 3, 1]], RIGHT),
@@ -283,8 +280,6 @@ fn faces_that_carry_every_design_reference_of_a_name_take_precedence() {
         ),
         selects(LEFT)
     );
-    // No edge has only faces that carry both references. The faces that carry
-    // one of them apply, and only the first edge has two.
     let mut names = names([&[60], &[50]]);
     names[5].1 = "other";
     assert_eq!(
@@ -321,8 +316,6 @@ fn clauses_bind_no_edge_whose_end_has_a_face_without_the_name() {
 
 #[test]
 fn the_faces_of_any_name_of_a_reference_apply_last() {
-    // Another face carries both names of the third reference. No clause names
-    // that face, and each end of the edge has a face that carries one name.
     let references: [Names<'_>; 3] = [
         &[("top", &[50])],
         &[("front", &[50])],
@@ -401,8 +394,6 @@ fn read_sheet_metal(
 
 #[test]
 fn a_flange_or_hem_beside_a_flange_takes_the_updated_edge_that_its_clauses_bind() {
-    // The first clause names four faces around one end, and one topology entry
-    // follows it.
     let program = [
         -1, -1, 2, 0, -1, 1, -1, 2, -1, 4, 3, -1, 0, -1, 1, -1, 2, -1, 0, 1, 3, 4, 2, 1, 2, 1, 0,
         1, -1, 3, 0, -1, 4, -1, 1, -1, 0, 0, -1,

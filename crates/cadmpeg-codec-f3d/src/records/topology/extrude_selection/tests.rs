@@ -140,7 +140,6 @@ fn typed_selection_group_offsets_use_the_wide_reference_stride() {
     assert_eq!(round_trip["typed_references"], true);
     assert!(round_trip.get("variant").is_none());
 
-    // The plain stride or a variant byte does not fit the typed form.
     let mut plain_stride = wire.clone();
     plain_stride.member_offsets = vec![77, 88];
     assert!(super::DesignExtrudeSelectionGroup::try_from(plain_stride).is_err());

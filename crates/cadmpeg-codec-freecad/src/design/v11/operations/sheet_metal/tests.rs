@@ -55,8 +55,6 @@ fn wall_sheet(sides: [f64; 2], extent: [f64; 2], axis: f64) -> Sheet {
 
 #[test]
 fn a_wall_lies_where_its_flat_faces_lie() {
-    // The turn is to the left, so the bend axis is left of the sheet, one
-    // inner radius from the nearer face.
     for (sides, axis, place) in [
         ([0.0, 2.0], 3.0, WallPlace::Left),
         ([0.0, -2.0], 1.0, WallPlace::Right),
@@ -101,7 +99,6 @@ fn a_profile_with_no_corner_shows_no_radius_side() {
 
 #[test]
 fn a_wall_that_its_body_contradicts_is_not_shown() {
-    // The other direction, another thickness, and faces on both sides.
     assert!(wall_sheet([0.0, 2.0], [-40.0, 0.0], 3.0)
         .wall(&wall())
         .is_err());
@@ -136,8 +133,6 @@ fn fold(angle: f64) -> Fold {
 fn fold_sheet(angle: f64, face: BendLineFace, setback: f64) -> Sheet {
     let y = BEND_LINE_Y - setback;
     let (sin, cos) = angle.sin_cos();
-    // The bend axis is one inner radius beyond the inner face. The top beyond
-    // the bend is turned with it about that axis.
     let (axis, normal) = match face {
         BendLineFace::Inner => (3.0, Vector3::new(0.0, -sin, cos)),
         BendLineFace::Outer => (-1.0, Vector3::new(0.0, sin, cos)),
@@ -173,7 +168,6 @@ fn fold_sheet(angle: f64, face: BendLineFace, setback: f64) -> Sheet {
 #[test]
 fn a_fold_shows_its_zone_its_face_and_its_fixed_side() {
     for angle in [0.5_f64, std::f64::consts::FRAC_PI_2, 2.0] {
-        // §8: the bend takes angle × (radius + factor × thickness) of flat.
         let developed = angle * (1.0 + NEUTRAL_FACTOR * 2.0);
         for (setback, zone) in [
             (0.0, BendZone::MovingSide),
@@ -186,7 +180,6 @@ fn a_fold_shows_its_zone_its_face_and_its_fixed_side() {
                     .expect("a shown fold");
                 assert_eq!(shown.zone, zone);
                 assert_eq!(shown.line_face, face);
-                // d × m = x × z = −y.
                 assert_eq!(shown.fixed_side, LineSide::Left);
             }
         }
@@ -210,8 +203,6 @@ fn a_line_that_runs_back_has_the_other_side_fixed() {
 #[test]
 fn a_fold_that_its_body_contradicts_is_not_shown() {
     let angle = 1.0;
-    // The supplement of the angle, a position that no zone gives, and a sheet
-    // that is flat on both sides of the line.
     let sheet = fold_sheet(angle, BendLineFace::Inner, 0.0);
     assert!(sheet.fold(&fold(std::f64::consts::PI - angle)).is_err());
     let sheet = fold_sheet(angle, BendLineFace::Inner, 0.3);

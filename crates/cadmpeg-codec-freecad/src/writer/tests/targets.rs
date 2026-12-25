@@ -1080,7 +1080,6 @@ fn an_edited_document_without_a_history_is_constructed_with_each_body() {
         written.ir().geometry.bodies.len(),
         edited.geometry.bodies.len()
     );
-    // The label of the object of a body is the name of the feature it reads as.
     assert!(written
         .ir()
         .design

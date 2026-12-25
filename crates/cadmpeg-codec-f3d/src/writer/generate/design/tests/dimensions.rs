@@ -304,7 +304,6 @@ fn bound_kinds(decoded: &CadIr) -> BTreeMap<String, BTreeSet<&'static str>> {
 
 #[test]
 fn dimensions_decode_back_by_kind() {
-    // Each plane with whether the source x axis lies along Fusion's u axis.
     let planes = [
         (
             "XY",
@@ -743,8 +742,6 @@ fn the_container_scope_and_collections_list_the_dimensions() {
 fn the_fixed_clock_note_names_each_dimension_table() {
     let (report, _, bytes) = write_bytes(&on_xy());
     let frames = written_frames(&segment(&bytes, "FusionDesignSegmentType1")).len();
-    // The component and Base Feature tables, three of the sketch and one
-    // of each dimension's parameter.
     assert_eq!(fixed_clock_tables(&report, &bytes).len(), 3 + 3 + frames);
 }
 
@@ -882,8 +879,6 @@ fn drive(ir: &mut CadIr, key: &str) {
 
 #[test]
 fn driven_and_driving_dimensions_read_back_with_their_state() {
-    // `Gap` (an aligned distance of 20 mm) and `Hole` (a diameter of 8 mm)
-    // are driven; the other five dimensions are driving.
     let mut ir = on_xy();
     drive(&mut ir, "gap");
     drive(&mut ir, "hole");

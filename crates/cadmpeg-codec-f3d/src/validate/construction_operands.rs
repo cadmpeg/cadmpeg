@@ -114,8 +114,6 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                             header.byte_offset == transform.byte_offset()
                                 && header.class_tag == transform.class_tag
                         })
-                    // The following header can be the lone paired header of an
-                    // omitted primary frame, which has no header entry.
                     && records_by_index
                         .get(&(native_stream, transform.following_record_index()))
                         .is_none_or(|header| {
@@ -740,10 +738,6 @@ pub(super) fn validate_construction_operand_identities<'a>(
                         })))
                 && records_by_index
                     .get(&(native_stream, persistent.next_record_index))
-                    // The header arena indexes records named by Design entity
-                    // reference lists. A nested identity can terminate at a
-                    // structurally parsed record that no entity names, so the
-                    // arena is not an exhaustive index of terminal records.
                     .is_none_or(|header| header.byte_offset == persistent.next_byte_offset())
         });
         let valid = group.is_some_and(|group| {

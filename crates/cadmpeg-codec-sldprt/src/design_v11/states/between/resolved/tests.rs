@@ -539,8 +539,6 @@ fn a_chain_start_that_names_no_one_vertex_stays_unresolved() {
         "target": {"kind": "native", "value": {}},
         "native": {"codec": "sldprt", "value": {"kind": "text", "value": "a vertex"}}
     }]}});
-    // The bottom and the back meet no end of the edge, the top meets both,
-    // and list 9 names no face.
     for start in [
         picks(&[3, 2, 1]),
         picks(&[3, 2, 5]),
@@ -985,7 +983,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
         .clone();
     let line_curve_id = edge4.carrier.curve().unwrap().clone();
 
-    // 1. Unbounded Line with distinct endpoints -> Line inline curve + computed midpoint/direction.
     let state_line = cube_with_edge4(EdgeCarrier::Curve(line_curve_id), edge4.ends.clone(), None);
     let res = resolve_operation(&entity_fillet(&[3, 2, 4, 6]), &state_line);
     assert!(res.blend_unavailable.is_empty());
@@ -996,7 +993,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     assert!(witness.direction.is_some());
     assert!(witness.endpoints.is_some());
 
-    // 2. Open circular arc (`Bounded`) -> Circle inline curve + arc midpoint + tangent.
     let circle_id = CurveId::mint("synthetic:test:curve#circle").unwrap();
     let frame = OrthonormalFrame3::new(
         Vector3::from(UnitVector3::Z_AXIS),
@@ -1032,7 +1028,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     assert!((mid.x - expected_coord).abs() < 1e-12 && (mid.y - expected_coord).abs() < 1e-12);
     assert!(witness.direction.is_some());
 
-    // 3. Closed circle with no vertices and with equal start/end vertices.
     let closed_vertex = edge4
         .ends
         .as_ref()
@@ -1056,7 +1051,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
         assert_eq!(witness.endpoints.is_some(), ends.is_some());
     }
 
-    // 4. Ellipse (`Bounded`).
     let ellipse_id = CurveId::mint("synthetic:test:curve#ellipse").unwrap();
     let radii = OrderedMajorRadius::new(
         PositiveLength::new(3.0).unwrap(),
@@ -1083,7 +1077,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     ));
     assert!(witness.point.is_some());
 
-    // 5. Open NURBS (`Curve` with no interval) still carries InlineCurve::Nurbs + endpoints.
     let nurbs_id = CurveId::mint("synthetic:test:curve#nurbs").unwrap();
     let nurbs = NurbsCurve::new(
         1,
@@ -1116,7 +1109,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     assert!(matches!(witness.curves.as_slice(), [InlineCurve::Nurbs(_)]));
     assert!(witness.endpoints.is_some());
 
-    // 6. Transformed line -> InlineCurve::Transformed + midpoint + direction.
     let placed_id = CurveId::mint("synthetic:test:curve#placed").unwrap();
     let placed = PlacedCurve::try_new(
         Box::new(SolvedCurveGeometry::Line(LineCurve::new(
@@ -1161,7 +1153,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         .unwrap()
         .clone();
 
-    // Unsolved procedural curve: endpoints retained on witness, diagnostic emitted.
     let proc_id = CurveId::mint("synthetic:test:curve#proc").unwrap();
     let proc_curve = Curve {
         id: proc_id.clone(),
@@ -1186,7 +1177,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
     assert!(witness.endpoints.is_some());
     assert!(!has_source_geometry(&witness));
 
-    // Composite curve with no inline curve or midpoint reports its diagnostic.
     let comp_id = CurveId::mint("synthetic:test:curve#composite").unwrap();
     let line_curve_id = edge4.carrier.curve().unwrap().clone();
     let comp = cadmpeg_ir::geometry::SolvedCurveGeometry::Composite {
@@ -1216,7 +1206,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["the resolved edge has no inline curve or midpoint"]
     );
 
-    // Free edge carrier without endpoints or curve.
     let state_free = cube_with_edge4(EdgeCarrier::Free, None, None);
     let res = resolve_operation(&entity_chamfer(&[3, 2, 4, 6]), &state_free);
     assert_eq!(
@@ -1224,7 +1213,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["the resolved edge carries no curve"]
     );
 
-    // Missing bounding face in state.
     let res = resolve_operation(&entity_fillet(&[99, 2, 4, 6]), &base_state);
     assert!(res.resolved.is_none());
     assert_eq!(
@@ -1232,7 +1220,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["a bounding face is not in the stored input state"]
     );
 
-    // No edge between bottom (1) and top (2).
     let res = resolve_operation(&entity_fillet(&[1, 2, 4, 6]), &base_state);
     assert!(res.resolved.is_none());
     assert_eq!(
@@ -1240,7 +1227,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["no edge lies between the bounding faces in the stored input state"]
     );
 
-    // Multiple edges between faces without end faces / non-unique end faces.
     let mut faces = FACES;
     faces[4].1 = 4;
     let ambig_state = cube(&faces);
@@ -1255,7 +1241,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["the end faces do not select one edge in the stored input state"]
     );
 
-    // Non-blend operations do not record blend_unavailable.
     let split = operation(
         "split",
         json!({"mode": {"kind": "by_tools", "targets": picks(&[99, 2]), "tools": {"kind": "geometry", "tools": picks(&[99, 2])}}}),
@@ -1264,7 +1249,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         .blend_unavailable
         .is_empty());
 
-    // Existing pick witness is preserved.
     let mut existing = entity_fillet(&[3, 2, 4, 6]);
     let preset = cadmpeg_ir::design::selection::Witness {
         point: Some(cadmpeg_ir::units::FinitePoint3::ZERO),
@@ -1301,7 +1285,6 @@ fn blend_edge_geometry_losses_aggregates_missing_features_and_unstated_inputs() 
         .0;
     assert!(blend_edge_geometry_losses(&[feature("ok", resolved_fillet)], &[]).is_none());
 
-    // Native-only fillet emits no blend-edge-geometry-unavailable loss.
     let native_fillet = operation(
         "fillet",
         json!({
@@ -1311,7 +1294,6 @@ fn blend_edge_geometry_losses_aggregates_missing_features_and_unstated_inputs() 
     );
     assert!(blend_edge_geometry_losses(&[feature("nat", native_fillet)], &[]).is_none());
 
-    // Aggregated loss across 10 features (exceeding NAMED_INSTANCES_PER_NOTE = 8).
     let mut features = Vec::new();
     let mut unavailable = Vec::new();
     for i in 0..10 {

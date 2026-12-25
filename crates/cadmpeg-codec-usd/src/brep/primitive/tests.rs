@@ -47,7 +47,6 @@ fn a_cylinder_has_two_caps_and_a_seamed_side() {
         (2, 3, 3)
     );
     closed(&brep);
-    // The axis is x: the circles lie in planes of constant x.
     for vertex in &brep.vertices {
         assert!((vertex[0].abs() - 1.0).abs() < 1e-12, "{vertex:?}");
     }
@@ -93,6 +92,5 @@ fn a_sphere_is_one_face_and_a_plane_one_open_face() {
     assert!(!sheet.shells[0].closed);
     assert!(sheet.solids.is_empty());
     assert_eq!(sheet.analytic_surfaces[0].frame.axis, [0.0, 1.0, 0.0]);
-    // The length runs along z when the axis is y.
     assert!(sheet.vertices.iter().all(|vertex| vertex[2].abs() == 2.0));
 }

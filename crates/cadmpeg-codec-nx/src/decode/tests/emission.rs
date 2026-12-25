@@ -779,7 +779,6 @@ fn decode_attaches_rational_pcurve_through_surface_curve() {
     put_ref(&mut rational_payload, 2, 22);
     rational_payload[9..13].copy_from_slice(&6u32.to_be_bytes());
     put_ref(&mut rational_payload, 13, 26);
-    // Homogeneous UV triples represent the same point with weights one and two.
     for (index, value) in [0.01, 0.02, 1.0, 0.02, 0.04, 2.0].into_iter().enumerate() {
         put_f64(&mut rational_payload, 15 + index * 8, value);
     }
@@ -844,15 +843,11 @@ fn decode_does_not_attach_fin_pcurve_from_a_distinct_coincident_support() {
         let result = decode_prt(prt_with_partition(&stream));
 
         assert_eq!(result.ir().geometry.coedges.len(), 1);
-        // An unattached standalone pcurve is pruned; an embedded parametric
-        // construction remains when it is the edge's only carrier.
         assert!(result.ir().geometry.pcurves.is_empty());
         if null_edge_curve {
             assert_eq!(result.ir().geometry.procedural_curves.len(), 1);
         }
         assert_eq!(result.ir().geometry.surfaces.len(), 2);
-        // Equal geometry and endpoint incidence do not make distinct XT surface
-        // identities the same FIN/FACE support.
         assert!(result.ir().geometry.coedges[0].pcurves.is_empty());
         assert_valid_ir(result.ir());
     }
@@ -937,11 +932,9 @@ fn decode_transfers_point_plane_cylinder_line() {
     assert!(result.report().geometry_transferred());
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
-    // Point coordinate is scaled metres → millimetres, byte-exact.
     let p = &result.ir().geometry.points[0].position().get();
     assert!((p.x - 62.5).abs() < 1.0e-6 && (p.z - 12.7).abs() < 1.0e-6);
 
-    // One plane, one cylinder decoded.
     let planes = result
         .ir()
         .geometry
@@ -985,7 +978,6 @@ fn decode_transfers_point_plane_cylinder_line() {
         })
     ));
 
-    // One line decoded, with a unit direction.
     let lines: Vec<_> = result
         .ir()
         .geometry
@@ -1005,7 +997,6 @@ fn decode_transfers_point_plane_cylinder_line() {
         == cadmpeg_ir::report::loss::LossCategory::Topology
         && l.severity == cadmpeg_ir::report::Severity::Blocking));
 
-    // The Parasolid stream is preserved verbatim.
     let unknowns = result.ir().native_unknowns("nx").unwrap();
     assert_eq!(unknowns.len(), 1);
     assert_eq!(

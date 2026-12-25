@@ -1477,8 +1477,6 @@ mod idless_history_binding_tests {
 
         let (_, mut lane) = extrusion_profile_pair(false, 200);
         let mut payload = vec![0; 32];
-        // Object 41: the tag of class 0x24. Object 42: the long tag of class 0xe266. Object 43: a
-        // long back-reference, which names no class.
         payload[8..10].copy_from_slice(&[0x24, 0x80]);
         payload[14..20].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0x80]);
         payload[24..30].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0]);

@@ -152,10 +152,6 @@ pub(super) fn restate_line_pcurves(
                     ],
                 )
             };
-            // The checks take the larger of the binding allowance and the
-            // tolerance in force plus the fits and the evaluation rounding. The
-            // binding allowance covers the tolerance in force, so the sum of the
-            // three is never below either.
             let fits = pcurve_fit.unwrap_or(0.0) + surface_fit.unwrap_or(0.0);
             let held_base = bound(linear) + fits;
             let stated_base = bound(floor);
@@ -177,8 +173,6 @@ pub(super) fn restate_line_pcurves(
                     Err(_) => Ok(None),
                 }
             };
-            // The orders in which the images at `range` meet the vertices of the
-            // coedge.
             let order = |range: [f64; 2],
                          base: f64,
                          rounding: f64|
@@ -200,8 +194,6 @@ pub(super) fn restate_line_pcurves(
             if order(candidate.held, held_base, EVALUATION_ROUNDING)?.is_some() {
                 continue;
             }
-            // The stated values, ordered by the vertex each one reaches. Where
-            // both orders meet, as on a closed edge, the direction is unknown.
             let [first, last] = candidate.stated;
             let range = match order(candidate.stated, stated_base, 0.0)?.and_then(EndOrder::sense) {
                 Some(Sense::Forward) => [first, last],
@@ -296,7 +288,6 @@ fn candidates(out: &AsmBrep, stated: &[(CoedgeId, [f64; 2])]) -> Vec<Candidate> 
     if candidates.is_empty() {
         return candidates;
     }
-    // A use without a range takes the whole domain of its carrier.
     let whole_domain: BTreeSet<usize> = out
         .coedges
         .iter()

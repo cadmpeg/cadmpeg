@@ -336,7 +336,6 @@ impl Parameters {
             .iter()
             .map(|parameter| (&parameter.id, parameter.definition.expression()))
             .collect::<Vec<_>>();
-        // A formula supplies its evaluated value, never its input cache.
         let table = parameter_table(
             &expressions,
             |index, expression| {

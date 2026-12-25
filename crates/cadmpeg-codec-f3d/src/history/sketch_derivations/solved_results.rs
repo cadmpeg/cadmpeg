@@ -916,8 +916,6 @@ mod tests {
             )
         };
         assert_eq!(pick(&prism()), One(FRONT));
-        // The compared points of edge 108 are one point on the sketch plane,
-        // and the edge leaves the direction of projection.
         let slanted = bent(108, [0.0, 0.0, 2.5], Some([1.0, 0.0, 0.0]));
         assert_eq!(pick(&slanted), Open);
         assert_eq!(pick(&bent(108, [0.0, 0.0, 2.5], None)), Open);
@@ -1005,22 +1003,17 @@ mod tests {
         let (east, west) = ([3.0, 0.0, 1.0], [-3.0, 0.0, 1.0]);
         let along = [0.0, -1.0, 0.0];
         assert_eq!(pick([east, west, east], along), One(100));
-        // A closed edge that is not on the circle at its start or its middle.
         assert_eq!(
             pick([[4.0, 0.0, 1.0], west, [4.0, 0.0, 1.0]], along),
             NoMatch
         );
         assert_eq!(pick([east, [-4.0, 0.0, 1.0], east], along), NoMatch);
-        // An open edge, and an edge whose compared points are one point.
         assert_eq!(pick([east, west, [0.0, 3.0, 1.0]], along), NoMatch);
         assert_eq!(pick([east, [3.0, 0.0, 9.0], east], along), NoMatch);
-        // A tangent that leaves the sketch plane, then the normal of the
-        // radius, by a sine on each side of the limit.
         assert_eq!(pick([east, west, east], [0.0, -1.0, 8.0e-4]), One(100));
         assert_eq!(pick([east, west, east], [0.0, -1.0, 1.2e-3]), Open);
         assert_eq!(pick([east, west, east], [8.0e-4, -1.0, 0.0]), One(100));
         assert_eq!(pick([east, west, east], [1.2e-3, -1.0, 0.0]), Open);
-        // A circle in a plane that is tilted about the line of the points.
         assert_eq!(pick([east, west, east], [0.0, -0.5, 0.75_f64.sqrt()]), Open);
         assert_eq!(pick([east, west, east], [1.0, -1.0, 0.0]), Open);
     }

@@ -988,9 +988,6 @@ pub(crate) fn inventory(
                         ),
                         Err(error) if matches!(error, CodecError::ResourceLimit(_)) => Err(error),
                         Err(_) => {
-                            // A payload that does not consume exactly is a
-                            // layout the grammar does not state, not a
-                            // malformed record; it stays native.
                             ctx.charge_entities(1, "admit Inventor thread definition")?;
                             inventory.thread_definition_layout_native += 1;
                             Ok(())
@@ -1288,8 +1285,6 @@ fn parse_pattern_feature(
     }
     let control = cursor.u8("pattern-feature control")?;
     let mut extension_values = Vec::new();
-    // Read the version-specific suffix in stored order, keeping its reference
-    // words with the slots and its u32 values as extension values.
     match family {
         PmDcPatternFamily::Rectangular if version >= 29 => {
             pattern_slots(&mut cursor, 12, &mut property_slots)?;
@@ -1575,8 +1570,6 @@ fn parse_boolean(
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "feature Boolean", |cursor| {
-        // Segment major versions with class-offset words store no name and no
-        // name value.
         let (name, name_value) = if crate::pmdc::class_offsets::stores_class_offsets(version) {
             (String::new(), 0)
         } else {
@@ -1650,7 +1643,6 @@ fn parse_rdx_variable(
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "feature RDx variable", |cursor| {
         let name = cursor.utf16(ctx, "feature RDx variable name")?;
-        // Segment major versions with class-offset words store no name value.
         let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
             0
         } else {
@@ -2691,9 +2683,6 @@ pub(crate) fn project(
         operations: std::cell::RefCell::new(BTreeMap::new()),
         selection_reads: std::cell::RefCell::new(BTreeMap::new()),
     };
-    // The label owner is a one-based reference. Keying on the optional record
-    // ordinal keeps the null reference out of the ordinal space, so a label
-    // with no owner never claims the feature at ordinal 0.
     let labels = unique_index(inventory.labels.iter().map(|label| {
         (
             (
@@ -2770,12 +2759,9 @@ pub(crate) fn project(
     for feature in &inventory.features {
         let token = feature.identity.segment_token.as_str();
         if consumed.contains_key(&(token.to_owned(), feature.identity.record_ordinal)) {
-            // The projected contour flange represents its bend and corner.
             continue;
         }
         let mut label = label_of(feature.identity.record_ordinal);
-        // A generated instance of a rectangular surface-extrusion pattern is
-        // not a browser node. The pattern states the operation.
         if history.placement(feature.identity.record_ordinal).is_none()
             && surface_extrusion_occurrence(feature, label, inventory, &label_of, &index)
         {
@@ -2949,7 +2935,6 @@ pub(crate) fn project(
                     feature.header.flags,
                     label,
                 )?;
-                // A contour flange without a name takes the name of its plate.
                 node.name = node.name.or_else(|| {
                     label_of(feature.identity.record_ordinal)
                         .and_then(|label| label.name())
@@ -3277,7 +3262,6 @@ pub(crate) fn project(
             label,
             node::NodeKind::WorkFrame(work_geometry::frame(label, token, &index.properties)),
         )?;
-        // The record body is not read, so its suppression flag is unknown.
         node.suppressed = None;
         projected.push(HistoryItem {
             record: record.record_ordinal,
@@ -3289,8 +3273,6 @@ pub(crate) fn project(
     }
     let mut operations = index.operations.take();
     let selection_reads = index.selection_reads.take();
-    // The datum feature of each placed work-geometry record of the history
-    // segment, by record ordinal.
     let mut work_ids = HashMap::new();
     for record in &inventory.work_planes {
         if Some(record.identity.segment_token.as_str()) != token {
@@ -3348,7 +3330,6 @@ pub(crate) fn project(
         }
         keep
     });
-    // Each projected contour flange also stands for its bend and corner.
     neutral += 2 * projected
         .iter()
         .filter(|item| {
@@ -3439,7 +3420,6 @@ pub(crate) fn project(
     let mut selection_reads = selection_reads;
     selection_reads.extend(index.selection_reads.take());
     projected.sort_unstable_by_key(|item| item.node.ordinal);
-    // A record counts only where its feature is still the one it states.
     let stated = projected
         .iter()
         .filter(|item| item.neutral)
@@ -3467,7 +3447,6 @@ pub(crate) fn project(
         |source, slot| length_parameter(source, slot, &index),
         |source, slot| angle_parameter(source, slot, &index),
     )?;
-    // The orientation notes follow the final sizes, after the joins above.
     let read = node::Nodes {
         nodes: &nodes,
         operations: &operations,
@@ -4223,7 +4202,6 @@ fn surface_extrusion_profile(
 ) -> Option<maps::ProfileRead> {
     let slots = source.properties.references();
     let from_to = enum16(source, 6, PmDcFeatureEnumFamily::Extent, index) == Some(EXTENT_FROM_TO);
-    // The form stores 30 slots, or 31 whose last slot is null.
     let slot_count = slots.len() == 30 || (slots.len() == 31 && slots[30].index() == 0);
     if !slot_count
         || slots.get(23)? != slots.get(1)?
@@ -5893,7 +5871,6 @@ pub(crate) mod tests {
             super::FeatureFamily::Plate.output_slot(&test_feature(100, 15, &[])),
             6
         );
-        // A plate with a bend to an existing face stays native.
         let bent = test_feature(100, 15, &[(4, 7)]);
         let index = test_projection_index(&[], &[], &[], &[], &[], &[], &[], &[]);
         let arena = DecodeArena::new();
@@ -6207,7 +6184,6 @@ pub(crate) mod tests {
         assert!(admitted(&edge_set(Some(reference(0))), types));
         assert!(admitted(&edge_set(Some(reference(9))), types));
         assert!(!admitted(&edge_set(Some(reference(10))), types));
-        // An unresolved reference is the reference check's single finding.
         assert!(admitted(&edge_set(Some(reference(11))), types));
     }
 
@@ -6518,7 +6494,6 @@ pub(crate) mod tests {
         }
     }
 
-    // The fixture builder keeps each independently indexed record family explicit.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn test_projection_index<'a>(
         properties: &'a [PmDcFeatureProperty],
@@ -7106,8 +7081,6 @@ pub(crate) mod tests {
                 "version {version}"
             );
         }
-        // A vector long enough to hold a result collection is not the
-        // body-reference form.
         assert!(generated_extrusion_at(13, 27, &[4], DecodePolicy::service()).is_none());
     }
 
@@ -7221,8 +7194,6 @@ pub(crate) mod tests {
         assert_eq!(parsed.header.next.index(), 9);
         assert_eq!(parsed.associative_id, 2);
 
-        // Segment major version 10 stores the value and the associative
-        // identifier as u16 values.
         let mut narrow = entity_link[..26].to_vec();
         narrow.extend_from_slice(&0u16.to_le_bytes());
         narrow.extend_from_slice(&5u16.to_le_bytes());
@@ -7257,8 +7228,6 @@ pub(crate) mod tests {
             parsed.kind,
             PmDcFeaturePropertyKind::FilletEdgeSet { radius, .. } if radius.index() == 17
         ));
-        // Segment major version 10 stores edges, radius, and selection and no
-        // continuity reference.
         let three = &fillet_set[..fillet_set.len() - 4];
         let parsed = parse(three, |ctx, source| {
             parse_fillet_edge_set(ctx, source, FILLET_EDGE_SET_NO_CONTINUITY_MAJOR)
@@ -7341,7 +7310,6 @@ pub(crate) mod tests {
         assert!(parsed.name_replaced());
         assert_eq!(parsed.name_units.as_deref(), Some(&stored[..]));
 
-        // The wire admits code units only beside their replacement decoding.
         let wire = |name: &str, units: &[u16]| PmDcFeatureLabelPayloadWire {
             save_version_major: 16,
             header: parsed.header.clone(),
@@ -7358,7 +7326,6 @@ pub(crate) mod tests {
 
     #[test]
     fn parses_newer_segment_version_record_forms() {
-        // A feature body starts with its state, so its header has no stamps.
         let mut feature = content_at(7, 29, &[]);
         feature.extend_from_slice(&2908i32.to_le_bytes());
         feature.extend_from_slice(&0u32.to_le_bytes());
@@ -7372,8 +7339,6 @@ pub(crate) mod tests {
         assert_eq!(parsed.state, 2908);
         assert_eq!(parsed.properties.references().len(), 1);
 
-        // Other content records store one stamp in versions 23 and 24, two from
-        // 25, and a fillet edge set adds a fifth reference from version 23.
         let edge_set = |version: u8, stamps: &[i32], option: u32| {
             let mut bytes = content_at(18, version, stamps);
             for reference in [
@@ -7403,12 +7368,10 @@ pub(crate) mod tests {
             parsed.kind,
             PmDcFeaturePropertyKind::FilletEdgeSet { option: Some(option), .. } if option.index() == 0
         ));
-        // Without its stamp, a version 23 record is short.
         parse(&edge_set(23, &[], 0x8000_0014), |ctx, source| {
             assert!(parse_fillet_edge_set(ctx, source, 23).is_err());
         });
 
-        // Version 29 adds a zero u32 to the linked header after its values.
         let mut entity_link = Vec::new();
         entity_link.extend_from_slice(&0u32.to_le_bytes());
         entity_link.extend_from_slice(&16u16.to_le_bytes());
@@ -7546,8 +7509,6 @@ pub(crate) mod tests {
             neutral: false,
         };
         let work_ids = std::collections::HashMap::from([(1, id(1)), (2, id(2))]);
-        // Participants one-based 2, 3, 3, 6, 9 name ordinals 1, 2, 2, 5, 8:
-        // ordinal 5 is the item itself, ordinal 8 is no history node.
         assert_eq!(
             super::work_item_inputs(&item, &work_ids),
             vec![id(1), id(2)]

@@ -161,7 +161,6 @@ fn a_table_is_complete_again_once_the_slots_its_records_refer_to_return() {
     archive.insert(13, record(2, 13, &[]));
     let mut versions = FastMap::from_iter([(0, 10), (1, 11)]);
     let mut table = RecordTable::default();
-    // Each step changes `versions`, then the walk undoes the board.
     let steps: [(i64, Option<i64>, EntityChange, bool); 6] = [
         (1, None, Insert { new: 1 }, false),
         (1, Some(11), Delete { old: 1 }, true),

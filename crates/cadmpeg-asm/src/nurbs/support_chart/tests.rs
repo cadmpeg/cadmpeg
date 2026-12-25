@@ -265,7 +265,6 @@ fn torus_pcurve_is_latitude_first() {
     torus_case(4.0, 1.5, false);
     torus_case(4.0, -1.5, false);
     torus_case(4.0, -1.5, true);
-    // A self-intersecting torus whose minor radius exceeds its major radius.
     torus_case(2.0, -3.0, false);
     torus_case(-4.0, -1.5, false);
 }

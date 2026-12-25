@@ -272,7 +272,6 @@ fn a_board_subtype_asset_is_the_design_folder_when_no_asset_has_an_empty_subtype
     assert_eq!(folder.folder, "Board");
     assert_eq!(folder.asset_guid, DESIGN_GUID);
 
-    // The empty-subtype asset stays the Design folder beside a board asset.
     let folder = resolve_fusion_assets(&[
         ("Board", OTHER_GUID, "PCBAssetSubType"),
         ("Design Base", DESIGN_GUID, ""),
@@ -339,8 +338,6 @@ fn with_version(bytes: &[u8], version: &str) -> Vec<u8> {
 
 #[test]
 fn an_unknown_version_is_parsed_with_the_known_layout() {
-    // Version-only drift: the attempt runs the same parse the known version
-    // runs, and the reading of the version survives to the classifier.
     let known = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
     let bytes = with_version(&known, "3-3-0-0");
 
@@ -448,7 +445,6 @@ fn top_level_manifest_accepts_the_offline_save_marker() {
     push_utf16(&mut offline, "NA_OFFLINESAVE").unwrap();
     assert!(parse_top_level(&offline).is_ok());
 
-    // The marker is exact: a near spelling is a malformed lineage URN.
     let mut near = base;
     near.push(1);
     push_utf16(&mut near, "NA_OFFLINE").unwrap();
@@ -543,7 +539,6 @@ fn revision_ten_design_asset_accepts_the_unlinked_root_tail() {
 
         assert_design_asset(&bytes, "Root Design");
 
-        // A root entry still requires both role tokens and exact consumption.
         assert!(parse_asset_header(&bytes[..bytes.len() - 1]).is_err());
         bytes.push(0);
         assert!(parse_asset_header(&bytes).is_err());
@@ -659,7 +654,6 @@ fn manifest_discarded_fields_and_failed_tails_keep_declared_folders() {
 #[test]
 fn descriptive_manifest_payload_recovery_preserves_folder_selection() {
     let original = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
-    // Counted ASCII version/kind, then counted UTF-16 extension and four metadata fields.
     let mut cursor = 0;
     for _ in 0..2 {
         let count = usize::try_from(u32::from_le_bytes(

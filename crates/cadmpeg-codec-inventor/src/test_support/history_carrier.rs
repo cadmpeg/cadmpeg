@@ -304,8 +304,6 @@ pub(crate) fn introducing_carrier_bytes(
     source: i64,
     key: i64,
 ) -> Vec<u8> {
-    // Active slots are the header and the tag; the archived solid takes
-    // slots 2 to 6.
     let solid = 2;
     let mut out = Vec::new();
     put_header(&mut out, width);

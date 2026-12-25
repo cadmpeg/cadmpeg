@@ -311,8 +311,6 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
     assert!(driven(&[annotation(stream, 1)], &[]).is_some());
     assert!(driven(&[], &[presentation(stream, 1)]).is_some());
 
-    // The record's literal is 2 mm; the frames measure 2.5 mm. The measured
-    // value is the frame's, in mm, whichever frame or flag states the state.
     assert_eq!(
         driven(&[annotation_of(stream, measured(1, 0.25))], &[]),
         Some(Some(2.5))
@@ -325,8 +323,6 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
         measurement(&flagged, &[annotation_of(stream, measured(0, 0.25))], &[]),
         Some(Some(2.5))
     );
-    // A driven parameter with no frame states no measured value, and a
-    // driving one states none.
     assert_eq!(measurement(&flagged, &[], &[]), Some(None));
     assert_eq!(
         driven(&[annotation_of(stream, measured(0, 0.25))], &[]),
@@ -355,8 +351,6 @@ fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record(
             ..Default::default()
         })
         .unwrap();
-    // Move the second point so the solved distance is 2.5 mm while the raw
-    // parameter record still holds its stale 2.0 mm literal.
     entities[1].geometry =
         crate::design::sketches::SketchGeometry::point(cadmpeg_ir::math::Point2::new(2.5, 0.0))
             .unwrap();

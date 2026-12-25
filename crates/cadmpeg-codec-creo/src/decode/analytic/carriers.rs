@@ -1117,7 +1117,6 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
         let first = Point2::new(first[0], first[1]);
         let second = Point2::new(second[0], second[1]);
         let length = (second.u - first.u).hypot(second.v - first.v);
-        // A point or edge end that is not finite has no distance to measure.
         let on_edge = match [
             finite_point,
             FinitePoint2::new(first),
@@ -1154,7 +1153,6 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
-    // The parity of one corner settles most pairs without a distance.
     inner
         .first()
         .is_none_or(|corner| encloses(outer.iter().copied(), *corner))

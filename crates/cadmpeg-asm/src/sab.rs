@@ -2332,8 +2332,6 @@ mod tests {
 
     #[test]
     fn payload_identifiers_are_retained_and_skipped_by_chunk_indexing() {
-        // spline record shape: one value, a named subtype scope wrapping one
-        // double, then one trailing value.
         let mut bytes = vec![0x0d, 6];
         bytes.extend_from_slice(b"spline");
         bytes.push(0x0a); // chunk 0
@@ -2351,7 +2349,6 @@ mod tests {
         let records = frame(&bytes, 0, bytes.len(), RefWidth::Eight).expect("named subtype");
         assert_eq!(records.len(), 1);
         let record = &records[0];
-        // The token stream is faithful: the subtype's name chain is present.
         assert_eq!(
             &*record.tokens,
             [
@@ -2364,7 +2361,6 @@ mod tests {
                 super::Token::False,
             ]
         );
-        // Chunk indexing is defined over value tokens and skips the names.
         assert_eq!(record.chunk(0), Some(&super::Token::True));
         assert_eq!(record.chunk(1), Some(&super::Token::SubtypeOpen));
         assert_eq!(record.chunk(2), Some(&super::Token::Double(1.5)));
@@ -2504,7 +2500,6 @@ mod tests {
 
     #[test]
     fn binary_payload_strings_fall_back_to_windows_1252() {
-        // "Grün" as German Inventor writes an appearance name: 0xFC is ü in Windows-1252
         for tag in [0x07, 0x08, 0x09, 0x12] {
             let mut bytes = vec![0x0d, 4, b'e', b'd', b'g', b'e', tag];
             match tag {
@@ -2787,8 +2782,6 @@ mod tests {
                 (0x0c, 11),
             ],
         );
-        // The fixture writes two `-1` sentinels, the evaluated tolerance, and
-        // integer 0.
         push_doubles(&mut bytes, &[-1.0, -1.0, 0.001]);
         push_ints(&mut bytes, ref_width, &[(0x04, 0)]);
         bytes.push(0x11);
@@ -3186,7 +3179,6 @@ mod tests {
 
     #[test]
     fn name_table_indexes_that_are_not_utf8_resolve() {
-        // 0x80 is a continuation byte, and 0xa1 0xc3 0x28 0xa0 is not UTF-8 in any position.
         for index in [[0x80, 0, 0, 0], [0xa1, 0xc3, 0x28, 0xa0], [0xff; 4]] {
             let mut bytes = interned_record("shell", index);
             bytes.extend(interned_record("", index));
@@ -3201,11 +3193,9 @@ mod tests {
         let undefined = interned_record("", [0x80, 0, 0, 0]);
         let error = frame_interned(&undefined, true).expect_err("undefined entry");
         assert!(format!("{error:?}").contains("undefined name-table entry 128"));
-        // The name part before the suffix stays strict UTF-8.
         let bad_name = vec![0x0d, 7, 0xff, 0xfe, b'%', 0x80, 0, 0, 0, 0x11];
         let error = frame_interned(&bad_name, true).expect_err("name is not UTF-8");
         assert!(format!("{error:?}").contains("not valid UTF-8"));
-        // A stream without the table reads the whole identifier as text.
         let plain = interned_record("shell", [0x80, 0, 0, 0]);
         let error = frame_interned(&plain, false).expect_err("no table, raw suffix");
         assert!(format!("{error:?}").contains("not valid UTF-8"));
@@ -3238,7 +3228,6 @@ mod tests {
             extended("body", vec![Token::Long(88), reference(2)]),
             extended("face", vec![reference(3)]),
             attribute.clone(),
-            // The third value is a reference: the record has no extended base.
             record(
                 0,
                 "point",
@@ -3506,8 +3495,6 @@ mod tests {
                 buf.extend_from_slice(&le[..ref_width.bytes()]);
             };
 
-            // Record 0: single-part name, shallow depth 1 then depth 3, with a large token payload
-            // that triggers the hoisted buffer capacity shrink path.
             bytes.extend_from_slice(b"\x0d\x04face");
             bytes.extend_from_slice(b"\x0f\x0d\x01a\x10");
             bytes.extend_from_slice(b"\x0f\x0f\x0f\x0d\x01b\x10\x10\x10");
@@ -3516,7 +3503,6 @@ mod tests {
             }
             bytes.push(0x11);
 
-            // Record 1: hyphenated name, untagged naming block before terminator, depth 2.
             bytes.extend_from_slice(b"\x0e\x06custom\x0d\x06attrib");
             bytes.extend_from_slice(b"\x0f\x0f\x0d\x01c\x10\x10");
             bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
@@ -3535,7 +3521,6 @@ mod tests {
             assert_eq!(framed[1].name, "custom-attrib");
             assert!(framed[0].tokens.len() > 4200);
 
-            // Peak depth below max (2 < 3) must refuse at exact depth 3 opening.
             let mut tight = *ctx.policy();
             tight.limits.max_recursion_depth = 2;
             let tight_arena = DecodeArena::new();
@@ -3558,7 +3543,6 @@ mod tests {
             buf.push(tag);
             buf.extend_from_slice(&v.to_le_bytes());
         };
-        // Frame 500 records of 10 int tokens each (= 5000 tokens, crossing SLAB_CHUNK_TOKENS = 4096).
         for rec in 0..500_i32 {
             bytes.extend_from_slice(b"\x0d\x04face");
             for k in 0..10_i32 {
@@ -3579,7 +3563,6 @@ mod tests {
         assert_eq!(framed[0].chunk(9), Some(&Token::Long(9)));
         assert_eq!(framed[499].chunk(9), Some(&Token::Long(4999)));
 
-        // Records within the first slab share an Arc<[Token]>, while records past 4096 move to a new slab.
         assert!(std::sync::Arc::ptr_eq(
             &framed[0].tokens.slab,
             &framed[408].tokens.slab
@@ -3589,7 +3572,6 @@ mod tests {
             &framed[499].tokens.slab
         ));
 
-        // Mutating record 0 via with_mut detaches only record 0 and recomputes flags.
         framed[0].tokens.with_mut(|slice| {
             slice[0] = Token::Ref(7);
             slice[1] = Token::Ident("nurbs".into());
@@ -3602,7 +3584,6 @@ mod tests {
         assert_eq!(framed[0].chunk_len(), 9);
         assert_eq!(framed[0].chunk(0), Some(&Token::Ref(7)));
         assert_eq!(framed[0].chunk(1), Some(&Token::Long(2)));
-        // Sibling record 1 remains unchanged on the original slab.
         assert!(framed[1].tokens.has_flat_chunks());
         assert!(!framed[1].tokens.has_ref());
         assert_eq!(framed[1].chunk(0), Some(&Token::Long(10)));
@@ -3637,7 +3618,6 @@ mod tests {
             vec![0x17; 9],
             vec![0x18],
         ];
-        // Include negative 0x09/0x12 lengths and truncated payloads.
         samples.push(vec![0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
         samples.push(vec![0x12, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
         samples.push(vec![0x13; 10]);

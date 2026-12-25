@@ -10,7 +10,6 @@ pub(crate) struct ProfileFrame {
 }
 
 pub(super) fn put_reals(body: &mut [u8], at: usize, values: &[f64]) {
-    // `at` is an object offset and `body` starts after the 8-byte frame.
     for (index, value) in values.iter().enumerate() {
         let start = at - 8 + index * 8;
         body[start..start + 8].copy_from_slice(&value.to_le_bytes());
@@ -84,7 +83,6 @@ pub(crate) fn second_member_table(ids: &[u32], marker: u8) -> Vec<u8> {
 /// stores `profile` at the offset after the function name that `after` gives.
 pub(crate) fn part_body_with_profile(function: &str, after: usize, profile: u32) -> Vec<u8> {
     let mut body = part_body(function);
-    // The stored profile identifier is `after` bytes past the name's end.
     body.resize(body.len() + after, 0);
     body.extend_from_slice(&profile.to_le_bytes());
     body

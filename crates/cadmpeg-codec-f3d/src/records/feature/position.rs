@@ -107,7 +107,6 @@ pub(crate) struct DesignCapturedFreedom {
 
 impl DesignCapturedJoint {
     fn encoded_len(&self) -> Option<usize> {
-        // The selector and the freedom count.
         let mut length = 4 + 4;
         for reference in &self.references {
             length += reference_len(reference)?;

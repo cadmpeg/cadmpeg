@@ -97,8 +97,6 @@ fn directory_image(
         end_record + end_record::DIRECTORY_POSITION,
         &0_u32.to_le_bytes(),
     );
-    // An opaque comment can contain signatures. It is not namespace
-    // evidence and must not make the dependency select another footer.
     put(
         end_record + end_record::COMMENT_LENGTH,
         &0_u16.to_le_bytes(),

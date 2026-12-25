@@ -263,9 +263,6 @@ fn a_representation_with_an_unused_bit_is_refused() {
         let layer = crate::text::grammar::parse_layer(ctx, text.as_bytes()).expect("parse");
         crate::usdc::write::write(&layer).expect("write").0
     });
-    // The sample is a `double` representation in the value bytes, which
-    // precede the compressed structural sections; its payload is the offset
-    // of the value.
     let value = bytes
         .windows(8)
         .position(|value| value == 1.5_f64.to_le_bytes())

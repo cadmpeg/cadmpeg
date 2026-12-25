@@ -290,8 +290,6 @@ pub(crate) fn build_records(
     {
         add_kind(record.identity.record_ordinal, Kind::EndOfPart);
     }
-    // The work-geometry records the origin folder and each user coordinate
-    // system hold are theirs wherever else a label lists them.
     let mut origin_members = HashSet::new();
     let mut coordinate_system_members = HashSet::new();
     for (folders, members) in [

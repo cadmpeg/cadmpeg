@@ -621,7 +621,6 @@ fn an_offset_of_a_source_that_no_pass_projects_keeps_its_own_charge() {
         .iter()
         .find(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
         .unwrap();
-    // A Type 134 source is a valid entity that no pass projects.
     assert_eq!(
         given_up.code,
         cadmpeg_ir::unknown::part::record_undecoded_kind()

@@ -897,17 +897,14 @@ fn local_bodies_entry_flags_accepts_extended_names_and_rejects_malformed_framing
         Some(std::collections::BTreeMap::from([(chain_offset, 0)]))
     );
 
-    // Trailing byte rejects the framing.
     let mut trailing = payload.clone();
     trailing.push(0);
     assert_eq!(local_bodies_entry_flags(&trailing), None);
 
-    // Non-zero pad byte rejects the framing.
     let mut bad_pad = payload.clone();
     bad_pad[chain_offset - 6] = 1;
     assert_eq!(local_bodies_entry_flags(&bad_pad), None);
 
-    // Mismatched section span rejects the framing.
     let mut bad_span = payload;
     bad_span[chain_offset - 5] ^= 1;
     assert_eq!(local_bodies_entry_flags(&bad_span), None);

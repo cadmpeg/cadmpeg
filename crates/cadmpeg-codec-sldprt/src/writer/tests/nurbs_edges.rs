@@ -154,8 +154,6 @@ fn a_periodic_nurbs_edge_curve_reads_back_periodic() {
     use cadmpeg_ir::math::Point3;
     let mut ir = decode(&crate::test_support::parasolid::closed_cylinder_body());
     let curve = ir.geometry.edges[0].curve().cloned().unwrap();
-    // The square through the circle's quarter points closes at the edge
-    // vertex `(-1000, 0, 0)`.
     let points = [
         Point3::new(-1000.0, 0.0, 0.0),
         Point3::new(0.0, -1000.0, 0.0),

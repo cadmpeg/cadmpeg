@@ -404,7 +404,6 @@ fn two_tables_of_the_present_chain_beside_a_superseded_table_give_no_pose() {
     let leaf = instance(&carriers, &[100, 500, 600]);
     let stored = decide(&carriers, &components, &[], &[]).world(&leaf);
     let older = [(&LEAF_CHAIN[1..], tabled())];
-    // Tables that share one path are one entry without a pose.
     for (shared, native, superseded) in [(&LEAF_CHAIN[..], 1, 0), (&LEAF_CHAIN[2..], 0, 1)] {
         let decided = decide_beside_unread(&carriers, &components, &[], &older, &[shared]);
         assert_close(decided.world(&leaf), stored);
@@ -484,8 +483,6 @@ fn a_container_at_its_record_moves_no_occurrence_away_from_a_record() {
         module_record(&mut carriers, moved_module()),
         leaf_path(901, &LEAF_CHAIN, recorded()),
     ];
-    // The sub-module stands at (9, 9, 9) in the module. Its table states that
-    // placement in the captured module, another one, or is absent.
     for (sub, moves) in [
         (None, false),
         (Some(pose(EYE, [11.0, 12.0, 13.0])), false),
@@ -526,7 +523,6 @@ fn a_record_that_agrees_with_the_table_holds_against_a_later_move_of_the_contain
             .any(|note| note.contains("stands at its component-path record"))
     };
     assert!(!carried(&decided));
-    // Without the record, the later move of the module carries the leaf.
     let decided = decide(&carriers, &components, &[module], &tables);
     let mut expected = recorded();
     for row in &mut expected[..3] {
@@ -630,9 +626,7 @@ fn container_notes(decided: &Decided) -> usize {
 #[test]
 fn a_container_at_a_longer_record_without_a_table_leaves_the_table_pose_assumed() {
     let sub_pose = pose(EYE, [1.0, 2.0, 8.0]);
-    // The leaf is stored at the origin of the sub-module.
     for (rows, assumed) in [(sub_pose, 0), (recorded(), 1)] {
-        // The module has no record, or a record that its table confirms.
         for module_at_record in [false, true] {
             let (mut carriers, components) = fixture(1);
             let mut paths = vec![longer_sub_module_record(sub_pose)];

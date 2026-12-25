@@ -263,7 +263,6 @@ fn neighbors(
             field: field.to_owned(),
             to,
         });
-        // One extra edge distinguishes a full page from a truncated walk.
         edges.len() <= remaining
     };
 

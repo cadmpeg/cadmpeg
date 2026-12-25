@@ -246,7 +246,6 @@ fn single_planar_geometric_relationship_projects_coincident_with_occurrence_cont
             .get(&codec_name("moved_operand").unwrap()),
         Some(&NativeOption::Integer(Dimension::Literal(0)))
     );
-    // Connectors ordered [other (operand 1 -> b), moved (operand 0 -> a/c)].
     let JointConnector::Entity(ref other_sel) = joint.connectors[0] else {
         panic!("expected Entity connector");
     };

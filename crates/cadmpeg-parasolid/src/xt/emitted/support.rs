@@ -78,7 +78,6 @@ pub(crate) fn point_at(
     };
     let uv = uv.get();
     let point = match surface {
-        // A B-surface support is evaluated directly, for its point alone.
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
             evaluate::nurbs_surface_point(ctx, nurbs, uv.u, uv.v)?
         }
@@ -110,7 +109,6 @@ pub(crate) fn crosses_one_knot_line(
         };
         *slot = uv.get();
     }
-    // The count of distinct knots at or below a parameter is its piece.
     let piece = distinct_knots_at_or_below;
     let within_two = |pieces: [usize; 3]| {
         let most = pieces.iter().max().copied().map_or(0, |most| most);

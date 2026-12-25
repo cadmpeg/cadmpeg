@@ -533,8 +533,6 @@ pub(super) fn loft_sections<'a>(
                     family: PmDcFeatureReferenceFamily::MappedPoints,
                     items,
                 } => {
-                    // Any member failure keeps the whole operand native; no
-                    // partial point map is presented.
                     let mut decoded = Vec::new();
                     let mut failed = false;
                     for member in items.references() {

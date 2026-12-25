@@ -264,8 +264,6 @@ pub(super) fn revolve_operation(
         feature_id,
         full_turn,
     )?;
-    // A partial angle is stated only beside an unread axis: the sense of an
-    // axis would fix the direction of the angle, which no record states.
     let angle = full_turn.or_else(|| {
         if axis.is_some() {
             return None;

@@ -640,8 +640,6 @@ fn decode_selects_dominant_rmfastload_body() {
         .all(|surface| surface.id.as_str().starts_with("nx:s0:")));
     let validation =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    // The fixture's FACE records state no loop on a PLANE, so each face is
-    // partial and reported once as such, and nothing else is reported.
     let faces: Vec<&str> = result
         .ir()
         .geometry

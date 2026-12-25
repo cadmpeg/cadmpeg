@@ -270,7 +270,6 @@ fn a_joint_origin_carrier_with_the_identity_marker_states_the_identity_frame() {
             [1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0],
         );
-        // The offsets and the angle stay parameters of the feature.
         let ir = wire(result.ir());
         let origin = rows(&ir["design"]["features"])
             .iter()

@@ -773,9 +773,6 @@ fn parse_probability_context(bytes: &[u8]) -> Option<(Vec<ProbabilityEntry>, usi
         .len()
         .checked_mul(8)?
         .checked_sub(bits.bit)?;
-    // Prove the declared table fits in the bounded context before allocating
-    // its entries. An all-zero-width context cannot produce a nonzero
-    // arithmetic frequency table and is therefore malformed.
     (entry_bits > 0 && entry_count <= available_bits / entry_bits).then_some(())?;
     let mut entries = Vec::new();
     for _ in 0..entry_count {
@@ -872,7 +869,6 @@ fn decode_arithmetic(
     if value_count > MAX_ARITHMETIC_VALUES {
         return None;
     }
-    // A lane above the lookup ceiling is left undecoded and marks the bound.
     let within_work = entries
         .len()
         .checked_mul(value_count)

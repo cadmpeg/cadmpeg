@@ -269,7 +269,6 @@ pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Opti
         return None;
     };
 
-    // The arcs whose turn changes `total_du` by one turn against `need`.
     let want_delta = if need > 0 { -TAU } else { TAU };
     let candidates: Vec<(usize, &Flip)> = edges
         .iter()
@@ -359,7 +358,6 @@ fn evaluate_uv_loop(edges: &[LoopEdge], flip_indices: &[usize]) -> UvLoopEval {
             let adj = j == i + 1 || (i == 0 && j + 1 == n);
             let pi = &edge_polys[i];
             let pj = &edge_polys[j];
-            // Check co-linear horizontal overlap at same v.
             if pi.len() == 2
                 && pj.len() == 2
                 && (pi[0][1] - pi[1][1]).abs() <= 1.0e-3
@@ -469,7 +467,6 @@ mod tests {
     #[test]
     fn the_choice_of_arcs_follows_the_limits_the_boxes_and_the_count() {
         let side = |edge, from: f64, to: f64| LoopEdge::straight(edge, 0.0, [0.0, from], [0.0, to]);
-        // The sum misses one turn by 0.1.
         let near = [
             side(0, 0.0, 1.0),
             level(1, 1.0, 1.0, Some([0.0; 2])),
@@ -479,7 +476,6 @@ mod tests {
         assert_eq!(arcs_to_turn(&near, &ROW_WINDING), None);
         assert_eq!(arcs_to_turn(&near, &DOCUMENT_WINDING), Some(vec![1]));
 
-        // Both arcs close the boundary. The box distance decides before the span.
         let two = |first_gap: f64, second_gap: f64| {
             [
                 side(0, 0.0, 1.0),
@@ -491,7 +487,6 @@ mod tests {
         assert_eq!(arcs_to_turn(&two(0.0, 0.0), &ROW_WINDING), Some(vec![3]));
         assert_eq!(arcs_to_turn(&two(0.0, 0.1), &ROW_WINDING), Some(vec![1]));
 
-        // The turned arc overlaps the other, so only its box takes it.
         let overlapping = |box_gap| {
             [
                 level(0, 0.0, 1.0, Some(box_gap)),

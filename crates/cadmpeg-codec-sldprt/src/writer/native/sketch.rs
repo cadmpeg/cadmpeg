@@ -302,8 +302,6 @@ pub(super) fn profile_feature(
     relation_groups(archive, sketch, about_origin);
     archive.object("suObList");
     archive.u16(0);
-    // The in-context block with no group, which native sketches holding the
-    // origin point's projection write too.
     archive.zeros(12);
     settings(archive);
     archive.object("suObList");

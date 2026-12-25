@@ -540,7 +540,6 @@ mod tests {
                 assert_eq!(model.tail, [0]);
             }
 
-            // Also pass a child view with non-zero start() directly.
             let mut padded = vec![0xaa_u8; 16];
             padded.extend_from_slice(&member_bytes);
             padded.extend_from_slice(&[0xbb_u8; 8]);

@@ -340,15 +340,12 @@ impl ScaledValue {
             (value, 0)
         };
         let bits = normal.to_bits();
-        // The mask keeps eleven bits, so the field is an `i32` by
-        // construction; a normal field is at least one.
         let field_bits = ((bits >> 52) & 0x7ff).to_le_bytes();
         // endian-exception: reconstructed-scalar
         let field = i32::from(u16::from_le_bytes([field_bits[0], field_bits[1]]));
         let significand = (1_u64 << 52) | (bits & ((1_u64 << 52) - 1));
         Self {
             sign: if bits >> 63 != 0 { -1.0 } else { 1.0 },
-            // The hidden bit and fraction encode the exact normalized mantissa.
             mantissa: f64::from_bits((1022_u64 << 52) | (significand & ((1_u64 << 52) - 1))),
             exponent: ScaledExponent(
                 field - 1 + MIN_SIGNIFICAND_EXPONENT + MAX_SIGNIFICAND_BITS - raised,
@@ -416,7 +413,6 @@ fn finite_significand(value: f64) -> Option<(bool, u64, u16)> {
     }
     let bits = value.to_bits();
     let negative = bits >> 63 != 0;
-    // The mask keeps eleven bits, so the field is a `u16` by construction.
     let exponent_field = u16::try_from((bits >> 52) & 0x7ff).ok()?;
     let fraction = bits & ((1_u64 << 52) - 1);
     if exponent_field == 0 {
@@ -557,13 +553,7 @@ impl ExactSignedSum {
     }
 
     pub(crate) fn add_factors<const N: usize>(&mut self, factors: [f64; N]) {
-        // All callers supply at most four factors, the tensor-product point case.
         assert!(N <= 4);
-        // `product[..words]` holds the product of the significands multiplied
-        // so far. A factor whose significand is the implicit bit alone is a
-        // power of two; it scales the product by its exponent and multiplies
-        // nothing. Either way the product times `2^exponent` is the exact
-        // product of the factors read so far.
         let mut product = [0_u64; 4];
         let mut words = 0;
         let mut negative = false;
@@ -593,9 +583,6 @@ impl ExactSignedSum {
                 ]);
                 carry = value >> 64;
             }
-            // A product of `k` significands, each below `2^53`, fits in `k`
-            // words, so the carry is the next word. The first factor fills
-            // one word and at most three more multiply it.
             let bytes = carry.to_le_bytes();
             // endian-exception: reconstructed-scalar
             product[words] = u64::from_le_bytes([
@@ -609,8 +596,6 @@ impl ExactSignedSum {
             self.invalid = true;
             return;
         };
-        // The product shifted onto word boundaries, least significant word
-        // first.
         let remainder = shift % 64;
         let mut limbs = [0_u64; 5];
         for (index, word) in product[..words].iter().enumerate() {
@@ -933,17 +918,12 @@ fn extended_ratio_products<const N: usize>(
     denominator: FiniteReal,
     factors: [FiniteReal; N],
 ) -> Option<[FiniteReal; N]> {
-    // A finite value has a scaled form exactly when it is not zero.
     let (Some(value), Some(denominator)) =
         (scaled_finite(value.get()), scaled_finite(denominator.get()))
     else {
         return Some([FiniteReal::ZERO; N]);
     };
-    // Both significands are in `[0.5, 1)`, so the ratio is in `(0.5, 2)` and
-    // every product below stays normal until `scale_power_of_two` states it.
     let ratio = value.sign * denominator.sign * (value.mantissa / denominator.mantissa);
-    // Plain `+`: the difference lies inside the `ScaledExponent` span and a
-    // factor's exponent inside the `f64` range.
     let exponent = value.exponent.difference(denominator.exponent);
     let mut products = [FiniteReal::ZERO; N];
     for (product, factor) in products.iter_mut().zip(factors) {
@@ -1015,8 +995,6 @@ pub(crate) fn separable_product_sum(left: &[f64], right: &[f64], factor: f64) ->
     };
     let (left, right) = (&left_terms[..left_len], &right_terms[..right_len]);
     if let ([left], [right], 1.0) = (left, right, factor) {
-        // One rounding of a product that stays normal is the rounding of its
-        // exact value to 53 bits.
         let product = left * right;
         if product.is_finite() && product.abs() >= 2.0 * f64::MIN_POSITIVE {
             return LaneSum::Settled(scaled_finite(product));
@@ -1323,7 +1301,6 @@ impl<const LANES: usize> LaneProductSums<LANES> {
             product *= factor;
             smallest = smaller(smallest, product.abs());
         }
-        // A zero lane skips the term even when the shared product overflowed.
         if smallest < f64::MIN_POSITIVE || !product.is_finite() {
             for (lane, factor) in lanes.into_iter().enumerate() {
                 self.outside[lane] |= factor != 0.0;
@@ -1343,8 +1320,6 @@ impl<const LANES: usize> LaneProductSums<LANES> {
     pub(crate) fn finish(&self) -> [LaneSum; LANES] {
         std::array::from_fn(|lane| {
             let (sum, largest) = (self.sum[lane], self.largest[lane]);
-            // A product outside the normal range, and a sum that left the
-            // finite range, which no later finite term brings back.
             let outside = self.outside[lane] || largest > f64::MAX || !sum.is_finite();
             let exact = outside || (largest != 0.0 && sum.abs() / largest < f64::EPSILON);
             if exact {

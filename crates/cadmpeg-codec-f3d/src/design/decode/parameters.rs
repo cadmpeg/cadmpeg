@@ -741,8 +741,6 @@ fn parse_header_form(
         (None, Some(flagged)) => (flagged.document, flagged.text),
         (None, None) => (false, false),
     };
-    // The document flag selects a document parameter whatever its
-    // `source_kind`, and a document parameter has no owner.
     if discriminated && document_flag && owner_record_index.is_some() {
         return None;
     }
@@ -1387,8 +1385,6 @@ fn parse_typed_compact_design_parameter(
             }
         };
         let evaluated_value = View::f64_le_at(payload, name_end)?;
-        // The null owner reference denotes a document parameter; an ownerless
-        // feature input or dimension has no admitted typed form.
         if source_kind.is_empty()
             || owner_record_index.is_none()
                 != crate::records::parameters::is_document_source_kind(&source_kind)
@@ -1571,7 +1567,6 @@ pub(crate) fn decode_parameter_owners(
             ));
         }
 
-        // Primary frames whose MetaStream type is the parameter-owner type.
         let owner_typed = super::meta::metadata_for_bulk_stream(scan, &entry.name)?
             .and_then(|meta| {
                 super::meta::scan_design_primary_frames(scan, &entry.name, &meta)
@@ -1596,7 +1591,6 @@ pub(crate) fn decode_parameter_owners(
         }
     }
     let mut out = Vec::new();
-    // Read standalone scalar owners through their registered scope type.
     let mut emitted = HashMap::new();
     for (stream, (entry, records, _)) in &streams {
         for (owner, flagged) in standalone_scalar_owners(scan, &entry.name, records)? {
@@ -1649,7 +1643,6 @@ pub(crate) fn decode_parameter_owners(
         let at = usize::try_from(header.byte_offset)
             .map_err(|_| malformed("primary header offset exceeds the platform address space"))?;
         if records.frames(owner_index).next().is_none() {
-            // The lone record is the paired record of an omitted owner frame.
             continue;
         }
         let end = records
@@ -1772,7 +1765,6 @@ fn standalone_scalar_owners(
         }
     }
     let unique = |id: u64| registrations.get(&id) == Some(&1);
-    // Primary-frame count of each standalone scalar scope, and whether it is a Thread.
     let mut scope_frames = HashMap::<u64, (usize, bool)>::new();
     for frame in frames
         .iter()
@@ -1953,9 +1945,6 @@ impl OwnerReferenceForm {
     }
 }
 
-// The plain spelling reproduces the fixed owner-prefix table: the scope
-// reference's u32 target and six-byte high-half-and-flags run, then the local
-// ordinal and the scalar envelope.
 const _: () = {
     assert!(owner_prefix::SCOPE_RECORD_INDEX == owner_prefix::SCOPE_MARKER + 1);
     assert!(owner_prefix::ZERO_RUN_6 == owner_prefix::SCOPE_RECORD_INDEX + 4);
@@ -1989,8 +1978,6 @@ fn parse_parameter_owner_with(
     let local_ordinal_offset = owner_prefix::SCOPE_MARKER + width;
     let scalar_start = local_ordinal_offset + 4;
 
-    // Parse the fixed suffix backward from the exact paired-header boundary.
-    // This prevents a valid shorter prefix from being accepted as the record.
     let final_scope_marker = frame.len().checked_sub(width)?;
     let companion_marker = final_scope_marker.checked_sub(width + 1)?;
     if form.target_at(frame, final_scope_marker) != Some(scope_record_index)

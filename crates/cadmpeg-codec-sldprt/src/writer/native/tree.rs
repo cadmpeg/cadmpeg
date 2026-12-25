@@ -133,7 +133,6 @@ pub(super) fn resolved_features(
         Some(id) => id,
         None => archive.count32(usize::MAX, "object identifier"),
     };
-    // The map index of each sketch written, by its object identifier.
     let mut profiles = Vec::new();
     for feature in facts.features {
         match feature {

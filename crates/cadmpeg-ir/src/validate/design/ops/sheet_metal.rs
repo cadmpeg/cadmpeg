@@ -748,8 +748,6 @@ pub(super) fn check_sheet_metal(
                 findings,
             );
         }
-        // The attached plate, bend and unchanged corner operands are checked
-        // by the attached sheet-metal pass.
         SheetMetalKind::AttachedPlate { .. }
         | SheetMetalKind::AttachedBend { .. }
         | SheetMetalKind::UnchangedCorner { .. }

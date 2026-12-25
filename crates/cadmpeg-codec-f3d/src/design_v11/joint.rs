@@ -725,8 +725,6 @@ pub(super) fn motion_suppression(
             .or(feature.scope.configured_suppression)
         {
             Some(stated) => {
-                // A timeline item and its joint have separate suppressions:
-                // the joint of a suppressed item can store a clear byte.
                 if motion && !stated {
                     losses.push(F3dLossCode::AssemblyJointSuppressionConflict.note(format!(
                         "scope {} states suppression {stated} and its motion record {motion} at byte {}; the stated suppression is kept.",
@@ -1318,7 +1316,6 @@ fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperatio
                 _ => false,
             })
     };
-    // The limits of the joint record are those of a sole freedom.
     let sole = motion.freedoms.len() == 1 && motion.limits.is_some();
     motion
         .freedoms

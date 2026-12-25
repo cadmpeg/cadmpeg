@@ -989,7 +989,6 @@ fn parse_timeline_body_owner(
 ) -> Option<(u32, TimelineBodyOwner)> {
     let offsets = records.offsets(record);
     let start = *offsets.first()?;
-    // The object's frame ends at its next same-index header.
     let end = offsets.iter().copied().find(|offset| *offset > start);
     let bytes = match end {
         Some(end) => bytes.get(..end)?,
@@ -1558,7 +1557,6 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         if let Some(construction) = exact_typed_zero_body_base_feature(bytes, scope, start) {
             return Some(Ok(construction));
         }
-        // Another kind name can give a frame of another form this length.
         if scope.frame_length() == 267 && kind_length(bytes, scope) == ENGLISH_KIND_LENGTH {
             return Some(Ok(DesignBaseFeatureConstruction::ResultBodies {
                 null_reference_flag_offset: None,
@@ -1791,7 +1789,6 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         let expanded = class_expanded || unclassed_count == Some(UnclassedResultBodyCount::Passive);
         let compact =
             class_compact || unclassed_count == Some(UnclassedResultBodyCount::BodySuffix);
-        // Length for no bodies, and whether the 76-byte scope tail can end it.
         let base_length = if legacy_290_261 {
             Some((261, false))
         } else if expanded || compact || legacy_444_263 {
@@ -1799,9 +1796,6 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         } else {
             None
         };
-        // The ordinary form is measured to its scope kind, which the fixed
-        // scope tail of either length follows; the kind position selects the
-        // width of its metadata field.
         let ordinary_metadata_width = match base_length {
             Some((base_length, short_tail)) => {
                 let length = length_without_kind(bytes, scope)?;
@@ -2377,8 +2371,6 @@ fn exact_base_feature_body_snapshot(
     scope: &DesignParameterScope,
 ) -> Result<Option<DesignBaseFeatureConstruction>, CodecError> {
     (|| {
-        // Fixed prefix, linkage and GUID blocks, generic scope prefix, kind
-        // prefix, ordinal, and closing tail; the kind payload adds 2L bytes.
         const FIXED_FRAME_LENGTH: u64 = 431;
         if scope.class_tag.as_str() != "314"
             || scope.paired_class_tag.as_str() != "259"

@@ -758,9 +758,6 @@ fn select_e5_record_stream(
     let mut best: Option<(usize, bool, Range<usize>)> = None;
     let mut tied = false;
     for (range, type_word) in candidates {
-        // A segment that starts before the preamble belongs to the outer body
-        // but is not an E5 candidate. Letting it compete would replace, or
-        // tie away, the walk the declared preamble already selected.
         if range.start < preamble.start || range.end > body.end {
             continue;
         }
@@ -876,7 +873,6 @@ fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {
             if !vertex_row_at(data, position) {
                 break;
             }
-            // A complete row ends within the byte slice.
             position += 15;
         }
         if position == vertex_start {
@@ -1340,7 +1336,6 @@ fn record_descriptors<'scan>(
 /// of one descriptor, but never across descriptors.
 pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<SourceExtent>> {
     let mut sources = Vec::new();
-    // Each distinct source is kept once, at its first position.
     let mut distinct = HashSet::new();
     if scan.outer.is_none() {
         let outer_end = match scan.inner.as_ref() {
@@ -1358,9 +1353,6 @@ pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<S
         }
     }
     for (directory, descriptor) in record_descriptors(scan) {
-        // A descriptor extent the image does not hold states no record source.
-        // The scanner reads every byte of an extent it accepts, so it never
-        // receives a shortened one.
         let source = descriptor
             .extents
             .iter()
@@ -1758,8 +1750,6 @@ fn classify_v5_with_outer<S: AsRef<str>>(
     const UTF16_MAIN_DATA: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
     const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
 
-    // 1. Concrete container class. `CATPrtCont` is a part. A product container
-    //    wins over geometry or drawing classes declared beside it.
     let has_decl = |class: &str| declared_classes.iter().any(|c| c.as_ref() == class);
     if has_decl("CATPrtCont") {
         return V5DocumentKind::CatPart;
@@ -1777,20 +1767,15 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         return V5DocumentKind::CatDrawing;
     }
 
-    // 2. Authoritative parsed directory evidence before raw prefix scans.
     if outer.is_some_and(catalogs_part_stream) || nested_part() {
         return V5DocumentKind::CatPart;
     }
 
-    // 3. Outer directory structural signatures (standalone `.cgr` has
-    //    `SceneGraph` without `Data` or `MainDataStream`).
     if let Some(dir) = outer {
         let has_stream = |name: &str| dir.descriptors.iter().any(|desc| desc.name == name);
         if has_stream("SceneGraph") && !has_stream("Data") && !has_stream("MainDataStream") {
             return V5DocumentKind::Cgr;
         }
-        // 4. Unframed class markers scoped strictly to the outer `Data` stream
-        //    so external storage-property references never drive classification.
         if let Some(data_stream) = stream_bytes_from_outer(data, dir, "Data") {
             let ds = data_stream.as_ref();
             if find(ds, b"CATPrtCont").is_some()
@@ -1821,7 +1806,6 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         return V5DocumentKind::UnknownV5;
     }
 
-    // 5. Prefix-only fallback when no outer directory is present in the slice.
     if find(data, b"MainDataStream").is_some()
         || find(data, b"SurfacicReps").is_some()
         || find(data, UTF16_MAIN_DATA).is_some()
@@ -2282,8 +2266,6 @@ fn logical_stream_length(file_len: usize, descriptor: &Descriptor, inner: usize)
         let range = extent.range(inner).filter(|range| range.end <= file_len)?;
         length = length.checked_add(range.len())?;
     }
-    // Disjoint extents of one stream span at most the file. A longer stream
-    // repeats physical bytes, which the container does not do.
     (length <= file_len).then_some(length)
 }
 
@@ -2625,9 +2607,6 @@ fn identify_variant(
     point_run: &PointRunSolid,
 ) -> Result<Variant, CodecError> {
     Ok(match (inner, brep) {
-        // A standard edge table establishes a complete nested FBB body. It
-        // takes precedence over an unrelated E5 stream in the same container,
-        // unless it is one compact table of the second kind.
         (Some(_), Some(brep)) if census.fbb_runs > 0 => {
             let main = main_data_stream.unwrap_or(brep);
             match identify_fbb_variant(ctx, main, census)? {
@@ -2645,9 +2624,7 @@ fn identify_variant(
                 None => Variant::FloatPackedInnerNoFbb,
             }
         }
-        // E5 is the geometry route when no complete nested FBB body is present.
         _ if coherent_e5 => Variant::E5Stream,
-        // No nested container at all.
         (None, _) => {
             if census.a9_records > 0 {
                 Variant::ZeroEntity
@@ -2655,7 +2632,6 @@ fn identify_variant(
                 Variant::Unknown
             }
         }
-        // Nested container, but its directory catalogues no BREP body.
         (Some(_), None) => Variant::InnerNoDirectory,
         (Some(_), Some(_)) => Variant::FloatPackedInnerNoFbb,
     })

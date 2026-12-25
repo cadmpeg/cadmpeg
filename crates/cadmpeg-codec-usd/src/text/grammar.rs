@@ -129,10 +129,6 @@ struct Parser<'c, 'a, 't> {
 type Parsed<T> = Result<T, CodecError>;
 
 impl<'t> Parser<'_, '_, 't> {
-    // ----------------------------------------------------------------------
-    // Diagnostics
-    // ----------------------------------------------------------------------
-
     fn fail<T>(&self, expected: &str) -> Parsed<T> {
         Err(self.error_at(self.pos, expected))
     }
@@ -150,10 +146,6 @@ impl<'t> Parser<'_, '_, 't> {
             "usda: line {line} column {column}: expected {expected}"
         ))
     }
-
-    // ----------------------------------------------------------------------
-    // Characters and padding (§2.1 to §2.3)
-    // ----------------------------------------------------------------------
 
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.pos).copied()
@@ -314,10 +306,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    // ----------------------------------------------------------------------
-    // Words and identifiers (§2.4, §2.5)
-    // ----------------------------------------------------------------------
-
     fn next_char(&self) -> Option<char> {
         self.rest().chars().next()
     }
@@ -413,10 +401,6 @@ impl<'t> Parser<'_, '_, 't> {
     fn slice(&self, start: usize) -> &'t str {
         self.text.get(start..self.pos).unwrap_or("")
     }
-
-    // ----------------------------------------------------------------------
-    // Literals (§2.6 to §2.9)
-    // ----------------------------------------------------------------------
 
     fn at_number(&self) -> bool {
         match self.peek() {
@@ -628,10 +612,6 @@ impl<'t> Parser<'_, '_, 't> {
         self.advance(1);
         Ok(path)
     }
-
-    // ----------------------------------------------------------------------
-    // Values (§7.1)
-    // ----------------------------------------------------------------------
 
     fn typed_value(&mut self) -> Parsed<Value> {
         if self.at_number() {
@@ -853,10 +833,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
         Ok(self.slice(start).to_owned())
     }
-
-    // ----------------------------------------------------------------------
-    // Metadata (§4)
-    // ----------------------------------------------------------------------
 
     fn metadata_block(
         &mut self,
@@ -1237,10 +1213,6 @@ impl<'t> Parser<'_, '_, 't> {
         Ok(vec![self.string()?])
     }
 
-    // ----------------------------------------------------------------------
-    // Layer and prims (§3, §5)
-    // ----------------------------------------------------------------------
-
     fn layer(&mut self) -> Parsed<Layer> {
         if self.peek() != Some(b'#') {
             return self.fail("the `#usda` header");
@@ -1450,10 +1422,6 @@ impl<'t> Parser<'_, '_, 't> {
             });
         }
     }
-
-    // ----------------------------------------------------------------------
-    // Properties (§6)
-    // ----------------------------------------------------------------------
 
     fn property_spec(&mut self) -> Parsed<PropertySpec> {
         let offset = self.pos;

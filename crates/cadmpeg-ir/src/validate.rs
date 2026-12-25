@@ -407,13 +407,9 @@ fn run_passes_on(
             (at, pass.reads.is_some(), run)
         })
         .collect();
-    // A verdict run skips the passes not yet started once one decides it,
-    // so there the workers start passes in order.
     if !matches!(scope, Scope::Verdict(_)) {
         shared.sort_by_key(|&(at, _, _)| !rest[at].first);
     }
-    // The first pass whose own findings decide `scope`: later passes not yet
-    // started need not run.
     let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
     let taken = std::sync::atomic::AtomicUsize::new(0);
     let mut results: Vec<Option<Detached>> =
@@ -436,7 +432,6 @@ fn run_passes_on(
             let running = Running::enter(Some((std::sync::Arc::clone(&decided), at)));
             let detached = run_detached(&checkpoint, |ctx, findings| run(ctx, findings));
             drop(running);
-            // A pass that reads earlier findings ran without them.
             if detached.0.is_ok() && !reads && scope.decided(&detached.1) {
                 decided.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
             }
@@ -574,7 +569,6 @@ fn validate_model_with_index<'ir>(
 
     let mut findings = Vec::new();
     let design_records = std::sync::Arc::new(design::records::DesignRecords::new(ir));
-    // Built once for the passes that read stored states.
     let state_records: std::sync::OnceLock<std::sync::Arc<design::states::States<'_>>> =
         std::sync::OnceLock::new();
     let states = || -> &std::sync::Arc<design::states::States<'_>> {
@@ -603,8 +597,6 @@ fn validate_model_with_index<'ir>(
     };
     let file_keys = products::decode_set::file_keys(ir);
 
-    // The identity walk enumerates every entity id in the product document;
-    // native links resolve against that set.
     let passes = vec![
         Pass::new(&["identity_order", "products"], |_, findings| {
             check_identity_and_order(ids, &file_keys, findings)
@@ -674,8 +666,6 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["drawings"], |findings| {
             drawings::check_drawings(ir, findings);
         }),
-        // A typed reference that an earlier referential-integrity finding of
-        // its owner names is not reported again.
         Pass::new(&["referential_integrity"], |ctx, findings| {
             referential_integrity::check_typed_references_sync_with(
                 ctx,
@@ -811,8 +801,6 @@ fn check_topology_rules(
             check_edge_endpoint_consistency(ctx, index, findings, item_workers)
         })
         .first(),
-        // The pcurve and procedural support comparisons share one allowance
-        // of model evaluations.
         Pass::new(&["geometry_consistency", "eval"], move |ctx, findings| {
             let evaluations = crate::eval::admission::ModelEvaluationPass::new();
             check_pcurve_surface_consistency(ctx, index, &evaluations, findings, item_workers)?;
@@ -900,8 +888,6 @@ fn validate_with_annotations<'a, 's>(
     staged.sort_unstable();
     let all_ids = IndexWithStaged { index: ids, staged };
     if record_count(ids.ir()) >= EAGER_RECORDS && cadmpeg_core::parallelism() > 1 {
-        // The annotation task and the model's own warm-up both read the
-        // universe; see [`warm_shared`].
         ids.warm_identities();
         let checkpoint = ctx.checkpoint();
         let ann_out = std::sync::Mutex::new(None);
@@ -1365,7 +1351,6 @@ mod pass_tests {
             workers: 4,
         };
         for scope in [Scope::All, Scope::Verdict(ROUTE)] {
-            // Enough for every pass, then a refusal at the sixth.
             for max_entities in [10 * PASSES, 55] {
                 let (serial_result, serial_findings, serial_usage) =
                     run(scope, max_entities, serial);

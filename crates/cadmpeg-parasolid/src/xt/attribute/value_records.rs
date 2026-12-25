@@ -97,8 +97,6 @@ pub fn value_record_candidates(
             offset += 1;
             continue;
         };
-        // Unowned integer-shaped bytes can span real referenced records.
-        // They cannot claim a frame or its payload-validation budget.
         if !references.contains(&u32::from(header.xmt)) {
             offset += 1;
             continue;

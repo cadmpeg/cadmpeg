@@ -108,7 +108,6 @@ fn a_favourite_handle_in_a_sketch_before_10000_writes_36_bytes_before_its_flag_w
         favourite_handle_end_in(&bytes, 9000, true),
         Ok(flag_end + 46)
     );
-    // Outside a sketch the nonzero word 36 bytes after the string selects the same form.
     assert_eq!(
         favourite_handle_end_in(&bytes, 9000, false),
         Ok(flag_end + 46)
@@ -220,7 +219,6 @@ fn view_fields_of_a_flag_with_bit_0_can_end_with_byte_one_before_the_next_object
     bytes.push(1);
     bytes.extend(flange_display());
     assert_eq!(favourite_handle_end(&bytes), Ok(flag_end + 86));
-    // A flag without bit 0 ends with its view fields.
     let mut clear = favourite_handle_with_flag(0x0001_0000);
     let clear_end = clear.len();
     clear.extend([0; 85]);
@@ -249,12 +247,10 @@ fn a_favourite_handle_of_swversion_20000_is_followed_by_four_zero_bytes_before_a
         favourite_handle_end_in(&bytes, 20000, false),
         Ok(flag_end + 54)
     );
-    // The same bytes in a file of an earlier version are not the later form.
     assert_ne!(
         favourite_handle_end_in(&bytes, 19000, false),
         Ok(flag_end + 54)
     );
-    // Four nonzero bytes in their place are not.
     let mut other = favourite_handle_head(40);
     other.extend([0xff, 0xfe, 0xff, 0x00]);
     other.extend(0x204_u32.to_le_bytes());

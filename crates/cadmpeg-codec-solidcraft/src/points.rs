@@ -188,7 +188,6 @@ pub(crate) fn clouds<'a>(
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::new();
     let namespace = cadmpeg_ir::identity_namespace!("solidcraft", "design", "point-cloud");
-    // The design is the root definition, whose frame holds the points.
     let root = ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("solidcraft", "design", "product"),
         IdentityKey::encode_segment("0"),

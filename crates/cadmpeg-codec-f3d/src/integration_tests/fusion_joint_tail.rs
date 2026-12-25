@@ -33,8 +33,6 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
         .count();
     assert_eq!(joints, 1);
 
-    // The associated references name the scope and its second connector's
-    // construction.
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
     let mut joints = native.design_parameter_scopes.iter().filter_map(|scope| {
         scope.assembly_alignment().and_then(|alignment| {
@@ -57,8 +55,6 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
         [scope.record_index, operand_frames[1].reference_record_index]
     );
 
-    // The version-6 joint record states its motion in one lane: a revolute
-    // joint with limits -30 to 60 degrees.
     assert!(
         result
             .report()

@@ -202,7 +202,6 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
             FaceId::mint("test:model:face#same-stream").expect("identity grammar")
         ]
     );
-    // A clause takes no face of an attribute that holds a nonzero discriminator.
     let mut discriminated_tags = candidate_tags;
     discriminated_tags[0].discriminator = 0x0400_0200;
     let mut discriminated = operand.clone();
@@ -217,9 +216,6 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
         [FaceId::mint("test:model:face#other-selector").expect("identity grammar")]
     );
 
-    // A legacy Combine tool keeps the same identity envelope with no
-    // persistent Design-reference clauses. The marker therefore follows the
-    // zero count at the ordinary reference-table cursor.
     let mut empty_bytes = bytes[..25].to_vec();
     empty_bytes[21..25].fill(0);
     empty_bytes.extend_from_slice(&bytes[49..]);

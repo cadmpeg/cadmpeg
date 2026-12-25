@@ -75,7 +75,6 @@ pub(crate) fn state_member_poses(
         .iter()
         .filter_map(|scope| Some((scope.id.as_str(), scope.product_owner.as_ref()?)))
         .collect::<HashMap<_, _>>();
-    // Whether each group is active, by scope id.
     let groups = scopes
         .iter()
         .filter(|scope| rigid_as_built_scope(scope))
@@ -727,7 +726,6 @@ fn world_poses(
                 .get(&occurrences[owner].id)
                 .is_some_and(|instance| instance == scope)
         });
-        // The root of the member can be the top of the tree.
         let in_member = crate::ids::member_key(occurrences[idx].id.as_str())
             .is_some_and(|key| scope.strip_prefix(crate::ids::SCHEME_PREFIX) == Some(key));
         if member.is_none() && !in_member {

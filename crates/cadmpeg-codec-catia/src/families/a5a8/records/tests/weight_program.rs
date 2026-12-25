@@ -188,7 +188,6 @@ fn established_weight_readings_emit_without_the_extended_assumption() {
 
 #[test]
 fn direct_positive_weight_grid_retains_each_weight_and_charges_the_grid_loss() {
-    // Low bytes sit outside row commands 0x00, 0x01, 0x02, and 0x05.
     let weights = [0x11, 0x13, 0x17, 0x19].map(|tag| {
         let mut bytes = 1.0f64.to_le_bytes();
         bytes[0] = tag;

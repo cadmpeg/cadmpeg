@@ -249,8 +249,6 @@ fn admitted_stream_occurrences(
     drop_class_256_first_matrices(&mut occurrences, &mut dropped)?;
     yield_to_registered(&mut occurrences, typed_primary, &mut dropped)?;
     drop_repeated_occurrence_keys(&mut occurrences, &mut dropped)?;
-    // A readable frame projects even when its source registration
-    // disagrees; the loss names that assumption.
     losses.extend(
         occurrences
             .iter()
@@ -293,8 +291,6 @@ fn discover_occurrences(
             .get(&start)
             .copied()
             .or_else(|| next_indexed_record_offset(bytes, start.checked_add(1)?));
-        // A leading-flag frame is read only where the primary index states
-        // its end, which is then `end`.
         if let Some((occurrence, end)) = end.and_then(|end| {
             exact_component_occurrence_frame(bytes, start, end, scope)
                 .or_else(|| attributed_component_occurrence_frame(ctx, bytes, start, end, scope))
@@ -374,8 +370,6 @@ fn component_paths(
                                 } else {
                                     Kind::Other
                                 };
-                                // An inline type that names the other kind
-                                // leaves the element unclassified.
                                 if inline_kind.is_some_and(|inline| inline != kind) {
                                     Kind::Other
                                 } else {
@@ -766,8 +760,6 @@ fn parse_attributed_component_occurrence_frame(
     } else {
         attributed_prefix::ATTRIBUTES_MARKER_VALUE
     };
-    // An untyped frame with a one-byte ordinal prefix can store the path
-    // terminator in place of the attribute run.
     let unmarked = ordinal_prefix_bytes == 1
         && component.1.is_none()
         && frame.get(unmarked_prefix::PATH_TERMINATOR)
@@ -1484,8 +1476,6 @@ fn typed_component_occurrence(
         ),
         _ => return None,
     };
-    // An instance name or a role only lengthens the tail, so the tail with an
-    // empty name and an empty role is the minimum.
     let prefix_len = if separated {
         typed_prefix::LEN
     } else {
@@ -1783,11 +1773,6 @@ pub(crate) fn decode_local_components(
             .iter()
             .filter(|space| crate::ids::native_stream(&space.id) == Some(scope.as_str()))
             .collect::<Vec<_>>();
-        // A stream with no bound naming space contributes no entry: an empty
-        // StreamComponents holds no definition and no root, so every lookup
-        // misses the same way with or without it. Occurrences that name its
-        // dropped components stay unplaced through the existing
-        // NoRootComponent and DefinitionUnbound counts.
         if spaces.is_empty() {
             continue;
         }
@@ -2138,8 +2123,6 @@ mod tests {
             Some(transform.try_into().unwrap())
         );
 
-        // The carrier class tag is a per-file dynamic value, so the fixed frame
-        // alone identifies the carrier and a third tag reads the same members.
         let mut dynamic_tag = common(357, 1);
         dynamic_tag[4..7].copy_from_slice(b"336");
         for (ordinal, value) in transform.into_iter().flatten().enumerate() {
@@ -2156,7 +2139,6 @@ mod tests {
             Some(transform.try_into().unwrap())
         );
 
-        // A class-256 carrier still cannot use a placed frame for ordinal one.
         let mut placed_seed = common(357, 1);
         for (ordinal, value) in transform.into_iter().flatten().enumerate() {
             placed_seed[209 + ordinal * 8..217 + ordinal * 8].copy_from_slice(&value.to_le_bytes());
@@ -2353,7 +2335,6 @@ mod tests {
             .get("source_record_index")
             .is_none());
 
-        // A serialized zero source target is not a reference.
         let mut zero = json::to_value(&occurrence).unwrap();
         zero["attributed"]["source_record_index"] = cadmpeg_core::json!(0);
         assert!(json::from_value::<
@@ -2361,7 +2342,6 @@ mod tests {
         >(zero)
         .is_err());
 
-        // A zero target is not a reference.
         let target = repeat;
         bytes[target..target + 8].fill(0);
         assert!(attributed_component_occurrence(&bytes, 0, "f3d:Design/BulkStream.dat").is_none());
@@ -2429,13 +2409,10 @@ mod tests {
             (admitted.occurrences, admitted.losses)
         };
 
-        // The source type row lists the target: the occurrence projects.
         let (kept, losses) = scan(&meta_with(&[90], &[]));
         assert_eq!(kept.len(), 1);
         assert!(losses.is_empty());
 
-        // Another type lists the target, or no row lists it: the readable
-        // occurrence still projects, with a loss naming the assumption.
         for meta in [
             meta_with(&[], &[90]),
             meta_with(&[91], &[90]),
@@ -2474,13 +2451,10 @@ mod tests {
         });
         assert_eq!(admitted.occurrences.len(), 1);
         assert_eq!(admitted.occurrences[0].byte_offset(), second);
-        // The yielded frame is given up whole, and its give-up is its one
-        // loss.
         assert!(admitted.losses.is_empty(), "{:#?}", admitted.losses);
         let [frame] = admitted.given_up.as_slice() else {
             panic!("one given-up frame: {:#?}", admitted.given_up);
         };
-        // The frame runs to the next indexed record header.
         let end = crate::metastream::next_indexed_record_offset(&bytes, 1).unwrap();
         assert_eq!(frame.span(), ("Design/BulkStream.dat", 0..end));
         let (cause, text) = frame.reason();
@@ -2511,7 +2485,6 @@ mod tests {
             json::from_value(wire).unwrap();
         assert_eq!(round_trip, occurrence);
 
-        // A path discriminator is independent of the occurrence ordinal.
         let bytes = attributed(OCCURRENCE, 1, 2);
         assert!(attributed_component_occurrence(&bytes, 0, "f3d:Design/BulkStream.dat").is_some());
         let bytes = attributed("34", 0, 2);

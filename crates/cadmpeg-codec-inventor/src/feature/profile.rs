@@ -526,8 +526,6 @@ impl<'a> ProfileIndex<'a> {
                     crate::sketch::entity_id(entity).map(|id| id.as_str().to_owned()),
                 ),
                 (BLOCK_INSTANCE_LINK_ENTITY_TYPE, PmDcSketchEntityKind::BlockInstance { .. }) => {
-                    // A block instance names the curves it places with ids
-                    // of its own, which no entity-style link stores.
                     let definition = crate::sketch::block_definition_curves_ordered(
                         entity,
                         raw_entities,
@@ -803,8 +801,6 @@ impl<'a> ProfileIndex<'a> {
                 .get(&(token, link.body.index().checked_sub(1)?))
                 .copied()
                 .flatten()?;
-            // A selection can run through several wire loops of one body,
-            // such as the outer boundary and the holes of a plate face.
             let known = rings.len();
             for wire in body
                 .wires
@@ -945,8 +941,6 @@ impl<'a> ProfileIndex<'a> {
         let mut inner = Vec::new();
         for (index, is_inner) in ring_loops.into_iter().zip(ring_inner) {
             if let Some(at) = loops.iter().position(|loop_| *loop_ == index) {
-                // One loop selected both as the inner loop of a region and as
-                // a region of its own is one region.
                 if marks.is_none() || inner[at] == is_inner {
                     return None;
                 }
@@ -1026,8 +1020,6 @@ impl<'a> ProfileIndex<'a> {
             named.push((entity, edge));
         }
         let &(first, _) = named.first()?;
-        // A full circle bounds a ring by itself; it can run through more
-        // than one edge, and only the edge ends need to lie on it.
         if let Some(curve @ LoopCurve::Circle { center, radius }) = LoopCurve::new(first, false) {
             if named.iter().all(|(entity, _)| entity.id == first.id) {
                 for (_, edge) in &named {
@@ -1204,8 +1196,6 @@ fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usiz
 /// and the result is unspecified for them.
 fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
     Nesting::try_new(rings.len(), |outer, inner| {
-        // A ring that shares a boundary with another is tested at a point of
-        // its own boundary off the other ring.
         rings[inner]
             .iter()
             .map(|curve| curve.middle())
@@ -1272,8 +1262,6 @@ impl<'a> Piece<'a> {
                     on_circle(point, center, radius)?;
                     let offset = ((point.v - center.v).atan2(point.u - center.u) - start_angle)
                         .rem_euclid(TAU);
-                    // An end within the tolerance below the start angle
-                    // wraps to just under a full turn.
                     let offset = if offset > TAU - tolerance {
                         0.0
                     } else {
@@ -1301,8 +1289,6 @@ impl<'a> Piece<'a> {
                 if distance(start, end) <= EPS_PROFILE_WIRE_POINT_MM {
                     ([0.0, TAU], true)
                 } else {
-                    // Two ends split a circle into two arcs; the edge middle
-                    // lies on the one the edge runs along.
                     let middle = frame.uv(edge.middle?)?;
                     on_circle(middle, center, radius)?;
                     let (first, last) = (at(start), at(end));
@@ -1752,8 +1738,6 @@ fn distance(left: Point2, right: Point2) -> f64 {
 /// Whether a closed loop winds around a point off the loop.
 fn encloses(curves: &[LoopCurve], point: Point2) -> Option<bool> {
     let turns = curves.iter().map(|curve| curve.turn(point)).sum::<f64>() / TAU;
-    // A closed loop turns a whole number of times; the rounding absorbs only
-    // floating-point error.
     turns.is_finite().then(|| turns.round() != 0.0)
 }
 

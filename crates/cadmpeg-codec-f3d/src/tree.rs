@@ -69,8 +69,6 @@ pub(crate) fn state_root_definition(
             .find(|definition| definition.id == root_id)
             .ok_or_else(|| CodecError::malformed("F3D root definition was not stated"))?;
         if let (Some(identity), Storage::File { document, .. }) = (document, &mut root.storage) {
-            // The manifest terminal supplies only the lineage; the version
-            // always comes from design ordinal zero.
             if let (Some(kept), Some(other)) = (&document.document_id, &identity.document_id) {
                 if kept != other {
                     losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
@@ -565,8 +563,6 @@ pub(crate) fn own_once(
         .copied()
         .collect::<BTreeSet<_>>();
 
-    // The placement each child of a definition with several placements
-    // belongs to.
     let mut assigned =
         std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
     for (definition, row) in definitions.iter().enumerate() {
@@ -668,7 +664,6 @@ pub(crate) fn own_once(
         }
     }
 
-    // Each canonical node's instances.
     let mut instances = BTreeMap::<usize, Vec<usize>>::new();
     for (index, node) in nodes.iter().enumerate() {
         instances.entry(node.canonical).or_default().push(index);
@@ -722,7 +717,6 @@ pub(crate) fn own_once(
         stated.push(occurrence);
     }
 
-    // Each instance that differs from its occurrence's base values.
     let mut overrides = BTreeMap::<usize, Vec<NestedOverride>>::new();
     for (index, node) in nodes.iter().enumerate() {
         if node.transparent {
@@ -788,7 +782,6 @@ pub(crate) fn own_once(
         }
     }
 
-    // The occurrences of each definition the tree reaches.
     let listed = |owner: usize| -> Vec<OccurrenceId> {
         let mut out = Vec::new();
         let mut pending = canonical_children
@@ -1048,8 +1041,6 @@ pub(crate) fn own_once(
     let mut old = std::mem::take(&mut ir.model);
     old.product_definitions.clear();
     old.occurrences.clear();
-    // The path of a binding names one instance, so a shared occurrence in it
-    // loses nothing.
     let mut placed_bindings = Vec::new();
     for (position, binding) in std::mem::take(&mut old.appearance_bindings)
         .into_iter()

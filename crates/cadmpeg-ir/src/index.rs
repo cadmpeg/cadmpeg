@@ -528,8 +528,6 @@ macro_rules! define_model_index {
 
             fn identity_universe(&self) -> &IdentityUniverse<'a> {
                 self.identities.get_or_init(|| {
-                    // The shard count follows the model alone, so that the
-                    // order of `identities` is the same at every thread count.
                     let count = if self.identity_slots() < PARALLEL_UNIVERSE {
                         1
                     } else {
@@ -554,8 +552,6 @@ macro_rules! define_model_index {
             /// The identity universe in `count` shards, built on as many threads.
             fn build_identity_universe(&self, count: usize) -> IdentityUniverse<'a> {
                 let slots = self.identity_slots();
-                // One shard of the universe, and the number of its identities
-                // before the staged ones.
                 let build = |shard: usize| {
                     let mut identities = BorrowedIdentityIndex::with_capacity(slots.div_ceil(count));
                     $(for entity in &self.ir.$home.$field {
@@ -590,8 +586,6 @@ macro_rules! define_model_index {
                 let built = cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism())
                     .map(count, build);
                 let recorded: usize = built.iter().map(|(_, recorded)| recorded).sum();
-                // Each model entity and native record holds its own identity
-                // when the shards hold one identity per record.
                 let distinct = self.include_native && recorded == slots - self.additional_native_identities.len();
                 IdentityUniverse { shards: built.into_iter().map(|(shard, _)| shard).collect(), distinct }
             }

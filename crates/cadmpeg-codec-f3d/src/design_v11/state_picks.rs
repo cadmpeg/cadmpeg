@@ -1035,8 +1035,6 @@ fn resolve_sketch_derivation_picks(
         }
         assumed
     };
-    // The number of entities with an assumed source and the first of them, for
-    // each sketch.
     let mut assumed = BTreeMap::<String, (usize, String)>::new();
     let mut note_assumed = |sketch: &str, entity: &str| {
         assumed
@@ -1657,7 +1655,6 @@ impl<'a> OperandSlots<'a> {
             }
         }
 
-        // Merge group-selected faces and propagate inferred flags onto face operands.
         for (key, group_value) in group_faces {
             match faces.get_mut(&key) {
                 Some(Some((_, inferred))) => {
@@ -3030,7 +3027,6 @@ impl ScopeMeta {
             .iter()
             .find(|scope| &scope.definition == scope_def)?;
 
-        // Collect all containers and features reachable from `scope.roots`.
         let containers_by_id: FastMap<&ContainerId, &Container> = ir
             .design
             .containers
@@ -3162,8 +3158,6 @@ impl<'a> ScopeStates<'a> {
             has_current = true;
         }
 
-        // Resolve only the evaluations of `scope_def` needed by `Evaluated::State` targets,
-        // moving single-use non-output intermediates instead of cloning their live state.
         for eval in &scope_evals {
             if let Some(content) = &eval.content {
                 topo.record_topology(&content.delta.records);
@@ -6599,8 +6593,6 @@ fn order_loft_edge_picks(
         }
         ends.push(edge_ends.clone());
     }
-    // The vertices count in pick order, so that an open chain begins at the
-    // free end that is picked first.
     let mut numbers: HashMap<&VertexId, usize> = HashMap::new();
     let joints: Vec<[usize; 2]> = ends
         .iter()

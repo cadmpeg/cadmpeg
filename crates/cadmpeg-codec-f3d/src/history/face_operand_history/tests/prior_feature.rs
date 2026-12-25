@@ -352,7 +352,6 @@ pub(super) fn grouped_prefix(reference: u32) -> Vec<u8> {
 
 #[test]
 fn a_delete_face_drops_a_kept_face_that_its_grouped_references_name() {
-    // The grouped references name face 101 as a topology face.
     let case = |deleted| {
         let prefix = grouped_prefix(101);
         assert!(

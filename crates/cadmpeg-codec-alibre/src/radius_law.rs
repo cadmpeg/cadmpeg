@@ -63,8 +63,6 @@ pub(crate) fn prove(
         Ok(proven) => proven,
         Err(unproven) => return Ok(Err(unproven.reason())),
     };
-    // A law without the radii that it runs between is not checked against the
-    // stored radii.
     let Some([first, last]) = proven.ends else {
         return Ok(Err(Unproven::NoBall.reason()));
     };

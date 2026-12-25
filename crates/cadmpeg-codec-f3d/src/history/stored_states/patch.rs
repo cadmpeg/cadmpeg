@@ -988,7 +988,6 @@ mod match_cursor_tests {
         for row in 0..11 {
             assert_eq!(cursor.equal_at(row), origins.equal_at(row), "row={row}");
         }
-        // Resetting out-of-order rows also matches.
         for row in [10, 2, 6, 0, 9, 4, 8] {
             assert_eq!(
                 cursor.equal_at(row),
@@ -2736,7 +2735,6 @@ impl Patch {
     /// The candidates of the records of a graph against those of the last
     /// graph.
     fn dirty(&mut self, asm: &AsmBrep, matches: &AllMatches, kept: &AllKept) -> DirtyArenas {
-        // A procedural surface or curve changes the record of its owner.
         let proc_surfaces = changed(
             &self.arenas.procedural_surfaces,
             &matches.procedural_surfaces,
@@ -2759,7 +2757,6 @@ impl Patch {
             let keys: FastSet<usize> = proc_curves.iter().map(|(key, _, _)| *key).collect();
             owned(&keys, &self.arenas.curves, &kept.curves)
         };
-        // A subset curve changes the parameters of the records on it.
         let mut subsets = FastSet::<usize>::default();
         for (key, row, here) in proc_curves {
             let subset = if here {
@@ -2802,7 +2799,6 @@ impl Patch {
         let curves = candidates(&self.arenas.curves, &kept.curves, &owners_1);
         let vertices = candidates(&self.arenas.vertices, &kept.vertices, &[]);
         let points = candidates(&self.arenas.points, &kept.points, &[]);
-        // An edge projection reads its curve, its vertices and their points.
         let projected_edges = self.projects(kept, [&curves.here, &vertices.here, &points.here]);
         if !projected_edges.is_empty() {
             if forced_edges.is_empty() {
@@ -3104,7 +3100,6 @@ mod tests {
         for i in 0..n {
             graph.node(&format!("k{i}")).unwrap();
         }
-        // Build two disconnected chains from seed 0: 0->1->2->3 and 0->4->5.
         graph.link(&[(0, 1), (1, 2), (2, 3), (0, 4), (4, 5)]);
         let mut arena = Arena::default();
         let keys = [0_u32, 1, 2, 3, NONE_U32, 4, 5, 6];
@@ -3131,7 +3126,6 @@ mod tests {
             .collect();
         assert_eq!(arena.kept_rows, expected_initial);
 
-        // Unlink 1->2 so 2 and 3 become unreachable while 0, 1, 4, 5 stay kept.
         graph.unlink(&[(1, 2)]);
         let reach = graph.reach(&[0]);
         assert_eq!(reach, ReachDelta::Incremental);
@@ -3143,7 +3137,6 @@ mod tests {
             .collect();
         assert_eq!(arena.kept_rows, expected_after);
 
-        // Re-link 4->2 so 2 and 3 return.
         graph.link(&[(4, 2)]);
         let reach = graph.reach(&[0]);
         assert_eq!(reach, ReachDelta::Incremental);
@@ -3179,7 +3172,6 @@ mod tests {
         graph.remove_row(0, 2, 3);
         assert_eq!(graph.row_slots[2], NO_ROW);
 
-        // Seed 0 -> 1 -> 2, and 0 -> 3 -> 4; node 5 starts unreachable.
         graph.link(&[(0, 1), (1, 2), (0, 3), (3, 4)]);
         let mut arena = Arena::default();
         let keys = [1_u32, 5, 2, NONE_U32, 3, 4, 1, 6];
@@ -3201,7 +3193,6 @@ mod tests {
         );
         arena.commit(kept);
 
-        // Simultaneously lose row 2 (node 2) and gain row 1 (node 5) while node 1 stays kept.
         graph.unlink(&[(1, 2)]);
         graph.link(&[(0, 5)]);
         let reach = graph.reach(&[0]);
@@ -3226,7 +3217,6 @@ mod tests {
     #[test]
     fn overflow_fallback_clears_suspect_epoch_before_full_bfs() {
         let mut graph = Graph::default();
-        // Seed 0 -> hub 1 -> chain of SUSPECT_NODE_LIMIT + 16 nodes.
         let count = SUSPECT_NODE_LIMIT + 18;
         for i in 0..count {
             graph.node(&format!("s{i}")).unwrap();
@@ -3241,7 +3231,6 @@ mod tests {
         assert_eq!(graph.reach(&[0]), ReachDelta::Full);
         assert!(graph.is_visited(count - 1));
 
-        // Sever 0->1 so collecting suspects overflows SUSPECT_NODE_LIMIT.
         graph.unlink(&[(0, 1)]);
         assert_eq!(graph.reach(&[0]), ReachDelta::Full);
         assert!(graph.is_visited(0));
@@ -3255,21 +3244,17 @@ mod tests {
         for i in 0..8 {
             graph.node(&format!("n{i}")).unwrap();
         }
-        // Component A: 0 -> 1 -> 2, Component B: 3 -> 4 -> 5, shared node 6 reached by 2 and 4.
         graph.link(&[(0, 1), (1, 2), (3, 4), (4, 5), (2, 6), (4, 6), (6, 7)]);
         assert_eq!(graph.reach(&[0]), ReachDelta::Full);
         assert!(graph.is_visited(6) && graph.is_visited(7) && !graph.is_visited(3));
 
-        // Add seed 3 without unlinks.
         assert_eq!(graph.reach(&[0, 3]), ReachDelta::Incremental);
         assert!(graph.is_visited(3) && graph.is_visited(4) && graph.is_visited(5));
 
-        // Remove seed 0; nodes 0,1,2 drop, shared 6,7 survive via seed 3.
         assert_eq!(graph.reach(&[3]), ReachDelta::Incremental);
         assert!(!graph.is_visited(0) && !graph.is_visited(1) && !graph.is_visited(2));
         assert!(graph.is_visited(6) && graph.is_visited(7));
 
-        // Re-add seed 0 and remove seed 3 simultaneously; 0,1,2,6,7 stay/return, 3,4,5 drop.
         assert_eq!(graph.reach(&[0]), ReachDelta::Incremental);
         assert!(
             graph.is_visited(0)
@@ -3279,7 +3264,6 @@ mod tests {
         );
         assert!(!graph.is_visited(3) && !graph.is_visited(4) && !graph.is_visited(5));
 
-        // Same seed set as before with no edits -> Unchanged.
         assert_eq!(graph.reach(&[0]), ReachDelta::Unchanged);
     }
 }

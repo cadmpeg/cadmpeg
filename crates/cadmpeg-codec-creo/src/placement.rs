@@ -593,8 +593,6 @@ fn plane_equation(
                 offset: dot(plane.normal(), plane.origin),
             }
         });
-    // The datum-geometry and model-surface identifiers are separate namespaces;
-    // a numeric collision supplies no rule for choosing between their equations.
     if datum.is_some()
         && !duplicate_datums
         && (model_equation.is_some() || outline_equation.is_some())

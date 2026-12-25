@@ -201,12 +201,6 @@ pub(crate) fn decode_sketch_placements(
             out.push(placement);
         }
     }
-    // A sketch entity header pairs with a same-index member-run record whose
-    // leading marked reference names a head record carrying the row-major
-    // 4×4 placement. A Sketch scope whose entity binding names the entity owns
-    // it. Otherwise a localized Sketch scope belongs to the preceding sketch
-    // entity interval: it follows that entity and precedes the next sketch
-    // entity in the same stream. Some member-run sketches have no scope.
     let sketch_entities = || entities.iter().filter(|entity| entity.in_sketch_module());
     let offsets = EntityOffsets::of(sketch_entities());
     let scope_placed = out
@@ -424,7 +418,6 @@ fn decode_sketch_visibilities_in_stream_with_scan(
         .iter()
         .map(|&(suffix, vis, _)| (suffix, vis))
         .collect::<HashMap<_, _>>();
-    // Containers whose own loss already states that their sketches are unbound.
     let mut unread_containers = std::collections::HashSet::new();
     let listing_sketches = |container: u64| {
         let names = out
@@ -845,15 +838,12 @@ fn parse_member_run_head_placement(
 ) -> Option<DesignSketchPlacement> {
     let parsed = (|| {
         let start = usize::try_from(entity_byte_offset).ok()?;
-        // Locate the paired same-index record after the entity header.
         let entity_index = u32::try_from(entity_id.suffix()).ok()?;
         let paired_at = records.first_at_or_after(start.checked_add(1)?, entity_index)?;
         let (paired_class_tag, paired_after_tag) =
             lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
         let paired_class_tag =
             crate::design::decode::text::class_tag_from_view(paired_class_tag).ok()?;
-        // The paired record's prologue: the u32 index, zero bytes to offset 19,
-        // then a marked u64 reference naming the head record.
         if paired_after_tag != paired_at + 7
             || bytes.get(paired_at + 11..paired_at + 19) != Some(&[0u8; 8][..])
             || bytes.get(paired_at + 19) != Some(&1)
@@ -864,7 +854,6 @@ fn parse_member_run_head_placement(
         if bytes.get(paired_at + 24..paired_at + 28) != Some(&[0u8; 4][..]) {
             return None;
         }
-        // Locate the head record and decode its transform.
         let head_at = records.offsets(head_index).first().copied()?;
         let (class_tag, after_tag) =
             lp_ascii_filtered_view(bytes, head_at, 0..=2000, u8::is_ascii_graphic)?;
@@ -1543,7 +1532,6 @@ fn parse_legacy_sketch_member_run_with(
             return None;
         }
         let count_at = if typed {
-            // The sketch name sits between the ordinal and the count.
             let units = usize::try_from(View::u32_le_at(bytes, paired_at + TYPED_RUN_NAME_LENGTH)?)
                 .ok()
                 .filter(|units| *units <= TYPED_RUN_NAME_LIMIT)?;
@@ -1601,7 +1589,6 @@ pub(crate) fn decode_entity_headers(
     scan: &ContainerScan,
 ) -> Result<Vec<DesignEntityHeader>, CodecError> {
     let mut out = Vec::new();
-    // Entity ids are unique per Design stream, not archive-wide.
     let mut entity_modules = HashMap::<&str, HashMap<u64, &str>>::new();
     let types = decode_types(scan)?;
     let mut legacy_sketch_candidates = HashMap::<String, std::collections::HashSet<u32>>::new();
@@ -1640,7 +1627,6 @@ pub(crate) fn decode_entity_headers(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let bytes = scan.entry_bytes(&entry.name)?;
-        // Modules come from the type table of this stream's own `MetaStream`.
         let scope = crate::ids::native_scope(&entry.name);
         let meta_scope = entity_meta_scope(&scope);
         let stream_modules = meta_scope
@@ -2856,8 +2842,6 @@ fn decode_sketch_text_head(
     class_version: u32,
 ) -> Result<Option<(SketchTextHead, SketchTextIdentity)>, CodecError> {
     (|| {
-        // Record prefix: the LP-ASCII class tag, the u64 entity ID, and the
-        // LP-ASCII record name.
         let (_, after_tag) = lp_ascii_filtered_view(payload, 0, 3..=3, u8::is_ascii_digit)?;
         let (_, mut cursor) = lp_ascii_filtered_view(
             payload,
@@ -2995,9 +2979,6 @@ fn textex_class_tail(
     payload: &[u8],
     mut cursor: usize,
 ) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
-    // The flag byte repeats the enum, so a slot form that has desynchronized
-    // fails here instead of framing a transform out of whatever bytes the walk
-    // landed on.
     let text_type = View::u32_le_at(payload, cursor)?;
     (u32::from(*payload.get(cursor.checked_add(4)?)?) == text_type).then_some(())?;
     cursor = cursor.checked_add(5)?;
@@ -3039,7 +3020,6 @@ fn decode_sketch_text_tail(
 ) -> Result<Option<SketchTextTail>, CodecError> {
     (|| {
         let first_reference = read_text_reference(payload, &mut cursor, first_slot)?;
-        // Horizontal alignment enum and three flag bytes.
         let horizontal_alignment = View::u32_le_at(payload, cursor)?;
         let horizontal_neutral = payload.get(cursor + 4..cursor + 7)? == [0; 3];
         cursor = cursor.checked_add(7)?;
@@ -3050,7 +3030,6 @@ fn decode_sketch_text_tail(
         let (text, after_text) = lp_utf16_bounded(payload, cursor, text_count..=text_count)?;
         cursor = after_text;
         let second_reference = read_text_reference(payload, &mut cursor, second_slot)?;
-        // Vertical alignment enum, one flag byte, and the font weight.
         let vertical_alignment = View::u32_le_at(payload, cursor)?;
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
@@ -4335,8 +4314,6 @@ fn decode_sketch_curve_identities_with_frames(
                     .map(|primary_id| (primary_id, secondary_id, geometry_shift, entity_genesis))
             },
         );
-        // A frame of a curve class is a sketch curve, so one whose identity
-        // does not read is given up; a frame of another class is no curve.
         let identity = match identity {
             Some(identity) => Ok(identity),
             None if curve_class.is_some() => Err(CodecError::malformed(
@@ -4582,8 +4559,6 @@ fn parse_sketch_surface_frame(payload: &[u8]) -> Option<SketchSurfaceFrame> {
     let grid_at = v_knots_at.checked_add(v_knot_count.checked_mul(8)?)?;
     let u_count = usize::try_from(View::u32_le_at(payload, grid_at)?).ok()?;
     let v_count = usize::try_from(View::u32_le_at(payload, grid_at.checked_add(4)?)?).ok()?;
-    // The grid count determines safe row framing. Geometry admission follows
-    // after source coordinates are scaled to millimetres.
     if u_count.checked_mul(v_count) != Some(point_count) {
         return None;
     }
@@ -4847,10 +4822,6 @@ pub(crate) fn bind_sketch_graph(
             }
         }
     }
-    // A direct backlink, a typed relation, and the sketch container's counted
-    // member run are the three independent ownership joins. Payload-internal
-    // references in an otherwise unowned Geometry record do not name a Sketch.
-    // Apply the container join after relations and require all joins to agree.
     for entity in entities.iter().filter(|entity| entity.in_sketch_module()) {
         let (Some(scope), Ok(suffix)) = (
             native_stream(&entity.id),
@@ -5532,8 +5503,6 @@ fn decode_conic(
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
     let parsed = (|| {
         let rho = View::f64_le_at(payload, 133)?;
-        // A marked same-segment reference: `01`, a u32 record index, six zero
-        // bytes.
         if payload.get(141) != Some(&1) || payload.get(146..152) != Some(&[0; 6][..]) {
             return None;
         }
@@ -5796,16 +5765,12 @@ fn decode_compact_planar_line(
         };
         *value = parsed;
     }
-    // Each z component is zero or floating-point noise below the resolution
-    // of the same vector's own coordinates; the projection reads it as zero.
     for z in [2, 5, 8] {
         if !planar_z_is_zero(values[z - 2], values[z - 1], values[z]) {
             return Ok(None);
         }
         values[z] = 0.0;
     }
-    // The values are followed by one reference: the plain eleven-byte
-    // spelling or the 51-byte typed spelling.
     let reference_at = values_at + 9 * 8;
     let plain = marked_u32(payload, reference_at).is_some_and(|(_, reference_end)| {
         payload.get(reference_end..reference_end + 6) == Some(&[0; 6])
@@ -6207,7 +6172,6 @@ fn parse_relation_class_members(
             SketchRelationClass::Plain => RelationClassMembers::Plain,
             SketchRelationClass::Tangent => {
                 for _ in 0..3 {
-                    // A flag outside `{0, 1}` is a misparse, not a third state.
                     if !matches!(payload.get(*cursor)?, 0 | 1) {
                         return None;
                     }
@@ -6317,8 +6281,6 @@ fn parse_classed_sketch_relation(
     class: SketchRelationClass,
 ) -> Result<Option<ParsedSketchRelation>, CodecError> {
     let parsed = (|| {
-        // The record header is the LP-ASCII class tag, the u64 entity id, and the
-        // LP-ASCII record name; the member payload follows it.
         let (_, start) = lp_ascii_filtered_view(payload, 15, 0..=256, u8::is_ascii_graphic)?;
         let mask_width = SketchRelationMaskWidth::from_leading_block(*payload.get(start)?)?;
         let paired_run = mask_width.has_paired_member_run();

@@ -238,9 +238,6 @@ pub(crate) fn sketches(
                 source_stream,
             )
         };
-        // The streams decode on forks; each fork commits where its stream
-        // comes in order, and from the first fork that does not commit the
-        // streams decode here.
         let workers = cadmpeg_core::parallelism().min(MAX_STREAM_WORKERS);
         let mut forked = ctx
             .fork_each(workers, streams, |ctx, stream| decode(ctx, stream).ok())
@@ -524,13 +521,8 @@ fn project_brep(
         let mut edge_entities = HashMap::<&cadmpeg_ir::ids::EdgeId, (SketchEntityId, bool)>::new();
         let mut used_vertices = HashSet::<&cadmpeg_ir::ids::VertexId>::new();
         let mut profiles = Vec::new();
-        // Each refused edge with its loop and the entity it would have been.
-        // The face's profiles end before the first refused loop, so no later
-        // loop takes its position.
         let mut refusals = Vec::new();
         let mut refused_edges = HashSet::<&cadmpeg_ir::ids::EdgeId>::new();
-        // The next entity ordinal of the face's edges. A refused edge keeps
-        // its ordinal, so no later edge takes it.
         let mut minted = 0_usize;
         let Some(face_loops) = face.loops.boundary() else {
             continue;
@@ -685,8 +677,6 @@ fn project_brep(
         let profiles = crate::design_read::sketches::SketchProfiles::try_from(profiles)
             .ok()
             .filter(|profiles| !profiles.is_empty() || entities.len() > first_entity);
-        // An edge that does not project is a form the projection does not
-        // read, so each give-up here is undecoded.
         if profiles.is_none() && !refusals.is_empty() {
             losses.push(
                 cadmpeg_ir::unknown::part::GivenUpRecord::new(
@@ -999,7 +989,6 @@ mod projected_brep_output_tests {
                 tolerance: None,
             });
         }
-        // A missing point must not consume a projected entity ordinal.
         brep.vertices.insert(
             1,
             Vertex {

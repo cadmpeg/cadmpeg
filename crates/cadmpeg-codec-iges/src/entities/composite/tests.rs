@@ -647,8 +647,6 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
 
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::default()).unwrap();
-    // The depth refusal is the reader's answer, not an absent carrier: it names
-    // the limit it exceeds, and the caller reports it as a geometry loss.
     let error = bounded_nurbs_for_curve(&ir, &child_id, &ctx, None)
         .expect_err("a composite deeper than the limit is refused");
     assert!(matches!(
@@ -987,7 +985,6 @@ fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
     assert_eq!(nurbs.pole_count(), 2 * 64 + 1);
     assert_eq!(range, [0.0, 128.0]);
 
-    // The last level states 2^50 repeated children.
     let refusal = bounded_nurbs_for_curve(&ir, &levels[50], &ctx, None)
         .expect_err("the children hold more poles than one composite admits")
         .non_resource()

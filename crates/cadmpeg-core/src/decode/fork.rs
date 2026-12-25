@@ -386,8 +386,6 @@ impl DecodeContext<'_> {
         let (heavy, normal) = order.split_at(split);
         let items_fan_out = fan_out(items.len());
         let ran = Mutex::new(Vec::new());
-        // Runs the next item of `order` that can still commit, and returns
-        // false when `order` has no item left.
         let run_next = |order: &[usize],
                         next: &AtomicUsize,
                         inflight: Option<&Inflight>,
@@ -421,10 +419,6 @@ impl DecodeContext<'_> {
             .min(heavy.len())
             .min(workers);
         let beside = if schedule.heavy_order == HeavyOrder::Concurrent && !heavy.is_empty() {
-            // Every task takes a heavy item while fewer than `heavy_slots`
-            // run, and a normal item otherwise. A task ends once neither
-            // tier has an item it may take, which leaves its thread to the
-            // forks nested in the heavy items.
             let next_heavy = AtomicUsize::new(0);
             let running_heavy = AtomicUsize::new(0);
             let next_normal = AtomicUsize::new(0);

@@ -323,8 +323,6 @@ fn a_conic_tail_of_another_shape_keeps_the_construction_state_unread() {
     let nested_at = |meta: &crate::metastream::MetaStream| {
         usize::try_from(meta.secondary_records[0].bulk_offset).unwrap()
     };
-    // Head zero run (11), zero_a (20), zero_pair (24), flag_i (30),
-    // scale_a (48), end zero (56).
     for offset in [11, 20, 24, 30, 48, 56] {
         let (mut bytes, meta) = base();
         let at = nested_at(&meta) + offset;

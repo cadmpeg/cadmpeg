@@ -106,8 +106,6 @@ pub(crate) fn build_prt_raw(version: &str, sections: &[(&str, Vec<u8>)]) -> Vec<
     out.extend_from_slice(b"toc entry line\n");
     out.extend_from_slice(b"#END_OF_TOC_HEADER\n");
     for (name, payload) in sections {
-        // The previous payload's terminator `#` plus `\n` precede each header;
-        // for the first section the TOC's trailing newline serves as the `\n`.
         out.push(b'#');
         out.push(b'\n');
         out.push(b'#');

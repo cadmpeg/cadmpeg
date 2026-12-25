@@ -610,7 +610,6 @@ pub(crate) fn displayed_length(
     }
     let shown = Shown::of(text)?.at_places(places);
     if shown.number == 0.0 && metres == 0.0 {
-        // Zero is zero in each unit, so the text shows the record's value.
         return match unit?.canonical() {
             (mm_per_unit, Quantity::LENGTH) => Some(DisplayedLength {
                 number: 0.0,
@@ -623,8 +622,6 @@ pub(crate) fn displayed_length(
         return None;
     }
     let millimetres = metres * MM_PER_M;
-    // The exact form: the number is the record's metres, or its value in the
-    // document's unit (in any of the three units where that is not read).
     let document_mm = match unit {
         Some(unit) => match unit.canonical() {
             (factor, Quantity::LENGTH) => Some(factor),
@@ -1823,10 +1820,6 @@ fn read(
                 })
             };
             let reading = match decoded.dimension(&entry.id, name, shown, unit, length_places) {
-                // A kind the decoder's parameter gives without a value takes
-                // the value the scalars under its name give for that kind,
-                // unless a PMI record binds it or the equation manager's
-                // line confirms its value.
                 Ok(Some(typed))
                     if typed.value.is_none()
                         && !decoded.pmi_bound(&entry.id, name)
@@ -1865,8 +1858,6 @@ fn read(
                     } else if let Some(kind) = bound {
                         (kind.clone(), None)
                     } else {
-                        // A feature dimension's bare number is a display in the
-                        // document's unit; untyped, its stored text stays the value.
                         (
                             ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
                             decoded.native_cache(&entry.id, name, bare).or_else(|| {
@@ -1924,8 +1915,6 @@ fn read(
         }
         (kind, value, _) => (kind, value),
     };
-    // A PMI record or a line of the equation manager that confirms the
-    // dimension gives its value, so no unclassed scalar does.
     let unclassed = (value.is_none()
         && !decoded.pmi_bound(&entry.id, name)
         && !readings.confirmed.contains(&entry.id))
@@ -2458,8 +2447,6 @@ fn named_parameters(
         target: RefTarget::Parameter(parameter.clone()),
         through: None,
     };
-    // A plain phrase is not an expression merely because one word happens
-    // to be another parameter's name. A whole bare name can still be a link.
     if is_text(text) {
         let name = text.trim();
         let start = text.len() - text.trim_start().len();

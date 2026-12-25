@@ -682,7 +682,6 @@ fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
         "a pick states `candidates`, but the document stores no state at its anchor",
     );
 
-    // Canonical precedes alias in a valid selection; reversing in Ordered fails.
     let mut stored = plane_b_with(input("offset", None, Some(length(1.0))));
     let records = crate::examples::unit_cube().unwrap().geometry;
     let face = EntityRef::Face(records.faces[0].id.clone());

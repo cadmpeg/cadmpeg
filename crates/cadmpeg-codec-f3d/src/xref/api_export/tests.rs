@@ -49,7 +49,6 @@ const ASSET: &str = "11111111-aaaa-4333-8444-555555555555";
 #[test]
 fn a_reference_of_a_derive_is_a_derived_reference_with_its_document() {
     let derived = api_derived_reference_extension(&[(ROLE, "Source", "source.f3d", ASSET)]);
-    // A run of one direct reference before the derived one.
     let mut mixed = api_reference_extension(&[(
         "11111111-2222-4333-8444-555555555555",
         "Target",

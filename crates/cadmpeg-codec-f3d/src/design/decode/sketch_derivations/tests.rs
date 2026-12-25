@@ -224,8 +224,6 @@ fn an_entry_whose_record_the_stream_does_not_hold_keeps_its_index() {
 fn stream_with_separator(separator: [u8; 3]) -> (Vec<u8>, crate::metastream::MetaStream) {
     let (mut bytes, meta) = stream(Form::new(4, true, 1), &[Some(61)]);
     let end = usize::try_from(meta.records[2].bulk_offset).unwrap();
-    // The separator, an eleven-byte reference, one zero byte, and the
-    // eleven-byte sketch reference close the record.
     bytes[end - 26..end - 23].copy_from_slice(&separator);
     (bytes, meta)
 }

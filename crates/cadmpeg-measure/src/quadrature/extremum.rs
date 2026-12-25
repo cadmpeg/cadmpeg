@@ -199,7 +199,6 @@ mod tests {
 
     #[test]
     fn a_cubic_with_two_close_interior_extrema_is_found_within_resolution() {
-        // f(t) = (t − 0.5)³ − 1e-4·(t − 0.5) has extremes at 0.5 ± 0.00577…
         let c = 1.0e-4_f64;
         let mut f = |t: f64| -> Measure<([f64; 1], [f64; 1])> {
             let x = t - 0.5;
@@ -214,18 +213,12 @@ mod tests {
             let x = t - 0.5;
             Ok(([-(x * x * x - c * x)], [-(3.0 * x * x - c)]))
         };
-        // On [0.49, 0.51] both ends give g = 0 and the interior maximum at
-        // x = +root is positive.
         let [interior] = extrema(&mut free(), &mut g, 0.49, 0.51, &[], [0.0]).unwrap();
         assert!((interior.max - local_max.abs()).abs() <= 1.0e-15 + interior.error);
     }
 
     #[test]
     fn a_bracket_within_the_values_precision_is_not_refined() {
-        // A value known to 1e-12 with slope noise of 1e-11 changes slope sign
-        // between most samples, about 0.007 apart, so no bracket can move its
-        // extremes by more than the precision. A second coordinate shares the
-        // samples.
         let mut f = |t: f64| -> Measure<([f64; 2], [f64; 2])> {
             let noise = (1.0e4 * t).sin();
             Ok(([1.0e-15 * noise, t], [1.0e-11 * noise, 1.0]))

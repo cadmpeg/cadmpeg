@@ -769,8 +769,6 @@ impl<'a> Container<'a> {
         })() else {
             return Ok(None);
         };
-        // Search candidates in byte order and use the first span whose suffix
-        // parses as a modern product record.
         let mut candidate = None;
         let Some(search_end) = bytes.len().checked_sub(3) else {
             return Ok(None);
@@ -894,8 +892,6 @@ fn locate_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
             let text = at + 2;
             let end = text.checked_add(length)?;
             let run_end = reach[slot(text)].text_end;
-            // Bytes inside a scalar are continuation bytes, so a scalar start
-            // inside the run is a boundary of the run's scalars.
             let whole_scalars = end == run_end
                 || (end < run_end && extref_text_scalar_width(payload, end).is_some());
             if !whole_scalars {
@@ -1436,8 +1432,6 @@ fn header_and_footer_directories(
     let fingerprint_end = footer_end
         .checked_add(4)
         .ok_or_else(|| CodecError::Malformed("FOOTER fingerprint offset overflow".to_string()))?;
-    // The fingerprint is the last four bytes, which is what makes it an array
-    // here rather than a slice that a later read has to measure again.
     let Some(footer_fingerprint) = data
         .last_chunk::<4>()
         .copied()
@@ -1624,7 +1618,6 @@ fn try_entry(
         return Ok(None);
     };
     let name = value.to_owned();
-    // Interpret the 16-byte payload as a file span when it lands within the file.
     let body = match (
         View::u64_le_at(data, payload),
         View::u64_le_at(data, payload + file_payload::SIZE),

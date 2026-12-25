@@ -1276,7 +1276,6 @@ fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
     assert!(messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
     assert_no_design_findings(&ir);
 
-    // A number that the constant expression does not give confirms nothing.
     let (ir, losses) = decoded("12.5");
     assert!(matches!(
         parameter(&ir, "H").definition,
@@ -1375,7 +1374,6 @@ fn only_global_variables_give_a_length_in_document_units() {
         confirmed(unread.clone(), scaler(), 0.009_872, millimetre),
         0
     );
-    // In a part in metres the count and the length of the line are one number.
     let count = || ("\"R\"", valued("R", real.clone(), number(4.0)));
     assert_eq!(confirmed(unread, count(), 4.0, UnitSymbol::M), 1);
     for kind in [

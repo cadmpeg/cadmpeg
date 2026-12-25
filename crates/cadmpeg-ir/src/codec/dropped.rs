@@ -76,7 +76,6 @@ impl DecodeResult {
                 .or_default()
                 .push(record.clone());
         }
-        // The charge that names each record or drops it.
         let mut owner = BTreeMap::<String, usize>::new();
         for (index, charge) in charges.iter().enumerate() {
             for id in std::iter::once(&charge.named).chain(&charge.dropped) {
@@ -86,8 +85,6 @@ impl DecodeResult {
         for index in 0..charges.len() {
             reach(&mut charges, index, &needed_by, &mut owner);
         }
-        // A record whose need no give-up reaches is given up for that need,
-        // from the first such record whose own need is no such record.
         let dependents = edges
             .iter()
             .map(|(record, _)| record.as_str())

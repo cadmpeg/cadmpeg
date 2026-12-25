@@ -848,8 +848,6 @@ pub(super) fn build(
         return Ok(None);
     }
 
-    // A procedural record changes only with its row, except a cache-first
-    // spring, whose support check reads other records.
     let candidates = [
         std::mem::replace(
             &mut dirty.procedural_surfaces.here,
@@ -897,9 +895,6 @@ pub(super) fn build(
         .fill(nodes, &arenas.vertices, &kept.vertices);
     lookup.points.fill(nodes, &arenas.points, &kept.points);
 
-    // Each procedural record attaches to its owner as the transfer attaches
-    // it. A decoded owner takes it again; a record of the last state holds
-    // it already.
     let unowned = || CodecError::malformed("an F3D procedural record has no unique owner");
     let curve_owners = owners(
         &lookup.curves,
@@ -1095,7 +1090,6 @@ pub(super) fn build(
     }
     admits_tracker.valid = true;
 
-    // Each decoded edge projects its endpoints onto its line.
     let linear = tolerances.linear.get();
     let mut projections = Vec::with_capacity(rows.edges.len());
     let mut edges = std::mem::take(&mut rows.edges);
@@ -1185,8 +1179,6 @@ pub(super) fn build(
         removed,
     };
 
-    // The support checks of the cache-first springs read the records as the
-    // model admission reads them.
     let mut replaced = Vec::new();
     if records
         .procedural_curves

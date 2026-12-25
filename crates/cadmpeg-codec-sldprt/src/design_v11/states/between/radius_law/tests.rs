@@ -197,7 +197,6 @@ fn a_chain_states_a_linear_radius_only_where_its_edges_follow_each_other() {
     assert_eq!(stated(&[[0.0, 4.0], [4.0, 10.0]]), linear);
     assert_eq!(stated(&[[0.0, 4.0], [10.0, 4.0]]), linear);
     assert_eq!(stated(&[[0.0, 4.0], [5.0, 10.0]]), None);
-    // A radius that is smooth over the chain is not smooth over each edge.
     let smooth = [3.0, 3.0, 1.0, 1.0];
     let geometry = blend(&smooth, &smooth, 10.0);
     let feature = fillet_chain(&ENDS, &line(), &[[0.0, 4.0], [4.0, 10.0]]);
@@ -222,15 +221,10 @@ fn a_closed_edge_states_no_law() {
 fn rails_that_do_not_prove_a_radius_state_no_law() {
     let none = (None, Vec::new());
     for (front, top, reach) in [
-        // A radius that is level at the end only.
         (&[3.0, 1.0, 1.0][..], &[3.0, 1.0, 1.0][..], 10.0),
-        // One rail bends.
         (&[3.0, 2.0, 1.0], &[3.0, 2.5, 1.0], 10.0),
-        // The rails open unlike each other.
         (&[3.0, 1.0], &[1.0, 3.0], 10.0),
-        // One radius along the edge fits every law.
         (&[2.0, 2.0], &[2.0, 2.0], 10.0),
-        // The rails stop short of the end of the edge.
         (&[3.0, 1.0], &[3.0, 1.0], 9.0),
     ] {
         let geometry = blend(front, top, reach);
@@ -242,7 +236,6 @@ fn rails_that_do_not_prove_a_radius_state_no_law() {
 fn a_fillet_without_its_own_blend_on_its_edge_states_no_law() {
     let none = (None, Vec::new());
     let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
-    // Another feature made the face.
     assert_eq!(law(fillet(&ENDS, &line()), &geometry, 1), none);
     assert_eq!(law(fillet(&[0.0, 0.5, 1.0], &line()), &geometry, 0), none);
     let circle = json!({
@@ -290,12 +283,10 @@ fn length(ordinal: usize, value: f64) -> DesignParameter {
 
 #[test]
 fn a_blend_states_a_law_only_between_the_stored_radii() {
-    // Between two perpendicular planes a rail lies one radius from the edge.
     let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
     let linear = Some(Interpolation::Linear);
     for (radii, expected) in [
         ([3.0, 1.0], linear.clone()),
-        // The chain runs against the stored direction of the edge.
         ([1.0, 3.0], linear),
         ([3.0, 2.0], None),
         ([3.0, 3.0], None),

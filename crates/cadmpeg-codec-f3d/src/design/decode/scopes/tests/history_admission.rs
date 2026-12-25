@@ -700,7 +700,6 @@ fn the_primary_indexed_count_includes_envelopes_that_differ_only_in_their_state_
 #[test]
 fn a_later_envelope_without_flags_keeps_the_latest_stored_flags() {
     let id = "f3d:stream:design-parameter-scope";
-    // The copies' flags, the copy whose flags are kept, and the note.
     let cases: [(&[CopyFlags], usize, String); 4] = [
         (
             &[Some((true, false)), None],

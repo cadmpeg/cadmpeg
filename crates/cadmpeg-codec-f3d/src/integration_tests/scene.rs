@@ -180,7 +180,6 @@ fn a_row_of_an_unread_document_is_charged_with_and_without_an_assembly() {
             bytes = with_own_brep(bytes);
         }
         let (decoded, losses) = bind_below_the_external_occurrence(bytes);
-        // The single document holds bodies of its own.
         assert_eq!(decoded.ir().geometry.bodies.is_empty(), assembly);
         assert_eq!(
             decoded

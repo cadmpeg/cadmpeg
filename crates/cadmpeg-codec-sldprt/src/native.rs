@@ -382,7 +382,6 @@ impl SldprtNative {
         namespace: &cadmpeg_ir::NativeNamespace,
         linear: cadmpeg_ir::scalar::PositiveLength,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
-        // Reconstruction adds the record root above a field's containers.
         let nesting = ctx
             .policy()
             .limits
@@ -873,9 +872,6 @@ impl SldprtNative {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut cadmpeg_ir::NativeNamespace,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-        // Load admits every record against the lane payload it is derived from;
-        // that is the boundary a hand-written namespace crosses. Store holds the
-        // relations between records that no single payload derives.
         for history in &self.feature_histories {
             if let Some(record) = history
                 .configurations
@@ -1261,8 +1257,6 @@ fn surface_selection_disagrees_with_payload(
     record: &FeatureInputSurfaceSelection,
     features: &FeatureIndex<'_>,
 ) -> Result<bool, cadmpeg_ir::NativeConvertError> {
-    // An offset no index can name names no byte of the payload in memory, so
-    // the selection states nothing the payload agrees with.
     let matches_payload = match usize::try_from(record.offset) {
         Ok(offset) => crate::resolved_features::selections::surface_reference_matches_at(
             ctx,
@@ -1432,7 +1426,6 @@ fn repeated_circle_display_shape_valid(
     record: &FeatureInputRelationInstance,
     ids: &RecordIds<'_>,
 ) -> bool {
-    // A run can end with the operandless driving scalar of its dimension.
     let (run, parameter) = match record.parameter_scalar_ref() {
         Some(parameter) => match record.scalar_refs().split_last() {
             Some((last, run)) if last == parameter => match ids.scalars.get(parameter) {
@@ -1470,8 +1463,6 @@ fn repeated_circle_display_shape_valid(
         return false;
     }
     let mut previous_ordinal = None;
-    // Every accepted scalar has one operand, so distinct display entities are a
-    // set of the accepted operand entity indices.
     let mut entity_indices = HashSet::new();
     run.iter().all(|scalar_id| {
         let Some((_, scalar)) = ids.scalars.get(scalar_id.as_str()) else {

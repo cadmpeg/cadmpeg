@@ -263,8 +263,6 @@ impl Section {
                 point: across,
             };
         };
-        // The far side of the circle from the middle of the arc parts the
-        // points before the start from the points after the end.
         let angle = across[1].portable_atan2(across[0]);
         let angle = if angle < turn.middle - PI {
             angle + TAU
@@ -324,7 +322,6 @@ impl Section {
         let edge = self.edge();
         let profile = self.profile(surface, edge, resolution)?;
         let on_edge = match (self.turn, surface) {
-            // The ends of a straight edge lie on the surface each by itself.
             (None, SolvedSurfaceGeometry::Plane(plane)) => {
                 let normal = *plane.frame().axis().as_raw();
                 let origin = plane.origin().get();
@@ -387,7 +384,6 @@ impl Section {
             (arm - self.along.scale(arm.dot(self.along))).norm() <= resolution
         };
         let along_axis = |axis: Vector3| axis.cross(self.along).norm() * reach <= resolution;
-        // The point of the axis of a surface that is level with the arc.
         let level = |origin: Point3, axis: Vector3| {
             origin.translated(axis, self.origin.vector_from(origin).dot(axis))
         };
@@ -415,8 +411,6 @@ impl Section {
                 if !round || !along_axis(axis) || !on_axis(level(origin, axis)) {
                     return None;
                 }
-                // The cone lies at the distance `|a + b h|` from the axis at
-                // the height `h`.
                 let rate = cone.half_angle().get().portable_tan() * axis.dot(self.along).signum();
                 let at_zero = radius - rate * height(origin);
                 let half = (at_zero + rate * near[1]).signum();

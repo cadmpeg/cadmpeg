@@ -98,7 +98,6 @@ pub(super) fn curve(e: &mut Emitter, geometry: &DrawingCurveGeometry, scale: f64
             let basis = e.emit("ELLIPSE", &format!("'',{placement},{along},{across}"));
             let range = range.map(|range| range.map(Angle::get));
             match range {
-                // Trims a turn apart are the same point of the curve.
                 Some([start, end]) if (end - start).abs() < std::f64::consts::TAU => {
                     let trims =
                         [start, end].map(|at| format!("PARAMETER_VALUE({})", Emitter::real(at)));

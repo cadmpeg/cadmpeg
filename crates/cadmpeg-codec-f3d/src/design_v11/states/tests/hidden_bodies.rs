@@ -880,7 +880,6 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     let count = histories.len();
     let held = vec![BTreeSet::new(); count];
     let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
-    // History 1 stops at the first want (head mismatch), shrinking `reach` inside the wave.
     let mut heads = vec![Some(5); count];
     heads[1] = Some(999);
     let wants = vec![

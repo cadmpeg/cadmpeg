@@ -135,7 +135,6 @@ pub(crate) fn space<'ir>(
     for occurrence in &model.occurrences {
         by_id.insert(occurrence.id.as_str(), occurrence);
     }
-    // The occurrences each definition owns, in its order.
     let mut owned: FastMap<&str, Vec<&'ir Occurrence>> = fast_map_with_capacity(definitions.len());
     let mut local = fast_map_with_capacity(definitions.len());
     for definition in definitions {
@@ -164,7 +163,6 @@ pub(crate) fn space<'ir>(
     let mut world = None;
     let path = chain.clone().unwrap_or_else(|| vec![occurrence]);
     let root = owner(definitions, &path[0].id).filter(|_| chain.is_some());
-    // The bodies that the instance at a path shows.
     let shown = |path: &[&'ir Occurrence]| -> &'ir [BodyId] {
         root.and_then(|root| instance_bodies(root, path, |id| local.get(id.as_str()).copied()))
             .or_else(|| {

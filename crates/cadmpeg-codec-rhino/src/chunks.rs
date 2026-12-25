@@ -561,7 +561,6 @@ impl Chunk {
         match &self.form {
             ChunkBody::Short { value, .. } => Ok(*value),
             ChunkBody::Long { body, checksum } => {
-                // chunk_at derives this span from a nonnegative i64 length.
                 i64::try_from(body.len() + checksum.map_or(0, ChecksumKind::width)).map_err(|_| {
                     FramingError::structural(self.header_start, "chunk length exceeds i64")
                 })
@@ -999,7 +998,6 @@ pub(crate) fn checksum_children_through_class_end(
         }
         let start = reader.position();
         let child = chunk_at(data, start, reader.end(), archive, false)?;
-        // The child cap leaves this checksum unverified; the caller reports it.
         if children.len() >= child_cap {
             return Err(FramingError::InvalidLength {
                 offset: start,

@@ -537,8 +537,6 @@ pub(super) fn apply(
             ) {
                 feature.name = Some(name.to_owned());
             }
-            // The link names a sketch that the merge did not read by its record
-            // index, as it names a body.
             let source_scope = followed.merged.get(to).map(|(_, scope)| scope.as_str());
             let mut targets = derive.body_targets.clone();
             let mut sketches = Vec::new();

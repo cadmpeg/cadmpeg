@@ -149,9 +149,6 @@ fn coaxial_torus_circle_gets_constant_minor_angle_pcurve() {
 
 #[test]
 fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
-    // An octant bounded by three great circles with one vertex on the pole.
-    // Each great circle's line pcurve keeps latitude within the poles over
-    // the edge's range and meets the edge's vertices.
     let mut cur = Cursor::new(sldprt_with_body(&sphere_patch_body()));
     let result = EditableDecodeResult::from(
         SldprtCodec
@@ -224,7 +221,6 @@ fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
             let binormal = circle.frame().axis().as_raw().cross(reference);
             offset.dot(binormal).atan2(offset.dot(reference))
         };
-        // Without a range an edge runs forward along its circle.
         let [first, last] = edge.param_range().map_or_else(
             || {
                 let start = angle(&edge.ends.as_ref().unwrap().start);
@@ -609,8 +605,6 @@ fn sphere_patch_gets_degenerate_meridian_seam() {
         .iter()
         .find(|pcurve| pcurve.id.as_str().contains("sphere-seam"))
         .expect("sphere pole pcurve");
-    // The ring comes to the pole on the meridian through (0, 1, 0) and leaves
-    // it on the one through (1, 0, 0), with the octant on its left.
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) = &pole.geometry else {
         panic!("a line at the pole");
     };

@@ -406,8 +406,6 @@ fn scan_vectors(
         else {
             continue;
         };
-        // A source number that is not finite, or a length that is not finite
-        // in millimetres, admits no attribute.
         let values = if all_lengths {
             millimetres(&values).map(|lengths| vec![lengths])
         } else {

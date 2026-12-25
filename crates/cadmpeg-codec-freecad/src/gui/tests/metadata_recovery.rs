@@ -22,7 +22,6 @@ fn malformed_gui_metadata_keeps_geometry_and_valid_native_state() {
         let recovered = FcstdCodec
             .decode(&mut Cursor::new(&source), &DecodeOptions::default())
             .unwrap();
-        // Presentation is owned by GUI metadata; geometric entities are independent.
         assert_eq!(recovered.ir().geometry.faces, expected.ir().geometry.faces);
         let without_style = |bodies: &[cadmpeg_ir::topology::Body]| {
             let mut bodies = bodies.to_vec();

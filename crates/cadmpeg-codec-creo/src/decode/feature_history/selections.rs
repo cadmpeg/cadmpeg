@@ -107,9 +107,6 @@ pub(in super::super) fn feature_edge_selection(
             native,
         }));
     }
-    // A roster that mixes edges of the transferred body with edges absent
-    // from it, or that has no edge in it, names each member by the unique
-    // curve row that generates it, whether the edge survives or not.
     Ok(Some(
         match generated_entity_refs(
             ids,
@@ -254,7 +251,6 @@ pub(super) fn feature_result_edge_ids_by_feature(
         feature_ids.insert(row.feature_id);
         *counts.entry(row.id).or_default() += 1;
     }
-    // A duplicate in the global namespace invalidates its owner's whole roster.
     for row in rows {
         if counts.get(&row.id) != Some(&1) {
             feature_ids.remove(&row.feature_id);

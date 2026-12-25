@@ -54,8 +54,6 @@ pub(in super::super) fn resolved_profile_chains(
         return resolved_segment_profile_chains(definition, sketch, emitted);
     };
     if !table.has_complete_bucket_frame() || !table.has_unique_external_ids() {
-        // A present trim table is authoritative; its failure cannot authorize
-        // the point-incidence fallback reserved for an absent table.
         return Vec::new();
     }
     let rows = table
@@ -110,7 +108,6 @@ fn resolved_segment_profile_chains(
                 )
         })
         .collect::<Vec<_>>();
-    // A segment runs from its lesser point here, so that a loop starts there.
     let points = rows
         .iter()
         .map(|segment| {
@@ -454,8 +451,6 @@ fn section_incidence_curve_family_evidence_with_solver_roles(
                 }
             }
         }
-        // Line-family roles are structural; type-six circular evidence is
-        // activity-dependent, like its radius-equality constraint.
         match (skamp.kind, skamp.items.as_slice()) {
             (5 | 7 | 8, [first, second])
                 if first.sense == 0
@@ -860,7 +855,6 @@ mod tests {
 
     #[test]
     fn an_endpoint_role_keeps_the_type35_line_or_arc_family() {
-        // An inactive type-0 incidence selects the first endpoint of the target.
         assert_eq!(
             target_families(0, 2),
             [Some(SectionEntityIncidenceFamily::LineOrArc); 3]
@@ -869,7 +863,6 @@ mod tests {
 
     #[test]
     fn a_unary_line_role_narrows_the_type35_family_to_line() {
-        // An inactive unary horizontal incidence on the target.
         assert_eq!(
             target_families(1, 0),
             [Some(SectionEntityIncidenceFamily::Line); 3]
@@ -878,7 +871,6 @@ mod tests {
 
     #[test]
     fn a_center_role_narrows_the_type35_family_to_arc() {
-        // An inactive type-0 incidence selects the center of the target.
         assert_eq!(
             target_families(0, 4),
             [Some(SectionEntityIncidenceFamily::Arc); 3]

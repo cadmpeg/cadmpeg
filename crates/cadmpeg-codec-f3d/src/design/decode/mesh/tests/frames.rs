@@ -111,7 +111,6 @@ fn a_received_body_states_its_ordinal_and_charges_no_loss() {
 
 #[test]
 fn a_body_that_its_collection_contradicts_keeps_its_words() {
-    // Each case is the ordinal and the listed byte of the two listed bodies.
     for (places, expected) in [
         ([(1, true), (2, true)], [Some(1), Some(2)]),
         ([(2, true), (1, true)], [Some(2), Some(1)]),
@@ -191,7 +190,6 @@ fn a_received_body_is_read_to_the_end_of_its_frame() {
             listed: false,
         })
     );
-    // The zero runs, the constant bytes, the matrix presence and the library.
     let at_end = body.len() - SAME_SEGMENT_REFERENCE_BYTES;
     let fixed = [
         11,
@@ -275,7 +273,6 @@ fn aggregate(group: bool) -> Vec<u8> {
     bytes.push(1);
     reference(&mut bytes, 1);
     lp_utf16(&mut bytes, "22222222-3333-4444-8555-666666666666");
-    // A reference to another segment of this document.
     bytes.push(1);
     bytes.extend_from_slice(&10_u64.to_le_bytes());
     bytes.extend_from_slice(&[0, 1]);

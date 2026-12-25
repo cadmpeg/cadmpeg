@@ -59,8 +59,6 @@ pub(super) fn transfer_assembly_members(
     let mut transferred = 0_usize;
     let mut identifiers = BTreeSet::new();
     for member in &table.members {
-        // The component identifier, with the row's offset where an earlier
-        // row stores the same one.
         let key = if identifiers.insert(member.id) {
             format!("member-{}", member.id)
         } else {

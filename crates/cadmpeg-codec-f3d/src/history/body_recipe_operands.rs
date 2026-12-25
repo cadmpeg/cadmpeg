@@ -85,14 +85,11 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             })
             .collect()
     };
-    // The history of each operand and the state before its feature.
     let entered = jobs
         .iter()
         .map(|(history, previous, (position, _))| (*position, (*history, *previous)))
         .collect::<FastMap<_, _>>();
     let mut length_assumed = BTreeSet::new();
-    // Combine operands that name another body than the only one of their state.
-    // They take none from an operand with the same recipe identity.
     let mut refused = BTreeSet::new();
     {
         let snapshot: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
@@ -168,9 +165,6 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         }
                     }
                     resolve_body_recipe_operand_preceding_body(&mut operand);
-                    // The candidate faces are faces of the final model. A join
-                    // gives a face of its target the tags of its tool, so the
-                    // face clauses of a tool can all reach the target.
                     let clauses = operand.resolved_body_slot;
                     let link =
                         design_linked_body_slot_indexed(&operand, &recipes_by_id, &design_links);
@@ -193,9 +187,6 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         }
                         _ => None,
                     };
-                    // A body operand of this B-rep selects the only body of a state
-                    // that holds one body. A Combine tool of another history can
-                    // have candidate faces here, because a join tags them with it.
                     let mut other_body = false;
                     if operand.resolved_body_slot.is_none() && topology.bodies.len() == 1 {
                         if let Some(&body) = topology.bodies.first() {
@@ -265,8 +256,6 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             selector.value,
         )))
     };
-    // A body slot is local to one history, so the slots of an identity are kept
-    // by history.
     let mut resolved_by_identity = HashMap::<_, BTreeMap<usize, IdentitySlot>>::new();
     for (position, operand) in operands.iter().enumerate() {
         let (Some(identity), Some(body), Some((history, _))) = (
@@ -323,8 +312,6 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 linked.body == body_slot && by_history.keys().eq(std::iter::once(&linked.history))
             })
         {
-            // The recipe names the last link of this body in every state of
-            // the one history that stores the link.
             if linked.length_assumed {
                 length_assumed.insert(position);
             }

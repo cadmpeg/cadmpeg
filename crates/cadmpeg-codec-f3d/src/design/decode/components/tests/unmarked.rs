@@ -75,15 +75,12 @@ fn the_identity_flag_reads_the_base_placement() {
 #[test]
 fn a_frame_that_breaks_the_unmarked_grammar_stays_native() {
     let good = unmarked_frame(true, 2);
-    // A nonzero prefix byte is not the zero ordinal prefix.
     let mut bytes = good.clone();
     bytes[40] = 1;
     assert!(decode(&bytes).is_none());
-    // The repeated component reference has to equal the first.
     let mut bytes = good.clone();
     bytes[199] ^= 1;
     assert!(decode(&bytes).is_none());
-    // The extent has to close after the owner entity.
     let mut bytes = good;
     bytes.push(0);
     assert!(decode(&bytes).is_none());

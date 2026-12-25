@@ -421,7 +421,6 @@ fn a_ground_relation_grounds_an_occurrence_with_an_unknown_state_word() {
 fn an_unreadable_occurrence_placement_takes_the_frame_of_its_ground_relation() {
     let mut unreadable = occurrences();
     unreadable[0].unit = 2.0;
-    // The stored translation is in metres and the frame is in millimetres.
     let relation = RelationSpec::Ground {
         id: 30,
         reference: FIRST,
@@ -439,7 +438,6 @@ fn an_unreadable_occurrence_placement_takes_the_frame_of_its_ground_relation() {
 
 #[test]
 fn an_absent_relation_list_leaves_a_grounded_occurrence_without_a_relation() {
-    // §9.6: an occurrence has a ground relation if and only if its state word is 2.
     let result = decode_list(&occurrences(), None, &[]);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert_eq!(count(&result, "assembly.relation-unread"), 0);
@@ -457,13 +455,11 @@ fn an_absent_relation_list_with_no_grounded_occurrence_adds_nothing() {
 
 #[test]
 fn a_relation_list_without_a_readable_count_adds_one_loss() {
-    // The count is the `u32` at object offset 16; the object ends at offset 18.
     let mut list = relation_list_body(&[30]);
     list.truncate(10);
     let result = decode_list(&occurrences(), Some(list), &[ground_first()]);
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert!(records(&result).is_empty());
-    // The ground set is empty, so the grounded occurrence has no relation.
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
 }
 
@@ -514,7 +510,6 @@ fn an_unexpected_constant_word_adds_a_loss_and_keeps_the_relation() {
 
 #[test]
 fn a_count_above_the_entries_present_reads_the_entries_present() {
-    // The count is the `u32` at object offset 16, which is offset 8 of the body.
     let mut list = relation_list_body(&[30]);
     list[8..12].copy_from_slice(&3_u32.to_le_bytes());
     let result = decode_list(&occurrences(), Some(list), &[ground_first()]);
@@ -524,8 +519,6 @@ fn a_count_above_the_entries_present_reads_the_entries_present() {
 
 #[test]
 fn a_bad_entry_mark_skips_that_entry_and_continues() {
-    // Three entries of five bytes follow the count and one bitmap byte, that is
-    // from object offset 21. The mark of entry 1 is at offset 21 + 5 + 4.
     let axial = RelationSpec::Axial {
         id: 32,
         operands: [SECOND, FIRST],
@@ -1228,7 +1221,6 @@ fn verified_planar_and_axial_relations_emit_typed_joints() {
     assert_eq!(count(&result, "assembly.relation-not-typed"), 0);
     assert_eq!(records(&result).len(), 2);
 
-    // Axis pick tags 3 and 23 emit a Concentric joint when collinear.
     let a_first = RelationSpec::Raw {
         id: PICKS[0],
         form: 9,
@@ -1286,7 +1278,6 @@ fn unverified_planar_or_offset_relation_remains_native_only() {
         bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])[8..]
             .to_vec(),
     };
-    // Gap of 15 mm contradicts zero offset.
     let mismatch = decode_with_picks(
         &occ,
         &[30, 31],
@@ -1300,7 +1291,6 @@ fn unverified_planar_or_offset_relation_remains_native_only() {
         "{notes:?}"
     );
 
-    // Suppressed planar relation emits no joint and states it is suppressed.
     let suppressed = decode_with_picks(
         &occ,
         &[30, 31],
@@ -1332,7 +1322,6 @@ fn unverified_planar_or_offset_relation_remains_native_only() {
     assert_eq!(notes.len(), 1);
     assert!(notes[0].contains("1 suppressed"), "{notes:?}");
 
-    // Non-collinear axial relation emits no joint and names the failed check.
     let mut axial_bytes = [0_u8; 56];
     axial_bytes[8..12].copy_from_slice(&SECOND.to_le_bytes());
     axial_bytes[12..16].copy_from_slice(&FIRST.to_le_bytes());
@@ -1372,7 +1361,6 @@ fn unverified_planar_or_offset_relation_remains_native_only() {
         "{notes:?}"
     );
 
-    // Non-zero offset stays native-only and states non-zero offset.
     let mut occ_off = occurrences();
     occ_off[1].translation = [0.01, 0.0, 0.0];
     let p_first = RelationSpec::Raw {

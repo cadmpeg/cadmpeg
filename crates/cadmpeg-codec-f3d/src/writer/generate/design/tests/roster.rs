@@ -428,14 +428,12 @@ fn the_type_table_lists_the_empty_rows_with_their_spellings() {
 fn timestamps_epochs_and_duration_are_the_written_values() {
     let (design, _) = design();
     let stamp = |record: u64, at: usize| u64_at(design.record(record), at);
-    // The component table: `00 00`, no entry, owner `t_c`.
     let component = design.record(206);
     assert_eq!(
         (&component[25..27], u32_at(component, 27)),
         (&[0, 0][..], 0)
     );
     let t_c = stamp(206, 31 + 11);
-    // The scope table: `01 01`, the component record and the scope.
     let scope = design.record(210);
     assert_eq!((&scope[25..27], u32_at(scope, 27)), (&[1, 1][..], 2));
     assert_eq!((stamp(210, 42), stamp(210, 61)), (t_c, stamp(210, 80)));
@@ -475,8 +473,6 @@ fn an_unmodeled_or_unset_length_unit_falls_back_to_mm_with_a_loss() {
         ),
     ] {
         let mut ir = scoped_cube();
-        // The root definition the design scope names, so that the writer
-        // reads its units.
         let mut definition = ProductDefinition::root(super::root(), ExternalDocument::default());
         definition.bodies = ir
             .geometry
@@ -601,7 +597,6 @@ fn the_written_up_axis_reads_back_with_every_stored_direction_matching_it() {
         assert_vector(vector_at(settings_record, settings::UP_A), up);
         assert_vector(vector_at(settings_record, settings::FRONT_B), front);
         assert_vector(vector_at(settings_record, settings::UP_B), up);
-        // The named views: TOP, FRONT, RIGHT, HOME (cameras 164, 166, 168, 170).
         let view = |index: u64| design.record(index);
         assert_vector(vector_at(view(166), camera::TARGET), front);
         assert_vector(vector_at(view(166), camera::UP), up);
@@ -621,7 +616,6 @@ fn the_written_up_axis_reads_back_with_every_stored_direction_matching_it() {
         let distance = 2.5 * extents[0].max(extents[1]);
         let offset = [0, 1, 2].map(|axis| eye[axis] - target[axis]);
         assert_vector(offset, home_normal.map(|value| value * distance / sqrt3));
-        // The settings view blocks repeat the HOME camera.
         assert_vector(vector_at(settings_record, 126), up);
         assert_vector(vector_at(settings_record, 222), up);
     }

@@ -125,7 +125,6 @@ pub(crate) fn attach(
         }
     }
     if let Some(spine) = point_run::display_spine(main) {
-        // A point-run store that transfers no solid leaves its run unread here.
         if !has_point_run(ir, families) {
             for (run, table) in &mut paired {
                 if run.packets.len() == spine.face_count {
@@ -1001,8 +1000,6 @@ fn tessellation_from_faces(
             }
         }
     }
-    // An edge row that touches this piece keeps its interior samples, which
-    // no triangle need use.
     let mut samples = Vec::new();
     for row in &run.edges {
         if row.iter().any(|handle| handles.contains(handle)) {
@@ -1313,7 +1310,6 @@ mod tests {
         bytes.push(0xff);
         bytes.extend_from_slice(&2u32.to_le_bytes());
         bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
-        // code 0, then code 1: read XYZ and repeat it.
         bytes.push(0x04);
         bytes.push(0xff);
         bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -1328,7 +1324,6 @@ mod tests {
     fn a_one_byte_scalar_count_reconstructs_the_same_rows() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 2, 2, 0x00, 0x00, 0x00, 0x00]);
-        // code 0, then code 1. The scalar count is the one-byte form of `count()`.
         bytes.push(0x04);
         bytes.push(3);
         bytes.extend_from_slice(&f32s(&[1.0, 2.0, 3.0]));

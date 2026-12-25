@@ -1025,9 +1025,6 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
     if let Some(note) = unstatable_vertex_orbit_note(&scan.topology.unstatable_vertex_orbits) {
         losses.push(note);
     }
-    // Named prototype fields whose bounded scalar body the decoder refused.
-    // The field bytes are retained opaque; the note states which record and
-    // field, and the slot and byte the refusal stands at.
     for refusal in scan
         .surfaces
         .prototype_field_refusals
@@ -1042,7 +1039,6 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         push_report_loss(losses, code, refusal);
     }
 
-    // The specific undecoded PSB layers that gate per-instance geometry.
     push_report_loss(
         losses,
         CreoLossCode::GeometryInstanceCarriersGated,
@@ -1053,7 +1049,6 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
          vertices.",
     );
 
-    // Topology.
     push_report_loss(
         losses,
         CreoLossCode::TopologyIncompleteComponents,
@@ -1092,7 +1087,6 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
     let curve_expression_transfer =
         CurveExpressionTransfer(unevaluated_curve_expression_record_count);
 
-    // Features, history, materials.
     push_report_loss(
         losses,
         CreoLossCode::FeatureNeutralSemanticsIncomplete,

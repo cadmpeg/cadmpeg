@@ -571,8 +571,6 @@ pub(in crate::design_v11) fn states(
         if let Some(feature) = joined.tip.take() {
             evaluation.of = Evaluated::State(Position::After(Member::Feature(feature)));
         } else if let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of {
-            // The configuration's inferred tip and an earlier explicit mark
-            // cannot occupy the same evaluation key.
             joined.states.retain(|_, earlier| {
                 if earlier == feature {
                     joined.unread.feature(
@@ -1749,8 +1747,6 @@ impl Queue {
                 written_bytes,
                 checkpoint,
             } = job;
-            // Count pending bytes only while the job sits unpopped in the queue,
-            // so in-flight state decodes do not stall the scout behind the queue cap.
             self.pending_bytes
                 .fetch_sub(written_bytes, Ordering::Relaxed);
             let outcome = {

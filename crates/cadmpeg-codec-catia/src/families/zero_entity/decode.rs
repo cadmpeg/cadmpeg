@@ -167,7 +167,6 @@ fn append_oriented_wire_curve(
         return Ok(());
     };
     admission.charge()?;
-    // A curve that another construction defines gives this one its cache.
     if let CurveGeometry::Procedural { cache, .. } = curve.geometry {
         curve.geometry =
             CurveGeometry::Solved(cache.unwrap_or(SolvedCurveGeometry::Unknown { record: None }));
@@ -994,8 +993,6 @@ pub(in crate::families) fn try_decode_zero_entity(
             }
             Err(error) => return Some(Err(error)),
             _ => {
-                // Only source carriers precede this transfer. Remove its
-                // speculative topology before the wire fallback uses them.
                 clear_trial_topology(&mut candidate_ir);
                 candidate_ir.geometry.vertices.clear();
                 candidate_ir.geometry.points.clear();
@@ -1502,7 +1499,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn closed_wire_reverses_helix_construction_and_clones_mixed_orientation() {
         let first = Point3::new(0.0, 0.0, 0.0);
         let corner = Point3::new(1.0, 0.0, 0.0);

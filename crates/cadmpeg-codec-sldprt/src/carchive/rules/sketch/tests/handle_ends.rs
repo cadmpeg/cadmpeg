@@ -88,7 +88,6 @@ fn a_plane_geometry_point_can_follow_the_twelve_zero_bytes_of_a_handle_block() {
 #[test]
 fn a_context_plane_tail_can_hold_a_second_frame() {
     let (one, _) = context_frame_tail(3, 2, &[1, 0]);
-    // The first frame ends at its scale; the second replaces the three zero bytes after it.
     let scale_end = 31 + 1 + 15 + 1 + 4 * 8;
     for flag in [0_u8, 1] {
         let mut bytes = one[..scale_end].to_vec();
@@ -120,7 +119,6 @@ fn a_context_plane_trailer_ends_with_a_small_word() {
 
 #[test]
 fn a_component_chain_in_an_in_context_plane_takes_its_map_indices() {
-    // The fields before the box: u16 `0`, u16 `1`, `middle`, then the handle block of the box.
     let plane = |middle: &[u8]| {
         let mut bytes = declaration("moUnitComponent_c");
         bytes.extend([2, 0, 0, 0]);
@@ -146,7 +144,6 @@ fn a_component_chain_in_an_in_context_plane_takes_its_map_indices() {
     };
     let count = |bytes: &[u8]| {
         with_version(bytes, 17000, |r| {
-            // Only the map count is asserted: the plane's tail has tests of its own.
             super::super::comprefplane(r).ok();
             r.counter
         })
@@ -254,7 +251,6 @@ fn a_surface_operand_parameter_can_have_a_zero_low_word() {
         assert_eq!(value, V::List(vec![V::from(0.368), V::from(small)]));
         assert_eq!(r.p, 20);
     });
-    // One parameter and u32 `0`.
     let mut one = Vec::new();
     put_f64s(&mut one, &[0.368]);
     one.extend([0; 6]);
@@ -288,7 +284,6 @@ fn an_edge_circle_can_follow_its_parameter_range_after_the_handle_block() {
     bytes.extend([0; 2]);
     let end = bytes.len();
     bytes.extend(declaration("moSingleFaceRef_w"));
-    // The reference's class names its form.
     let object = [declaration("moCircleRef_w"), bytes].concat();
     let lead = declaration("moCircleRef_w").len();
     with_version(&object, 11000, |r| {
@@ -327,7 +322,6 @@ fn a_parabola_closes_with_u16_one_before_the_words_of_every_curve() {
 #[test]
 fn a_spatial_sketch_can_write_58_bytes_before_its_first_curve() {
     let curves = |prefix: usize| {
-        // No point record: the head and the u32 after the records.
         let mut bytes = vec![0; 18];
         bytes.extend(vec![0; prefix - 12]);
         bytes.extend([2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
@@ -339,7 +333,6 @@ fn a_spatial_sketch_can_write_58_bytes_before_its_first_curve() {
     let read = |bytes: &[u8], spatial: bool| {
         with_version(bytes, 11000, |r| {
             r.st.sk.set_three_d(spatial);
-            // The stream holds no dimension, so the read stops at the first one it counts.
             assert!(super::super::sketch(r).is_err());
             r.p
         })
@@ -353,7 +346,6 @@ fn a_spatial_sketch_can_write_58_bytes_before_its_first_curve() {
 fn sixteen_or_fourteen_zero_bytes_close_a_list_that_ends_with_a_parabola() {
     for (zeros, closes) in [(16, true), (14, true), (12, false)] {
         let mut bytes = vec![0; zeros];
-        // One dimension by its class tag.
         bytes.extend([1, 0, 0, 0x80]);
         with_version(&bytes, 17000, |r| {
             let last = [V::map([("parabola", V::List(Vec::new()))])];

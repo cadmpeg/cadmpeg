@@ -92,7 +92,6 @@ fn a_square_section_along_a_straight_path_is_a_sweep() {
             .count(),
         2
     );
-    // The path line and the four section lines.
     assert_eq!(design.sketch_entities.len(), 5);
     assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
     assert!(!codes(&result).contains(&"sketch.unread".to_owned()));
@@ -128,7 +127,6 @@ fn a_second_trace_curve_is_a_guide_and_the_section_follows_both() {
     );
     let design = &result.ir().design;
     assert_eq!(design.sketches.len(), 3);
-    // The path line, the guide line and the four section lines.
     assert_eq!(design.sketch_entities.len(), 6);
     let codes = codes(&result);
     assert!(!codes.contains(&"feature.extent-unread".to_owned()));

@@ -2022,13 +2022,9 @@ fn native_tolerant_vertex_tail(
     vertex: &cadmpeg_ir::topology::Vertex,
 ) {
     let stored = topology.tolerant_vertices.get(vertex.id.as_str()).copied();
-    // The unset evaluated slot has no neutral tolerance; the native tail
-    // carries the fact and the sentinel is written back.
     let tolerance = match (vertex.tolerance, stored.map(|tail| tail.evaluated_slot)) {
         (Some(tolerance), _) => Some(tolerance.get()),
         (None, Some(EvaluatedToleranceSlot::Unset { .. })) => Some(-1.0),
-        // The source record ended before the evaluated slot; only the
-        // leading slots are written back.
         (
             None,
             Some(EvaluatedToleranceSlot::Absent {} | EvaluatedToleranceSlot::Evaluated { .. }),

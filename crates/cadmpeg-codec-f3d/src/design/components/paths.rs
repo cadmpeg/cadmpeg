@@ -387,8 +387,6 @@ impl LocalOccurrencePaths {
             if keys.is_empty() {
                 continue;
             }
-            // An operand path starts at an occurrence of the component that
-            // stores it, so every chain suffix ending at this leaf selects it.
             for start in 1..keys.len() {
                 result.insert(stream, keys[start..].to_vec(), &leaf.id);
             }

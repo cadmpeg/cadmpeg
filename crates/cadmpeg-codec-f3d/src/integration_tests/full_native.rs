@@ -30,7 +30,6 @@ fn standalone_keeps_operand_groups() {
     assert_eq!(arena_len(&compact, "design_construction_operand_groups"), 0);
     assert!(arena_len(&full, "design_construction_operand_groups") > 0);
     assert!(arena_len(&full, "design_feature_timelines") > 0);
-    // the neutral layers do not change
     let wire = |r: &cadmpeg_ir::DecodeResult| {
         cadmpeg_core::serde_erase::json::to_value(r.ir()).expect("serialize IR")
     };

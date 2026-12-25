@@ -177,9 +177,6 @@ fn a_count_that_reads_as_an_implode_header_keeps_the_counted_member() {
 #[test]
 fn a_partition_stream_takes_precedence_over_a_configuration_body_stream() {
     let mut file = compound_with_stream(BODY, &transmit());
-    // The shared fixture's first stream, in sectors 1 to 8, becomes
-    // `Config-0-Partition`; the shorter body stream name moves to its left in
-    // the sibling tree.
     let partition = partition();
     let mut data = [0; 8 * CFB_SECTOR];
     data[..partition.len()].copy_from_slice(&partition);

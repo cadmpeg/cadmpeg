@@ -1371,8 +1371,6 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                             _ => Payload::Expanded(bytes.into()),
                         }
                     };
-                    // The view stays in the fork's arena. Replay its space allocation at
-                    // the directory position where the owned payload gets its new view.
                     Some((local.take_trace(), payload, framing))
                 },
             )
@@ -1652,7 +1650,6 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                 {
                     let stored = file.stored(source_image)?;
                     attributes.insert("payload_error".to_owned(), error.to_string());
-                    // The source image record keeps every stored byte of the archive.
                     let mut part = Part::new(
                         "f3d",
                         ENTRY_PART,
@@ -1666,7 +1663,6 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                     }
                     let cause = Cause::Unreadable.of(&error);
                     let part = ctx.give_up_part(part, cause, error)?;
-                    // Two directory entries can name one stored span.
                     if given_up
                         .iter()
                         .all(|kept: &GivenUpPart| kept.id() != part.id())
@@ -1832,9 +1828,6 @@ fn scan_in_with_arena<'a, 'h: 'a>(
         wave_start = wave_end;
     }
 
-    // The parse strategy and the dialect row are chosen together, from the same
-    // discriminants, before anything semantic is read. Classifying here is what
-    // keeps the report from re-deriving an identity the parse already settled.
     let mut root_document_members = root_f3d_members(&inflated_entries);
     root_document_members.extend(
         deferred_members

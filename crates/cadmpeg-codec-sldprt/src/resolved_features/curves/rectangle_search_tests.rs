@@ -113,9 +113,6 @@ fn the_row_search_selects_what_the_exhaustive_search_selects() {
     let mut cases = Cases(7);
     let mut selections = 0;
     for case in 0..1000 {
-        // A coarse 1 mm grid of up to 7 x 7 positions, with repeats, so that
-        // rectangles, duplicate corners and ambiguity all occur; every other
-        // case also places the corners of one rectangle the dimensions size.
         let count = 2 + usize::try_from(cases.next(12)).unwrap();
         let mut markers = (0..count)
             .map(|id| marker(id, f64::from(cases.next(7)), f64::from(cases.next(7))))

@@ -34,7 +34,6 @@ struct Points(Vec<[f64; 2]>, BTreeMap<[u64; 2], usize>);
 
 impl Points {
     fn add(&mut self, point: [f64; 2]) -> usize {
-        // Finite coordinates compare equal across the two signed zero encodings.
         let key = point.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
         *self.1.entry(key).or_insert_with(|| {
             let index = self.0.len();
@@ -195,8 +194,6 @@ struct Construct<'a> {
     points: &'a [[f64; 2]],
 }
 
-// A count edit can delete a copy. A distance edit moves chain endpoints.
-// Neither edit may move or delete a point of an unrelated curve.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Driver {
     Offset(usize),

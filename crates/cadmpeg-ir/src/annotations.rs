@@ -629,7 +629,6 @@ impl AnnotationState {
                 }
             }
             if remove {
-                // Removal performs its own key comparisons. Refuse before changing fields.
                 self.annotations.exactness.remove(&key);
             } else {
                 note.fields_mut().retain(|_, value| *value != exactness);
@@ -773,8 +772,6 @@ impl Annotations {
         for id in ids {
             mapped.insert(id, map(id)?);
         }
-        // Walk the keys of both tables as one ordered set; a key in both
-        // tables is one key.
         let mut provenance_targets = Vec::with_capacity(self.provenance.len());
         let mut exactness_targets = Vec::with_capacity(self.exactness.len());
         let mut targets = HashSet::with_capacity_and_hasher(

@@ -191,7 +191,6 @@ fn a_member_whose_own_name_a_deleted_face_carries_too_takes_that_face() {
 
 #[test]
 fn a_member_whose_grouped_references_name_a_kept_face_takes_no_deleted_face() {
-    // The operation leaves face 102 unchanged.
     let mut operand = four_face_bounded_operand();
     operand.recipe_nodes.pop();
     operand.recipe_prefix_bytes = grouped_prefix(102).into();
@@ -233,7 +232,6 @@ fn a_member_whose_boundary_binds_a_kept_copy_takes_its_deleted_own_face() {
         bind_between(operand.clone(), previous.clone(), result.clone()),
         (vec![100], vec![own_name.clone()])
     );
-    // Healing deletes the neighbour face 101 too.
     let healed = without_face(&result, 101);
     assert_eq!(
         bind_between(operand, previous, healed),
@@ -273,11 +271,9 @@ fn a_move_selects_no_bound_face_that_it_leaves_unchanged() {
             )
         };
         assert_eq!(bind(&[100]), (vec![], vec![]), "{kind:?}");
-        // The operation changes the bound face, its edge 20 or its surface.
         for updated in [&[104][..], &[20, 100], &[50, 100]] {
             assert_eq!(bind(updated), (vec![104], vec![]), "{kind:?} {updated:?}");
         }
-        // No face changes, so the state change states nothing.
         assert_eq!(bind(&[]), (vec![104], vec![]), "{kind:?}");
     }
 }
@@ -286,7 +282,6 @@ fn a_move_selects_no_bound_face_that_it_leaves_unchanged() {
 fn a_recipe_with_the_ordinal_tag_one_binds_its_face() {
     let mut operand = four_face_bounded_operand();
     for node in &mut operand.recipe_nodes {
-        // The tags after the root and the first prelude word.
         node.program[4] = 1;
         node.program[6] = 1;
         node.recipe_structure = crate::test_support::with_decode_context(|ctx| {

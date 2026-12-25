@@ -119,7 +119,6 @@ fn the_feature_record_reads_its_identity_code_and_seed_stamps() {
 #[test]
 fn a_truncated_feature_record_is_not_read() {
     let bytes = resolved_features(25, x_plane(0.0), 0, &[578]);
-    // The stream ends with the stamp and four zero bytes.
     assert_eq!(record(&bytes[..bytes.len() - 5]), None);
 }
 
@@ -148,8 +147,6 @@ fn each_orientation_places_a_copy_and_no_other_one() {
 
 #[test]
 fn the_reversed_axis_belongs_to_the_seed_frame() {
-    // The seed turns its X axis to global Y. Reversal along the seed's X
-    // axis, through the seed origin, keeps the reflected origin.
     let seed = affine([
         [0.0, -1.0, 0.0, 60.0],
         [1.0, 0.0, 0.0, 30.0],
@@ -178,7 +175,6 @@ fn the_reversed_axis_belongs_to_the_seed_frame() {
 #[test]
 fn a_translation_across_the_reversed_axis_is_not_a_copy() {
     let plane = plane_at(&plane_bytes(x_plane(0.0)), 0).expect("a plane");
-    // The copy reversed along Z, moved by 1 mm along global Y.
     let moved = affine([
         [-1.0, 0.0, 0.0, -60.0],
         [0.0, 1.0, 0.0, 31.0],
@@ -190,8 +186,6 @@ fn a_translation_across_the_reversed_axis_is_not_a_copy() {
         seed(),
         moved
     ));
-    // The same copy read against a plane 2 mm away, whose normal is not the
-    // reversed axis.
     let shifted = plane_at(&plane_bytes(x_plane(0.002)), 0).expect("a plane");
     let (_, copy) = copies()[0];
     assert!(!is_mirror_copy(

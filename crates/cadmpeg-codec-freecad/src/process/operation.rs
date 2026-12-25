@@ -502,7 +502,6 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
             .property("NumPasses")
             .and_then(source::integer)
             .is_some_and(|passes| passes > 1);
-    // The application makes one pass where the step is 0.
     if passes && (fields.driven("Stepover") || fields.number("Stepover") != Some(0.0)) {
         let count = fields.count("NumPasses", 1);
         let step = fields.dimension("Stepover", positive);

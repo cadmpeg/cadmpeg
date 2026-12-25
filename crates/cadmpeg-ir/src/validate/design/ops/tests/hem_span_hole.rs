@@ -148,7 +148,6 @@ fn hem_flat_and_open_preserve_length_basis_and_flat_or_open_uncertainty() {
                 other => panic!("unexpected decoded form: {other:?}"),
             }
 
-            // Change thickness and gap and verify the basis stays attached to the dimension.
             ir.design.sheet_metal_rules[0].thickness = Some(Dimension::Literal(positive(2.5)));
             if let FeatureOperation::SheetMetal(sheet) =
                 &mut ir.design.features[1].definition.operation

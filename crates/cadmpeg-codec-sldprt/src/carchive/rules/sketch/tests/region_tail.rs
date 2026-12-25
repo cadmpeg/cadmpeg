@@ -95,9 +95,6 @@ fn a_sketch_tail_reads_the_second_region_pointer_without_an_assumption() {
 
 #[test]
 fn a_sketch_tail_that_neither_reading_reads_keeps_the_pointer_reading_stop() {
-    // A group identifier word of `0` names no contour group, so the tail after
-    // the pointer refuses at that word; the same bytes read at the pointer's own
-    // position refuse on the pointer's u16 and the marker word.
     let mut bytes = region_pointer();
     bytes.extend(tail_after_map(0));
     let (outcome, _, assumptions) = read_tail(&bytes);
@@ -111,9 +108,6 @@ fn a_sketch_tail_body_above_the_expansion_allowance_is_not_read_again() {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(b"x").expect("encode");
     let compressed = encoder.finish().expect("finish");
-    // A compressed body whose declared size is above the expansion allowance:
-    // u8 `0`, u32 `a`, u8 `0`, u32 `B`, sixteen bytes, the two lengths and the
-    // compressed bytes.
     let held = 24_usize.checked_add(compressed.len()).expect("length");
     let mut bytes = region_pointer();
     put_u32(&mut bytes, 3);

@@ -359,7 +359,6 @@ pub(super) fn stored_regions(
     }
     let arrangement = arrange(sketch, &boundary, |_| false).ok()?;
     let faces = faces(&arrangement).ok()?;
-    // The loop that a ring runs.
     let index = |ring: &Vec<FaceUse>| {
         let index = *of.get(&ring.first()?.entity)?;
         let same = ring.len() == loops[index].len()

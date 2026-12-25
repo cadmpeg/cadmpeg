@@ -58,8 +58,6 @@ pub(super) fn frame(
             ));
         };
         let support = face(native.as_str().ok_or("a sketch face id is not a string")?)?;
-        // Without a stored plane object the face closure returns the frame admitted from
-        // the sketch's `sketchMatrix` row, complete with its in-plane axis.
         if feature.get("plane").is_none() && support.get("u_axis").is_some() {
             return Ok(support);
         }
@@ -565,7 +563,6 @@ pub(super) fn map(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
         };
-        // A clockwise arc runs counterclockwise from Onshape's end point.
         let endpoint_refs = match (stored("startPointId"), stored("endPointId")) {
             (Some(start), Some(end)) if clockwise => vec![end.to_owned(), start.to_owned()],
             (Some(start), Some(end)) => vec![start.to_owned(), end.to_owned()],
@@ -968,9 +965,6 @@ fn constraint_row(
         }
         Ok(locus.entity)
     };
-    // A Horizontal or Vertical constraint states one line, or its first point
-    // and a second point: a sketch point (`localSecond`) or the model origin
-    // (`externalSecond`), which Onshape stores for a point snapped to it.
     let aligned = || -> Mapping<(Locus, Option<Aligned>)> {
         let first = locus("localFirst")?;
         if parameter(constraint, "localSecond").is_ok() {

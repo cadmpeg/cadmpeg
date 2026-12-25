@@ -215,7 +215,6 @@ fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
             4.5,
             RunSides::Against,
         ),
-        // The extent of 60 mm less 7.5 mm, over four steps.
         (
             Start {
                 distance: 60.0,
@@ -228,7 +227,6 @@ fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
         ),
     ];
     let assumed = [
-        // The path is 37.5 mm long and the picked line 30 mm.
         (
             Start {
                 fraction: Some(0.2),
@@ -325,9 +323,7 @@ fn a_path_pattern_from_a_start_point_of_a_curved_path_settles_its_step() {
         (on_arc, false),
         (from(Follow::Arc, arc, 5.0), false),
         (from(Follow::LineAndArc, 30.0 + arc, 26.0), false),
-        // The last instance lies past the end of the arc.
         (from(Follow::Arc, arc, 14.0), true),
-        // The picked arc is half of the path.
         (from(Follow::Arc, 2.0 * arc, 20.0), true),
         (from(Follow::Closed, 40.0 + 2.0 * arc, 30.0), true),
         (

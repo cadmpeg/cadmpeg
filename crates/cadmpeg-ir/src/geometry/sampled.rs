@@ -223,9 +223,6 @@ impl<'de> Deserialize<'de> for PolygonalSurface {
 }
 
 /// One polyline sample with the source parameter recorded at it.
-// A source states a raw parameter and point; a `PolylineCurve` holds the
-// admitted sample, whose parameter is a `FiniteReal` and whose point is a
-// `FinitePoint3`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

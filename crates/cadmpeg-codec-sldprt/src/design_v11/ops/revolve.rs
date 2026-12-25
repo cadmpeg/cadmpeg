@@ -226,8 +226,6 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         .map(|(axis, end)| [from_origin(axis.origin), from_origin(end)]);
     let profile = reader.profile_record();
     let sketch = reader.profile_sketch();
-    // An axis that the profile's records give and that no line of the
-    // sketch lies on yields to the one surface axis of the solid that does.
     let derived = match (&stored, profile, &sketch) {
         (None, Some(profile), Some(sketch)) => reader
             .derived_axis(profile, sketch)
@@ -330,7 +328,6 @@ impl<'a> Reader<'a> {
     /// never that of the second side. A first side of zero leaves the turn of
     /// the second, which has the same sense.
     fn first_side(&mut self, sensed: bool) -> Box<Limit<Angle>> {
-        // An expression whose value is not read can still hold a turn.
         let turns = |name| self.value(name, &ANGLE, PositiveAngle::new).is_some();
         if ["Angle", "D1"].into_iter().any(turns) {
             if let Some(Span::Between { end, .. }) = self.turn(sensed) {

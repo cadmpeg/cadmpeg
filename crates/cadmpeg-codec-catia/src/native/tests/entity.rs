@@ -484,8 +484,6 @@ fn entity_value_selection_packets_match_a_pairwise_window_filter() {
             })
             .collect(),
     };
-    // One field per byte. The selector at 24 names no catalog entry, so the
-    // window opened at 12 runs on to the selector at 36.
     let fields = (0..48)
         .map(|offset| match offset {
             0 | 12 | 36 => ValueField::SchemaSelector { ordinal: 1, offset },

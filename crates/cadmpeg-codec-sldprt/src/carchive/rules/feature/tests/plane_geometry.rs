@@ -83,13 +83,11 @@ fn a_short_handle_block_with_one_changed_byte_is_refused() {
     let good = plane_geometry(&short_block(9000), 0, 41);
     let block_at = declaration("moRefPlaneMidPlaneGeom_c").len()
         + declaration("moAbsolutePoint_c").len()
-        // The point, the two zero bytes, the marker, the identifier and the six zero bytes.
         + 24
         + 2
         + 8
         + 4
         + 6;
-    // A byte of the first sentinel, of the second sentinel, of the u32 `0` and of the eight zero bytes.
     for offset in [0, 4, 8, 16, 23] {
         let mut bytes = good.clone();
         bytes[block_at + offset] ^= 0x01;

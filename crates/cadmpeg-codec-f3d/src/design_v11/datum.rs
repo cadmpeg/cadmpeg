@@ -359,7 +359,6 @@ fn offset_known_parent(
                             .root_origin_entity(source.scope, selection.primary_identity)
                     })
                 {
-                    // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
                     let mut normal = [0.0; 3];
                     *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
                     (
@@ -945,7 +944,6 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
         else {
             return Err("its inputs are not one origin axis and one origin plane");
         };
-        // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
         let Some(normal) = 2_usize.checked_sub(plane) else {
             return Err("its origin plane is not the XY, XZ, or YZ plane");
         };

@@ -89,8 +89,6 @@ fn the_closing_chain_of_a_two_element_path_gives_the_owners_of_its_pose() {
                         assert!(super::super::super::component_path_pose(&owned, magic).is_none());
                         assert!(super::super::super::owned_path_states_chain(&owned));
 
-                        // The placement alone, a chain that does not end with the
-                        // placement, and no chain name no owner.
                         for chain in [&[PLACEMENT][..], &[7], &[20, PLACEMENT, 21], &[]] {
                             let body = record(chain);
                             assert!(
@@ -103,7 +101,6 @@ fn the_closing_chain_of_a_two_element_path_gives_the_owners_of_its_pose() {
                             assert_eq!(pose.placement_record_index, PLACEMENT);
                             assert_eq!(pose.transform, transform);
                         }
-                        // Both kinds state a pose of the placement.
                         for chain in [&[20, PLACEMENT][..], &[PLACEMENT]] {
                             assert_eq!(
                                 super::super::super::posed_placement(&record(chain), magic),
@@ -274,8 +271,6 @@ fn a_document_without_members_places_a_placement_without_owner_by_its_own_path()
         assert!(reference.placement_source.as_ref().unwrap().owner.is_none());
         assert_eq!(reference.owned_poses.len(), usize::from(chained));
         assert_eq!(reference.current_pose.is_none(), chained);
-        // The placement states no owner, so the occurrence is at the root and
-        // the pose is a world pose for either chain.
         let [occurrence] = decoded.ir().model.occurrences.as_slice() else {
             panic!("one occurrence");
         };
@@ -290,7 +285,6 @@ fn a_document_without_members_places_a_placement_without_owner_by_its_own_path()
 
 #[test]
 fn a_compact_placement_that_no_own_path_places_reports_its_insertion_frame() {
-    // Of two owner chains without a known owner none is selected.
     for (chains, unstated) in [
         (&[&[20, PLACEMENT][..]][..], 0),
         (&[&[20, PLACEMENT], &[21, PLACEMENT]], 1),
@@ -377,11 +371,9 @@ fn a_document_marks_the_own_path_that_no_present_chain_equals() {
         (MODULE, &[402, PLACEMENT], true, true),
         (MODULE, &[404, 401, PLACEMENT], true, true),
         (MODULE, &[PLACEMENT], false, true),
-        // The record closes in another form, so its chain is not known.
         (MODULE, &[401, PLACEMENT, 21], false, false),
         (ROOT, &[401, PLACEMENT], true, true),
         (ROOT, &[PLACEMENT], false, false),
-        // No component has the owner entity.
         (999, &[401, PLACEMENT], true, false),
         (999, &[PLACEMENT], false, false),
     ] {

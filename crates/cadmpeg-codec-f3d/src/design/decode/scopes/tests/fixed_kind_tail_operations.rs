@@ -474,9 +474,6 @@ pub(super) fn fixed_kind_tail_operations(
         )) if distance.get() == 0.254
     ));
 
-    // Prologue forms whose scope tail does not give the 253- or 264-byte
-    // length: marker zero with the reference count at 126, and marker one
-    // with it at 130. Both name scalar 73 and the face group, reference 1.
     for (marker_one, count_offset) in [(false, 126), (true, 130)] {
         let distance_marker = if marker_one { 25 } else { 21 };
         let prologue_at = bytes.len();
@@ -496,7 +493,6 @@ pub(super) fn fixed_kind_tail_operations(
                     crate::records::identity::ReferenceRun::unlocated(vec![1, 2, 73]);
                 draft.reference_count_offset = draft.byte_offset + count_offset;
                 draft.layout_fixture_references();
-                // The kind follows the reference table; the fixture tail follows the kind.
                 draft.paired_byte_offset = draft.kind_offset + 22 + 72;
                 draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
                 draft.layout_fixture_tail();
@@ -520,14 +516,12 @@ pub(super) fn fixed_kind_tail_operations(
                 }
             )) if distance.get() == -0.5
         ));
-        // The u32 one and the face-group reference are part of the form.
         bytes[prologue_at + distance_marker + 11] = 2;
         assert!(operation(&bytes, &prologue_scope).is_none());
         bytes[prologue_at + distance_marker + 11] = 1;
         bytes[prologue_at + distance_marker + 16] = 2;
         assert!(operation(&bytes, &prologue_scope).is_none());
         bytes[prologue_at + distance_marker + 16] = 1;
-        // The marker byte must agree with the reference-count offset.
         bytes[prologue_at + 20] = u8::from(!marker_one);
         assert!(operation(&bytes, &prologue_scope).is_none());
         bytes[prologue_at + 20] = u8::from(marker_one);

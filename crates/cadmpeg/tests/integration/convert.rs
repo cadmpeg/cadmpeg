@@ -1347,8 +1347,6 @@ fn fidelity_sidecar_replays_native_bytes_and_missing_sidecar_refuses_prewrite() 
             .success();
         let sidecar = cadmpeg_ir::decode_sidecar_path(&persisted).unwrap();
         assert!(sidecar.exists());
-        // The sidecar annotates no record of the arenas the document omits,
-        // so the read document checks as the decode does.
         cadmpeg()
             .args(["check", persisted.to_str().unwrap()])
             .assert()
@@ -1377,8 +1375,6 @@ fn fidelity_sidecar_replays_native_bytes_and_missing_sidecar_refuses_prewrite() 
                 "--reject-lossy",
             ])
             .assert();
-        // Without its sidecar, each document writes a lossy synthesis, which
-        // `--reject-lossy` refuses before the write.
         refused_command
             .failure()
             .stderr(predicate::str::contains("the write's strictness refuses"));
@@ -1438,8 +1434,6 @@ fn convert_refuses_binary_output_to_stdout() {
         ],
     );
 
-    // With -o the write succeeds (Rhino is the binary writer that accepts a
-    // source-less IR; the guard question is the destination, not the codec).
     let point = point_fixture(dir.path(), "guard");
     let out = dir.path().join("point.3dm");
     cadmpeg()
@@ -1469,7 +1463,6 @@ fn convert_refuses_binary_output_to_stdout() {
     assert!(streamed.status.success());
     assert!(streamed.stdout.starts_with(b"3D Geometry File Format"));
 
-    // Text formats to stdout stay untouched by the guard.
     cadmpeg()
         .args(["convert", path, "--format", "step"])
         .assert()

@@ -467,8 +467,6 @@ fn swift_serialized_entity_depth_cap_leaves_the_root_unresolved() {
     let mut payload = Vec::new();
     encode_entity(&nested, &mut payload);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    // The outer root exceeds the nesting cap; each inner candidate is a
-    // second root, so no unique root remains.
     assert!(parse_unique_root(&ctx, &payload).unwrap().is_none());
     assert!(ctx.finish_session().is_ok());
 }

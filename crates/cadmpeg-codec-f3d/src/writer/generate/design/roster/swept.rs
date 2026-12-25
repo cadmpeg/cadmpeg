@@ -375,9 +375,6 @@ impl<'a> Swept<'a> {
             Some(state) => ([state.current, state.preceding], 0),
             None => ([NULL_STATE, NULL_STATE], 1),
         };
-        // The 78-byte item tail: the family ordinal, no label, state bytes
-        // `00 00 00`, the preceding state, the evaluation values, `s0` and
-        // `s1`.
         out.u32(current)
             .lp_utf16(self.family)?
             .u32(self.ordinal)

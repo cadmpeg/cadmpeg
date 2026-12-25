@@ -341,7 +341,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
             return None;
         }
     }
-    // Two zero bytes and an RGBA colour.
     if record.get(at..at + 2)? != [0; 2] {
         return None;
     }
@@ -356,7 +355,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
         PHYSICAL_MATERIAL_LIBRARY_ID => return Some(Statement::Material),
         _ => None,
     };
-    // The display name and the preset.
     text(record, &mut at, 0)?;
     text(record, &mut at, 0)?;
     for expected in [0.0_f32, 1.0] {
@@ -373,7 +371,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
     let path_assumed = !path.is_empty() && ascending(&path) != ascending(&members);
     let occurrences = match (path.is_empty(), record.get(at)?) {
         (false, 1 | 2) => NamedOccurrences::Path(path),
-        // Occurrence numbers stand for the references of the path.
         (true, 3) => {
             at += 1;
             let count = index_from_u32(u32_at(record, &mut at)?);
@@ -382,7 +379,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
             }
             NamedOccurrences::Members(members)
         }
-        // The next reference is that to the root component.
         (true, 1) if members.is_empty() => {
             if components != [local_target(record, &mut at)?] {
                 return None;
@@ -593,10 +589,6 @@ pub(crate) fn bind(
     }
     let root_stream = named.root_stream(carriers);
 
-    // The records whose occurrence holds a body, and those that some instance
-    // inside does not take: a component of another document, one below an
-    // occurrence without a native record, or one that no stream joins to the
-    // root component.
     let mut populated = BTreeSet::new();
     let mut partial = BTreeSet::new();
     let mut assumed = BTreeSet::new();
@@ -631,14 +623,11 @@ pub(crate) fn bind(
             }
             continue;
         };
-        // A record names occurrences of its own stream.
         let records = keys
             .iter()
             .take_while(|(of, _)| *of == stream)
             .map(|(_, record)| *record)
             .collect::<Vec<_>>();
-        // The records at or above the instance, nearest first. The empty path
-        // is that of the root component.
         let above = (0..=records.len())
             .rev()
             .filter_map(|length| named.at(stream, &records[..length]))
@@ -664,7 +653,6 @@ pub(crate) fn bind(
             partial.insert(nearest);
         }
         if keys.len() != path.len() {
-            // A nearer record can name the occurrence without a native record.
             if !bodies.is_empty() {
                 partial.insert(nearest);
             }
@@ -761,8 +749,6 @@ pub(crate) fn bind(
         }
     }
 
-    // A body that shows one appearance in every instance states it in place
-    // of the appearance of its material.
     let mut replaced = HashMap::<BodyId, AppearanceBinding>::new();
     ir.model.appearance_bindings.retain(|binding| {
         let AppearanceTarget::Body(body) = &binding.target.entity else {
@@ -787,7 +773,6 @@ pub(crate) fn bind(
             binding.channels.clone_from(&material.channels);
         }
     }
-    // A display colour that repeats that of the material leaves with it.
     for body in &mut ir.geometry.bodies {
         let material = replaced
             .get(&body.id)

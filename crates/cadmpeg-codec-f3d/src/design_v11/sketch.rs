@@ -707,7 +707,6 @@ impl Incidence {
             .filter_map(|point| {
                 let flags = point.flags();
                 let stored = &flags[..point.stored_flags().len()];
-                // The version-11 curve point carries no override in the default free state.
                 if stored == [0; 8]
                     && incidence.curves.contains_key(&point.id)
                     && point.closure() == Some(SketchPointClosure::Selector0State1)

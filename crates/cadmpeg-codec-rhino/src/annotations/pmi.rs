@@ -97,7 +97,6 @@ impl Source<'_> {
         record: &TextDotRecord,
     ) -> Result<Note, CodecError> {
         let mut unstated = Vec::new();
-        // A dot has no markup.
         let shown = rich_text::line_feeds(&record.data.primary_text);
         let text = text(Some(shown), &mut unstated);
         let center = record.data.center.map(FiniteReal::get);

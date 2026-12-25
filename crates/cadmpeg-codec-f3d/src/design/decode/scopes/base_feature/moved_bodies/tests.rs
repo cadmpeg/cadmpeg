@@ -26,7 +26,6 @@ fn locator(bytes: &mut Vec<u8>, path: &[u32]) {
     for step in path {
         bytes.extend(step.to_le_bytes());
     }
-    // A reference to record 2 of segment 1, which is another segment.
     bytes.push(1);
     bytes.extend(2_u64.to_le_bytes());
     bytes.extend([0, 1]);
@@ -85,15 +84,12 @@ fn an_object_outside_the_grammar_states_no_moved_body() {
     let good = object(&bodies, 1, KEY);
     let span = |bytes: &[u8]| (AT, bytes.len());
     assert!(read(&good, owner(1), span(&good)).is_some());
-    // Another body count, another removal count, and the null removal key.
     assert_eq!(read(&good, owner(2), span(&good)), None);
     let unremoved = object(&bodies, 0, KEY);
     assert_eq!(read(&unremoved, owner(1), span(&unremoved)), None);
     let kept = object(&bodies, 1, NULL_GUID);
     assert_eq!(read(&kept, owner(1), span(&kept)), None);
-    // The key ends after the frame of the object.
     assert_eq!(read(&good, owner(1), (AT, good.len() - 1)), None);
-    // A nonzero byte before the count, and another locator marker.
     for (at, value) in [(AT + 5, 1), (AT + 20, 2)] {
         let mut changed = good.clone();
         changed[at] = value;

@@ -559,7 +559,6 @@ fn decode_histories(
     const PARALLEL_WINDOW: u64 = 128 * 1024 * 1024;
     const NORMAL_INFLIGHT: u64 = 32 * 1024 * 1024;
     const WAVE_LIMIT: usize = 32;
-    // Only a single-pair history-only result can supply a Derived Base snapshot.
     let snapshots = bindings
         .iter()
         .filter(|binding| binding.history_only && binding.pair_count() == 1)
@@ -567,9 +566,6 @@ fn decode_histories(
         .collect::<std::collections::HashSet<_>>();
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
-    // A trailing stream larger than the light window can exhaust the
-    // shared allowance by itself. Give it the committed prefix's budget
-    // and the whole pool for its inner steps, without a speculative walk.
     let end = breps
         .iter()
         .rposition(|brep| brep.uncompressed_len <= PARALLEL_WINDOW)
@@ -1227,7 +1223,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         history.release_selection_inputs();
         history.compact_record_archive();
     }
-    // These reads report source assumptions independently of the legacy feature projection.
     for (stream, count) in crate::design::feature_project::scope_order::unplaced_positions(
         &design.design_parameter_scopes,
         timelines,
@@ -1431,8 +1426,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &scope_histories,
             );
             pre_group_losses.extend(fillet_bindings.notes);
-            // A fillet or chamfer that took the one history in which its edges
-            // resolve reads its input topology and outputs from that history.
             scope_histories.extend(fillet_bindings.inferred_scope_histories);
             crate::history::fragment_fallback::apply(
                 &mut edge_groups.treatments,

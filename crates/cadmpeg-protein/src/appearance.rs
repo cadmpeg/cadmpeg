@@ -39,7 +39,6 @@ pub fn appearance_catalog<'r, K>(
     mut identity: impl FnMut(K, &DecodedRecord) -> Result<AppearanceId, CodecError>,
 ) -> Result<AppearanceCatalog, CodecError> {
     let mut catalog = AppearanceCatalog::default();
-    // An ambiguous GUID holds no texture.
     let mut textures = HashMap::<&str, Option<TextureAsset>>::new();
     for (_, record) in records.clone() {
         let texture = match texture_asset(record)? {
@@ -136,8 +135,6 @@ pub fn base_color_property(record: &DecodedRecord) -> Option<&'static str> {
         "PrismMetalSchema" => "metal_f0",
         "PrismOpaqueSchema" => "opaque_albedo",
         "PrismTransparentSchema" => "transparent_color",
-        // `PrismCommonSchema` supplies the common fallback used by derived
-        // families that do not define one primary constant-colour member.
         _ if record.properties.contains_key("surface_albedo") => "surface_albedo",
         _ => return None,
     })
@@ -311,7 +308,6 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         v_offset: finite_float_property(record, "VOffset"),
         u_scale: finite_float_property(record, "UScale"),
         v_scale: finite_float_property(record, "VScale"),
-        // A finite angle in degrees is finite in radians: the factor is below one.
         rotation: finite_float_property(record, "WAngle")
             .map(|degrees| {
                 Angle::new(degrees.get().to_radians()).ok_or_else(|| {

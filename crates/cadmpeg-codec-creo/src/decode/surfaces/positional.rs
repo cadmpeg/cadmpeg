@@ -180,9 +180,6 @@ pub(in super::super) fn transfer_positional_tori(
         {
             continue;
         }
-        // Class-913 type-26 rows can be rolling-radius samples from the same
-        // generated round family. A positional torus frame is a neutral
-        // carrier only after the complete family proves one constant radius.
         let inline_non_plane = record.has_inline_non_plane_envelope()
             || record.has_inline_non_plane_local_system_suffix(ctx)?;
         if row.kind == crate::surface::SurfaceKind::TorusOrSphere

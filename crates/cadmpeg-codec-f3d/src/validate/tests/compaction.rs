@@ -120,7 +120,6 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
         .expect("f3d native namespace");
     assert!(crate::native::F3dNative::is_namespace_compacted(namespace));
 
-    // None and Digest-only stubs do not grant compaction skips.
     assert!(!crate::validate::has_retained_source_image(None));
     assert!(crate::validate::has_retained_source_image(Some(&fidelity)));
     let digest_only = digest_only_source(&fidelity);
@@ -128,9 +127,6 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
         &digest_only
     )));
 
-    // Mutate a compacted namespace that omits never-linked source-backed arenas:
-    // with inline source_image, validate_native_with_source skips omitted-arena
-    // checks; without source_image (or with a digest-only stub), it runs all checks.
     let mut without_source = ir;
     without_source
         .native
@@ -239,9 +235,6 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
         "expected Pipe validation with inline source_image to load compacted namespace, got {findings_with_source:#?}"
     );
 
-    // Drop the record header referenced by a surviving parameter owner so we
-    // verify surviving-arena checks still run when validating a compacted Pipe
-    // document without a sidecar.
     let mutated_owner_id = {
         let mut native = f3d_native_mut(&mut ir);
         let owner = native

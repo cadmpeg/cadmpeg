@@ -10,7 +10,6 @@ pub(crate) fn encoded(method: u8, body: &[u8]) -> Vec<u8> {
         return encoder.finish().expect("zlib member");
     }
     assert_eq!(method, 2);
-    // Zstandard single-segment frame, four-byte content size, one raw last block.
     let len = u32::try_from(body.len()).expect("fixture size");
     assert!(len < 128 * 1024);
     let mut bytes = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];

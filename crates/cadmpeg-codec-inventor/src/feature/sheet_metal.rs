@@ -952,7 +952,6 @@ pub(crate) fn unexplained_losses(
                     }
                     "contour"
                 } else if class == BEND_CLASS || super::is_bent_plate(source) {
-                    // Counted by the attachment and bend control notes.
                     continue;
                 } else {
                     "face"
@@ -1010,7 +1009,6 @@ pub(crate) fn native_kind_counts(
     let mut bends = 0;
     let mut corner_rounds = 0;
     for feature in &inventory.features {
-        // A native contour-flange child has the contour-flange refusal note.
         if !native.contains(feature.id().as_str())
             || contour::is_child(&inventory.sheet_metal_flanges, feature)
         {
@@ -1149,8 +1147,6 @@ pub(crate) fn retained_control_losses(
             _ => return Vec::new(),
         };
         let mut losses = vec![code.note(format!("Projected {} with {controls} retained in its native records.", node.id))];
-        // A bend record reads the radius of its relief and transition only, so
-        // both forms are the style's.
         if matches!(operation, Operation::Bend(_)) {
             losses.push(InventorLossCode::FeatureSheetMetalStyleFormsNative.note(format!(
                 "Projected {} with relief or transition set to StyleDefault; the form definitions remain in the native document style.", node.id

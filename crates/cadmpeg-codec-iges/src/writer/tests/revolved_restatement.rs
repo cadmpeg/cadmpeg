@@ -173,8 +173,6 @@ fn sphere_lune(sweep: f64) -> CadIr {
     push_vertex(&mut sheet.ir, "south", Point3::new(0.0, 0.0, -r));
     push_vertex(&mut sheet.ir, "north", Point3::new(0.0, 0.0, r));
     for (key, angle) in [("start", 0.0), ("end", sweep)] {
-        // From the south pole at 0 through the equator at π/2 to the north
-        // pole at π.
         let meridian = CircleCurve::try_new(
             origin(),
             azimuth(angle).cross(z_axis()),
@@ -740,8 +738,6 @@ fn edge_points(read: &CadIr) -> Vec<Point3> {
 fn a_cylinder_face_whose_parameter_curves_have_no_exact_form_keeps_its_model_space_boundary() {
     let sweep = PI / 3.0;
     for (stretch, bottom_pcurve) in [(STRETCH, false), (MIRROR_STRETCH, false), (STRETCH, true)] {
-        // A boundary with no parameter curves on a curved support keeps its
-        // written traversal on read.
         let (losses, read) = written_under(
             cut_cylinder_sector(sweep, bottom_pcurve),
             stretch,

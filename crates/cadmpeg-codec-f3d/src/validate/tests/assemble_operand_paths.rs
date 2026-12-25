@@ -244,7 +244,6 @@ fn one_record_path(
 #[test]
 fn a_registered_assemble_wrapper_can_skip_an_index_after_one_path_record() {
     let mut scope = registered_scope();
-    // The class pair 283/264 has the wrapper rule of the registered type too.
     for (class, paired) in [("499", "498"), ("283", "264")] {
         scope.class_tag = class.to_owned().try_into().unwrap();
         scope.paired_class_tag = paired.to_owned().try_into().unwrap();
@@ -481,7 +480,6 @@ fn a_wrapper_that_skips_an_index_ends_before_the_adjacent_locator() {
         let accepted = findings(&native);
         assert!(accepted.is_empty(), "{accepted:?}");
 
-        // Only an alignment with a facing states what places its occurrences.
         let mut placing = scope_with_adjacent_envelopes();
         placing.design_parameter_scopes[0]
             .assembly_alignment_mut()

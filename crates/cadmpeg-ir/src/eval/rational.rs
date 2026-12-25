@@ -24,7 +24,6 @@ impl<I: Iterator> Iterator for SumTerms<'_, '_, '_, I> {
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.input_sized {
-            // An exhausted traversal charges no step for its end.
             if self.terms.size_hint().1 == Some(0) {
                 return None;
             }
@@ -42,8 +41,6 @@ fn charge_traversal(
     work: usize,
 ) -> Result<(), EvaluationRefusal> {
     if work > 0 {
-        // A refused charge is recorded in `scratch`, which `unless_refused`
-        // states.
         scratch.work(work);
     }
     scratch.unless_refused()
@@ -136,8 +133,6 @@ impl Homogeneous {
         let mut constant = [None; 3];
         let mut first = true;
         for term in traversal.by_ref() {
-            // A missing pole or a factor that is not finite leaves the first
-            // lane undefined, and `product_sum` stops there.
             let Some((basis, weight, point)) = term else {
                 check()?;
                 return Ok(None);
@@ -169,8 +164,6 @@ impl Homogeneous {
             if axis > 0 && charged {
                 charge_traversal(scratch, traversal_work)?;
             }
-            // `values` carries the same exact zero that `ExactSignedSum::finish`
-            // and `add_scaled_product` state as `None`.
             *value = match lane {
                 LaneSum::Settled(value) => value,
                 LaneSum::Replay => {
@@ -408,7 +401,6 @@ impl Homogeneous {
             if lower > upper {
                 return None;
             }
-            // Select the nearest exponent to zero that preserves the complete net.
             let exponent = if 0 < lower {
                 lower
             } else if 0 > upper {
@@ -447,7 +439,6 @@ impl Homogeneous {
         let denominator = base.values[3]?;
         let mut lanes = [Ok(FiniteReal::ZERO); 3];
         for (axis, lane) in lanes.iter_mut().enumerate() {
-            // A constant coordinate divides out exactly, including at f64::MAX.
             if subtract.is_empty() {
                 if let Some(value) = self.constant[axis] {
                     *lane = Ok(value);

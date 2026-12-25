@@ -28,8 +28,6 @@ pub(super) fn mesh(
 ) -> Option<FeatureOperation> {
     let scope = source.scope;
     let groups = scope.mesh_sources.as_slice();
-    // The later groups of a combine hold its tools. A conversion takes the
-    // bodies of all its groups.
     let (targets, tools) = match stored.settings {
         DesignMeshSettings::Combine { .. } => groups.split_at(groups.len().min(1)),
         _ => (groups, &[][..]),
@@ -143,7 +141,6 @@ pub(super) fn mesh(
                     "the kept side follows the normal of a cutting plane that is no work plane (MC-10)",
                 );
             }
-            // An identity matrix moves no plane, whichever its convention.
             let plane = if matrix.map(FiniteReal::get) == IDENTITY {
                 Some(super::draft::plane(group, "the cutting plane", source))
             } else {
@@ -168,7 +165,6 @@ pub(super) fn mesh(
             let fill = match (&cut, fill) {
                 (Some(_), 0) => Some(MeshFill::Open),
                 (Some(_), 1) => Some(MeshFill::Minimal),
-                // A cut that keeps the mesh whole leaves nothing to close.
                 (held, _) => {
                     let options = if held.is_some() {
                         &mut native_options
@@ -194,7 +190,6 @@ pub(super) fn mesh(
                 cadmpeg_ir::codec_name!("f3d:mesh_repair_method"),
                 selector(method),
             );
-            // The rebuild settings act only where the method rebuilds.
             let rebuilds = method == REBUILD;
             let options = if rebuilds {
                 &mut native_options
@@ -257,7 +252,6 @@ pub(super) fn mesh(
             if target > BY_EDGE_LENGTH {
                 source.unstated("the remesh target");
             }
-            // The scope stores the owner of the target that it selects.
             let options = if target == BY_EDGE_LENGTH {
                 &mut source_settings
             } else {
@@ -372,16 +366,12 @@ pub(super) fn mesh(
             if read.is_none() {
                 source.unstated("the reduction target");
             }
-            // The scope keeps the values of the two targets that it does not
-            // select.
             if let Some(held) = tolerance.filter(|_| target != 0) {
                 source_settings.insert(
                     cadmpeg_ir::codec_name!("f3d:tolerance"),
                     NativeOption::Length(parameter(held)),
                 );
             }
-            // The parameter is a percentage, so the fraction of the target does
-            // not bind it.
             if let Some(held) = proportion {
                 let options = if target == 1 {
                     &mut native_options

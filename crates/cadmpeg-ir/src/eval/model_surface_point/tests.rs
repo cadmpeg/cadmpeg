@@ -464,7 +464,6 @@ fn an_offset_has_one_side_at_each_partial_order() {
             &[turned_subset, offset_by_two],
             Point3::new(0.75, 0.75, 2.0),
         ),
-        // The partials of the mirrored plane cross at (0, 0, -1).
         (
             false,
             &[mirror, offset_by_two],
@@ -544,7 +543,6 @@ fn an_offset_of_a_placed_net_keeps_the_stated_side_of_the_net() {
                 0.25,
                 0.75,
             );
-            // The partials of the mirrored net cross at (0, 0, -1).
             let expected = Point3::new(x, 0.75, 2.0 * mirrored * side);
             let point = point.unwrap().get();
             assert!(point.distance(expected) < 1.0e-12, "{point:?}");

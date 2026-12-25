@@ -239,10 +239,8 @@ fn generated_plane_patch_keeps_its_reference_vector_length_and_sense() {
     let mut bytes = Vec::new();
     t_ident(&mut bytes, "plane");
     t_pos(&mut bytes, [0.0, 0.0, 0.0]);
-    // The normal, then a reference vector of length 0.5.
     t_vec(&mut bytes, [0.0, 0.0, 1.0]);
     t_vec(&mut bytes, [0.5, 0.0, 0.0]);
-    // Reversed v-sense.
     bytes.push(0x0a);
     t_end(&mut bytes);
     let planes = BTreeMap::from([(
@@ -260,8 +258,6 @@ fn generated_plane_patch_keeps_its_reference_vector_length_and_sense() {
             ..NO_EDITS
         },
     );
-    // The new reference direction keeps the stored length, so the plane's
-    // pcurve chart is unchanged.
     assert_eq!(
         cadmpeg_asm::nurbs::support_chart::plane_record_chart(record.head(), &record.tokens),
         Some(cadmpeg_asm::nurbs::support_chart::NativeChart::Plane {
@@ -348,8 +344,6 @@ fn generated_cylinder_preserves_native_angle_branch() {
             ..NO_EDITS
         },
     );
-    // The patch preserves the record's native negative-cosine angle
-    // branch, so decode reports the inward-normal flag.
     assert!(
         matches!(decode_surface(&record), Some((SolvedSurfaceGeometry::Cylinder(cylinder_surface), true))
                 if {

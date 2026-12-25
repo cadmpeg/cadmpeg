@@ -82,7 +82,6 @@ impl SpaceMap {
                 bytes,
                 at.checked_add(space_map_item::LENGTH)?,
             )?);
-            // The length word does not count itself.
             let size = length.checked_add(2)?;
             if size < space_map_item::LEN {
                 return None;

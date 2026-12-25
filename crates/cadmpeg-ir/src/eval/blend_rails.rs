@@ -300,8 +300,6 @@ impl<'a> BlendRails<'a> {
             Ok(section) => section,
             Err(unproven) => return Ok(Err(unproven)),
         };
-        // The rails of the other edges of a chain can lie on the same faces.
-        // Those on the circle of an arc have no single position along it.
         let along = |rail: &Rail| {
             let inside = resolution..section.length() - resolution;
             rail.samples
@@ -360,7 +358,6 @@ impl<'a> BlendRails<'a> {
         let mut points = Vec::new();
         for step in 0..=STEPS {
             let fraction = f64::from(step) / f64::from(STEPS);
-            // A sum that rounds past the end leaves the domain of the curve.
             let Some(parameter) = interpolate(start, end, fraction) else {
                 return Ok(None);
             };

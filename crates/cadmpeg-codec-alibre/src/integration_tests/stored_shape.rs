@@ -208,8 +208,6 @@ fn the_faces_of_both_sweeps_prove_a_section_that_follows_the_path() {
             sweep.controls.scaling,
             Some(ScalingLaw::Taper(Dimension::Literal(Angle::ZERO)))
         );
-        // A circle about the path does not show a twist, and the path has no
-        // sharp corner.
         assert!(sweep.controls.twist.is_none());
         assert!(sweep.transition.is_none());
         let extent = sweep.extent.as_ref().unwrap();

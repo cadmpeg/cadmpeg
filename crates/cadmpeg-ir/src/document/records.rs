@@ -324,7 +324,6 @@ where
     let entered = walk.depth();
     let mut seq = serializer.serialize_seq(Some(records.len()))?;
     if walk.depth() != entered + 1 {
-        // Another serializer, inside a value of the walk, opened the array.
         for record in records {
             seq.serialize_element(record)?;
         }
@@ -344,7 +343,6 @@ where
                         &weight_of,
                     )?;
                 }
-                // Run with all pool workers free so inner arenas parallelize.
                 seq.serialize_element(record)?;
                 run_start = at + 1;
             }
@@ -414,8 +412,6 @@ fn write<Q: SerializeSeq, T: Serialize>(
     rendered: Option<Rendered>,
 ) -> (Result<(), Q::Error>, Option<Vec<u8>>) {
     match rendered {
-        // Raw text enters two levels (its struct and its string); a record
-        // that nests less is written by the walk.
         Some(rendered) if rendered.nesting >= 2 && walk.admits(rendered.nesting) => {
             walk.charge_next(rendered.nesting - 1);
             crate::bounds::note_records(rendered.text.len(), rendered.nesting, records.len());

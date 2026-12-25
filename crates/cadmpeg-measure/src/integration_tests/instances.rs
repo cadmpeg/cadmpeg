@@ -279,7 +279,6 @@ fn instance_visibility_tracks_each_path_while_hidden_bodies_keep_totals() {
         6000.0,
     );
 
-    // A nested override hiding the inner occurrence also hides only that instance.
     let owner_b = ir
         .model
         .occurrences
@@ -312,7 +311,6 @@ fn instance_visibility_tracks_each_path_while_hidden_bodies_keep_totals() {
 #[test]
 fn failed_enumeration_emits_no_rows_and_records_reason() {
     let mut ir = two_owner_assembly();
-    // Create a cycle: owner_a_def places owner_a.
     ir.model
         .product_definitions
         .iter_mut()

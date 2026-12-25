@@ -70,7 +70,6 @@ pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
             bytes.len()
         ));
     }
-    // Validate the 6 bounding-box coordinates are readable.
     for index in 0..6 {
         let offset = info_hdr::LEN + index * 8;
         let _coord = read_f64(bytes, offset)?;
@@ -506,7 +505,6 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
             out.extend_from_slice(&0.0f64.to_le_bytes());
         }
 
-        // 4 vertices: one triangle + strip-end sentinel
         let n = 4u32;
         let per_v = if format == VERTEX_FORMAT_COLOR {
             41u32

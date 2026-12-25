@@ -105,7 +105,6 @@ pub(crate) fn rounds<'a>(
             stored: Some(set),
         })
         .collect::<Vec<_>>();
-    // A short set names no weight: the weights of the scope follow the groups.
     if rounds
         .iter()
         .all(|round| round.stored.is_some_and(DesignFilletSet::is_short_constant))

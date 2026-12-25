@@ -388,8 +388,6 @@ pub(in crate::decode) fn two_cap_circular_sweep_geometry<'a>(
                 })?;
         let (_, direction, termination) = hole_placement([first, second])?;
         let extent = ExtrudeExtent::OneSided(termination);
-        // The cylinder row states that the sweep is round, so one square cap is
-        // enough. The outline of a trimmed cap is not square.
         let aligned_axis = axis_aligned_with(direction)?;
         let squares = [first, second].into_iter().filter_map(|(surface_id, ..)| {
             cap_square_center_radius(cap_corners(scan, surface_id)?, aligned_axis)

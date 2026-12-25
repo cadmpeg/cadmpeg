@@ -242,7 +242,6 @@ mod tests {
             ));
         }
         assert!(!wrapped_snapshot(&bytes, 0, None, ASM.wrapper));
-        // The stored bytes carry the wrapper name chain.
         let mut bare = vec![0x0d, 4];
         bare.extend_from_slice(b"face");
         assert!(!wrapped_snapshot(
@@ -304,7 +303,6 @@ mod tests {
             len: 0,
         };
         assert!(wrapped_snapshot(&bytes, 0, Some(&attribute), ASM.wrapper));
-        // The leading identifiers spell the record name.
         let mismatched = sab::Record {
             name: "ATTRIB_CUSTOM-attrib".into(),
             tokens: vec![sab::Token::Ident("attrib".into()), sab::Token::Ref(-1)].into(),
@@ -381,7 +379,6 @@ mod tests {
             assert_eq!(named, [(0, "body"), (1, "edge")]);
             assert_eq!(records[1].ref_at(1), Some(5));
         }
-        // The section and end records belong to the branch of the preamble.
         for (preamble, section) in [(&ASM, &ACIS), (&ACIS, &ASM)] {
             let bytes = window(preamble, section);
             assert!(

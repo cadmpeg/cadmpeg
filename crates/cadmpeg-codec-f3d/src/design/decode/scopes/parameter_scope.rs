@@ -622,9 +622,6 @@ fn decode_header_chunk(
             &scope,
             stream_types,
         ));
-        // Alignment and component-pattern scopes prove their occurrence
-        // paths with parameter-owner backlinks. Read those headers only
-        // when the model has carriers that can use them.
         let parameter_owners = if mode == PrereqMode::GeometryOnly
             && !component_occurrences.is_empty()
             && matches!(
@@ -1761,8 +1758,6 @@ pub(crate) fn admit_history_bound_scope_variants(
                 bound.push((*index, (state_id, previous_state_id)));
             }
         }
-        // Without a history binding, the envelope that the stream's primary
-        // record index names is the live one when it is unique in the group.
         let mut primary = indices.iter().copied().filter(|index| {
             let scope = &scopes[*index];
             native_stream(&scope.id).is_some_and(|stream| {
@@ -1777,8 +1772,6 @@ pub(crate) fn admit_history_bound_scope_variants(
         let (history_bound, multiple_history_bounds) = match bound.as_slice() {
             [] => (None, false),
             [(index, _)] => (Some(*index), false),
-            // Envelopes bound to the same ASM transition are copies of one
-            // record state, so the binding does not choose between them.
             _ if one_transition && primary_indexed.is_none() => (None, false),
             [(index, _), ..] => (Some(*index), true),
         };
@@ -1819,8 +1812,6 @@ pub(crate) fn admit_history_bound_scope_variants(
                     .push(flags_only_group(scopes, indices, later).1);
                 later
             }
-            // Several envelopes resolve to ASM transitions, so two copies of
-            // one payload can be bound to different transitions.
             (Some(_), true, Some(keep), _) => {
                 superseded.primary_indexed = superseded
                     .primary_indexed
@@ -2103,10 +2094,6 @@ fn strip_scope_variant_provenance(
             }
         }
         serde_json::Value::Object(fields) => {
-            // An integer `offset` is a byte location: the `offset` of a
-            // located value (`Located`, `RecordedValue`) and of a Hole's
-            // standard-name block. A float `offset` (an alignment vector) is
-            // geometry and stays compared.
             let located = fields.get("offset").is_some_and(serde_json::Value::is_u64);
             fields.retain(|key, _| {
                 if key.ends_with("_offset")
@@ -2517,7 +2504,6 @@ pub(super) fn parse_registered_parameter_scope(
             };
             let kind = kind_view.to_owned_string();
             let selected = scope_feature_kind(&kind, type_family.as_ref());
-            // The null GUID of a Position suffix is not the scope's kind.
             if kind == super::position::NULL_GUID
                 && selected
                     .as_ref()
@@ -2601,9 +2587,6 @@ pub(super) fn parse_registered_parameter_scope(
                         record_index,
                     )
                     .is_some()));
-            // An unlabeled tail can carry associated references and a closing
-            // reference too (a joint whose second connector is its component's
-            // origin); no fixed length describes it.
             let named_tail = named_tail
                 || (kind == "Assemble"
                     && label_units == 0
@@ -2635,7 +2618,6 @@ pub(super) fn parse_registered_parameter_scope(
         if confirmed_kind_end != kind_end {
             return None;
         }
-        // The prefix must end at the scope's own one-member reference table.
         let type_family = type_family.filter(|_| {
             paste_table_at.is_none_or(|table_at| table_at.checked_add(4 + 11 + 4) == Some(kind_at))
         });
@@ -2663,8 +2645,6 @@ pub(super) fn parse_registered_parameter_scope(
             u32::MAX => None,
             state_id => Some(i64::from(state_id)),
         };
-        // Every reference in one scope frame uses one spelling; the typed
-        // tail selects the 51-byte typed reference-table entries.
         let typed_canvas =
             kind == scope::DesignFeatureKind::Canvas && tail_length == typed_canvas_tail::LEN;
         let typed_references = matches!(
@@ -2941,14 +2921,7 @@ pub(super) fn parse_registered_parameter_scope(
             None
         };
         let family = design_feature_family(&kind);
-        // A `Sketch` scope carries either the single entity-suffix reference form
-        // or, when the stream's sketch entity headers use the `EntityGenesis`
-        // form, the generic ordered reference table. Both parse here; the entity
-        // binding in `decode_parameter_scopes` requires a unique suffix match.
         let extrude_prologue = if family == Some(DesignFeatureFamily::Extrude) {
-            // The generic scope envelope is independently self-delimiting. An
-            // unrecognized Extrude prologue therefore withholds only the typed
-            // fields, not the scope and its ordered reference table.
             if typed_references {
                 exact_typed_extrude_prologue(bytes, start, *reference_count_at, reference_members)
             } else {
@@ -3108,7 +3081,6 @@ pub(super) fn parse_registered_parameter_scope(
             });
         } else if reciprocal_hole_history.is_some() {
             let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, &scope)?;
-            // With a Thread member the second flag belongs to the Thread.
             let threaded = scope.reciprocal_hole_member_count() == Some(2);
             scope.companion_suppressed = Some(crate::records::identity::Located {
                 value: first == 1 || (!threaded && second == 1),
@@ -3291,8 +3263,6 @@ fn reciprocal_hole_suppression_loss(
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, scope)?;
     let threaded = scope.reciprocal_hole_member_count() == Some(2);
-    // A Thread stored with a live Hole is its own suppression state; a live
-    // Thread under a suppressed Hole is the conflict.
     (if threaded { first == 1 && second == 0 } else { first != second }).then(|| {
         let thread = if threaded {
             " The Thread member keeps its own suppression state."
@@ -3331,8 +3301,6 @@ fn bind_reciprocal_hole_thread_suppression(
             ))
         })
         .collect::<Vec<_>>();
-    // The Hole, marker and Thread flag of each Thread member, when every
-    // reciprocal Hole tail that names it agrees.
     let mut forms = std::collections::HashMap::<u32, Option<(u32, bool, bool)>>::new();
     for (_, thread, _, _, form) in &members {
         forms

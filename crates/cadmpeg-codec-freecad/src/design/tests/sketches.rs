@@ -1954,8 +1954,6 @@ fn external_geometry_extension_refindex_is_authoritative_and_mirrors_must_agree(
 
 #[test]
 fn sketches_attached_to_each_other_are_sketches() {
-    // The picks of the attachments close a cycle, which the validator warns of
-    // (§5.3). Only the dependencies of a cycle stay native.
     let sketch_on = |support: &str| {
         format!(
             r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="{support}" sub=""/></LinkSubList></Property><Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/></Property><Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>"#

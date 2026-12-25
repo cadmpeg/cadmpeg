@@ -178,7 +178,6 @@ fn a_face_across_the_seam_of_a_clamped_closed_nurbs_measures_its_area() {
     let [face] = report.faces().as_slice() else {
         panic!("one face");
     };
-    // The two half sides from the corner, times the height.
     let area = (1.5 + 2.0) * 2.0;
     assert_measured(face.measures().area(), area, area);
 }

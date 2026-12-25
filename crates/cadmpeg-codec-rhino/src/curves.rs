@@ -1657,8 +1657,6 @@ fn read_arc(
 #[derive(Debug, Clone, Copy)]
 struct Circle {
     center: FinitePoint3,
-    // The source circle uses a stricter unit and orthogonality tolerance than
-    // the IR frame. These axes keep their source values until frame assembly.
     axis: Vector3,
     xaxis: Vector3,
     yaxis: Vector3,
@@ -1987,8 +1985,6 @@ mod tests {
 
     #[test]
     fn long_polycurve_segment_decomposes_in_linear_time() {
-        // 2^14 internal knots each need two insertions; a whole-curve copy per
-        // insertion would move about 2^29 poles.
         let spans = 1_usize << 14;
         let end = f64::from(u32::try_from(spans).expect("small count"));
         let mut knots = vec![0.0; 4];
@@ -2050,7 +2046,6 @@ mod tests {
             false,
         )
         .expect("high-degree segment");
-        // One more span than the cap leaves for the high segment's one span.
         let spans = super::MAX_JOIN_ELEVATED_POLES / degree;
         let mut knots = vec![1.0];
         knots.extend((0..=spans).map(|knot| 1.0 + f64::from(u32::try_from(knot).expect("small"))));

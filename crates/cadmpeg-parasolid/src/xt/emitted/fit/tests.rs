@@ -133,8 +133,6 @@ fn repeated_and_unordered_breaks_are_single_breaks() {
         nurbs.knots().as_slice(),
         [0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 1.5, 1.5, 2.0, 2.0, 2.0, 2.0]
     );
-    // A double knot is C1: the joint lies between its neighbouring poles
-    // in the ratio of the span widths.
     let poles = nurbs.control_points();
     let (before, after, joint) = (poles[2].get(), poles[3].get(), cubic(0.5).unwrap());
     let on_line = Point3::new(
@@ -166,7 +164,6 @@ fn an_unevaluable_point_refuses_the_fit() {
     .is_none());
     assert!(fit(line, [1.0, 1.0], &[], |_, _| true).is_none());
     assert!(fit(line, [1.0, 0.0], &[], |_, _| true).is_none());
-    // A jump is within the bound of no curve.
     let jump = |t: f64| Some(Point3::new(t, if t < 0.3 { 0.0 } else { 1.0 }, 0.0));
     assert!(fit(jump, [0.0, 1.0], &[], |_, _| true).is_none());
 }

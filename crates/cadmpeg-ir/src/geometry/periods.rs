@@ -171,7 +171,6 @@ impl LoopWalk {
         let (Some(form), Some(last)) = (self.form, self.last) else {
             return false;
         };
-        // A use from one pole to the other does not run along either.
         let along = |[from, to]: [[f64; 2]; 2]| form.is_pole(from[1].midpoint(to[1]));
         form.is_pole(last[1][1]) && form.is_pole(ends[0][1]) && !along(last) && !along(ends)
     }

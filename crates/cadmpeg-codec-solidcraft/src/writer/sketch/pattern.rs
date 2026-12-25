@@ -19,9 +19,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Millimetres. Allow trigonometric roundoff when matching transformed points.
 const POINT_AGREEMENT_MM: f64 = 1.0e-7;
-// Millimetres. Copies must retain the seed radius up to storage roundoff.
 const RADIUS_AGREEMENT_MM: f64 = 1.0e-8;
 // Degrees. SolidCraft rejects zero angular spans up to this limit.
 const MIN_SPAN_DEG: f64 = 1.0e-9;

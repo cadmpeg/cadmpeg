@@ -447,37 +447,22 @@ fn trim_counts_that_sum_to_zero_leave_the_natural_boundary_without_a_loss() {
 #[test]
 fn malformed_trims_leave_the_natural_boundary_and_a_loss() {
     let cases = [
-        // Knots that decrease.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 2, 1, 3, 3]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A point count that disagrees with the vertex counts.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [5]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 4, 4]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1)]\n",
-        // A loop that does not close.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [3]\n    double[] trimCurve:knots = [0, 0, 1, 2, 2]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.9, 1)]\n",
-        // A point that is not a number.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 3]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (nan, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A knot that is not finite.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, inf, inf]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A negative weight.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 3]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, -1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A curve outside the parameter range.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 3]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (1.9, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A range outside the curve domain.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 3]\n    double2[] trimCurve:ranges = [(-1, 7)]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
     ];
     let mismatched = [
-        // Fewer ranges than trim curves.
         two_triangles("    double2[] trimCurve:ranges = [(0, 3)]\n"),
-        // More ranges than trim curves.
         two_triangles("    double2[] trimCurve:ranges = [(0, 3), (0, 3), (0, 3)]\n"),
-        // Ranges that are not pairs.
         two_triangles("    double[] trimCurve:ranges = [0, 3, 0, 3]\n"),
-        // More orders than trim curves.
         two_triangles("").replace("orders = [2, 2]", "orders = [2, 2, 2]"),
-        // More vertex counts than trim curves.
         two_triangles("").replace("vertexCounts = [4, 4]", "vertexCounts = [4, 4, 4]"),
-        // Knots after the last trim curve.
         two_triangles("").replace("3, 3]\n    double3", "3, 3, 3]\n    double3"),
-        // Points after the last trim curve.
         two_triangles("").replace("(0.5, 0.2, 1)]", "(0.5, 0.2, 1), (0.5, 0.2, 1)]"),
     ];
     for trims in cases.into_iter().map(str::to_owned).chain(mismatched) {
@@ -635,8 +620,6 @@ fn bounded_patches_round_trip_through_a_brep_array() {
 
 #[test]
 fn a_pole_with_no_trim_curve_leaves_the_other_trims_of_its_brep_array() {
-    // A pole with no pcurve, and a pole whose pcurve is a line with no range,
-    // have no trim curve to write.
     for line in [false, true] {
         let (mut ir, _, _) = decode(&pole_patch()).into_parts();
         let mut poles = 0;

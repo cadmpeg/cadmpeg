@@ -275,8 +275,6 @@ fn stored_entry_losses(
             coincident_boundary = true;
             continue;
         }
-        // A piece inside the selected material that bounds no selected
-        // region does not divide it: the stored loop traverses it as a slit.
         let mut enters = false;
         for entity in &entities {
             if cap_regions::overlap::curve_enters_region_interior(

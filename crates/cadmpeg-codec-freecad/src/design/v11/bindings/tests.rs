@@ -180,7 +180,6 @@ fn a_flip_reads_the_bound_reversal_for_each_stored_value() {
             "/value/layout/value/first/direction/after",
             "parameter",
         ),
-        // A hole drills against the profile's normal unless it is reversed.
         (
             "PartDesign::Hole",
             hole(),
@@ -242,7 +241,6 @@ fn an_unbound_reversal_that_is_false_has_no_flip() {
 
 #[test]
 fn an_extrusion_along_its_profile_normal_reads_the_bound_reversal() {
-    // A pocket cuts against the profile normal unless it is reversed.
     for (kind, sense) in [
         ("PartDesign::Pad", "parameter"),
         ("PartDesign::Pocket", "negated"),

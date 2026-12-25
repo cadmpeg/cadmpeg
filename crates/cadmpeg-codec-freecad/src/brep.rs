@@ -1461,7 +1461,6 @@ impl std::ops::Deref for TextTShapes {
 
 impl From<Vec<TextTShape>> for TextTShapes {
     fn from(shapes: Vec<TextTShape>) -> Self {
-        // Native records have no independent index; position defines identity.
         Self(shapes)
     }
 }
@@ -2643,7 +2642,6 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
         break version;
     };
     let location_count = cursor.section_count("Locations")?;
-    // Each location consumes at least its 1-byte kind discriminant.
     let mut locations: Vec<TextLocation> = Vec::new();
     for index in 0..location_count {
         let kind = cursor.u8("binary location kind")?;
@@ -2701,13 +2699,11 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
         locations.push(location);
     }
     let curve_count = cursor.section_count("Curve2ds")?;
-    // Each parameter curve consumes at least its 1-byte kind discriminant.
     let mut curve2ds = Vec::new();
     for _ in 0..curve_count {
         curve2ds.push(parse_binary_curve2d(&mut cursor, 0)?);
     }
     let curve_count = cursor.section_count("Curves")?;
-    // Each 3D curve consumes at least its 1-byte kind discriminant.
     let mut curves = Vec::new();
     for _ in 0..curve_count {
         curves.push(parse_binary_curve(&mut cursor, 0)?);
@@ -2767,7 +2763,6 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
         });
     }
     let surface_count = cursor.section_count("Surfaces")?;
-    // Each surface consumes at least its 1-byte kind discriminant.
     let mut surfaces = Vec::new();
     for _ in 0..surface_count {
         surfaces.push(parse_binary_surface(&mut cursor, 0)?);
@@ -2813,7 +2808,6 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
         );
     }
     let tshape_count = cursor.section_count("TShapes")?;
-    // Each TShape consumes at least its 1-byte kind discriminant.
     let mut tshapes = Vec::new();
     for index in 0..tshape_count {
         tshapes.push(parse_binary_tshape(
@@ -3435,7 +3429,6 @@ fn parse_binary_surface(
             })?;
             let pole_count = checked_grid_count(u_count, v_count, "binary Bezier")?;
             let rational = u_rational || v_rational;
-            // Each pole consumes at least a 24-byte point3.
             cursor.bounded(pole_count, 24, "binary Bezier surface pole")?;
             let (control_points, weights) = weighted_poles(
                 cursor,
@@ -3480,12 +3473,10 @@ fn parse_binary_surface(
             let v_degree = u32::from(cursor.u16("binary B-spline v degree")?);
             let u_count = cursor.count("binary B-spline u pole count", 1)?;
             let v_count = cursor.count("binary B-spline v pole count", 1)?;
-            // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
             let u_knot_count = cursor.count("binary B-spline u knot count", 12)?;
             let v_knot_count = cursor.count("binary B-spline v knot count", 12)?;
             let pole_count = checked_grid_count(u_count, v_count, "binary B-spline")?;
             let rational = u_rational || v_rational;
-            // Each pole consumes at least a 24-byte point3.
             cursor.bounded(pole_count, 24, "binary B-spline surface pole")?;
             let (control_points, weights) = weighted_poles(
                 cursor,
@@ -3639,7 +3630,6 @@ fn parse_binary_curve(
             let pole_count = degree
                 .checked_add(1)
                 .ok_or_else(|| CodecError::Malformed("binary Bezier pole count overflow".into()))?;
-            // Each pole consumes at least a 24-byte point3.
             cursor.bounded(pole_count, 24, "binary Bezier pole")?;
             let (control_points, weights) = weighted_poles(
                 cursor,
@@ -3665,9 +3655,7 @@ fn parse_binary_curve(
             let rational = cursor.bool("binary B-spline rational flag")?;
             let periodic = cursor.bool("binary B-spline periodic flag")?;
             let degree = u32::from(cursor.u16("binary B-spline degree")?);
-            // Each pole consumes at least a 24-byte point3.
             let pole_count = cursor.count("binary B-spline pole count", 24)?;
-            // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
             let knot_count = cursor.count("binary B-spline knot count", 12)?;
             let (mut control_points, mut weights) = weighted_poles(
                 cursor,
@@ -3754,7 +3742,6 @@ fn parse_binary_curve2d(
             let pole_count = degree
                 .checked_add(1)
                 .ok_or_else(|| CodecError::Malformed("binary Bezier pole count overflow".into()))?;
-            // Each pole consumes at least a 16-byte point2.
             cursor.bounded(pole_count, 16, "binary Bezier parameter pole")?;
             let (control_points, weights) = weighted_poles(
                 cursor,
@@ -3777,9 +3764,7 @@ fn parse_binary_curve2d(
             let rational = cursor.bool("binary B-spline rational flag")?;
             let periodic = cursor.bool("binary B-spline periodic flag")?;
             let degree = u32::from(cursor.u16("binary B-spline degree")?);
-            // Each pole consumes at least a 16-byte point2.
             let pole_count = cursor.count("binary B-spline pole count", 16)?;
-            // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
             let knot_count = cursor.count("binary B-spline knot count", 12)?;
             let (mut control_points, mut weights) = weighted_poles(
                 cursor,
@@ -3898,7 +3883,6 @@ impl<'a> BinaryCursor<'a> {
             .next()
             .and_then(|value| value.parse::<usize>().ok())
             .ok_or_else(|| CodecError::malformed(format_args!("invalid binary {name} count")))?;
-        // Each record of a section consumes at least one byte.
         self.bounded(count, 1, &format!("binary {name}"))
     }
 
@@ -4012,7 +3996,6 @@ fn parse_locations(
     cursor: &mut TextLexer<'_>,
     count: usize,
 ) -> Result<Vec<TextLocation>, CodecError> {
-    // Each location consumes at least its one type token.
     let mut locations: Vec<TextLocation> = Vec::new();
     for index in 0..count {
         let kind = cursor.integer("location type")?;
@@ -4172,8 +4155,6 @@ fn parse_nurbs_curve2d(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve2d, Codec
     let rational = cursor.boolean("2D B-spline rational flag")?;
     let periodic = cursor.boolean("2D B-spline periodic flag")?;
     let degree = cursor.count("2D B-spline degree", 64)?;
-    // Each pole consumes at least its two point2 tokens, and each knot its
-    // value and multiplicity tokens.
     let pole_count = cursor.declared("2D B-spline pole count", 2)?;
     let knot_count = cursor.declared("2D B-spline knot count", 2)?;
     let (mut control_points, mut weights) = weighted_poles(
@@ -4238,19 +4219,16 @@ fn parse_polygons3d(
     cursor: &mut TextLexer<'_>,
     count: usize,
 ) -> Result<Vec<TextPolygon3d>, CodecError> {
-    // Each polygon consumes at least a node-count, flag, and deflection token.
     let mut polygons = Vec::new();
     for _ in 0..count {
         let node_count = cursor.declared("3D polygon node count", 3)?;
         let has_parameters = cursor.boolean("3D polygon parameter flag")?;
         let deflection = cursor.finite_real("3D polygon deflection")?;
-        // Each node consumes its three point tokens.
         let mut nodes = Vec::new();
         for _ in 0..node_count {
             nodes.push(cursor.finite_point("3D polygon node")?);
         }
         let parameters = if has_parameters {
-            // Each parameter consumes its one token.
             let mut parameters = Vec::new();
             for _ in 0..node_count {
                 parameters.push(cursor.finite_real("3D polygon parameter")?);
@@ -4272,11 +4250,9 @@ fn parse_polygons_on_triangulations(
     cursor: &mut TextLexer<'_>,
     count: usize,
 ) -> Result<Vec<TextPolygonOnTriangulation>, CodecError> {
-    // Each polygon consumes at least a node-count, marker, deflection, and flag token.
     let mut polygons = Vec::new();
     for _ in 0..count {
         let node_count = cursor.declared("polygon-on-triangulation node count", 1)?;
-        // Each node index consumes its one token.
         let mut nodes = Vec::new();
         for _ in 0..node_count {
             let node = cursor.count(
@@ -4303,7 +4279,6 @@ fn parse_polygons_on_triangulations(
         let deflection = cursor.finite_real("polygon-on-triangulation deflection")?;
         let has_parameters = cursor.boolean("polygon-on-triangulation parameter flag")?;
         let parameters = if has_parameters {
-            // Each parameter consumes its one token.
             let mut parameters = Vec::new();
             for _ in 0..node_count {
                 parameters.push(cursor.finite_real("polygon-on-triangulation parameter")?);
@@ -4326,7 +4301,6 @@ fn parse_triangulations(
     count: usize,
     topology_version: u8,
 ) -> Result<Vec<TextTriangulation>, CodecError> {
-    // Each triangulation consumes at least two counts, a flag, and a deflection token.
     let mut triangulations = Vec::new();
     for _ in 0..count {
         let node_count = cursor.declared("triangulation node count", 3)?;
@@ -4334,13 +4308,11 @@ fn parse_triangulations(
         let has_uv = cursor.boolean("triangulation UV flag")?;
         let has_normals = topology_version >= 3 && cursor.boolean("triangulation normal flag")?;
         let deflection = cursor.finite_real("triangulation deflection")?;
-        // Each node consumes its three point tokens.
         let mut nodes = Vec::new();
         for _ in 0..node_count {
             nodes.push(cursor.finite_point("triangulation node")?);
         }
         let uv_nodes = if has_uv {
-            // Each UV node consumes its two point2 tokens.
             let mut uv_nodes = Vec::new();
             for _ in 0..node_count {
                 uv_nodes.push(cursor.finite_point2("triangulation UV node")?);
@@ -4349,7 +4321,6 @@ fn parse_triangulations(
         } else {
             None
         };
-        // Each triangle consumes its three index tokens.
         let mut triangles = Vec::new();
         for _ in 0..triangle_count {
             let mut triangle = [0_u32; 3];
@@ -4366,7 +4337,6 @@ fn parse_triangulations(
             triangles.push(triangle);
         }
         let normals = if has_normals {
-            // Each normal consumes its three vector tokens.
             let mut normals = Vec::new();
             for _ in 0..node_count {
                 normals.push(cursor.finite_vector("triangulation normal")?);
@@ -4389,7 +4359,6 @@ fn parse_tshapes(
     topology_version: u8,
 ) -> Result<(Vec<TextTShape>, Vec<TextShapeUse>), CodecError> {
     let count = section_counts.tshapes;
-    // Each TShape consumes at least its one kind token.
     let mut shapes = Vec::new();
     for index in 1..=count {
         let token = cursor.next("TShape kind")?;
@@ -4946,7 +4915,6 @@ fn parse_nurbs_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, Codec
     let u_knot_count = cursor.declared("B-spline u knot count", 2)?;
     let v_knot_count = cursor.declared("B-spline v knot count", 2)?;
     let pole_count = checked_grid_count(u_count, v_count, "B-spline surface")?;
-    // Each pole consumes its three point tokens.
     cursor.bounded(pole_count, 3, "B-spline surface pole")?;
     let (control_points, weights) = weighted_poles(
         cursor,
@@ -5345,8 +5313,6 @@ fn parse_nurbs_curve(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve, CodecErro
     let rational = cursor.boolean("B-spline rational flag")?;
     let periodic = cursor.boolean("B-spline periodic flag")?;
     let degree = cursor.count("B-spline degree", 64)?;
-    // Each pole consumes its three point tokens, and each knot its value and
-    // multiplicity tokens.
     let pole_count = cursor.declared("B-spline pole count", 3)?;
     let knot_count = cursor.declared("B-spline knot count", 2)?;
     let (mut control_points, mut weights) = weighted_poles(
@@ -5518,8 +5484,6 @@ impl<'a> TextLexer<'a> {
             .take()
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or_else(|| CodecError::malformed(format_args!("invalid {name} count")))?;
-        // Records are pushed only after parsing. For short input check the
-        // token bound here, before a truncated row can hide an excessive count.
         if !self.fits(count, 1) {
             return Err(CodecError::malformed(format_args!(
                 "{name} count exceeds remaining input"
@@ -5816,8 +5780,6 @@ fn append_text_curve(
             basis,
         } => {
             let basis_id: CurveId = model_identity("curve", id.as_str(), "basis")?;
-            // A trimmed curve keeps its basis's parameter, so a trim of a trim is a trim of
-            // the curve under both.
             let mut basis = basis.curve();
             while let TextCurve::Trimmed { basis: inner, .. } = basis {
                 basis = inner.curve();
@@ -5972,15 +5934,6 @@ fn append_text_surface(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::new(*origin, frame, radius),
             ))
         }
-        // The persisted b-rep cone holds a signed half angle in
-        // `0 < |half_angle| < pi/2`, and the sign selects the direction the
-        // cross-section grows along the frame axis. The reader keeps it: the
-        // slant-to-axial conversion `surface_parameter_affine` applies to the
-        // cone's pcurves is `cos(half_angle)`, which is even, so a negative
-        // angle converts as consistently as a positive one. Both decode goldens
-        // that hold cones hold negative half angles, so a positive interval here
-        // would fail those decodes. Each arm of this match refuses what its IR
-        // carrier refuses and nothing more.
         TextSurface::Cone {
             origin,
             axis,

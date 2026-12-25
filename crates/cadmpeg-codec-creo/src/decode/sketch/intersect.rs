@@ -209,8 +209,6 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         {
             continue;
         }
-        // A unique shared endpoint coordinate is a trim witness even when a
-        // complete carrier cannot be evaluated from the remaining points.
         let mut common_point = None;
         let mut multiple_common_points = false;
         if let Some(first) = entities.iter().find_map(|id| segments.unique_segment(*id)) {

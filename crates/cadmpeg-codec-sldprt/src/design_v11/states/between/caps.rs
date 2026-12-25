@@ -182,10 +182,6 @@ fn side_loops(
     if side_curves.is_empty() || side_curves.len() != sides.len() {
         return None;
     }
-    // A region that cut or added no material makes no side face, as a
-    // region that the extrusion does not take does. Only a region left out
-    // that shares a curve with a side curve shows that the extrusion did not
-    // take it.
     let shown = profile_check::region_curves(sketch, curves)?
         .iter()
         .any(|region| {
@@ -224,7 +220,6 @@ fn cap_loops(
         let NativeNameValue::Integers(values) = &native.value else {
             continue;
         };
-        // A face that later features merged keeps each of its lists.
         let lists = face_lists(values).unwrap_or_else(|| vec![values.as_slice()]);
         for list in lists {
             if let &[code, source, _, 0, end, ..] = list {
@@ -270,7 +265,6 @@ fn cap_loops(
         edges.push(points);
     }
     let v_axis = normal.cross(u_axis);
-    // A stored frame can be left-handed: try both senses of its v-axis.
     Ok([1.0, -1.0].into_iter().find_map(|sign: f64| {
         let local = |point: &Point3| {
             let d = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
@@ -278,8 +272,6 @@ fn cap_loops(
         };
         let mut loops = Vec::new();
         for ring in &edges {
-            // A cap lies in a plane parallel to the sketch's, where the
-            // extrusion starts or ends.
             let mut offsets = ring.iter().flatten().map(|point| local(point).2);
             let offset = offsets.next()?;
             if offsets.any(|w| (w - offset).abs() > EPS_ON_CURVE_MM) {
@@ -289,8 +281,6 @@ fn cap_loops(
                 .iter()
                 .map(|points| curve_through(points.iter().map(local), curves))
                 .collect::<Vec<_>>();
-            // A loop that no edge of lies on a sketch curve is a later
-            // feature's, such as a hole through the cap.
             if on.iter().all(Option::is_none) {
                 continue;
             }
@@ -328,7 +318,6 @@ fn curve_through<'c>(
     if let [(entity, _)] = on.as_slice() {
         return Some(**entity);
     }
-    // Overlapping curves: the one whose ends are the edge's ends.
     let ends = points.get(..2)?;
     let mut ending = on.into_iter().filter(|(_, curve)| {
         curve.ends().is_some_and(|curve_ends| {
@@ -432,7 +421,6 @@ impl<'t> Samples<'t> {
                 .closed_traversal_range()
                 .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
         }) else {
-            // An open curve that the edge bounds by its ends alone.
             return Ok((!points.is_empty()).then_some(points));
         };
         for sample in 1..=EDGE_SAMPLES {

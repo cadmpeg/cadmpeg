@@ -195,9 +195,6 @@ fn a_pmi_bound_dimension_takes_no_length_its_line_gives() {
 fn a_line_confirms_a_rounded_length_only_at_the_stored_precision() {
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-    // Every length display is a whole number, so a precision estimated from
-    // the displays would allow half a millimetre. `8` shows the 7.823 mm that
-    // D1's line gives at no decimal places; at two it shows 8.00.
     let keywords = br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
                 <Dimension Name="D1">8</Dimension>
@@ -235,10 +232,6 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
     use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
-    // D1 and D2 are bound to scalars whose class a compound-file lane's own
-    // declarations alone give and that the lane states, respectively. D3's
-    // one scalar under its name is assumed; D4 has an assumed and a stated
-    // scalar that agree.
     let keywords = br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
                 <Dimension Name="D1">12</Dimension>
@@ -336,10 +329,6 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
 fn the_manager_length_decides_a_dimension_whose_classes_disagree() {
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-    // The class sources of the scalars bound to D1, D2 and D3 name different
-    // classes. The equation manager stores D1's display as millimetres, and
-    // D3's display rounds the length D3's line gives at the document's
-    // precision; the length it stores beside D2 shows nothing D2 displays.
     let keywords = br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
                 <Dimension Name="D1">44</Dimension>

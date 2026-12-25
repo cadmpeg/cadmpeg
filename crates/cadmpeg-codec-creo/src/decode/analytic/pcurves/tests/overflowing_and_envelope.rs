@@ -191,7 +191,6 @@ fn a_pcurve_path_with_an_overflowing_endpoint_withholds_the_curve_carrier() {
 
 #[test]
 fn a_native_pcurve_with_an_overflowing_endpoint_has_no_midpoint_and_no_orientation() {
-    // The endpoint u = MAX reaches x = +inf on the plane through (MAX, 0, 0).
     assert_no_midpoint_and_no_orientation(&overflowing_plane_surface(7).geometry);
 }
 
@@ -221,9 +220,6 @@ fn overflowing_placed_plane_surface(face_id: u32) -> Surface {
 
 #[test]
 fn a_two_chart_path_with_an_overflowing_placed_sample_is_a_surface_mismatch() {
-    // The placed sample reaches x = +inf. It is a mapped sample on both
-    // charts, and a point outside the finite range agrees with no point,
-    // so the charts do not agree.
     assert!(matches!(
         map_overflowing_two_chart(overflowing_placed_plane_surface(7)),
         TwoChartMapping::Mapped {
@@ -251,7 +247,6 @@ fn a_pcurve_path_with_an_overflowing_placed_endpoint_withholds_the_curve_carrier
 
 #[test]
 fn a_native_pcurve_with_an_overflowing_placed_endpoint_has_no_midpoint_and_no_orientation() {
-    // The placed endpoint reaches x = +inf.
     assert_no_midpoint_and_no_orientation(&overflowing_placed_plane_surface(7).geometry);
 }
 #[test]

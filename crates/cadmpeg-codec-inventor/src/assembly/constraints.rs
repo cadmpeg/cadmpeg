@@ -491,7 +491,6 @@ fn read_segment<'a>(
             })
             .collect(),
     );
-    // Pass 1: the node headers, with their references resolved.
     let mut partials = Vec::new();
     for record in &table.records {
         let frame = RecordRef {
@@ -517,7 +516,6 @@ fn read_segment<'a>(
             }
         }
     }
-    // Pass 2: join the sides and holders each node references.
     let mut sides: HashMap<u32, ConstraintSide<'a>> = HashMap::new();
     let mut holders: HashMap<u32, ParameterHolder> = HashMap::new();
     for partial in &partials {
@@ -926,15 +924,12 @@ fn parse_side<'a>(
     let copy_reference = cursor.u32("constraint side copy reference")?;
     cursor.u32("constraint side state word")?;
     let suffix = cursor.remaining("constraint side suffix")?;
-    // The occurrence state record the reference selects; zero reference means
-    // the side names no occurrence.
     let occurrence_ordinal = resolve_typed(
         segment,
         occurrence_reference,
         super::OCCURRENCE_GROUNDING_TYPE,
         "constraint side occurrence",
     )?;
-    // The geometry copy and its context path.
     let copy_ordinal = segment.resolve(copy_reference).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "Inventor constraint side copy reference {copy_reference:#010x} selects no record"
@@ -1111,7 +1106,6 @@ fn context_levels(payload: View<'_>, tail_at: usize, steps: usize) -> Option<Vec
     ) {
         return None;
     }
-    // An empty path has no later step. That is not a matrix count.
     let expected = steps.checked_sub(1)?;
     if list_count == expected {
         return Some(matrices);
@@ -1234,7 +1228,6 @@ fn parse_parameter(
     let formula_reference = u32_at(payload, fields + 8, "parameter formula reference")?;
     let nominal = f64_at(payload, fields + 12, "parameter nominal value")?;
     let value = f64_at(payload, fields + 20, "parameter value")?;
-    // The unit reference selects the unit record of the parameter.
     let unit = resolve_typed(
         segment,
         unit_reference,
@@ -1357,8 +1350,6 @@ fn parse_copy(
             axis: triple(len - 96, "cylinder axis")?,
         })
     } else if type_id == COPY_FRAME_TYPE {
-        // A frame that does not fill the record, or whose matrix is not a
-        // placement, stays unread. The node itself still parses.
         match read_compact_matrix(payload, data_offset) {
             Some((matrix, end)) if end == len => {
                 let rows = matrix.rows();
@@ -1477,17 +1468,15 @@ mod tests {
     #[test]
     fn a_mate_node_joins_its_sides_copy_paths_and_value_parameter() {
         let epoch = Epoch::of(Some(22)).expect("epoch");
-        // The records of one segment, by block ordinal.
         let mut records: Vec<([u8; 16], Vec<u8>)> = Vec::new();
-        records.push((CONSTRAINT_FOLDER_TYPE, Vec::new())); // 0 owner folder
-        records.push((CONSTRAINT_GROUP_TYPE, Vec::new())); // 1 group
-        records.push((super::super::OCCURRENCE_GROUNDING_TYPE, vec![0u8; 12])); // 2 state
-        records.push((super::super::OCCURRENCE_GROUNDING_TYPE, vec![0u8; 12])); // 3 state
-        records.push((CONTEXT_TYPE, context("1"))); // 4 context of side 1
-        records.push((CONTEXT_TYPE, context("2"))); // 5 context of side 2
-        records.push((PARAMETER_UNIT_TYPE, Vec::new())); // 6 unit
+        records.push((CONSTRAINT_FOLDER_TYPE, Vec::new()));
+        records.push((CONSTRAINT_GROUP_TYPE, Vec::new()));
+        records.push((super::super::OCCURRENCE_GROUNDING_TYPE, vec![0u8; 12]));
+        records.push((super::super::OCCURRENCE_GROUNDING_TYPE, vec![0u8; 12]));
+        records.push((CONTEXT_TYPE, context("1")));
+        records.push((CONTEXT_TYPE, context("2")));
+        records.push((PARAMETER_UNIT_TYPE, Vec::new()));
         records.push((ASSEMBLY_PARAMETER_TYPE, {
-            // 7 parameter: name at offset 22, then the value fields
             let mut bytes = vec![0u8; 22];
             push_utf16(&mut bytes, "V");
             push_u32(&mut bytes, 0);
@@ -1498,7 +1487,6 @@ mod tests {
             bytes
         }));
         records.push((PARAMETER_HOLDER_TYPE, {
-            // 8 holder: role value-length, parameter reference
             let mut bytes = Vec::new();
             push_u32(&mut bytes, 0);
             push_u16(&mut bytes, 3);
@@ -1508,7 +1496,6 @@ mod tests {
             bytes
         }));
         records.push((CONSTRAINT_SIDE_TYPE, {
-            // 9 side 1: occurrence state 2, plane copy 11
             let mut bytes = Vec::new();
             push_u32(&mut bytes, 0);
             push_u16(&mut bytes, 7);
@@ -1518,7 +1505,6 @@ mod tests {
             bytes
         }));
         records.push((CONSTRAINT_SIDE_TYPE, {
-            // 10 side 2: occurrence state 3, plane copy 12
             let mut bytes = Vec::new();
             push_u32(&mut bytes, 0);
             push_u16(&mut bytes, 7);
@@ -1537,7 +1523,7 @@ mod tests {
                 [0.0, 1.0, 0.0],
                 epoch,
             ),
-        )); // 11
+        ));
         records.push((
             COPY_PLANE_TYPE,
             plane_copy(
@@ -1548,9 +1534,8 @@ mod tests {
                 [0.0, 1.0, 0.0],
                 epoch,
             ),
-        )); // 12
+        ));
         records.push((CONSTRAINT_NODE_TYPE, {
-            // 13 node: mate, sides 9 and 10, holder 8
             let mut bytes = Vec::new();
             push_u32(&mut bytes, 0);
             push_u16(&mut bytes, 9);
@@ -1644,9 +1629,6 @@ mod tests {
     #[test]
     fn a_tail_anchored_copy_overlapping_its_header_is_refused() {
         let epoch = Epoch::of(Some(22)).expect("epoch");
-        // The header of a major-22 copy ends at byte 38. A plane copy shorter
-        // than 38 + 72 would read its context word and trailing words as
-        // geometry.
         let short = vec![0u8; 100];
         assert!(parse_copy(COPY_PLANE_TYPE, View::over_retained(&short), epoch).is_err());
         let short = vec![0u8; 60];
@@ -1655,7 +1637,6 @@ mod tests {
         assert!(parse_copy(COPY_CIRCLE_TYPE, View::over_retained(&short), epoch).is_err());
         let short = vec![0u8; 160];
         assert!(parse_copy(COPY_CYLINDER_TYPE, View::over_retained(&short), epoch).is_err());
-        // A copy whose tail starts exactly at the copy data offset is read.
         let exact = vec![0u8; 38 + 24];
         assert!(parse_copy(COPY_DIRECTION_TYPE, View::over_retained(&exact), epoch).is_ok());
     }
@@ -1663,17 +1644,10 @@ mod tests {
     #[test]
     fn a_circle_copy_reads_its_radius_before_the_two_angles() {
         let epoch = Epoch::of(Some(22)).expect("epoch");
-        // The last 100 bytes are the centre, the normal, the major direction,
-        // the radius, the start angle, the end angle, and a state word. The
-        // values differ so a shifted radius offset cannot pass.
         let mut bytes = vec![0u8; 38 + 100];
         let mut at = bytes.len() - 100;
         for value in [
-            1.0f64, 2.0, 3.0, // centre
-            0.0, 0.0, 1.0, // normal
-            1.0, 0.0, 0.0, // major direction
-            2.5, // radius
-            -3.0, 3.0, // start and end angle
+            1.0f64, 2.0, 3.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.5, -3.0, 3.0,
         ] {
             bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
             at += 8;
@@ -1696,8 +1670,6 @@ mod tests {
 
     #[test]
     fn a_segment_without_a_registry_join_resolves_references_as_current() {
-        // Records at block ordinals 2, 5, and 9: the stored positions differ
-        // from the block ordinals.
         let records = [2u32, 5, 9]
             .map(|ordinal| RecordRef {
                 ordinal,
@@ -1705,11 +1677,8 @@ mod tests {
                 payload: View::over_retained(&[]),
             })
             .to_vec();
-        // A segment with no registry join resolves index 3 to block ordinal 2.
         let segment = Segment::new("t", None, records.clone());
         assert_eq!(segment.resolve(0x8000_0003), Some(2));
-        // A segment of major version 15 counts stored records: index 3 selects
-        // the third stored record, at block ordinal 9.
         let counted = Segment::new("t", Some(15), records);
         assert_eq!(counted.resolve(0x8000_0003), Some(9));
     }
@@ -1720,17 +1689,14 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // A context record without the "DCx" label.
         let payload = View::over_retained(&[0u8; 16]);
         assert!(read_context_path(&ctx, payload).is_err());
-        // A list whose marker is not 2/0x3000.
         let mut bytes = Vec::new();
         push_u16(&mut bytes, 1);
         push_u16(&mut bytes, 0x3000);
         push_u32(&mut bytes, 0);
         let mut cursor = Cursor::new(View::over_retained(&bytes));
         assert!(read_list(&mut cursor, "test list").is_err());
-        // A node header whose owner reference selects no folder record.
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 0);
         push_u16(&mut bytes, 9);
@@ -1778,19 +1744,16 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut bytes = context("1:9");
-        // A 1 cm translation on x. Cell (0, 3) is explicit; the diagonal is 1.
         push_context_tail(&mut bytes, &[(0x8421, 0x7bd6, &[1.0])], 1);
         let (path, levels) = read_context(&ctx, View::over_retained(&bytes)).expect("context path");
         assert_eq!(path, [1, 9]);
         let levels = levels.expect("level matrix");
         assert_eq!(levels.len(), 1);
         assert_eq!(levels[0].rows()[0][3], 1.0);
-        // A tail the reader does not accept keeps the path and no matrices.
         let bare = context("4");
         let (path, levels) = read_context(&ctx, View::over_retained(&bare)).expect("bare context");
         assert_eq!(path, [4]);
         assert!(levels.is_none());
-        // One identity matrix on a one-step path is not a placement.
         let mut identity = context("4");
         push_context_tail(&mut identity, &[(0x8421, 0x7bde, &[])], 0);
         let (path, levels) =

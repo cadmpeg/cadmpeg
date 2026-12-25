@@ -303,7 +303,6 @@ fn closed_chart_source() -> Vec<u8> {
 fn an_edge_through_the_seam_of_a_closed_chart_keeps_the_arc_of_its_senses() {
     let decoded = decode_service(closed_chart_source());
     let (range, _) = chart_edge(&decoded);
-    // The other arc between the vertices has the range [0.5, 3.5].
     let [low, high] = range.expect("edge range");
     assert!((low - 3.5).abs() <= EPS_VALUE, "{low}");
     assert!((high - 4.5).abs() <= EPS_VALUE, "{high}");

@@ -1105,8 +1105,6 @@ impl LegacyVertex {
         Some(self.vertex)
     }
 
-    // Sum relative coordinates before dividing by the endpoint count. Finite
-    // equal endpoints can have an unrepresentable sum but a finite mean.
     fn add_point(&mut self, point: [f64; 3]) {
         for (axis, value) in point.into_iter().enumerate() {
             let scale = self.point_scale[axis].max(value.abs());
@@ -1451,8 +1449,6 @@ fn parse_legacy_major2(
         endpoint_vertices.push(index);
     }
     let mut edges = Vec::new();
-    // Only the ends of edges without a trim share a vertex by position. The
-    // vertices of the trims have none until each edge adds its endpoints.
     let mut loose_vertices = std::collections::HashMap::new();
     for (edge_index, curve) in c3_meta.iter().enumerate() {
         let endpoints = if let Some(trim_index) = edge_trim_indexes[edge_index].first() {
@@ -2956,14 +2952,10 @@ fn finish_anonymous_children(
 mod tests {
     #[test]
     fn numerical_followup_legacy_vertex_mean_refuses_a_broken_scaled_sum() {
-        // Three endpoints scaled by the largest of them sum to three at most.
         assert_eq!(super::scaled_mean(3.0, 3), Some(1.0));
         assert_eq!(super::scaled_mean(-3.0, 3), Some(-1.0));
         assert_eq!(super::scaled_mean(1.5, 3), Some(0.5));
-        // The rounding of three endpoints reaches six ulps of one, and the
-        // admitted excess is mapped onto the interval end.
         assert_eq!(super::scaled_mean(3.0 + 5.0 * f64::EPSILON, 3), Some(1.0));
-        // A sum beyond the band no longer states the endpoints that were read.
         assert_eq!(super::scaled_mean(3.3, 3), None);
     }
 
@@ -3502,13 +3494,11 @@ mod tests {
             false
         ));
 
-        // A modern stamp vouches for the same flag: the reading is verified.
         assert!(!body_kind_rests_on_missing_stamp(
             RawSolidFlag::Known(SolidState::Closed),
             Some(200_210_020),
             false
         ));
-        // Both readings agree, so no kind was substituted.
         assert!(!body_kind_rests_on_missing_stamp(
             RawSolidFlag::Known(SolidState::Closed),
             None,
@@ -3525,7 +3515,6 @@ mod tests {
             false
         ));
 
-        // The whole-record path reports the substitution as a typed loss.
         let mut raw = one_face_raw();
         raw.minor = 2;
         raw.is_solid = RawSolidFlag::Known(SolidState::Closed);

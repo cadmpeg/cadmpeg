@@ -214,11 +214,9 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
     let current = || crate::loss::F3dLossCode::XrefPlacementCurrentPose.kind();
     let ambiguous = || crate::loss::F3dLossCode::XrefCurrentPoseAmbiguous.kind();
     let native = || crate::loss::F3dLossCode::XrefCurrentPoseNative.kind();
-    // The stored placement is at 20 mm, a chain of the placement alone at 60 mm.
     for (owner, chains, alone, x, losses) in [
         (Some(999), 1, false, 40.0, vec![unresolved(), current()]),
         (Some(999), 0, true, 60.0, vec![unresolved(), current()]),
-        // The stated owner excludes the chain of the placement alone.
         (
             Some(999),
             1,
@@ -232,8 +230,6 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
         (None, 0, true, 60.0, vec![current()]),
         (None, 1, true, 20.0, vec![ambiguous()]),
         (None, 2, false, 20.0, vec![ambiguous()]),
-        // The root component holds the occurrence: a chain with owners is
-        // superseded.
         (Some(DOCUMENT_ROOT), 1, false, 20.0, Vec::new()),
         (Some(DOCUMENT_ROOT), 1, true, 60.0, vec![current()]),
     ] {
@@ -417,7 +413,6 @@ fn candidate_owners_that_all_sit_at_the_stored_frame_place_the_fallback_body_in_
         DesignComponentOccurrencePlacement::Base,
         super::binding(2000, 901, super::ROOT_BODY),
     );
-    // The root occurrence and the carrier: no occurrence is minted for the body.
     assert_eq!(projection.occurrences.len(), 2);
     assert!(!has_loss(&projection, F3dLossCode::StoredFrameOccurrence));
     assert!(has_loss(
@@ -515,13 +510,10 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
     };
     let back = BTreeMap::from([
         ((super::STREAM.to_owned(), COMPONENT_ROOT + 10), 159_u64),
-        // Lookup by component_record_index (root.root_entity) when roots is
-        // keyed by a separate naming-space frame entity.
         (
             (super::STREAM.to_owned(), COMPONENT_ROOT + 15),
             COMPONENT_ROOT,
         ),
-        // Unmapped component record in a multi-component stream must stay None.
         ((super::STREAM.to_owned(), COMPONENT_ROOT + 20), 9999_u64),
     ]);
     let bindings = [
@@ -554,8 +546,6 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
         None
     );
 
-    // A root component that the model does not hold keeps its identity; another
-    // component that the model does not hold is no owner.
     let mut unheld = super::super::history_pair_owners(&bindings, &components, None);
     let back_to_root = BTreeMap::from([
         ((super::STREAM.to_owned(), COMPONENT_ROOT + 10), 276_u64),
@@ -579,8 +569,6 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
         None
     );
 
-    // The only component of a stream whose root instances name none is proven
-    // to be the root component only where the model states one definition.
     let mut unnamed = two_component_stream(None);
     for stream in unnamed.values_mut() {
         stream.roots.retain(|record, _| *record == 159);
@@ -606,7 +594,6 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
         assert_eq!(owners[bindings[0].id()].container_owner, expected);
     }
 
-    // Single-component archive with no naming-space entry resolves to document root.
     let single_components = BTreeMap::from([(
         super::STREAM.to_owned(),
         crate::design::decode::components::StreamComponents::default(),
@@ -628,8 +615,6 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
         Some(doc_root.clone())
     );
 
-    // Stream with no bound naming space in a single-component archive also
-    // resolves to document root when `definitions` is empty (pre-finalize).
     let no_components = BTreeMap::new();
     let mut no_comp_owners =
         super::super::history_pair_owners(&bindings[..1], &no_components, None);

@@ -587,10 +587,6 @@ impl Read<'_> {
     ) -> Option<HoleStartCandidate> {
         let (lane, span) = self.object_span(position)?;
         let exact = self.objects.witnessed.exact_profiles;
-        // A stop inside this object has not finished its face references.
-        // The walked face below still supplies the start when its hop list
-        // is a stored face identity; otherwise the caller yields to the
-        // plane-face marker.
         let stopped_inside = exact
             .walk_stop(&lane.id)
             .is_some_and(|stop| span.contains(&stop.at));
@@ -618,9 +614,6 @@ impl Read<'_> {
                     refs.push(fr);
                 }
             }
-            // A unique walked face, or a datum plane with no face reference, is
-            // the start. Any other reading of this plane falls through to the
-            // marker after the walk's stop, which a non-unique set must not hide.
             if !refs.is_empty() {
                 if let Some(candidate) = unique_walked_face_candidate(self.histories, &refs) {
                     return Some(candidate);
@@ -1005,13 +998,10 @@ mod tests {
         let meeting = |vertex| meeting_faces(&hops, &references, &path(vertex));
         assert_eq!(meeting(4), Some([3, 2, 4].map(list)));
         assert_eq!(meeting(6), Some([3, 2, 6].map(list)));
-        // A face beside the edge is not a face at one end.
         assert_eq!(meeting(3), None);
         assert_eq!(meeting(9), None);
-        // Hops that do not stand for the references one to one name no end.
         assert_eq!(meeting_faces(&hops[..3], &references, &path(4)), None);
         assert_eq!(meeting_faces(&[], &references, &path(4)), None);
-        // One reference at both ends names neither.
         let looped = [3, 2, 4, 4].map(path);
         assert_eq!(meeting_faces(&hops, &looped, &path(4)), None);
     }

@@ -296,8 +296,6 @@ fn geometry_pipeline_composes_mesh_subd_extrusion_and_connected_brep_objects() {
 
 #[test]
 fn a_rotated_extrusion_cap_pcurve_is_the_planar_projection_the_writer_checks() {
-    // A rotated cap frame whose projections differ in the last bits when the
-    // decoder and the writer compute them with different arithmetic.
     let length = 29.0_f64.sqrt();
     let objects = vec![support::object_record(
         0x10,
@@ -1323,7 +1321,6 @@ fn native_retentions_are_charged_and_excluded_from_the_decoded_census() {
         loss.code == crate::loss::RhinoLossCode::ObjectFamilyNotTransferred.kind()
     }));
 
-    // The hatch loop curve is a real neutral carrier even though the fill is not.
     assert!(!result.ir().geometry.curves.is_empty());
     for kind in ["hatch", "polyedge_reference"] {
         crate::test_support::native_feature(result.ir(), kind);
@@ -1366,7 +1363,6 @@ const MILLIMETERS_PER_UNIT: f64 = 1.0;
 /// reference) or a non-nil UUID with no decoded style record (charged, and no
 /// dangling `target` emitted).
 fn dimension_archive(dimstyle_wire: [u8; 16], text_point: Option<[f64; 2]>) -> Vec<u8> {
-    // Definition point x drives the measurement; see the linear family layout.
     let family = [3.0_f64, 4.0, 8.0, 9.0]
         .into_iter()
         .flat_map(f64::to_le_bytes)
@@ -1419,8 +1415,6 @@ fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
         dimension.along,
         NonzeroVector::new(DIMENSION_PLANE_X).map(MeasuredAlong::Direction)
     );
-    // The measurement is |definition_point.x| * distance_scale, with the
-    // family's 3.0 and the record's 2.0 scale.
     let value = dimension.literal_nominal().expect("persisted measurement");
     assert_eq!(value.quantity, PmiQuantity::Length);
     assert!(
@@ -1603,8 +1597,6 @@ fn decode_counts(path: &Path) -> Option<(u64, usize, usize)> {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .ok()?;
     if version == 1 {
-        // Version 1 is a documented L0 boundary. Keep the reader traversal in
-        // the external witness, but do not claim object transfer for it.
         return None;
     }
     let (supported, total) = note_count(&decoded.report().notes).unwrap_or((0, 0));

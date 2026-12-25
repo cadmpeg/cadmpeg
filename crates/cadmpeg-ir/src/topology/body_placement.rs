@@ -99,8 +99,6 @@ impl BodyCopies {
                 index.names(record, |named| found |= copies.contains_key(named.as_str()));
                 found
             };
-            // The records come after the ones that they name, other than a
-            // composite curve, which can name a curve after it.
             loop {
                 let before = copies.len();
                 for &record in records {

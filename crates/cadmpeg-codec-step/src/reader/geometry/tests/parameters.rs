@@ -795,9 +795,6 @@ fn anisotropic_parabola_scaling_scales_both_axes_and_keeps_the_parameter() {
     );
     let mut scaled = original.clone();
     assert!(scaled.try_scale_coordinates([2.0, 3.0]).is_ok());
-    // A parabola evaluates as `vertex + x_axis * t * t / (4 * focal) + y_axis * t`,
-    // so a diagonal scale carries through the vertex and both axes and leaves
-    // the focal distance and the parameter alone.
     assert!(
         matches!(&scaled, PcurveGeometry::Parabola(parabola)
             if *parabola.vertex() == Point2::new(0.0, 0.0)
@@ -1060,8 +1057,6 @@ fn conic_irreducible_offset_is_the_component_no_parameter_can_remove() {
         (offset - 2.5e-3).abs() < 1.0e-12,
         "offset {offset:e} is not the axial gap"
     );
-    // The point of the repair: the same vertex ON the plane is admitted by the
-    // document tolerance alone, so the offset is the whole of what was rejected.
     let on_plane = Point3::new(4.1, -1.2, -2.0);
     let flat = conic_irreducible_offset(&circle, on_plane, 1.0e-5).expect("a vertex off the axis");
     assert!(
@@ -1102,12 +1097,10 @@ fn conic_irreducible_offset_declines_on_the_axis_where_no_angle_exists() {
         conic_irreducible_offset(&circle, Point3::new(0.0, 0.0, 7.5), 1.0e-5),
         None
     );
-    // A rounding error off the axis is still on it: the angle is noise.
     assert_eq!(
         conic_irreducible_offset(&circle, Point3::new(1.0e-9, 0.0, 7.5), 1.0e-5),
         None
     );
-    // A degenerate carrier cannot be built at all, so no radius guard is needed here.
     assert!(cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
@@ -1225,7 +1218,6 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
 /// REPORTED, where before both the range and the report were absent.
 #[test]
 fn infer_edge_parameter_ranges_admits_an_off_carrier_vertex_and_reports_it() {
-    // 250x the document's stated accuracy.
     let mut ir = off_carrier_edge_ir(2.5e-3);
     let mut losses = Vec::new();
     crate::test_support::with_service_context(b"", |_, ctx| {
@@ -1271,7 +1263,6 @@ fn infer_edge_parameter_ranges_gives_an_off_carrier_edge_its_admission_bound() {
         .tolerance
         .expect("an off-carrier edge carries a tolerance")
         .get();
-    // The document accuracy plus the measured offset: the bound the inversion used.
     assert!(
         (carried - (1.0e-5 + 2.5e-3)).abs() < 1.0e-12,
         "the admission bound is the tolerance: {carried:e}"

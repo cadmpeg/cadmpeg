@@ -218,9 +218,6 @@ pub(crate) fn decode(
                 return Err(error);
             }
             Err(cache_error) => {
-                // The document budget is not rolled back: any buffer the cache
-                // inflated before failing is retained in the arena, so its
-                // charge must stand (see `mesh::MeshBudget`).
                 warnings.push(format_args!("extrusion mesh cache dropped: {cache_error}"));
                 reader.skip(reader.remaining())?;
                 Vec::new()

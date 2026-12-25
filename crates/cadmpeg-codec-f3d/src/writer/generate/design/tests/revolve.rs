@@ -454,8 +454,6 @@ fn the_axis_selection_names_the_centreline_and_its_carrier() {
         design.type_of(carrier).0,
         "50AEE8B4-9456-4DD7-847D-6F6C909BBB9D"
     );
-    // The centreline runs from (0, 1) to (0, -7) mm on XZ: from model
-    // (0, 0, -1) towards -z, in cm through the XZ frame matrix.
     let at = |offset: usize| [0, 1, 2].map(|axis| f64_at(record, offset + 8 * axis));
     let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-12);
     assert!(near(at(21), [0.0, 0.0, -0.1]), "{:?}", at(21));
@@ -500,8 +498,6 @@ fn each_group_selection_and_start_record_has_its_own_records_after_it() {
     let owner = reference_at(frame, 39);
     assert_eq!(owner, axis_selection + 4);
     assert_eq!(start, owner + 3);
-    // The scope's record-timestamp table, companion and tracked results
-    // follow the start record's own records.
     assert_eq!(design.type_of(start + 3).0, stamps);
     assert_eq!(design.type_of(start + 4).0, companion);
     assert_eq!(reference_at(frame, TAIL + 19), start + 5);
@@ -551,8 +547,6 @@ fn a_resolved_axis_finds_the_construction_line() {
 
 #[test]
 fn an_arc_about_the_axis_sweeps_a_sphere_and_one_off_it_a_torus() {
-    // A half disc of radius 3 mm: the arc from (0, -3) to (0, 3) through
-    // (3, 0) on XZ, closed by its line on the axis.
     let mut half = Source::new(
         "profile",
         picked(principal(PrincipalEntity::XzPlane)),
@@ -588,7 +582,6 @@ fn an_arc_about_the_axis_sweeps_a_sphere_and_one_off_it_a_torus() {
     let ir = design(faces_only(vec![sphere]), half, revolve(Some(axis("line"))));
     assert_eq!(decided(&ir), Ok(1));
 
-    // A circle of radius 1 mm about (3, 0) on XZ.
     let mut ring = Source::new(
         "profile",
         picked(principal(PrincipalEntity::XzPlane)),
@@ -627,8 +620,6 @@ fn an_arc_about_the_axis_sweeps_a_sphere_and_one_off_it_a_torus() {
 
 #[test]
 fn each_line_of_a_double_cone_finds_its_own_cone() {
-    // The triangle (0, -3), (3, 0), (0, 3): two cones with one base circle,
-    // where the radius of the one falls along the axis and the other rises.
     let corners = [(0.0, -3.0), (3.0, 0.0), (0.0, 3.0)];
     let cone = |half_angle: f64| {
         SolvedSurfaceGeometry::Cone(
@@ -679,8 +670,6 @@ fn each_row_outside_the_slice_names_its_reason() {
         with(|revolve| revolve.loops = Some(LoopNesting::Independent)),
         reason("the profile's loop nesting is not established as alternating")
     );
-    // An axis whose one input another decoder did not read, with no resolved
-    // value.
     assert_eq!(
         with(|revolve| {
             if let Some(axis) = &mut revolve.axis {
@@ -727,7 +716,6 @@ fn each_row_outside_the_slice_names_its_reason() {
         }),
         reason("its axis value does not lie on its picked line")
     );
-    // A construction line through the middle of the profile.
     let mut crossing = revolve(Some(axis("axis")));
     if let Some(axis) = &mut crossing.axis {
         axis.resolved = None;
@@ -740,7 +728,6 @@ fn each_row_outside_the_slice_names_its_reason() {
         )),
         reason("its profile crosses its axis")
     );
-    // The solid cylinder's faces for the tube's profile.
     assert_eq!(
         decided(&design(
             revolved(&cylinder()),
@@ -1030,8 +1017,6 @@ fn a_sketch_on_xy_stores_the_axis_carrier_without_a_matrix() {
     assert_eq!(record.len(), 104);
     assert_eq!(record[92], 1, "the XY frame stores no matrix");
     assert_eq!(reference_at(record, 93), carrier + 1);
-    // The centreline runs from (0, -1) to (0, 7) mm on XY: from model
-    // (0, -1, 0) towards +y, in cm.
     let at = |offset: usize| [0, 1, 2].map(|axis| f64_at(record, offset + 8 * axis));
     let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-12);
     assert!(near(at(21), [0.0, -0.1, 0.0]), "{:?}", at(21));

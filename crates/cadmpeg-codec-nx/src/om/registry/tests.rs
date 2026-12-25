@@ -229,7 +229,6 @@ fn separates_complete_reference_class_and_member_regions() {
             .get(),
         2
     );
-    // The final candidate's owner 3 cannot join this two-class registry.
     assert!(fields.iter().all(|field| field.name != "m_tail"));
 
     let mut one_byte_gap = bytes;
@@ -251,7 +250,6 @@ fn field_search_offset_overflow_refuses_record() {
 
 #[test]
 fn splits_bounded_plain_declaration_with_a_different_owner() {
-    // The first two declarations reproduce the source frame of one part at offset 25771.
     let mut bytes = Vec::new();
     append_declaration(&mut bytes, b"m_displayMarker", &[0x83, 0x87, 0x80, 0xa5]);
     let plain_start = bytes.len();
@@ -316,7 +314,6 @@ fn final_member_head_ends_after_complete_owner_without_a_pointer() {
             fields[0].offset + 1 + fields[0].name.len() + fields[0].registry_tail.len(),
             end
         );
-        // The later plain-name frame lacks an independently bounded lane.
         let mut changed_bytes = bytes.clone();
         changed_bytes[end] ^= 1;
         let changed = crate::test_support::with_decode_context(|_ctx| {

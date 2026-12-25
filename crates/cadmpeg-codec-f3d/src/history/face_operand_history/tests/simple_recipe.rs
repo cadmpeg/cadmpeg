@@ -134,7 +134,6 @@ fn simple_recipe_faces(
         &mut withdrawals,
     )
     .unwrap();
-    // A member whose recipe names kept faces only stops the count of its group.
     assert_eq!(
         withdrawals.kept_readings.contains(&operand.id),
         scope.kind() == DesignFeatureKind::DeleteFace && operand.resolved_face_slots.is_empty()
@@ -151,10 +150,8 @@ fn a_delete_face_selects_the_deleted_faces_before_the_faces_that_carry_every_nam
     assert_eq!(case(&[101], Some(101)), (vec![101], vec![]));
     assert_eq!(case(&[100, 101], Some(101)), (vec![101], vec![]));
     assert_eq!(case(&[100, 101, 103], None), (vec![100, 101, 103], vec![]));
-    // The names of the recipe do not exclude the kept faces.
     assert_eq!(case(&[100], None), (vec![100], dropped()));
     assert_eq!(case(&[100, 101], None), (vec![100, 101], dropped()));
-    // The one face that carries every name is kept.
     assert_eq!(case(&[100], Some(101)), (vec![100], dropped()));
     assert_eq!(case(&[100, 103], Some(101)), (vec![100, 103], dropped()));
     assert_eq!(case(&[102], None), (vec![], vec![]));
@@ -163,7 +160,6 @@ fn a_delete_face_selects_the_deleted_faces_before_the_faces_that_carry_every_nam
 #[test]
 fn an_offset_selects_the_one_changed_face_that_carries_every_name() {
     let case = |own| simple_recipe_faces(DesignFeatureKind::OffsetFaces, &[100], own);
-    // Each case also changes face 101.
     assert_eq!(case(Some(101)), (vec![101], vec![]));
     assert_eq!(case(Some(100)), (vec![100], vec![]));
     assert_eq!(case(Some(103)), (vec![], vec![]));
@@ -174,9 +170,7 @@ fn an_offset_charges_changed_faces_that_the_names_do_not_single_out() {
     let case =
         |deleted: &[i64], own| simple_recipe_faces(DesignFeatureKind::OffsetFaces, deleted, own);
     let assumed = || vec![F3dLossCode::FeatureOffsetFacesCandidatesAssumed.kind()];
-    // Two changed faces carry every name.
     assert_eq!(case(&[100], None), (vec![100, 101], assumed()));
-    // No live face carries the second name.
     assert_eq!(case(&[102], Some(104)), (vec![101], assumed()));
     assert_eq!(case(&[100], Some(104)), (vec![100, 101], assumed()));
 }

@@ -46,12 +46,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let mut losses = source.opening_losses();
     losses.extend(dialect_loss);
     losses.extend(audit.losses);
-    // An earlier format is upgraded to the current one before its history
-    // decodes; a document whose format tag is not a design format keeps its
-    // history retained.
     let version = source.header().and_then(|header| header.tag.version());
-    // The model (product structure, notes, assets) decodes at geometry depth;
-    // the history needs design depth.
     let decodes_model = version.is_some() && !ctx.container_only();
     let decodes_history = version.is_some() && ctx.depth() >= DecodeDepth::Design;
     let mut attributes = BTreeMap::new();
@@ -143,8 +138,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     if !ctx.container_only() {
         let records = retained_records(ctx, &source)?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
-        // The whole file, so that an unedited design is written back byte for
-        // byte. Only the writer reads it, and it needs the whole document.
         if ctx.depth() == DecodeDepth::Design {
             let bytes = root.window();
             ctx.retain_bytes(
@@ -222,7 +215,6 @@ const SECTION_RECORDS: &[&str] = &[
 /// decoding. The parameters decode with the history.
 fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) -> Vec<LossNote> {
     let mut losses = Vec::new();
-    // The changes a design lists as pending that this decoder does not read.
     let unread: Vec<&str> = header
         .pending
         .iter()

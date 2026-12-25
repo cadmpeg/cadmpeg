@@ -83,7 +83,6 @@ impl Value {
     pub(crate) fn as_real(&self) -> Option<f64> {
         match self {
             Self::Real(value) => Some(*value),
-            // The text of the integer parses to its nearest real, with no cast.
             Self::Int(value) => value.to_string().parse().ok(),
             _ => None,
         }
@@ -530,8 +529,6 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
                 };
                 (token.span.start, number, reader.statement(token))
             }
-            // A stream cut at an instance boundary has no ENDSEC and is
-            // refused, not taken for a complete section.
             Ok(None) => return Err(CodecError::malformed(NO_ENDSEC)),
             Err(error) => (error.offset(), None, Err(token_error(error))),
         };
@@ -688,12 +685,10 @@ mod tests {
             ] {
                 assert!(!reads(ctx, record), "{record}");
             }
-            // A statement that names no instance.
             let part = parse(ctx, b"DATA;#0=A();?;WORD;#2=C();ENDSEC;").unwrap();
             assert!(part.of(2, "C").is_some());
             assert_eq!(part.instances.len(), 1);
             assert_eq!(part.unread.count, 3);
-            // A string or a comment that is not closed hides where its statement ends.
             assert!(parse(ctx, b"DATA;#1=A('x);#2=C();ENDSEC;").is_err());
             assert!(parse(ctx, b"DATA;#1=A();/* #2=C();ENDSEC;").is_err());
         });
@@ -714,7 +709,6 @@ mod tests {
             for header in [
                 "HEADER;FILE_NAME(?);FILE_SCHEMA(('ALIBRE_SCHEMA'));ENDSEC;",
                 "HEADER;FILE_SCHEMA(('ALIBRE_SCHEMA'));FILE_NAME(?);ENDSEC;",
-                // The apostrophe of a name that is not doubled.
                 "HEADER;FILE_NAME('it's','',(''),(''),'','','');FILE_SCHEMA(('ALIBRE_SCHEMA'));ENDSEC;",
             ] {
                 let text = format!("{header}DATA;#1=A();ENDSEC;");
@@ -810,8 +804,6 @@ mod tests {
             Some(&[Value::Null][..])
         );
         assert_eq!(complex.part("CURVE"), None);
-        // A complex instance matches no simple name, and the instances around
-        // it read as before.
         assert!(part.of(104, "B_SPLINE_CURVE").is_none());
         assert!(!part.get(1).unwrap().is_complex());
         assert_eq!(part.get(1).unwrap().label(), "A");
@@ -842,7 +834,6 @@ mod tests {
         with_ctx(|ctx| {
             let many = vec!["1"; MAX_INSTANCE_PARAMETERS + 1].join(",");
             assert!(!reads(ctx, &format!("#1=(A({many}) B());")));
-            // The parameters of every partial record count together.
             let half = vec!["1"; MAX_INSTANCE_PARAMETERS / 2 + 1].join(",");
             assert!(!reads(ctx, &format!("#1=(A({half}) B({half}));")));
             let deep = format!("#1=(A({}{}));", "(".repeat(40), ")".repeat(40));

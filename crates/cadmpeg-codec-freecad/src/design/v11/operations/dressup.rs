@@ -110,7 +110,6 @@ pub(super) fn thickness(
             .map(|picks| stating.selection(Some(picks), selection)),
         _ => None,
     };
-    // A positive length is not bound to the negation of a parameter.
     let value = read.wall().map(|wall| {
         if read.value.get() > 0.0 {
             stating.dimension("Value", wall, wall.get())

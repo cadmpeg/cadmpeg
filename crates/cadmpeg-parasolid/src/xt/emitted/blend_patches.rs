@@ -232,12 +232,10 @@ mod tests {
             spanned(&[1.0, 2.0, 4.0], Some(10.0)),
             Some(([11.0, 14.0], false))
         );
-        // The stretch runs over the seam.
         assert_eq!(
             spanned(&[9.0, 1.0, 0.0], Some(10.0)),
             Some(([9.0, 11.0], false))
         );
-        // More than half of the turn.
         assert_eq!(
             spanned(&[0.0, 2.0, 4.0, 6.0], Some(10.0)),
             Some(([10.0, 16.0], false))

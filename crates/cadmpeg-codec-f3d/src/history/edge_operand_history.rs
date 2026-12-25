@@ -580,7 +580,6 @@ pub(super) fn bind_historical_edge_operand<'a>(
             let mut boundaries = FaceBoundaryArena::default();
             let reading =
                 bind_edge_operand_transition(&mut attempt, transition, caches, &mut boundaries)?;
-            // An assumed name leaves the edge to a proof from the plain faces.
             if reading != EdgeReading::FirstNamed
                 && crate::design::edge_resolve::resolved_edge_operand(&attempt).is_some()
             {
@@ -727,11 +726,6 @@ fn bind_edge_operand_transition<'a>(
         .iter()
         .map(|&edge| edge_contexts.context(edge))
         .collect::<Vec<_>>();
-    // Contexts whose persistent names join their Design references as a
-    // union, and contexts whose names select the faces common to all their
-    // Design references.
-    // Each set interns its boundaries apart; a boundary that no retained
-    // context names leaves the arena.
     let mut reference_contexts = Vec::new();
     let mut common_reference_contexts = Vec::new();
     let mut union_boundaries = FaceBoundaryArena::default();
@@ -869,8 +863,6 @@ fn bind_edge_operand_transition<'a>(
                 | crate::design::DesignFeatureFamily::Chamfer
         )
     );
-    // A treatment deletes the edges that it takes, and an edge flange or a hem
-    // can keep its edge as an updated one.
     let clause_candidates = if is_treatment {
         operand.transition_deleted_edge_slots.clone()
     } else if matches!(
@@ -889,10 +881,6 @@ fn bind_edge_operand_transition<'a>(
     } else {
         Vec::new()
     };
-    // The clauses read each prefix reference as the faces that every Design
-    // reference of each of its names joins, then as the faces that all its
-    // names join, then as the faces that any of its names joins.
-    // An edge flange or a hem reads a recipe with endpoint clauses only.
     if !clause_candidates.is_empty() && (is_treatment || operand.recipe_structure.is_some()) {
         let any_name = crate::records::dimensions::reference_lanes(&operand.recipe_references)
             .into_iter()
@@ -924,8 +912,6 @@ fn bind_edge_operand_transition<'a>(
             );
             (!edges.is_empty()).then_some((reading, edges))
         });
-        // Several edges are the candidates of a treatment member. A member of
-        // an edge flange or a hem then takes the readings below.
         if let Some((reading, edges)) = bound.filter(|(_, edges)| is_treatment || edges.len() == 1)
         {
             if let [edge] = edges[..] {
@@ -952,9 +938,6 @@ fn bind_edge_operand_transition<'a>(
             });
         }
     }
-    // For a Fillet or Chamfer, the faces that carry every Design reference of
-    // each name take precedence when they select an edge that the treatment
-    // transition deletes; otherwise the union of the references applies.
     operand.resolved_edge_slot = is_treatment
         .then(|| {
             side_one_common_edge(
@@ -1353,7 +1336,6 @@ fn bind_terminal_surface_extend_edge<'a>(
     let Some((state_id, topology, edge)) = matched else {
         return Ok(EdgeReading::Plain);
     };
-    // Operands of one group are compared by the number of their terminal state.
     if terminal_topologies
         .iter()
         .filter(|(other, _)| *other == state_id)
@@ -1552,7 +1534,6 @@ fn resolve_swept_edge_in_topology<'a>(
                 edge_contexts,
             )
         } else {
-            // The faces of the first side can still select one of the edges.
             own_edge.filter(|_| {
                 crate::design::edge_resolve::resolved_edge_operand(operand)
                     .is_none_or(|edge| !own_edges.contains(&edge))
@@ -1624,7 +1605,6 @@ pub(super) fn unique_open_boundary_recipe_edge(
         Some(edges)
     };
     let own = super::own_edge::first_operand(references);
-    // A negative Design reference marks what a feature changed and names nothing.
     let named = own
         .iter()
         .filter(|reference| reference.design_reference >= 0)

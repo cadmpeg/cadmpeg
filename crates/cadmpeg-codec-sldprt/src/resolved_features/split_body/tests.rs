@@ -249,8 +249,6 @@ fn a_tag_pair_that_opens_no_complete_document_is_unread() {
 
 #[test]
 fn a_lane_whose_other_stream_declares_the_document_reads_the_pair_form() {
-    // The configuration's other stream declared `moExtObject_c`; this lane
-    // writes its documents with class tags only.
     let mut bytes = tagged_document(OTHER_PATH);
     bytes.extend(record());
     with_context(&bytes, &DecodePolicy::desktop(), |ctx| {

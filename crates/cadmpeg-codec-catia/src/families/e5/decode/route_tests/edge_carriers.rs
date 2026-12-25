@@ -253,8 +253,6 @@ fn a_first_facet_outside_the_result_supplies_its_exact_curve() {
 
 #[test]
 fn one_of_two_co_facets_supplies_the_curve_of_a_first_facet_outside_the_result() {
-    // The first facet has no carrier. The cylinder states the rim as a chart
-    // spline, and the plane states it as a circle.
     for (map_accuracy, exact) in [(1.0e-3, true), (1.0e-2, false)] {
         let (mut topology, carriers) = quarter_rim(map_accuracy);
         let E5EdgeSupport::Read(support) = topology.curve_supports.get_mut(&300).expect("support")
@@ -454,7 +452,6 @@ fn a_refused_plan_states_each_refused_lane_once() {
         assert_eq!(refused.faces, HashSet::from([1]));
         assert_eq!(refused.refusal.note_count(), 1);
     });
-    // The carrier of the face goes, and the rim of the plane places the edge.
     let bounds = |parameter, code| crate::families::e5::graph::E5Bounds {
         entries: vec![crate::families::e5::graph::E5BoundEntry {
             representation: 21,

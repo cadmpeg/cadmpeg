@@ -76,10 +76,6 @@ const EXPECTED_FORMATS: &[&str] = &[
     "usd",
 ];
 
-// ---------------------------------------------------------------------------
-// Schema
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayoutFile {
@@ -531,10 +527,6 @@ struct NotApplicable {
     anchor: String,
 }
 
-// ---------------------------------------------------------------------------
-// Type widths
-// ---------------------------------------------------------------------------
-
 /// A builtin type's extent.
 #[derive(Debug, Clone, Copy)]
 enum Builtin {
@@ -551,7 +543,6 @@ fn builtin_width(ty: &str) -> Option<Builtin> {
         "u24" => fixed(3),
         "u32" | "i32" | "f32" => fixed(4),
         "u64" | "i64" | "f64" => fixed(8),
-        // Variable-length: legal in `slot` records, rejected in `byte` records.
         "cstring" | "lp_ascii" | "lp_utf16" | "token_stream" | "subrecord" | "array" | "text" => {
             Some(Builtin::Variable)
         }
@@ -595,10 +586,6 @@ fn is_multibyte_scalar(ty: &str) -> bool {
         "u16" | "i16" | "u24" | "u32" | "i32" | "f32" | "u64" | "i64" | "f64"
     )
 }
-
-// ---------------------------------------------------------------------------
-// Specification anchors
-// ---------------------------------------------------------------------------
 
 /// Collapse whitespace so an anchor matches across markdown table padding and
 /// hard-wrapped prose.
@@ -646,10 +633,6 @@ fn section_bodies(markdown: &str) -> BTreeMap<String, String> {
     }
     bodies
 }
-
-// ---------------------------------------------------------------------------
-// Validation
-// ---------------------------------------------------------------------------
 
 struct Context {
     code_files: BTreeMap<String, std::io::Result<String>>,
@@ -758,7 +741,6 @@ fn validate(ctx: &mut Context, path: &Path, file: &LayoutFile) -> Vec<String> {
         );
     }
 
-    // Composite type declarations.
     let mut custom: BTreeMap<String, u64> = BTreeMap::new();
     for decl in &file.types {
         if builtin_width(&decl.name).is_some() {
@@ -806,7 +788,6 @@ fn validate(ctx: &mut Context, path: &Path, file: &LayoutFile) -> Vec<String> {
         }
     }
 
-    // Token inventories.
     let mut seen_tags = BTreeSet::new();
     let mut seen_token_consts = BTreeSet::new();
     for token in &file.tokens {
@@ -957,7 +938,6 @@ fn validate(ctx: &mut Context, path: &Path, file: &LayoutFile) -> Vec<String> {
                 }
             }
 
-            // Endianness: field override, then record, then file default.
             if is_multibyte_scalar(&field.ty) {
                 let resolved = field
                     .endianness
@@ -1255,9 +1235,6 @@ fn reconcile(
         }
     }
 }
-
-// Tests
-// ---------------------------------------------------------------------------
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

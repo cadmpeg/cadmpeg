@@ -260,7 +260,6 @@ impl<'a> Value<'a> {
                 code_page_text,
             });
         }
-        // Each element takes bytes, so the window bounds the loop.
         for _ in 0..len {
             let type_code = if element == VT_VARIANT {
                 ValueHeader::read_padded(cursor)?.type_code
@@ -279,7 +278,6 @@ impl<'a> Value<'a> {
                     form,
                     Form::CodePageText | Form::UnicodeText | Form::Binary | Form::Clipboard
                 );
-            // The section can end without the padding of its last value.
             if padded
                 && take_padding(cursor).is_ok_and(|padding| padding.iter().any(|byte| *byte != 0))
             {
@@ -339,8 +337,6 @@ impl<'a> StoredText<'a> {
     #[must_use]
     pub fn decoded_bound(&self) -> Option<u64> {
         let units = u64_from_index(self.view.window().len() / unit_width(self.code_page));
-        // A code unit of 16 bits gives at most three bytes, and a byte of a
-        // code page one character of at most three.
         units.checked_mul(if self.code_page == 65001 { 1 } else { 3 })
     }
 

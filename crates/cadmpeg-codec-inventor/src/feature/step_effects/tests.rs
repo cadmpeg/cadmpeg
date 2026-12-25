@@ -131,8 +131,6 @@ fn body_insert_with_part_solid_key_makes_a_part_solid() {
         decide_record_level(&steps, &keys(&[7])),
         Some(StepEffect::MakesOrRemovesPartSolid)
     );
-    // The same body record with a key no part-solid link states is not a
-    // part solid.
     assert_eq!(decide_record_level(&steps, &keys(&[8])), None);
 }
 
@@ -148,8 +146,6 @@ fn body_delete_with_part_solid_key_removes_a_part_solid() {
 
 #[test]
 fn body_update_is_neither_made_nor_removed() {
-    // An update that changes a payload field is not attribute-only, and the
-    // body check looks at insertions and deletions alone.
     let before = body(7, -1);
     let after = body(8, -1);
     let steps = vec![update(3, Some(&before), Some(&after))];
@@ -224,8 +220,6 @@ fn a_step_effect_walk_over_its_work_cap_leaves_the_feature_unclassified() {
         Binding, Chain, Closed, FeatureHistoryState, StateIndex, StateRef,
     };
 
-    // Three states, newest first in stream order, with no changes: the version
-    // map stays the identity of the one active slot, a part-solid body.
     let state = |id: i64, previous: Option<i64>, next: Option<i64>| -> DeltaStateView<'static> {
         DeltaStateView {
             state_id: id,
@@ -275,12 +269,9 @@ fn a_step_effect_walk_over_its_work_cap_leaves_the_feature_unclassified() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
 
-    // A cap that pays for the reach of the state after the step and for the
-    // version map of the state before it, but not for that state's reach.
     let effect = super::classify(&ctx, &closed, &records, &part_keys, 3).expect("classify");
     assert_eq!(effect.get(feature), None);
 
-    // A cap that pays for both reaches classifies the step.
     let effect = super::classify(&ctx, &closed, &records, &part_keys, 64).expect("classify");
     assert_eq!(effect.get(feature), Some(&StepEffect::NoPartSolidTouched));
 }

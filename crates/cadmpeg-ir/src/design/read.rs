@@ -85,7 +85,6 @@ pub(super) fn within_state_chain(depth: u64) -> Result<(), String> {
     if depth <= limit {
         return Ok(());
     }
-    // The refusal states the first state past the ceiling.
     let refusal = super::state_chain::refusal(limit, 1);
     session.refusal.get_or_insert(refusal);
     SESSION.set(session);

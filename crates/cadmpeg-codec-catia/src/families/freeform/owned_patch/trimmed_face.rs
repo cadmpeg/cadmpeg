@@ -615,7 +615,6 @@ where
             _ => return None,
         };
         let range = wrapper_range.unwrap_or(pcurve_range);
-        // The neutral line runs from 0 to 1 over the stored range of the line.
         let curve_parameter = |t: f64| match &pcurve {
             PcurveGeometry::Line(_) => (t - pcurve_range[0]) / (pcurve_range[1] - pcurve_range[0]),
             _ => t,
@@ -2555,7 +2554,6 @@ impl Outline {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), [_, v]| {
                 (low.min(*v), high.max(*v))
             });
-        // A segment above or below each hole point crosses no ray.
         let crossed = outer
             .iter()
             .zip(outer.iter().cycle().skip(1))
@@ -3399,9 +3397,6 @@ fn fit_ring(
                 [(1, entry), (0, exit)]
             } {
                 if !joint_matches_station(trim, endpoint, parameter, site) {
-                    // A range-derived endpoint need not be the split vertex on
-                    // a reflected circle. Require an independently established
-                    // native vertex; an explicit primary station still governs.
                     if !reflected || trim.primary_stations[endpoint].is_some() {
                         return None;
                     }
@@ -3436,7 +3431,6 @@ fn fit_ring(
             for t in [entry, exit] {
                 let bounded = t.clamp(trim.range[0], trim.range[1]);
                 let [du, dv] = delta(carrier.point(trim.uv(t)?), carrier.point(trim.uv(bounded)?));
-                // Use unwrapped arc length so an extra turn cannot hide a gap.
                 if (du * cylinder.radius().get()).hypot(dv) > GAP_MM {
                     return None;
                 }
@@ -3858,12 +3852,10 @@ mod tests {
     #[test]
     fn uncompressed_edge_node_and_ring_tail_decode() {
         use super::uncompressed_edge_node;
-        // Uncompressed 4-ref 0x5e edge node.
         let edge_refs =
             uncompressed_edge_node(&[0x05, 0x09, 0x03, 0x07, 0x01]).expect("uncompressed 0x5e");
         assert_eq!(edge_refs.map(|r| r.value), [1, 2, 0, 1]);
 
-        // Uncompressed 0x62 ring tail (unbounded & bounded).
         assert_eq!(
             ring_tail(&[0x84, 0x41, 0x00, 0x00, 0x00, 0x00], 4, false),
             Some(RingTail::Unbounded)
@@ -3909,7 +3901,6 @@ mod tests {
             assert_eq!(line.ends, expected);
             assert_eq!(line.range, [-4.0, 4.0]);
             assert_eq!(line.alternative, Some(reversed));
-            // Bounds that hold only the reversed reading select it.
             let line = LineTrim::axial([5.0, 5.0], axis, [0.0, 4.0], [0.0, 5.0]);
             assert_eq!(line.ends[1][axis], 1.0);
             assert_eq!(line.alternative.map(|ends| ends[1][axis]), Some(9.0));

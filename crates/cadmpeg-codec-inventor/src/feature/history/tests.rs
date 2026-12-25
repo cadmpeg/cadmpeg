@@ -654,7 +654,6 @@ fn history_places_work_axes_points_and_coordinate_systems_with_their_holders() {
     assert_eq!(placement(67).holder, WorkGeometryHolder::CoordinateSystem);
     assert_eq!(placement(60).kind, HistoryNodeKind::WorkFrame);
     assert_eq!(placement(60).holder, WorkGeometryHolder::User);
-    // The origin folder and the coordinate system records take no position.
     assert!(history.placement(41).is_none());
 }
 
@@ -663,7 +662,6 @@ fn a_work_axis_listed_in_a_work_plane_label_precedes_the_plane() {
     use crate::feature::work_plane::tests::work_plane;
     let (mut inventory, sketches) = work_geometry_inventory();
     let folder = ClassId::try_from("0".repeat(32)).expect("class");
-    // User plane 70 is built from user axis 71; the root lists only the plane.
     inventory.labels[0] = label(100, 0, "", folder, &[70, 1, 2, 3, 4, 5, 6]);
     inventory
         .labels
@@ -694,8 +692,6 @@ fn origin_membership_wins_wherever_else_a_label_lists_the_item() {
     use crate::feature::work_plane::tests::work_plane;
     let (mut inventory, sketches) = work_geometry_inventory();
     let folder = ClassId::try_from("0".repeat(32)).expect("class");
-    // User plane 72 lists origin plane 40 as the plane it is built from, and
-    // the root lists the user plane before the origin folder.
     inventory.labels[0] = label(100, 0, "", folder, &[72, 41, 1, 2, 3, 4, 5, 6]);
     inventory
         .labels

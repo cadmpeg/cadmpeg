@@ -183,8 +183,6 @@ pub(in crate::feature) fn selected(
         let Some(owner) = owners.keys().min().copied() else {
             continue;
         };
-        // The lowest-index owner supplies the baseline and the emitted
-        // geometry, whatever the order in which the owners were matched.
         let mut ordered = owners.keys().copied().collect::<Vec<_>>();
         ordered.sort_unstable();
         let mut geometry = None::<super::geometry::EdgeGeometry>;

@@ -145,7 +145,6 @@ fn a_line_and_a_curved_segment_close_one_loop() {
     };
     assert_near(start.get(), [2000.0, 3000.0]);
     assert_near(end.get(), [3000.0, 3000.0]);
-    // One knot at each point, at its chord length from the first.
     let mut length = 0.0;
     let mut lengths = vec![0.0];
     for pair in BOW.windows(2) {
@@ -158,7 +157,6 @@ fn a_line_and_a_curved_segment_close_one_loop() {
         let (point, _) = evaluate(curve, at);
         assert_near(point, [1000.0 * (x + 2.0), 1000.0 * (y + 3.0)]);
     }
-    // The ends have no curvature, and the middle of the bow has.
     for at in [0.0, length] {
         let (_, second) = evaluate(curve, at);
         assert!(second[0].hypot(second[1]) <= 1.0e-12, "{second:?}");
@@ -190,8 +188,6 @@ fn a_letter_with_a_hole_keeps_two_loops_in_stored_order() {
 
 #[test]
 fn a_turned_character_moves_its_stored_points_without_turning_them() {
-    // The points of a character whose baseline runs along +y are stored
-    // turned: a character moves them and its normal does not.
     let turned = [[0.0, 0.0], [0.0, 1.0]];
     let back = [[0.0, 1.0], [-1.0, 0.5], [0.0, 0.0]];
     let text = text(

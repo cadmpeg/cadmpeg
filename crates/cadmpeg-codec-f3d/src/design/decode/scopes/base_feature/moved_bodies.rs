@@ -37,7 +37,6 @@ pub(super) fn read(
     for _ in 0..owner.body_count {
         moved.push(moved_body(bytes, &mut view)?);
     }
-    // One removal scope for each moved body, then a counted record run.
     if count(&mut view)? != owner.body_count {
         return None;
     }

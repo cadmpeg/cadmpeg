@@ -115,8 +115,6 @@ fn exact_hem_operation(
     references: &[u32],
     has_kind: &impl Fn(u32, &str) -> bool,
 ) -> Option<DesignHemOperation> {
-    // The header shift is recovered by agreement, so a frame that reads under
-    // both shifts is refused.
     let mut resolved = SHEET_METAL_HEADER_SHIFTS.into_iter().filter_map(|shift| {
         let mut view = frame;
         view.skip(OPERATION.checked_add(shift)?)?;
@@ -272,7 +270,6 @@ fn operation(
         return None;
     }
     let edge_group = unclaimed.required(&mut view)?;
-    // The scope's LP-UTF16 UUID and three zero bytes close the frame.
     if view.remaining() != CLOSING_UUID_LEN {
         return None;
     }

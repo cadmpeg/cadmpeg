@@ -107,7 +107,6 @@ fn point_group(class: u8, payload: Vec<u8>) -> Vec<(u8, Vec<u8>)> {
 fn a_tagged_point_lies_in_the_chart_of_its_surface() {
     let records = point_group(0x04, joined(&[back(5)], &[4.0, 5.0]));
     near(point(element(&addressed(&records), 2)), [1.0, 6.0, 8.0]);
-    // A tag that names no group, and a name of no record.
     assert_eq!(element(&addressed(&records), 3), None);
     assert_eq!(element(&addressed(&records), 40), None);
 }

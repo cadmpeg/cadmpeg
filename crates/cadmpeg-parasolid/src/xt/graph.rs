@@ -76,7 +76,6 @@ pub fn pair_stream_indices(
     eligible_deltas: Option<&BTreeSet<usize>>,
 ) -> BTreeMap<usize, Vec<usize>> {
     let mut pairs = BTreeMap::<usize, Vec<usize>>::new();
-    // The latest partition seen so far for each schema is the nearest preceding one.
     let mut latest_partition = BTreeMap::new();
     for (ordinal, stream) in streams.iter().enumerate() {
         if stream.kind == XtKind::Partition {

@@ -454,8 +454,6 @@ fn planar_solid_orientation_is_translation_and_scale_invariant() {
             true,
         )
         .unwrap();
-        // The sign owner consumes the oriented vertex rings; other writer fields
-        // do not enter this calculation.
         for vertex in &mut model.vertices {
             vertex.point = Point3::new(
                 2.0 * scale * vertex.point.x + translation,

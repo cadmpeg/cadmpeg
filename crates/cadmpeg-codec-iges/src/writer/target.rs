@@ -52,7 +52,6 @@ fn replayed_body(token: NativeToken, input: EncodeInput<'_>, bytes: Vec<u8>) -> 
     super::body(
         bytes,
         WritePath::VerbatimReplay,
-        // Replay runs only while the document digest matches its decode baseline.
         ArenaCoverage::Complete,
         native,
         carried_source_losses(input.fidelity, &WritePath::VerbatimReplay),

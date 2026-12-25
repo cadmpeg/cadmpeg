@@ -710,7 +710,6 @@ fn sketch_frame_translation_requires_representable_grid_cells() {
         }
     }
 
-    // The negative endpoint is representable; positive 2^63 is outside i64.
     let boundary = 2.0_f64.powi(63);
     assert_eq!(
         sketch_frame_marker_transform(&sketch(boundary, aligned), 1.0)

@@ -58,7 +58,6 @@ fn continuation_distinguishes_absent_79_and_87_byte_forms() {
             assert_eq!(row.raw_control, control);
             assert_eq!(row.reference_scalar_repeat_bits, repeated);
             assert_eq!(row.scalar_jet, ScalarJet::Absent);
-            // Mismatched inside flag keeps consistent limits.
             bytes[tail + 59] = 1 - inside;
             assert_eq!(decode(&bytes).len(), 1);
             bytes[tail + 59] = inside;

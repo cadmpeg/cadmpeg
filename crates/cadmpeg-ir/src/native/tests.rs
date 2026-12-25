@@ -236,8 +236,6 @@ fn typed_native_read_errors_identify_the_arena_and_stored_record() {
         .unwrap();
     let document: crate::CadIr = json::from_value(json::to_value(document).unwrap()).unwrap();
     let namespace = document.native.namespace_any("future").unwrap();
-    // The iterator borrows the stored arena key, so a temporary lookup name
-    // does not have to survive the iterator.
     let mut records = namespace.arena_iter_as::<Record>(&String::from("records"));
     let record = records.next().unwrap().unwrap();
     assert_eq!(record.id.as_str(), first);
@@ -498,8 +496,6 @@ fn a_field_nested_past_the_native_bound_never_enters_a_record() {
     assert_eq!(offered.as_str(), id);
     assert_eq!(field, "nested");
 
-    // The wire reader builds through the same constructor, so a document
-    // handed in as a value tree cannot state a deeper field either.
     let wire = cadmpeg_core::json!({"id": id, "nested": refused});
     let error = json::from_value::<NativeRecord>(wire).unwrap_err();
     assert!(
@@ -770,8 +766,6 @@ fn from_typed_matches_value_tree_canonical_text() {
         none_at_all: None,
     };
 
-    // The oracle is the replaced route itself: a `Value` tree flattened
-    // behind a leading string `id`.
     let serde_json::Value::Object(mut fields) = json::to_value(&record).unwrap() else {
         panic!("record serializes as an object");
     };

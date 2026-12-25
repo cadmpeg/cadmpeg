@@ -405,7 +405,6 @@ mod tests {
         let slots: std::collections::BTreeSet<u64> = (0..COUNT)
             .map(|index| hasher.hash_one(format!("test:model:curve#D{index}").as_str()) & 0x1fff)
             .collect();
-        // 4096 keys over 8192 slots fill about 3200 when the hash is uniform.
         assert!(slots.len() > 3000, "{} distinct slots", slots.len());
     }
 

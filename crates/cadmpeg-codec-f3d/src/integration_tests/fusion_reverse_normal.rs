@@ -124,8 +124,6 @@ fn assert_reverse_selects_revolve_bodies(
 
 #[test]
 fn a_reverse_normal_of_one_revolved_body_selects_that_body() {
-    // Fusion: Revolve1 of a closed rectangle as a surface body, then Reverse
-    // Normal1 of Body1. One surface body of four faces.
     let bytes = include_bytes!("../../../../corpus/f3d/reverse_normal_revolve.f3d");
     let decoded = decoded(bytes);
     assert_reverse_selects_revolve_bodies(&decoded, bytes, 1);
@@ -133,8 +131,6 @@ fn a_reverse_normal_of_one_revolved_body_selects_that_body() {
 
 #[test]
 fn a_reverse_normal_of_two_revolved_bodies_selects_both_bodies() {
-    // Fusion: Revolve1 and Revolve2 each make one surface body, then Reverse
-    // Normal1 of Body1 and Body2. Two surface bodies of eight faces.
     let bytes = include_bytes!("../../../../corpus/f3d/reverse_normal_two_revolves.f3d");
     let decoded = decoded(bytes);
     assert_reverse_selects_revolve_bodies(&decoded, bytes, 2);
@@ -215,8 +211,6 @@ fn each_linked_scope_of_a_two_component_reverse_normal_reverses_its_own_body() {
     let (ir, inferred) = decoded_with_inferred_history(include_bytes!(
         "../../../../corpus/f3d/reverse_normal_two_components.f3d"
     ));
-    // Both histories store the state pair of the two scopes. The body link of
-    // each recipe names a body of the history of its candidate faces.
     assert!(!inferred);
     let linked = ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
@@ -268,8 +262,6 @@ fn each_linked_scope_of_a_two_component_reverse_normal_reverses_its_own_body() {
 
 #[test]
 fn each_component_of_a_linked_reverse_normal_reverses_its_own_bodies() {
-    // Two bodies in the first component and one in the second; three
-    // components with one body each.
     for (bytes, counts) in [
         (
             &include_bytes!("../../../../corpus/f3d/reverse_normal_two_plus_one.f3d")[..],

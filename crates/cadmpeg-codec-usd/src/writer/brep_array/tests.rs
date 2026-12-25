@@ -155,7 +155,6 @@ fn preparation_finishes_the_body_that_reaches_the_face_target() {
     };
     crate::test_support::with_context(&[], |ctx| {
         let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0).unwrap();
-        // The face target counts both export and fallback faces.
         assert_eq!(writer.mesh_ahead(&[q(sphere), q(sphere), q(cube)], 2), 2);
         assert_eq!(
             writer.mesh_ahead(&[q(cube), q(sphere), q(cube), q(sphere)], 7),

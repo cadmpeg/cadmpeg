@@ -157,7 +157,6 @@ fn a_definition_without_an_identifier_is_named_by_its_bound_owner_or_its_offset(
         }),
         ["creo:featdefs:sketch#40", "creo:model:sketch#40"]
     );
-    // An owner that names no definition leaves the definition without a number.
     assert_eq!(
         names(DefinitionIdentity::Parsed {
             schema_id: None,

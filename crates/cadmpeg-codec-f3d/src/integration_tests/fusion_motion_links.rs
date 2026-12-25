@@ -88,7 +88,6 @@ fn a_reversed_motion_link_of_two_revolute_joints_is_a_gear_with_a_negative_ratio
             ("Revolute 2", JointMotion::Revolute { .. }),
         ]
     ));
-    // The two values of the link stay bound to their parameters.
     assert_eq!(binds_an_angle(ir, link, "d9"), Some(true));
     assert_eq!(binds_an_angle(ir, link, "d10"), Some(true));
     let mut losses = result.report().losses.iter();

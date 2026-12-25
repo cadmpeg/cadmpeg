@@ -969,8 +969,6 @@ fn close_boundary(
         let pair = joins[index]
             .as_ref()
             .ok_or("the directed sketch-region boundary is open at an untrimmed edge")?;
-        // The lower join lies at `a` and the upper at `b`; a walk leaves an edge at `b`
-        // unless the edge is reversed.
         let at_b = (edge.side >= 0) == leaving;
         let (join, point) = if at_b {
             (&pair[1], edge.b)
@@ -988,7 +986,6 @@ fn close_boundary(
             .entity(&id("entity", &format!("{native}/{name}")))
             .filter(|entity| !entity.construction)
     };
-    // Each solution is the closing segments, in walk order, each as (curve, from, to).
     let mut solutions: Vec<Vec<ClosingSegment>> = Vec::new();
     for first_name in &end_join.curves {
         let Some(first_curve) = curve(first_name) else {
@@ -1084,7 +1081,6 @@ fn close_boundary(
             if closing.iter().any(|own| own.id == entity.id) {
                 continue;
             }
-            // A point, a text or a curve without a resolved parameter range has no edge to cross.
             let Ok(mut other) = Edge::new(entity.id.clone(), &entity.wire(&solved.id)) else {
                 continue;
             };
@@ -1352,7 +1348,6 @@ fn conic_enters(
         for [x, y] in contacts {
             let [u, v] = conic.normalize([x - conic.center[0], y - conic.center[1]]);
             let offset = (v.atan2(u) - from).rem_euclid(std::f64::consts::TAU);
-            // A contact at an end of the conic can fall just outside its range.
             if offset < span {
                 cuts.push(offset);
             }

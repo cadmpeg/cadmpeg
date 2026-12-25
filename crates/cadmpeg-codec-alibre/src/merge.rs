@@ -47,9 +47,6 @@ impl Keyed<'_> {
         }
         let scope_end = rest.find(':').unwrap_or(rest.len());
         Some(match rest[..scope_end].split_once('@') {
-            // A record of a file that this component places: the key of that
-            // file grows by this component's key, and so does the key of the
-            // file's own `File` definition.
             Some((qualifier, scope)) => {
                 let tail = &rest[scope_end..];
                 let tail = match tail.strip_prefix(FILE_KIND) {
@@ -61,8 +58,6 @@ impl Keyed<'_> {
                 format!("{FORMAT}:{key}/{qualifier}@{scope}{tail}")
             }
             None => match rest.strip_prefix(FILE_DEFINITION) {
-                // The `File` definition of a file that this component places
-                // is a record of this component.
                 Some(nested) => format!("{FORMAT}:{key}@{FILE_DEFINITION}{key}/{nested}"),
                 None => format!("{FORMAT}:{key}@{rest}"),
             },
@@ -216,7 +211,6 @@ mod tests {
 
     #[test]
     fn a_file_that_a_subassembly_places_is_keyed_below_it() {
-        // In the subassembly's own decode, the file it places is `m0`.
         assert_eq!(
             keyed("m1").rescope("alibre:m0@brep:entity#0").as_deref(),
             Some("alibre:m1/m0@brep:entity#0")

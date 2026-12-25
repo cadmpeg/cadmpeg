@@ -1627,9 +1627,7 @@ fn a_partial_turn_reads_back_about_its_axis() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::units::UnitVector3;
-    // The writer states the turn against the sketch normal as a negative angle.
     let written = generate(&partial_revolve_ir());
-    // A construction line across the axis is no part of the profile.
     let mut constructed = written.clone();
     let sketch = &mut constructed["features"][0]["sketch"];
     let points = sketch["points"].as_array_mut().unwrap();

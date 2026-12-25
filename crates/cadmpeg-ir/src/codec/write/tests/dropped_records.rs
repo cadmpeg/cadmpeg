@@ -642,7 +642,6 @@ fn borrowed_annotations_skips_clone_only_when_ir_is_unchanged() {
     assert!(unchanged_plan.annotations_unchanged());
     assert!(unchanged_plan.annotations().is_none());
 
-    // Put points out of id order so canonical_form clones and rewrites the document.
     ir.geometry.points.swap(0, 1);
     let changed_plan = CadirEncoder
         .plan(EncodeInput::new(&ir, Some(&fidelity)).with_borrowed_annotations())

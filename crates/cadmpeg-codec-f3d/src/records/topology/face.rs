@@ -1025,7 +1025,6 @@ pub(crate) fn prefix_operand_ordinals(references: &[DesignRecipeReference]) -> O
     #[cfg(test)]
     PREFIX_NUMBERING_COUNT.set(PREFIX_NUMBERING_COUNT.get() + 1);
     field_ordinals(references.iter().map(|reference| {
-        // The names of one counted operand share its ordinal.
         let field = reference.operand_offset.map_or(
             (reference.selector_offset, reference.token_offset),
             |offset| (offset, offset),

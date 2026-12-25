@@ -276,7 +276,6 @@ impl<'a> Looks<'a> {
         ir: &mut CadIr,
         annotations: &mut AnnotationBuilder,
     ) -> Result<Option<LossNote>, CodecError> {
-        // The schema names are this decoder's own, not the document's.
         for appearance_id in self.records.keys() {
             annotations.field_exactness(
                 &Identity::new(appearance_id.clone()).map_err(malformed)?,

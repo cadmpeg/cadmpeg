@@ -190,11 +190,8 @@ fn a_catalogue_record_that_writes_its_close_does_not_end_after_its_two_strings()
 
 #[test]
 fn a_named_object_ends_a_record_after_its_two_strings() {
-    // The first node word names no class, and the second names the name object.
     assert!(close_absent_from(&named_object(0x8002, 0x8001)).0);
-    // Neither node word names the name object.
     assert!(!close_absent_from(&named_object(0x8002, 0x8003)).0);
-    // The first node word carries no class tag.
     assert!(!close_absent_from(&named_object(0x0002, 0x8001)).0);
 }
 
@@ -328,13 +325,10 @@ fn a_record_end_without_its_word_is_bytes_of_zero_and_one_before_the_next_object
 
 #[test]
 fn a_record_end_without_its_word_refuses_a_far_object_another_byte_and_a_missing_object() {
-    // The next object stands farther than the record's lead can reach.
     let far = record_lead(&[0; 64], &[1, 128]);
     assert!(record_end_from(&far).is_err());
-    // A byte above one does not end a record.
     let other = record_lead(&[0, 0, 2, 0], &[1, 128]);
     assert!(record_end_from(&other).is_err());
-    // Nothing follows the record's f64.
     assert!(record_end_from(&[]).is_err());
 }
 
@@ -631,7 +625,6 @@ fn an_instance_list_can_hold_u32_one_in_its_zero_bytes_after_either_word() {
         assert_eq!(read.map(|keys| keys.len()).ok(), Some(4), "{word}");
         assert_eq!(end, bytes.len());
     }
-    // Only words `0` and `2` open a list.
     assert!(instances_from(&instance_list(1, &[9], &[0; 52])).0.is_err());
 }
 
@@ -653,7 +646,6 @@ fn a_thread_pitch_and_u32_one_can_close_the_record() {
             assert_eq!(pitch_end(&bytes), lead + 12, "{lead} {word}");
         }
     }
-    // No pitch: a value of a metre or more, or another word after it.
     let mut long = 1.5_f64.to_le_bytes().to_vec();
     long.extend_from_slice(&1_u32.to_le_bytes());
     assert_eq!(pitch_end(&long), 0);
@@ -684,7 +676,6 @@ fn bytes_of_zero_and_one_after_a_pitch_need_no_word_alignment() {
 
 #[test]
 fn a_zero_suffix_ends_before_the_tag_that_a_nested_object_follows() {
-    // `00 8c` reads as a tag of class 0xc00; `8c 81` is the sketch feature and `04 80` its name.
     let mut bytes = vec![0; 8];
     bytes.extend_from_slice(&[0x8c, 0x81, 0x04, 0x80, 0xff, 0xfe, 0xff, 0]);
     let known = HashMap::from([

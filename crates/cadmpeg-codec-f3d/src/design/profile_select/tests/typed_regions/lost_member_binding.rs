@@ -76,8 +76,6 @@ fn regions(profiles: &[u32]) -> ProfileRef {
 
 #[test]
 fn a_lost_member_joins_the_complete_group_before_the_live_members() {
-    // Both members name Sketch curves: the complete group resolves and keeps
-    // the lost member, which carries its note.
     let mut selections = [
         loop_selection(10, 0, &[11], true),
         loop_selection(11, 1, &[12], true),
@@ -85,12 +83,9 @@ fn a_lost_member_joins_the_complete_group_before_the_live_members() {
     selections[1].lost_reference_records = vec![120];
     assert_eq!(bind(&selections), (regions(&[0, 1]), 1));
 
-    // The lost member names an absent curve: the live member alone resolves.
     selections[1].groups[0].region[0].entries[0].primary_id = 99;
     assert_eq!(bind(&selections), (regions(&[0]), 1));
 
-    // Every member is lost and names an absent curve: the profile stays
-    // native, and each member carries its note.
     selections[0].groups[0].region[0].entries[0].primary_id = 98;
     selections[0].lost_reference_records = vec![121];
     let (profile, lost) = bind(&selections);
@@ -100,8 +95,6 @@ fn a_lost_member_joins_the_complete_group_before_the_live_members() {
     ));
     assert_eq!(lost, 2);
 
-    // A live member that does not resolve leaves the profile native, and the
-    // lost member still carries its note.
     selections[0].lost_reference_records.clear();
     let (profile, lost) = bind(&selections);
     assert!(matches!(

@@ -237,7 +237,6 @@ fn with_pocket_on_flat(file: &str, base: &str) -> Vec<u8> {
             assert_eq!(text.matches(from).count(), 1, "{from}");
             text = text.replace(from, &to);
         }
-        // The dependency records precede the objects and have their order.
         let first = text.find("<Object type=").expect("Object");
         text.insert_str(
             first,

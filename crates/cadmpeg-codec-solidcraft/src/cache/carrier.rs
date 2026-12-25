@@ -86,9 +86,6 @@ fn angle(offset: V3, reference: V3, transverse: V3, radii: [f64; 2]) -> f64 {
     }
 }
 
-// ---------------------------------------------------------------------------
-// NURBS evaluation.
-
 /// The point of a homogeneous row.
 fn projected([x, y, z, weight]: [f64; 4]) -> Option<V3> {
     (weight != 0.0).then(|| [x / weight, y / weight, z / weight])
@@ -148,9 +145,6 @@ fn surface_normal(surface: &Surface, [u, v]: [f64; 2], steps: [f64; 2]) -> Optio
     Some((at(u, v)?, cross(du, dv)))
 }
 
-// ---------------------------------------------------------------------------
-// Curves.
-
 /// The neutral carrier of an edge.
 pub(super) struct CurveCarrier {
     /// The carrier.
@@ -193,8 +187,6 @@ fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
                 return Err("a polyline has fewer than two points");
             }
             let mut knots = Vec::with_capacity(count + 2);
-            // Segment i spans [i, i + 1]: a degree-one knot vector clamped
-            // at 0 and at count - 1.
             knots.push(0.0);
             let mut knot = 0.0;
             for _ in 0..count {
@@ -258,8 +250,6 @@ pub(super) fn edge_carrier(
                 return Ok(carrier(SolvedCurveGeometry::Circle(circle), edge.interval));
             }
             let middle = middle().ok_or("a circle's NURBS form does not evaluate")?;
-            // The reference direction runs to the start vertex, so the edge
-            // starts at angle zero.
             let reference =
                 unit(sub(ends[0], frame.origin)).ok_or("a circle edge starts at its centre")?;
             let plane = Turn {
@@ -306,7 +296,6 @@ pub(super) fn edge_carrier(
             let (axis, sweep) = plane
                 .through(start, middle, ends[1], closed)
                 .ok_or("an ellipse edge's middle point is off its plane")?;
-            // About a reversed axis the angles run the other way.
             let start = angle(sub(ends[0], frame.origin), major, cross(axis, major), radii);
             let ellipse = EllipseCurve::try_new(
                 point(frame.origin),
@@ -371,15 +360,10 @@ impl Turn {
         if middle_turn > 0.0 && middle_turn < end_turn {
             return Some((axis, end_turn));
         }
-        // The turn runs the other way: about the reversed axis, the end sits
-        // at the remaining angle.
         let sweep = if closed { TAU } else { TAU - end_turn };
         (sweep > 0.0).then_some((scale(axis, -1.0), sweep))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Surfaces.
 
 /// How the pcurves of a face reach its neutral carrier's (u, v).
 #[derive(Debug, Clone, Copy)]
@@ -650,9 +634,6 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
     Ok(carrier)
 }
 
-// ---------------------------------------------------------------------------
-// Pcurves.
-
 /// The neutral pcurve of `pcurve` through `map` and `offset`.
 pub(super) fn pcurve(
     pcurve: &Curve2,
@@ -751,7 +732,6 @@ mod tests {
         let axis = [0.0, 0.0, 1.0];
         let reference = [1.0, 0.0, 0.0];
         let s = std::f64::consts::FRAC_1_SQRT_2;
-        // From +x through -y to -x: clockwise about +z.
         let plane = Turn {
             axis,
             reference,
@@ -763,7 +743,6 @@ mod tests {
             .unwrap();
         assert_eq!(turned, [0.0, 0.0, -1.0]);
         assert!((sweep - std::f64::consts::PI).abs() < 1e-12);
-        // From +x through +y to -y: three quarters counterclockwise.
         let (turned, sweep) = plane
             .through(0.0, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0], false)
             .unwrap();

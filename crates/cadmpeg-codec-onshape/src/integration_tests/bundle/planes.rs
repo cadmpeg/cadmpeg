@@ -270,8 +270,6 @@ fn assert_axis_assumed_only(report: &Report) {
 
 #[test]
 fn offset_from_planar_face_with_a_rotated_sketch_axis_charges_the_assumed_axis() {
-    // A sketch's stored x axis keeps its in-plane rotation, so it cannot prove the
-    // datum plane's own in-plane axis.
     let rotated = json!({"origin":{"x":0.002,"y":-0.001,"z":0.010},
         "normal":{"x":0.0,"y":0.0,"z":1.0},
         "x":{"x":std::f64::consts::FRAC_1_SQRT_2,"y":std::f64::consts::FRAC_1_SQRT_2,"z":0.0}});
@@ -288,7 +286,6 @@ fn offset_from_planar_face_with_a_rotated_sketch_axis_charges_the_assumed_axis()
 
 #[test]
 fn offset_from_planar_face_with_a_contradicting_attachment_stays_unproved() {
-    // The stored normal and the signed offset place the plane on the other side.
     let contradicting = json!({"origin":{"x":0.0,"y":0.0,"z":0.010},
         "normal":{"x":0.0,"y":0.0,"z":-1.0}, "x":{"x":1.0,"y":0.0,"z":0.0}});
     let (_, report) = read(&face_datum_bundle(false, &contradicting)).unwrap();
@@ -684,7 +681,6 @@ fn sketch_response_microversion_must_match_the_bundle() {
         "sketches":[{"featureId":"Base sketch","sketchMatrix":matrix}]});
     let (model, report) = read(&sketch_response_bundle(&json::to_vec(&response).unwrap())).unwrap();
     assert_support_frame_kept(&model, "wrong-microversion");
-    // cadmpeg reports a stale member as unreadable and retains its bytes.
     assert!(has_loss(
         &report,
         "onshape/member.unreadable",
@@ -724,7 +720,6 @@ fn optional_sketch_response_preserves_existing_default_plane_output() {
             );
         });
     let updated = crate::test_support::review::decode(&bytes);
-    // The response member itself is retained as an asset; everything else is unchanged.
     let mut expected = crate::test_support::review::wire(&baseline);
     let mut actual = crate::test_support::review::wire(&updated);
     expected["model"]["assets"] = json!([]);

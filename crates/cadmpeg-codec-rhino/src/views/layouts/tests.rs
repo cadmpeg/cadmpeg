@@ -362,7 +362,6 @@ fn a_page_is_a_sheet_that_lists_its_detail_views() {
     assert_eq!(stated.scale, PositiveReal::new(0.02));
     assert_eq!(stated.direction, NonzeroVector::new([0.0, 0.0, 1.0]));
     assert_eq!(stated.x_direction, NonzeroVector::new([0.0, 1.0, 0.0]));
-    // The frustum's centre lies 1 m along the camera's x axis.
     assert!(near(
         stated.origin.map(FinitePoint3::get),
         [10_000.0, 21_000.0, 30_000.0]
@@ -385,7 +384,6 @@ fn a_scale_that_no_ratio_states_follows_from_the_border() {
     );
     let (drawn, stated) = view(&result);
     assert_eq!(drawn.name.as_deref(), Some("Top"));
-    // 80 mm of the page show 4 m, and 40 mm show 2 m.
     assert_eq!(stated.scale, PositiveReal::new(0.02));
     assert!(derived(&result, drawn.id.as_str(), "definition.scale"));
     assert!(unstated(&result).is_empty());
@@ -513,8 +511,6 @@ fn a_skew_page_dimension_measures_along_a_model_direction() {
         StandardUnit::Meters,
     );
     let (annotation, stated) = crate::test_support::dimension(result.ir());
-    // The sheet's x axis shows the model's y axis, and its y axis the
-    // negative of the model's x axis.
     assert_eq!(
         stated.along,
         NonzeroVector::new([-0.8, 0.6, 0.0]).map(MeasuredAlong::Direction)

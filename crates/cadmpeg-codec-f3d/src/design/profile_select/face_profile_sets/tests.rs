@@ -453,8 +453,6 @@ fn a_face_with_two_surface_bindings_is_on_no_plane() {
 
 #[test]
 fn faces_that_miss_a_cap_corner_prove_nothing() {
-    // Face 2 lacks the corner (2, 1) of the cap by a triangle far below the
-    // area tolerance; the cap corner then lies on no outline segment.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .polygon(
@@ -478,8 +476,6 @@ fn faces_that_miss_a_cap_corner_prove_nothing() {
 
 #[test]
 fn a_dent_off_the_cap_boundary_proves_nothing() {
-    // Face 2 dents the cap's top edge; the dent's inner vertex lies on no
-    // cap piece, while the area and the cap corners still agree.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .polygon(
@@ -543,7 +539,6 @@ fn an_unreadable_face_that_reaches_into_a_cap_voids_the_cap_proof() {
 
 #[test]
 fn an_unreadable_face_around_a_cap_voids_the_cap_proof() {
-    // Face 2's vertices all lie outside the cap, and the cap lies inside it.
     let preceding = with_unreadable((-0.5, -0.5), (1.5, 1.5));
     assert_eq!(
         caps(&preceding, &capped(1.0), &[10], 2.0, 1, &[]),
@@ -553,7 +548,6 @@ fn an_unreadable_face_around_a_cap_voids_the_cap_proof() {
 
 #[test]
 fn a_failing_selection_disputes_only_when_it_could_be_the_profile() {
-    // Cap 11 repeats face 4 for one member while the profile has two.
     let preceding = preceding();
     let cap_faces = Faces::new()
         .rectangle(10, (0.0, 0.0), (2.0, 1.0), -2.0)
@@ -598,7 +592,6 @@ fn an_unreadable_face_in_a_cap_disputes_a_selection_that_can_be_the_profile() {
 
 #[test]
 fn a_coincident_unreadable_face_disputes_the_selection() {
-    // Face 2 covers face 1 exactly; its vertices lie on the cap boundary.
     let preceding = with_unreadable((0.0, 0.0), (1.0, 1.0));
     assert_eq!(
         caps_given(
@@ -615,7 +608,6 @@ fn a_coincident_unreadable_face_disputes_the_selection() {
 
 #[test]
 fn an_oversized_face_on_the_plane_caps_a_selection_that_can_be_the_profile() {
-    // Face 3 has five edges against a limit of four.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .rectangle(2, (1.0, 0.0), (2.0, 1.0), 0.0)
@@ -669,7 +661,6 @@ fn a_face_of_short_loops_reaches_every_cap() {
 
 #[test]
 fn a_short_hole_leaves_the_reach_to_the_outer_loop() {
-    // Face 2 lies beside the cap; its two-vertex hole makes it unreadable.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .face_with_loops(
@@ -712,7 +703,6 @@ fn a_new_body_profile_proves_from_its_caps() {
 
 #[test]
 fn an_unreadable_face_around_a_cap_in_its_hole_does_not_reach_it() {
-    // Face 2 rings the cap; the mean of its outer vertices lies in its hole.
     let readable = Faces::new().rectangle(1, (0.5, 0.5), (1.5, 1.5), 0.0);
     let last_readable = readable.next;
     let mut preceding = readable
@@ -856,7 +846,6 @@ fn coincident_readable_faces_double_the_area() {
 
 #[test]
 fn an_oversized_cap_caps_the_search() {
-    // The cap has five edges against a limit of four; the faces have four.
     let preceding = preceding();
     let cap = Faces::new()
         .polygon(
@@ -881,8 +870,6 @@ fn an_oversized_cap_caps_the_search() {
 
 #[test]
 fn an_unchanged_oversized_face_beside_a_skipped_selection_caps_nothing() {
-    // Face 2 is changed and outside the cap, face 1 is unchanged inside it,
-    // and face 3 has five edges against a limit of four.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .rectangle(2, (1.0, 0.0), (2.0, 1.0), 0.0)
@@ -937,7 +924,6 @@ fn a_face_whose_loops_cannot_be_read_reaches_every_cap() {
 
 #[test]
 fn an_unreadable_face_that_can_be_the_profile_disputes_an_unchanged_selection() {
-    // Face 1 is selected and unchanged; face 2 reaches into the cap and is changed.
     assert_eq!(
         caps_given(
             &with_unreadable((0.5, 0.2), (1.5, 0.8)),
@@ -971,8 +957,6 @@ fn an_unreadable_cap_over_faces_that_cannot_be_the_profile_disputes_nothing() {
 
 #[test]
 fn a_new_body_skips_planes_and_selections_without_faces_in_its_caps() {
-    // Face 5 lies at the second side's height outside the cap; cap 11 is
-    // unreadable and has no faces at its heights.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .rectangle(2, (1.0, 0.0), (2.0, 1.0), 0.0)
@@ -1001,7 +985,6 @@ fn a_new_body_skips_planes_and_selections_without_faces_in_its_caps() {
 
 #[test]
 fn a_selection_that_cannot_be_the_profile_beside_a_changed_face_disputes_nothing() {
-    // Cap 11 repeats unchanged face 4; changed face 6 shares its plane outside it.
     let mut preceding = preceding();
     preceding = Faces {
         next: 5000,
@@ -1028,8 +1011,6 @@ fn a_selection_that_cannot_be_the_profile_beside_a_changed_face_disputes_nothing
 
 #[test]
 fn an_unreadable_face_over_a_cap_corner_reaches_it() {
-    // Face 2's vertices and vertex mean lie outside the cap; it holds the
-    // cap corners (0, 0) and (1, 0).
     let preceding = with_unreadable((-0.5, -0.5), (5.0, 0.5));
     assert_eq!(
         caps_given(
@@ -1062,7 +1043,6 @@ fn an_unreadable_neighbour_that_shares_a_cap_edge_does_not_reach_it() {
 
 #[test]
 fn a_sliver_face_on_the_cap_voids_the_cap_proof() {
-    // Face 2 is narrower than the sampling clearance.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .rectangle(2, (1.0, 0.0), (1.000_005, 1.0), 0.0)
@@ -1554,7 +1534,6 @@ fn a_native_profile_whose_members_all_resolve_stays_native() {
 
 #[test]
 fn only_the_transition_from_the_previous_state_proves_a_profile() {
-    // State 2 repeats state 1, and state 3 is the cut.
     let mut current = capped(2.0);
     current.faces.extend([3, 4]);
     current.faces.sort_unstable();
@@ -1592,7 +1571,6 @@ fn only_the_transition_from_the_previous_state_proves_a_profile() {
 
 #[test]
 fn a_cap_set_that_the_deleted_faces_contradict_stays_native() {
-    // The cap repeats faces 1 and 2; the transition deletes faces 1 and 3.
     let mut current = capped(2.0);
     current.faces.extend([2, 4]);
     current.faces.sort_unstable();
@@ -1616,8 +1594,6 @@ fn a_cap_set_that_the_deleted_faces_contradict_stays_native() {
 
 #[test]
 fn a_disputed_cap_keeps_the_deleted_faces_from_proving_with_a_loss() {
-    // The cap repeats faces 1, 2 and 3 for two members; the transition
-    // deletes faces 1 and 2.
     let mut current = capped(3.0);
     current.faces.extend([3, 4]);
     current.faces.sort_unstable();
@@ -1714,7 +1690,6 @@ fn a_cap_or_preceding_face_without_one_plane_carrier_disputes() {
         caps(&preceding, &cap, &[10], 2.0, 2, &[]),
         Reading::Disputed
     );
-    // Face 4 lies below the caps' reach, and its plane cannot be read.
     let mut twice = preceding.clone();
     let surface = twice.face_surfaces[3].carrier;
     twice.surface_planes.push(AsmHistoricalPlane {
@@ -1798,7 +1773,6 @@ fn the_deleted_faces_name_the_coplanar_faces_they_pass_over() {
             kept: vec![3],
         })
     );
-    // Face 3's surface has no geometry row; its vertices keep it on the plane.
     let mut unknown = preceding;
     let surface = unknown.face_surfaces[2].carrier;
     unknown
@@ -1813,7 +1787,6 @@ fn the_deleted_faces_name_the_coplanar_faces_they_pass_over() {
 
 #[test]
 fn an_unreadable_face_with_a_caps_concave_outline_reaches_it() {
-    // An L face with the outline of an L cap, and a square beside the cap.
     let l_shape = [
         (0.0, 0.0),
         (2.0, 0.0),
@@ -1865,7 +1838,6 @@ fn a_face_on_a_surface_without_geometry_rows_is_read_by_its_vertices() {
             limits: LIMITS,
         })
     };
-    // Face 3 lies beside the cap on the profile plane.
     assert_eq!(
         search(&without_geometry_rows(preceding(), 2), &capped(2.0)),
         CapReading::Selected(

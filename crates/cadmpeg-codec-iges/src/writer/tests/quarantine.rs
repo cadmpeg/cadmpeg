@@ -40,8 +40,6 @@ fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
     let mut written = Vec::new();
     let report = plan.write_to(&mut written).unwrap();
 
-    // The cards of the quarantined record are no native records: its part
-    // keeps their bytes.
     assert!(
         !report
             .losses
@@ -50,7 +48,6 @@ fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
         "{:?}",
         report.losses
     );
-    // The decode charged the part, so no write loss names its stub.
     assert!(!report
         .losses
         .iter()

@@ -368,7 +368,6 @@ fn kept(
     if from < text.len() {
         tokens.push(ExpressionToken::Text(text[from..].to_owned()));
     }
-    // A source expression holds a text token, so a lone name stays text.
     let mut unplaced = Vec::new();
     if let [ExpressionToken::Reference(only)] = tokens.as_slice() {
         unplaced.push(only.clone());

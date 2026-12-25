@@ -163,10 +163,6 @@ impl<'a> ConstructionOnly<'a> {
                 .keys()
                 .filter(|id| !self.procedural_owners.contains_key(*id)),
         );
-        // A carrier waits on each owner that does not stand. An owner that was
-        // not emitted can still be a construction-only carrier of its own; an
-        // emitted one cannot, so its inputs never become ready. Neither does a
-        // cycle of owners that do not stand.
         let mut ready: Vec<&'a str> = Vec::new();
         let mut waiting: FastMap<&'a str, usize> = FastMap::default();
         let mut dependents: FastMap<&'a str, Vec<&'a str>> = FastMap::default();

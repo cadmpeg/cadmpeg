@@ -261,8 +261,6 @@ mod tests {
 
     #[test]
     fn an_axis_system_has_one_face_on_each_of_its_planes() {
-        // The first reference of face `n` goes back to a carrier, and the
-        // second goes forward to its loop.
         let axes = |sheet: &[u8], carriers: [u8; 3]| {
             let mut frames = [0x27, 0x27, 0x27, 0x0e, 0x0e, 0x0e]
                 .map(|class| frame(0x03, class, &[0; 72]))

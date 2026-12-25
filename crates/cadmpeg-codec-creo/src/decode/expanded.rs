@@ -26,9 +26,6 @@ pub(super) fn attach_expanded_sections(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
-    // The whole expansion namespace is gated on there being expanded sections at
-    // all: with none, the double-xar and primitive-scalar arenas are skipped even
-    // when their scan tables are non-empty. Preserve that early return.
     let records = expanded_section_records(scan);
     if records.is_empty() {
         return Ok(());
@@ -176,7 +173,6 @@ fn visit_feature_surface_replays(
         else {
             continue;
         };
-        // A visible row of another feature matches no replay window.
         if visible.iter().any(|row| row.feature_id != owner_feature_id) {
             continue;
         }

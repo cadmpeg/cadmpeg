@@ -276,8 +276,6 @@ fn placed_once_for_each_body(kinds: &[&str]) {
 /// the second under a transform that has no finite image of five of its
 /// faces, and reads back the first body and the sixth face of the second.
 fn drops_only_instance_faces(kinds: &[&str]) {
-    // The image of each cube corner at x = 10 leaves the finite range; the
-    // instance face on the plane x = 0 keeps a finite image.
     let ir = shared_cubes(
         unit_cube().expect("the example cube builds"),
         None,
@@ -678,7 +676,6 @@ fn cube_with_a_fin() -> CadIr {
 #[test]
 fn the_ring_of_a_copied_edge_keeps_the_source_order_of_the_coedges_of_its_body() {
     let mut ir = stretched_copies(cube_with_a_fin(), &FACE_KINDS);
-    // Each source ring runs in descending identity order.
     let mut rings = BTreeMap::<EdgeId, Vec<CoedgeId>>::new();
     for coedge in &ir.geometry.coedges {
         rings

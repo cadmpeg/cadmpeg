@@ -459,8 +459,6 @@ fn sample_polyline(
     let mut refined_parameters = vec![parameters[0]];
     let mut refined_points = vec![points[0]];
     for index in 1..parameters.len() {
-        // Every segment still to seed and every pending segment keeps at
-        // least its end point.
         let reserved = parameters.len() - 1 - index;
         let mut pending = vec![(
             parameters[index - 1],
@@ -494,8 +492,6 @@ fn sample_polyline(
                     {
                         Some(point)
                     } else {
-                        // A segment at the bisection cap is kept; the stated
-                        // tolerance covers its departure.
                         fit_tolerance = fit_tolerance.max(distance);
                         departure = departure.max(distance);
                         None

@@ -108,8 +108,6 @@ mod tests {
 
     #[test]
     fn a_jpeg_that_breaks_its_segments_states_no_frame() {
-        // A byte that is no marker prefix, a scan before the frame, a segment
-        // length that the component count does not give, and no component.
         assert_eq!(JpegFrame::read(&jpeg(&[0], 17, 3)), None);
         assert_eq!(JpegFrame::read(&jpeg(&[0xff, 0xda, 0, 2], 17, 3)), None);
         assert_eq!(JpegFrame::read(&jpeg(&[], 16, 3)), None);

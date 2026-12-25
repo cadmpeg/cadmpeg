@@ -490,9 +490,6 @@ fn ring_named_dummy(rings: &[(u16, u16)], through_ring: bool) -> Vec<u8> {
 
 #[test]
 fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
-    // FIN 30 runs from vertex 52, where FIN 32 ends, to vertex 50, so the
-    // dummy runs from 50 to 52. VERTEX 52 names the dummy, directly or
-    // through the next FIN at the vertex of FIN 32.
     for (rings, through_ring) in [(&[(52, 33)][..], false), (&[][..], true)] {
         let (result, given_up) = give_ups(&ring_named_dummy(rings, through_ring));
 
@@ -510,8 +507,6 @@ fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
 
 #[test]
 fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
-    // Naming the dummy at vertex 50, the partner's end, would end both FINs
-    // at one vertex. Two vertex fin rings naming it is ambiguous.
     for rings in [&[(50, 33)][..], &[(50, 33), (52, 33)][..]] {
         let (result, given_up) = give_ups(&ring_named_dummy(rings, false));
 
@@ -525,8 +520,6 @@ fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
 
 #[test]
 fn unpaired_forward_link_keeps_the_ring_and_charges_the_assumption() {
-    // FIN 30 names FIN 32, a FIN of the loop that does not name it back, or
-    // FIN 99, which no record states.
     for forward in [32, 99] {
         let (result, given_up) = give_ups(&relinked_triangle(forward));
         let [face] = &result.ir().geometry.faces[..] else {

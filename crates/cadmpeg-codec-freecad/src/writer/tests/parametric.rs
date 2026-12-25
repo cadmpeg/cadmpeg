@@ -1298,7 +1298,6 @@ fn malformed_edits() -> [(Edit, &'static str); 11] {
 
 #[test]
 fn a_malformed_history_is_refused_although_the_document_has_bodies() {
-    // Edits that FreeCAD has no form for, from the first check to the last.
     let unsupported: [Edit; 4] = [
         |_| (),
         |ir| ir.design.scopes[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members),
@@ -1393,7 +1392,6 @@ fn functions_and_conditions_are_written_in_the_freecad_expression_language() {
         ("ceil($0 / 3[mm]) * 1[mm]", "=(ceil((A2 / 3 mm)) * 1 mm)"),
     ] {
         ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
-        // The cell holds the formula, so the value the source stored is not needed.
         ir.design.parameters[0].value = None;
         let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
         assert!(losses_of(plan.report(), "parameter.flattened").is_empty());
@@ -1423,7 +1421,6 @@ fn an_expression_without_a_freecad_form_is_written_as_its_stored_value() {
     ] {
         let mut ir = base.clone();
         ir.design.parameters[0].definition = definition;
-        // A cell that reads the parameter keeps its formula.
         ir.design.parameters[1].definition = formula("$0 / 5", &[&base.design.parameters[0].id]);
         let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
         assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());

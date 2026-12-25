@@ -622,8 +622,6 @@ fn the_first_token_form_dimension_after_a_native_declared_scalar_is_its_relation
         ]
     );
 
-    // A parameter-class token three above the relation-class token names
-    // no class declared beside the relation class.
     let lane = token_form_lane(0x30, 0x33);
     let instances = relation_instances(&sketch_history(), &lane, linear())
         .unwrap()
@@ -962,7 +960,6 @@ fn a_class_inside_an_interval_takes_the_interval_end_not_the_unknown_span() {
             (200, None, "second".to_owned()),
         ]
     );
-    // 150 is past 10 + UNKNOWN_FEATURE_SPAN and inside the interval.
     assert!(relation_scalar.offset > 10 + UNKNOWN_FEATURE_SPAN);
     assert_eq!(
         relation_declaration_candidates(&lane.classes, &lane.scalars, &intervals).len(),

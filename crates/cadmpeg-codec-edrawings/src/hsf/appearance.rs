@@ -727,8 +727,6 @@ impl<'a> AppearanceContext<'a> {
             let app_id = self
                 .emitter
                 .intern_appearance(ctx, ir, &resolved, admitted)?;
-            // An Outer binding with no base_color clears effective_display_color
-            // to None; lock overrides only when a colour is stated.
             let precedence = if resolved.locked && resolved.base_color.is_some() {
                 AppearancePrecedence::Outer
             } else {

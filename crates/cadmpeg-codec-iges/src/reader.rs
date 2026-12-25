@@ -457,11 +457,8 @@ impl<'a> PhysicalParse<'a> {
             }
             losses.push(give_up(part, record.defect_message())?);
         }
-        // Records whose declared ranges conflict can start at one card.
         let mut parts = PartsAtOffset::default();
         for record in &self.quarantined_parameters {
-            // A record that owns no card is a part of no bytes at the offset
-            // of its Directory Entry.
             let mut part = image.part(
                 entities::PARAMETER_DATA_PART,
                 record.sequence,
@@ -682,8 +679,6 @@ fn decode_with_limits(
         &mut ir,
         &mut source_fidelity,
     )?;
-    // An explicit B-rep input that no shell decodes is dropped with the
-    // given-up entity that reads it, so the give-up is its one loss.
     loop {
         let dropped = projection
             .supports
@@ -742,12 +737,8 @@ fn decode_with_limits(
     drop(scan);
     drop(framing_recoveries);
     drop(global_losses);
-    // The transfer ledger is verified before DecodeResult construction, so its
-    // identity checks require the same canonical arena order as the result.
     ir.finalize();
     let geometry_transferred = !projection.decoded.is_empty();
-    // The source image is the only home of a geometry entry that no typed
-    // record carries.
     let untyped_geometry = directory.iter().any(|entry| {
         (matches!(
             entry.entity_type,
@@ -917,9 +908,6 @@ fn decode_with_limits(
         } else if projection.consumed.contains(&entry.sequence) {
             "record was consumed as construction support"
         } else {
-            // The generic pass attributes every envelope-admitted record that
-            // is neither decoded nor consumed, so no decode reaches this arm;
-            // it names that state truthfully if a later pass admits it.
             "no standalone neutral projection was required"
         };
         let source = format!("D{}", entry.sequence);

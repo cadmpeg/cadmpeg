@@ -817,7 +817,6 @@ fn a_comparison_pays_only_for_the_states_it_replays() {
     let [newest, middle, oldest] = history.states() else {
         panic!("three states");
     };
-    // The oldest state has 3 changed slots and the middle state 1.
     let work = WorkBudget::new(100);
     let mut replay = Revisions::new(&history);
     replay.pair(oldest, middle, &work).unwrap();
@@ -865,7 +864,6 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         (&mut cache, &mut revisions),
     ));
     let hit = cached - work.remaining();
-    // One step of the interval, and the insertions and deletions of its state.
     assert_eq!(hit, 1 + 2);
     let comparison = tail_work(histories);
     let initial = comparison.remaining();
@@ -934,7 +932,6 @@ fn the_bodies_of_an_attribute_only_state_share_its_comparison() {
         ));
         initial - work.remaining()
     });
-    // One step of the interval, and the insertions and deletions of its state.
     assert_eq!(second, 1 + 2);
     assert!(first > second);
 }

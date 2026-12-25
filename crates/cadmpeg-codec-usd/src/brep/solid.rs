@@ -251,7 +251,6 @@ impl Packed {
         }
         let offset = |base: usize, index: usize| count(base + index);
 
-        // Regions, shells, and faceuses.
         let mut in_solid = vec![false; brep.shells.len()];
         for solid in &brep.solids {
             for shell in std::iter::once(&solid.outer).chain(&solid.voids) {
@@ -328,7 +327,6 @@ impl Packed {
             }
         }
 
-        // Faces, loops, and edgeuses.
         let mut edge_uses: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for face in &brep.faces {
             let (Catalog::Nurbs, surface) = face.surface else {
@@ -396,7 +394,6 @@ impl Packed {
             }
         }
 
-        // Edges and vertices.
         for (index, edge) in brep.edges.iter().enumerate() {
             let EdgeRecord {
                 vertices,
@@ -815,7 +812,6 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     };
 
     for (brep_index, regions) in regions_of.into_iter().enumerate() {
-        // The regions on each side of each face.
         let mut sides: BTreeMap<usize, Vec<(usize, bool)>> = BTreeMap::new();
         for region in regions.clone() {
             for shell in shells_of[region].clone() {
@@ -882,7 +878,6 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                 brep.vertices.len() - 1
             }))
         };
-        // Faces in face order, with their loops and edgeuses.
         let mut faces_in_order: Vec<usize> = face_map.keys().copied().collect();
         faces_in_order.sort_unstable();
         for (written, face) in faces_in_order.iter().enumerate() {
@@ -963,8 +958,6 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                 id: i64::try_from(*face).unwrap_or(-1),
             });
         }
-        // Shells: the shells of each solid region, then the sheet faces of
-        // each void-region shell.
         for region in regions.clone() {
             if !packed.region_solid[region] {
                 continue;

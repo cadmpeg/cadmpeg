@@ -205,7 +205,6 @@ fn arc_piece(frame: &PlaneFrame, arc: ArcCurve, reversed: bool, tolerance: f64) 
     let center = frame.project(arc.center);
     let reference = frame.project(arc.center.translated(arc.reference, 1.0));
     let base = (reference.v - center.v).atan2(reference.u - center.u);
-    // An arc whose normal is opposite the frame normal turns clockwise in it.
     let turn = alignment.signum();
     let start = base + turn * arc.start;
     let sweep = turn * (arc.end - arc.start);

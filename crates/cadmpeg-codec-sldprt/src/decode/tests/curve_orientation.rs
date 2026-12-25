@@ -173,13 +173,11 @@ fn spline_edge_against_its_curve_reverses_the_stored_direction() {
 
 #[test]
 fn a_spline_edge_inside_its_curve_takes_its_direction_from_its_vertex_parameters() {
-    // The curve runs past both vertices and against the stored direction.
     let (start, end, sense, range) = decode_spline_edge([2.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);
     assert!(start.ends_with("#51"), "{start}");
     assert!(end.ends_with("#50"), "{end}");
     assert_eq!(sense, Sense::Reversed);
     assert_range(range, [1.0 / 3.0, 2.0 / 3.0]);
-    // The same curve runs with the stored direction.
     let (start, end, sense, range) = decode_spline_edge([-1.0, 0.0, 0.0], [2.0, 0.0, 0.0]);
     assert!(start.ends_with("#50"), "{start}");
     assert!(end.ends_with("#51"), "{end}");

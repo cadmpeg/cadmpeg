@@ -47,7 +47,6 @@ fn a_geometry_document_gains_a_root_that_owns_its_top() {
         }
     );
 
-    // A second call adds nothing.
     let again = ir.clone();
     ir.state_root_definition(&ctx, root_id(), ExternalDocument::default())
         .unwrap();

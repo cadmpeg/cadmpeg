@@ -120,7 +120,6 @@ fn group_of(region: Vec<DesignProfileCurveLoop>) -> DesignProfileRegionGroup {
 
 #[test]
 fn first_whole_loop_region_that_its_further_regions_compose_adds_no_region() {
-    // The first region is circle 0 minus circle 2; circle 1 lies between them.
     let union = DesignProfileRegionGroup {
         region: stored_region(11, &[13]),
         further: vec![stored_region(11, &[12]), stored_region(12, &[13])],
@@ -136,8 +135,6 @@ fn first_whole_loop_region_that_its_further_regions_compose_adds_no_region() {
         ]),
         expected
     );
-    // A later member that selects the union region on its own adds no region
-    // beyond the further regions that cover it.
     assert_eq!(
         resolve_groups(&[
             grouped_selection(10, 0, vec![union]),
@@ -149,7 +146,6 @@ fn first_whole_loop_region_that_its_further_regions_compose_adds_no_region() {
 
 #[test]
 fn first_whole_loop_region_that_its_further_regions_do_not_compose_is_kept() {
-    // Circle 0 minus circle 1 covers only part of circle 0 minus circle 2.
     let partial = DesignProfileRegionGroup {
         region: stored_region(11, &[13]),
         further: vec![stored_region(11, &[12])],

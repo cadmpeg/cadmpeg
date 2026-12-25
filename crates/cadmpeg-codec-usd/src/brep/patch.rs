@@ -323,7 +323,6 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
         });
     }
     let mut faces: Vec<FaceLoops> = Vec::new();
-    // The face of each outer loop.
     let mut slots: Vec<Option<usize>> = vec![None; oriented.len()];
     for (index, curves) in oriented.iter().enumerate() {
         if depth(index) % 2 == 0 {

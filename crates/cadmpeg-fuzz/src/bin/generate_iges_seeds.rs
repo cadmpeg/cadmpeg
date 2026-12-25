@@ -57,8 +57,6 @@ fn parameter_card(data: &[u8], directory_sequence: u32, sequence: u32) -> io::Re
 
 fn prefix() -> io::Result<Vec<u8>> {
     let mut bytes = card(b"cadmpeg generated fuzz seed", b'S', 1)?;
-    // A card ordinal is one-based and bounded by the fixed global section, so
-    // the ordinal carries its own width.
     for (index, chunk) in GLOBAL.chunks(CARD_DATA_COLUMNS).enumerate() {
         bytes.extend(card(
             chunk,

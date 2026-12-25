@@ -105,8 +105,6 @@ fn records(design: &Design) -> BTreeSet<String> {
                 for name in ["native_ref", "resolved", "resolved_in", "status", "current"] {
                     fields.remove(name);
                 }
-                // The text of a literal that the record states in its unit,
-                // and with its display sign.
                 let text = fields
                     .get("definition")
                     .and_then(|definition| definition.pointer("/value/value"));
@@ -120,7 +118,6 @@ fn records(design: &Design) -> BTreeSet<String> {
                 if literal && fields.contains_key("value") {
                     fields.remove("definition");
                 }
-                // The order of a timeline, which the decode derives.
                 if let Some(Value::Array(members)) = fields.get_mut("members") {
                     members.sort_by_key(Value::to_string);
                 }

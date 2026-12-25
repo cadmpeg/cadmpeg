@@ -502,7 +502,6 @@ fn presentation_findings(data: &super::NativeData) -> Vec<String> {
 
 #[test]
 fn compact_presentation_references_count_stored_records() -> TestResult {
-    // Stored records at block ordinals 0, 3, and 7; the collection is at 7.
     for (version, references, unresolved) in [
         (10_u8, [1_u32, 2], 0_usize),
         (13, [2, 3], 0),

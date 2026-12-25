@@ -270,7 +270,6 @@ fn edge_wrapper(
             if full_edge && bounds.into_iter().any(Option::is_some) {
                 return None;
             }
-            // Two zero bytes, or `1` and two zero bytes.
             let padding = match view.u8()? {
                 0 => 1,
                 1 => 2,

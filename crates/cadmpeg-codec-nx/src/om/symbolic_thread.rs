@@ -113,8 +113,6 @@ impl SymbolicThreadWitness {
         ) {
             return Ok(None);
         }
-        // Twelve tail positions, 22 possible half widths, and at most 72 bytes
-        // of exact-byte/scalar work per candidate; no unbounded payload scan.
         let mut found = None;
         let Some(first_tail) = cut.checked_sub(12) else {
             return Ok(None);

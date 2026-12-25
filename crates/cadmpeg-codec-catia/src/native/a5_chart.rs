@@ -198,7 +198,6 @@ pub(super) fn derive(
     Ok(result)
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_reverse_interval,
     FiniteVector<2>,

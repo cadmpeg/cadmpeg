@@ -2089,7 +2089,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     if dimensions_mm.len() < 2 {
         return None;
     }
-    // A corner is a grid cell that holds exactly one marker.
     let mut cells = HashMap::<(i64, i64), Option<&'a SketchInputEntity>>::new();
     for marker in markers {
         let Some([u, v]) = marker
@@ -2118,7 +2117,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     for row in rows.values_mut() {
         row.sort_unstable();
     }
-    // The dimensions whose length a span of grid cells matches, by span.
     let mut matching = HashMap::<i64, Vec<usize>>::new();
     let mut dimensions_of = |cells: i64| -> Vec<usize> {
         matching
@@ -2137,7 +2135,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
             })
             .clone()
     };
-    // Two distinct dimensions give the two spans.
     let distinct_pair = |first: &[usize], second: &[usize]| {
         first
             .iter()
@@ -2191,7 +2188,6 @@ pub(super) type CompactLine<'a> = (
 );
 
 fn ordered_compact_line_profile(lines: &[CompactLine<'_>]) -> Option<Vec<SketchEntityUse>> {
-    // Adding zero gives both zeros one form.
     let ends = lines
         .iter()
         .map(|line| [line.3, line.4].map(|at| [at.u, at.v].map(|x| (x + 0.0).to_bits())))

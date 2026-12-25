@@ -169,8 +169,6 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
             Section::Compound(stream) => ("compound", u64::from(stream.directory_id)),
         };
         for stream in section.ps_streams() {
-            // A nameless section states its absence by omission: the site
-            // key and the stream offset already separate two of them.
             let carrier = match section.name() {
                 Some(name) => format!("{site_prefix}@{site_ordinal}:{name}+{}", stream.offset),
                 None => format!("{site_prefix}@{site_ordinal}+{}", stream.offset),

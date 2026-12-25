@@ -1544,7 +1544,6 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     }
     let mut classes = BTreeMap::<Uuid, (usize, usize)>::new();
     for object in &scan.objects {
-        // The container report groups degraded records under the nil class UUID.
         let class_uuid = object.class_uuid().unwrap_or_else(Uuid::nil);
 
         let entry = classes.entry(class_uuid).or_insert((0, 0));
@@ -1741,8 +1740,6 @@ pub(crate) fn inspect(
     let data = acquire(root);
     let header = parse_header(data).map_err(framing_error)?;
     if !header.archive_version.is_chunked() {
-        // The properties table is not read on this path, so no openNURBS
-        // writer-version stamp is declared.
         let matched = header.archive_version.classify(None);
         let mut losses = Vec::new();
         if let Some(loss) = crate::dialect::admission_loss(&matched) {

@@ -118,7 +118,6 @@ fn a_second_occurrence_takes_its_component_path_pose_over_its_closing_matrix() {
         &result,
         &[ORIGIN_A, MOVED_B, ("B", [-20.0, 0.0, 0.0], X, Y)],
     );
-    // The paste takes the browser name of the occurrence that it makes.
     let pasted = result
         .ir()
         .design
@@ -161,8 +160,6 @@ fn a_paste_places_the_occurrence_of_its_relation_at_any_pasted_placement() {
     let [kind_at] = kinds[..] else {
         panic!("one CopyPaste scope: {kinds:?}")
     };
-    // The history word, the reference table, three zero bytes, the null key and
-    // the last three matrix rows stand between the X translation and the kind.
     let translation_at = kind_at - 4 - 15 - 3 - 76 - 3 * 32 - 8;
     let stored = f64::from_le_bytes(bulk[translation_at..translation_at + 8].try_into().unwrap());
     assert!((stored + 1.5).abs() < TOLERANCE_MM);

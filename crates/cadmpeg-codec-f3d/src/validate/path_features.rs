@@ -36,8 +36,6 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
         return;
     }
     let native = ctx.native;
-    // A Pipe construction's complete group relation is admitted with the
-    // native records; Intersect has no assigned role sequence.
     for scope in native.design_parameter_scopes.iter().filter(|scope| {
         scope.has_path_construction()
             && scope.kind() != records::feature::scope::DesignFeatureKind::Pipe

@@ -452,9 +452,6 @@ mod tests {
     #[test]
     fn protein_instance_past_the_zstd_window_allowance_is_an_issue_without_a_refusal() {
         let schema = br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
-        // The instance stream is a streamed frame as a level-22 encoder writes it: a
-        // 128 MiB window and no content size. Laid out by `zip_fixture`: `zip` is built
-        // without its `zstd` feature.
         let zip = zip_fixture::archive(&[
             zip_fixture::RawEntry::stored("Schemas/SimpleSchema.xml", schema),
             zip_fixture::RawEntry::compressed(

@@ -62,7 +62,6 @@ fn the_solved_placements_are_the_ones_the_solver_recorded() {
     let pin = ([-2.5, -2.5, 10.0], [2.5, 2.5, 30.0]);
     assert_extent(placed(M02A, "P16a<1>"), pin, "M02a");
     assert_extent(placed(M02B, "P16a<1>"), pin, "M02b");
-    // The builder rounded the turned boxes to two places.
     assert_near(
         placed(M04A, "P01a<2>"),
         ([50.0, -12.99, -6.16], [70.0, 17.99, 17.5]),
@@ -109,8 +108,6 @@ fn a_concentric_constraint_on_datum_axes_is_an_axis_coincidence() {
     };
     assert_eq!(joint.kind, JointKind::Concentric);
     assert_eq!(joint.alignment, None);
-    // The first operand is the pin, the second the plate; both name the
-    // datum Z axis of their part, which is the z axis of the part frame.
     for (connector, name, guid) in [
         (
             &joint.connectors[0],
@@ -267,8 +264,6 @@ fn check_face(result: &DecodeResult, connector: &JointConnector, name: &str, ele
 
 #[test]
 fn a_coincident_constraint_on_faces_is_a_coincident_joint_of_opposed_normals() {
-    // The front face is the face the sketch started on, with its outward
-    // normal down, and the back face the end of the extrusion, with it up.
     for (bytes, name) in [(M01A, "M01a"), (M05A, "M05a")] {
         let result = single(bytes, name);
         let [joint] = joints(&result)[..] else {
@@ -393,11 +388,8 @@ fn an_insert_is_a_coincident_joint_and_a_concentric_joint_of_two_faces() {
     assert_eq!(all.len(), 2);
     assert_eq!(plane.kind, JointKind::Coincident { offset: None });
     assert_eq!(plane.alignment, Some(Alignment::Opposed));
-    // The pin stands on the end of the plate: its front face, which points
-    // down, lies on the back face of the plate, which points up.
     check_face(&result, &plane.connectors[0], "P16a<1>", FRONT);
     check_face(&result, &plane.connectors[1], "P03a<1>", BACK);
-    // The lateral face of the pin and the wall of the hole share an axis.
     check_face(
         &result,
         &axis.connectors[0],
@@ -417,11 +409,8 @@ fn an_insert_is_a_coincident_joint_and_a_concentric_joint_of_two_faces() {
 #[test]
 fn a_signature_that_matches_no_face_record_of_the_part_states_no_joint() {
     for (to, why) in [
-        // The state names another feature.
         ("[{512,0,9,0,3,FF}]", "state"),
-        // The integer after the second zero is compared as stated.
         ("[{512,0,1,0,7,FF}]", "k"),
-        // A code with a discriminator that the part does not hold.
         ("[{512,0,1,0,3,LF}]", "discriminator"),
     ] {
         let patched = swap(M01A, FRONT, to);
@@ -442,7 +431,6 @@ fn a_signature_that_matches_no_face_record_of_the_part_states_no_joint() {
             losses[0]
         );
     }
-    // Only the discriminator that the part holds resolves.
     let patched = swap(M02B, "[{512,0,1,0,3,LF,1}]", "[{512,0,1,0,3,LF,9}]");
     let result = decode_with(&patched, &Files::corpus());
     assert_eq!(joints(&result).len(), 1);
@@ -457,8 +445,6 @@ fn a_signature_that_matches_no_face_record_of_the_part_states_no_joint() {
 
 #[test]
 fn two_face_records_of_one_name_name_no_face() {
-    // The back face states the record of the front face, so the part names
-    // neither and the mate of the two has no operand.
     let patched = swap(P01A, "#5{512,0,1,0,3,BF}", "#5{512,0,1,0,3,FF}");
     let files = Files::corpus().replacing("P01a.AD_PRT", patched);
     let result = decode_with(M01A, &files);
@@ -471,8 +457,6 @@ fn two_face_records_of_one_name_name_no_face() {
 
 #[test]
 fn a_face_record_of_another_state_than_its_face_names_no_face() {
-    // The record of the front face states a state that its face does not
-    // hold.
     let patched = swap(P01A, "#4{512,0,1,0,3,FF}", "#4{512,0,7,0,3,FF}");
     let files = Files::corpus().replacing("P01a.AD_PRT", patched);
     let result = decode_with(M01A, &files);
@@ -511,7 +495,6 @@ fn a_second_configuration_is_a_design_configuration_of_the_root() {
         scope.active_configuration.as_ref(),
         Some(&ir.design.configurations[0].id)
     );
-    // The second configuration states the same suppressed and hidden state.
     assert!(ir
         .design
         .configurations
@@ -527,12 +510,9 @@ fn a_second_configuration_is_a_design_configuration_of_the_root() {
 fn an_assembly_with_one_configuration_states_no_design_configuration() {
     let result = decode_with(M01A, &Files::corpus());
     assert!(result.ir().design.configurations.is_empty());
-    // The scope holds the group of the joint features and no configuration.
     let scope = super::assembly::root_scope(result.ir());
     assert_eq!(scope.active_configuration, None);
     assert_eq!(scope.roots.len(), 1);
-    // An assembly with no constraint, no anchored inclusion, and one
-    // configuration has no scope at all.
     let bare = decode_with(ASM_REPEAT, &Files::corpus());
     assert!(bare.ir().design.scopes.iter().all(|scope| {
         !bare
@@ -748,7 +728,6 @@ fn the_logicals_of_a_concentric_mate_do_not_state_the_sense_of_its_axes() {
         })
         .collect::<Vec<_>>();
     assert_eq!(senses, [1.0, 1.0]);
-    // The pin and the hole are the only cylinders of the two parts.
     let mut senses = faces
         .ir()
         .geometry

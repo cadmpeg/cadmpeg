@@ -348,7 +348,6 @@ fn section_plane(view: &View) -> Result<Option<Plane>, &'static str> {
         return Ok(None);
     };
     let plane = (*origin).zip(*normal).and_then(|(origin, removed)| {
-        // The clipping keeps the side that its normal points to.
         let kept = Vector3::from(*removed.as_raw()).unit()?.scale(-1.0);
         Some((origin.get(), UnitVector3::new(kept)?))
     });
@@ -395,7 +394,6 @@ fn window(
     };
     let extents = bounds.map(|bounds| bounds.hull.along(origin, axes));
     let heights = extents.map(|[_, _, heights]| heights);
-    // What is nearer to the eye than the view plane is drawn larger.
     let nearer = match (view.perspective, heights) {
         (Some(eye), Some([_, high])) if high > 0.0 && high < eye.get() => {
             eye.get() / (eye.get() - high)
@@ -412,7 +410,6 @@ fn window(
             half[1].max(reach(y) * nearer),
         ];
     }
-    // A window has an extent along both axes.
     let least = half[0].max(half[1]);
     let half = half.map(|half| if half > 0.0 { half } else { least });
     (least > 0.0 && least.is_finite()).then_some(Window {

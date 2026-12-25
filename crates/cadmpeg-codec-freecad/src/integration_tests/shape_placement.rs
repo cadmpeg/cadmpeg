@@ -240,7 +240,6 @@ fn shape_features_apply_their_placement_once() {
             ],
         );
         let world = world_vertices(&ir);
-        // Outer turns (2, 2, 0) a quarter about z, then moves it by 10 along x.
         assert_world(&world, "Member.Shape.brp", &[[8.0, 2.0, 0.0]]);
         assert_world(&world, "Free.Shape.brp", &[[5.0, 1.0, 0.0]]);
         let link_use = if link_transform {

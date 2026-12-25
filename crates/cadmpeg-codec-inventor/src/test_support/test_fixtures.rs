@@ -1181,14 +1181,12 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
 
-    // asmheader (index 0)
     ident(bytes, 0x0d, "asmheader");
     reference(bytes, -1);
     long(bytes, -1);
     bytes.extend_from_slice(&[0x07, 13]);
     bytes.extend_from_slice(b"232.4.0.65535");
     bytes.push(0x11);
-    // body (1) -> lump 2
     ident(bytes, 0x0d, "body");
     reference(bytes, -1);
     long(bytes, body_key);
@@ -1196,7 +1194,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.push(0x11);
-    // lump (2) -> shell 3, owner 1
     ident(bytes, 0x0d, "lump");
     reference(bytes, -1);
     long(bytes, -1);
@@ -1204,7 +1201,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.push(0x11);
-    // shell (3) -> face 4, owner 2
     ident(bytes, 0x0d, "shell");
     reference(bytes, -1);
     long(bytes, -1);
@@ -1212,7 +1208,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.push(0x11);
-    // face (4) -> shell 3, surface 5, loopless
     ident(bytes, 0x0d, "face");
     reference(bytes, -1);
     long(bytes, -1);
@@ -1220,7 +1215,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-    // sphere-surface (5): centre, radius 2.5 cm, two axes, uv sense, bounds
     ident(bytes, 0x0e, "sphere");
     ident(bytes, 0x0d, "surface");
     reference(bytes, -1);

@@ -84,7 +84,6 @@ fn bridge(
     mut outer: Vec<usize>,
     holes: Vec<Vec<usize>>,
 ) -> Result<Vec<usize>, Refusal> {
-    // Holes farthest to the right join first, so later bridges see them.
     let rightmost = |ring: &[usize]| -> usize {
         ring.iter()
             .enumerate()
@@ -126,8 +125,6 @@ fn bridge(
             .into_iter()
             .find(|position| visible(points, from, outer[*position], &rings))
             .ok_or_else(|| Refusal::new("an inner loop has no bridge to the outer loop"))?;
-        // A vertex that earlier bridges repeat appears once per visit; the
-        // bridge joins the visit whose interior wedge holds its direction.
         let target = (0..outer.len())
             .filter(|position| outer[*position] == outer[target])
             .find(|position| {

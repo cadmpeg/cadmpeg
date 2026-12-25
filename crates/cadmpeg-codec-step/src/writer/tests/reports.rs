@@ -915,8 +915,6 @@ fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
     let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
         .0;
-    // No similarity replica of a parabola is this curve, but a quadratic
-    // spline is.
     ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Transformed(
         cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
             Box::new(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Parabola(
@@ -964,7 +962,6 @@ fn unsupported_standalone_curve_is_reported_and_strict_export_rejects() {
 
 #[test]
 fn consumed_unit_and_pmi_wrapper_records_are_strictly_writable() {
-    // Keep one complete tolerance per dimension and supply the second nominal.
     let semantic = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21")
         .replace("#23=LIMITS_AND_FITS('H','','7','ISO 286');\n", "")
         .replace("#24=PLUS_MINUS_TOLERANCE(#23,#10);\n", "")
@@ -1204,7 +1201,6 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
     );
 
     let (bytes, report) = written_step(&ir, StepSchema::Ap214);
-    // The cage's body is not written as an empty sheet beside the cube.
     let text = &bytes;
     assert!(!text.contains("OPEN_SHELL") && !text.contains("SHELL_BASED_SURFACE_MODEL"));
     assert!(report.losses.iter().any(|loss| {
@@ -1428,8 +1424,6 @@ fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
 
 #[test]
 fn elliptical_cone_reduction_is_reported() {
-    // A placed elliptical cone states no net, so the circular reduction is
-    // reported.
     let cone = SolvedSurfaceGeometry::Cone(
         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -1603,8 +1597,6 @@ fn a_face_on_a_cone_cache_outside_wr2_of_an_unwritable_construction_is_left_out(
         .unwrap(),
     ));
     let owner = ir.geometry.surfaces[0].id.clone();
-    // A compound construction has no STEP record, so its solved cache is the
-    // candidate STEP carrier.
     ir.geometry
         .add_procedural_surface(
             &owner,
@@ -1690,7 +1682,6 @@ fn source_native_record_reduction_is_reported() {
         .filter(|loss| loss.code.to_string() == "export/native.records-omitted")
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
-    // A given-up part's `unknowns` stub incurs no omission loss.
     assert_eq!(
         omitted,
         ["the STEP write omits 1 native record(s) of `f3d` arena `asm_histories` which the STEP writer does not write"]

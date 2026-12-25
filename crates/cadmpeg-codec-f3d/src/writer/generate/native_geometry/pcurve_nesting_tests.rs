@@ -36,7 +36,6 @@ fn a_pcurve_nesting_chain_past_the_bound_is_unwritable() {
         "a chain at the admitted depth is written"
     );
 
-    // One carrier deeper is unwritable because it is unbuildable.
     assert_eq!(
         trimmed_chain(MAX_GEOMETRY_NESTING + 1),
         Err("TrimmedPcurve.basis nests past the admitted inline basis depth")

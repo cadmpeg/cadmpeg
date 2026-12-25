@@ -337,7 +337,6 @@ fn an_untranslated_construct_keeps_the_source_text() {
         projected[2].definition,
         ParameterDefinition::Expression(Expression::Source { .. })
     ));
-    // A source expression holds text, so its one reference is unplaced.
     assert_eq!(
         definition_json(&projected[3]),
         json!({"kind": "expression", "value": {"kind": "source", "value": {

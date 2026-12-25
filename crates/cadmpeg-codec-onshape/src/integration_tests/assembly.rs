@@ -195,8 +195,6 @@ fn a_record_one_studio_drops_leaves_the_records_of_another_studio() {
     };
     let mut counts = ir.geometry.shells.iter().map(faces_of).collect::<Vec<_>>();
     counts.sort_unstable();
-    // The other studio's cube loses the face on the given-up plane; this
-    // studio's cube keeps all six.
     assert_eq!(counts, [5, 6], "{:#?}", ir.geometry.faces);
 }
 

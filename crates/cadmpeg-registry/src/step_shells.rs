@@ -115,8 +115,6 @@ impl MeasuredShell {
                 volume.value().value.get(),
                 volume.numeric_error().get() + volume.model_uncertainty().get(),
             ),
-            // The measured body states its shell as the outer one. With every
-            // face orientation consistent, only a negative volume conflicts.
             Some(Quantity::Unavailable(volume))
                 if volume.reason() == UnavailableReason::VolumeOrientationConflict
                     && *row.orientation().consistent() == Some(true) =>

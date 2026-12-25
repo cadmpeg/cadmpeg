@@ -190,7 +190,6 @@ fn a_shell_defines_a_body_shape_whatever_its_attribute_field_holds() {
         assert_eq!(graph.shell_owner_body(shells[0]), Some(2));
         assert_eq!(graph.shell_refusal(), None);
 
-        // A null BODY reference leaves the BODY that the REGION names.
         put_ref(&mut stream, shell + 10, 1);
         let region = record_at(&stream, 19, 12);
         put_ref(&mut stream, region + 10, 2);
@@ -841,8 +840,6 @@ fn ownership_admission_matches_pairwise_overlap() {
         end: pos + len,
         shift: 0,
     };
-    // Typed spans in key order, with one long span that reaches past later
-    // starts, so the admission cannot rely on sorted or disjoint input.
     let mut selected = Vec::new();
     for index in 0..1024_usize {
         let xmt = u32::try_from(1024 - index).unwrap() + 1;
@@ -888,8 +885,6 @@ fn face_record(xmt: u16, next_face: u16, shell: u16) -> Vec<u8> {
     face
 }
 
-// Fixture identities stay in 0x0100..=0x09ff: no high byte is a record tag,
-// so no reference field frames a second record.
 #[test]
 fn cyclic_shell_face_chains_are_rejected_in_one_lap() {
     const SHELLS: u16 = 1024;
@@ -1316,8 +1311,6 @@ fn parse_profile(stream: &[u8]) -> Graph {
 
 #[test]
 fn fin_followed_by_an_attribute_record_survives_overlapping_tag_matches() {
-    // The FIN's reference bytes also read as other record tags, so only the
-    // attribute record at its end identifies the FIN as the owner of those bytes.
     let stream = [
         0x00, 0x11, 0x00, 0x1e, 0x00, 0x01, 0x00, 0x6d, 0x00, 0x1d, 0x00, 0x24, 0x00, 0x0b, 0x00,
         0x1f, 0x00, 0x18, 0x00, 0x01, 0x00, 0x23, 0x2d, 0x00, 0x51, 0x00, 0x00, 0x00, 0x01, 0x00,

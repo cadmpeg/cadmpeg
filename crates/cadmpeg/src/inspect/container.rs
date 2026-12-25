@@ -326,7 +326,6 @@ mod tests {
 
     #[test]
     fn closes_reopens_around_an_embedded_single_quote() {
-        // 'it'\''s' concatenates to the four characters it's in a POSIX shell.
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
     }
 
@@ -344,9 +343,6 @@ mod tests {
     fn zip_member_past_the_zstd_window_allowance_names_the_allowance() {
         use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 
-        // A streamed frame as a level-22 encoder writes it: a 128 MiB window
-        // and no content size. Laid out by `zip_fixture`: `zip` is built
-        // without its `zstd` feature.
         let file = zip_fixture::archive(&[RawEntry::compressed(
             "streamed.bin",
             zip_fixture::ZSTD,

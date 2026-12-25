@@ -99,7 +99,6 @@ fn two_ordered_rotations(length: usize, shift: usize, joint_version: u32) {
     bytes[direction] = 1;
     let reversed = parse(&bytes, &types).unwrap();
     assert!((turns(&reversed) + 2.5).abs() < f64::EPSILON);
-    // The values are 0.5 and 1.25: radians, or centimetres of a translation.
     for (freedoms, expected) in [
         ([ROTATE_Z, SLIDE_Z], Some((0, -0.04))),
         ([SLIDE_Z, ROTATE_Z], Some((1, -0.25))),

@@ -464,7 +464,6 @@ fn first_side_pair_skips_absent_context_and_resolves_two_live_shared_lanes() {
         Some(vec![77])
     );
 
-    // Non-deleted shared overlap without changed-lane agreement stays unresolved.
     op.recipe_reference_contexts[1].shared_edge_slots = vec![91, 92];
     op.recipe_reference_contexts[2].shared_edge_slots = vec![92, 93];
     assert_eq!(
@@ -472,7 +471,6 @@ fn first_side_pair_skips_absent_context_and_resolves_two_live_shared_lanes() {
         None
     );
 
-    // A non-absent context with empty lanes keeps the conservative rejection.
     let mut with_face = three_reference_operand(31, [&[], &[77, 81], &[77, 82]]);
     with_face.transition_deleted_edge_slots = vec![77, 88];
     assert_eq!(
@@ -480,7 +478,6 @@ fn first_side_pair_skips_absent_context_and_resolves_two_live_shared_lanes() {
         None
     );
 
-    // A four-reference primary side with one absent context reduces to three live lanes.
     let mut four = three_reference_operand(32, [&[], &[10, 11], &[11, 12]]);
     four.recipe_structure = Some(DesignEdgeRecipeStructure {
         root: 2,
@@ -495,7 +492,6 @@ fn first_side_pair_skips_absent_context_and_resolves_two_live_shared_lanes() {
         Some(vec![11])
     );
 
-    // A four-reference primary side with all four contexts live stays unresolved.
     four.recipe_reference_contexts[0] = reference_context(0, Some(100), &[10, 11], &[10, 11]);
     assert_eq!(
         crate::design::edge_resolve::first_side_pair_edge_candidates(&four),

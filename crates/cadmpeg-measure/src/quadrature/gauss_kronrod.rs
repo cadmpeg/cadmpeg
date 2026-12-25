@@ -733,9 +733,6 @@ mod tests {
 
     #[test]
     fn kronrod_is_exact_to_degree_22_and_gauss_to_degree_13() {
-        // ∫_0^1 x^d dx = 1/(d+1). The Kronrod sum is exact to degree 22 and
-        // the Gauss sum to degree 13, so their difference vanishes up to
-        // degree 13 and not beyond.
         for degree in 0..=22 {
             let mut f = |x: f64| -> Measure<[f64; 1]> { Ok([x.powi(degree)]) };
             let panel = rule(&mut f, 0.0, 1.0).unwrap();
@@ -789,8 +786,6 @@ mod tests {
 
     #[test]
     fn the_interval_cap_reports_not_converged() {
-        // A square wave of a million periods never meets its target, so the
-        // subdivision stops at the interval cap.
         let mut f = |x: f64| -> Measure<[f64; 1]> {
             Ok([if (x * 1.0e6).fract() < 0.5 { 0.0 } else { 1.0 }])
         };
@@ -830,8 +825,6 @@ mod tests {
 
     #[test]
     fn an_inactive_component_neither_subdivides_nor_refuses() {
-        // The square wave of `the_interval_cap_reports_not_converged` rides
-        // along an exact quadratic: masked, it adds no panel.
         let mut f = |x: f64| -> Measure<[f64; 2]> {
             Ok([x * x, if (x * 1.0e6).fract() < 0.5 { 0.0 } else { 1.0 }])
         };
@@ -864,8 +857,6 @@ mod tests {
 
     #[test]
     fn adaptive_heap_subdivision_converges_on_many_panels_with_mixed_active_mask() {
-        // Peak near x = 0.37 requires many local subdivisions while inactive
-        // channel 2 carries a high-frequency oscillation.
         let mut f = |x: f64| -> Measure<[f64; 3]> {
             let peak = 1.0 / ((x - 0.37).powi(2) + 1.0e-4);
             let smooth = (3.0 * x).exp();

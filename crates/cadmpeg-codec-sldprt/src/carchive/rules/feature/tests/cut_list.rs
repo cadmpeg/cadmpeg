@@ -83,7 +83,6 @@ fn lead_words(bytes: &[u8]) -> bool {
 
 #[test]
 fn a_cut_list_item_lead_of_small_u32_words_holds_no_object() {
-    // The bytes `00 81` stand at odd offsets in these words, where they hold no class tag.
     assert!(lead_words(&item_lead(
         0,
         &[1, 0x181, 0x385, 0x181, 0x38],
@@ -227,9 +226,6 @@ fn a_cut_list_item_property_list_reads_after_u32_one_and_its_zero_bytes_alone() 
 
 #[test]
 fn a_cut_list_item_property_probe_retains_no_property_text() {
-    // The probe reads the list of both lead forms from one position. Each of the forty properties
-    // writes five strings of at least one unit, more text than the retained-byte ceiling of this
-    // session, and the probe keeps none of it.
     let bytes = cut_item_with_last_word_lead(10, 40);
     let component = bytes.len() - COMPONENT.len();
     let mut padded = bytes.clone();

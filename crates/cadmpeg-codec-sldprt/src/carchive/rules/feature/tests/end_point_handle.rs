@@ -55,8 +55,6 @@ fn a_handle_block_with_one_changed_field_is_refused() {
     for minus_one in [false, true] {
         let good = handle(41, 16000, minus_one, 0.37, &OBJECT);
         assert!(block_len(&good).is_some());
-        // The lead u16, the u32 `1`, the u32 `0`, a byte of each zero run, a sentinel, the u32 `0` and the
-        // first byte of the zero bytes before the last f64.
         let tail_zero = BLOCK_LEN + 4 * usize::from(minus_one);
         for at in [
             0,

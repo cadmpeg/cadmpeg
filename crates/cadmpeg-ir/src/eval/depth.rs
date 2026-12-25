@@ -162,7 +162,6 @@ impl<'a> ModelEvaluationDepthGuard<'a> {
         admission: EvaluationAdmission<'_, '_>,
         result: Result<T, EvaluationFailure<R>>,
     ) -> Result<T, EvaluationFailure<R>> {
-        // A session refusal can pass through an optional evaluator branch.
         if let Some(limit) = admission
             .context()
             .and_then(DecodeContext::resource_refusal)
@@ -234,7 +233,6 @@ mod tests {
 
     #[test]
     fn deep_identity_paths_enter_and_bind_in_linear_time() {
-        // Copying the path into each frame would move 2^31 identities.
         const DEPTH: usize = 1 << 16;
         let mut policy = DecodePolicy::service();
         policy.limits.max_recursion_depth = u64::try_from(DEPTH).unwrap();
@@ -258,7 +256,6 @@ mod tests {
         assert!(!top.bind(carrier(0), admission));
         assert!(top.bind(carrier(DEPTH), admission));
         drop(top);
-        // A dropped frame releases its carrier to the next frame.
         drop(guards.pop());
         let again = ModelEvaluationDepthGuard::enter(admission).unwrap();
         assert!(again.bind(carrier(DEPTH - 2), admission));

@@ -6,7 +6,6 @@ use cadmpeg_measure::value::{BoxKind, Reading};
 
 use super::*;
 
-// STEP exports round coordinates and approximate spline carriers independently.
 const VOLUME_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 const BOX_ABSOLUTE_TOLERANCE_MM: f64 = 1.0e-5;
 /// The surface histogram with each procedural carrier counted as the fitted

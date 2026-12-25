@@ -157,8 +157,6 @@ fn properties(
                 }
                 _ => (start, 1, 0),
             };
-            // A writer can state a size that is too small for its text, so the
-            // rest of the slot is blanked with the value.
             let range = start - stream.start()..slot.view.end() - stream.start();
             let bytes = &mut patched[range.clone()];
             bytes.fill(0);
@@ -202,9 +200,6 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
             .push(format!("{name}: unsupported XML encoding"));
         return;
     };
-    // A document type declaration can declare entities whose replacement text
-    // differs from the bytes in the stream, and its recovery path parses a
-    // rewritten copy, so no value range is proven to be the stored string.
     if text.contains("<!DOCTYPE") {
         report
             .unchecked

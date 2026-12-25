@@ -371,7 +371,6 @@ pub(crate) fn history_only_pairs_with_consumer(
             bulk.extend_from_slice(&operation.to_le_bytes());
         }
         if let Some(run) = consumer.consumed_run {
-            // No created body, the consumed bodies, and no operand group.
             bulk.extend_from_slice(&0_u32.to_le_bytes());
             bulk.extend_from_slice(&u32::try_from(run.len()).unwrap().to_le_bytes());
             for node in run {

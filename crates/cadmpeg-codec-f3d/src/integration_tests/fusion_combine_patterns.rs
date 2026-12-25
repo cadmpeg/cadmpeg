@@ -90,7 +90,6 @@ fn each_pattern_copy_is_one_tool_of_the_combine() {
 
 #[test]
 fn a_repeated_seed_tool_is_a_tool_record_of_its_own() {
-    // Fusion takes the tools Seed, Copy1, Copy2 and Seed.
     let (combine, codes, generators) = combine_operands(include_bytes!(
         "../../../../corpus/f3d/combine_pattern_seed_repeated.f3d"
     ));

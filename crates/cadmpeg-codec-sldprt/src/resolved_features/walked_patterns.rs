@@ -165,7 +165,6 @@ pub(crate) fn enrich_circular_patterns(
                     let reading = walked_circular(walked, lane, &feature.name, |name| {
                         feature.parameters.contains_key(name)
                     })?;
-                    // The record fields hold no segment, so lanes may disagree on it.
                     Some(WalkedCircular {
                         segment: None,
                         ..reading

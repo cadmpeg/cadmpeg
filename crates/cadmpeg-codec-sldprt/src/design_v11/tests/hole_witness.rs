@@ -90,7 +90,6 @@ fn seen(case: &Case<'_>) -> Seen {
             .unwrap(),
         )
     };
-    // Each face: its surface, its sense and its stored list.
     let mut faces = case
         .drilled
         .iter()
@@ -288,8 +287,6 @@ fn whole_sketch(positions: &HolePositions) -> bool {
             if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(_)))
 }
 
-// Sketch (10, 0) lies at model (0, 10); sketch (0, 20) at model (-20, 0).
-// The convex cylinder through sketch (0, 0) is a boss, no bore.
 const TWO_OF_THREE: &[[f64; 2]] = &[[0.0, 10.0], [-20.0, 0.0]];
 
 /// Asserts that the hole of `case` keeps its whole sketch as positions, and

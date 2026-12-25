@@ -646,9 +646,7 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
         }
     }
     for other in [
-        // GenerateFaceGroups
         "CA2AE956-FD81-4EBD-A601-F93A0F335722",
-        // CombineFaceGroups
         "8136D47E-3955-4682-8BD7-B353B7B45624",
         "00000000-0000-4000-8000-000000000002",
     ] {
@@ -665,21 +663,13 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
 #[test]
 fn a_mesh_operation_of_another_version_makes_no_state() {
     for (type_guid, known) in [
-        // MeshPlaneCut
         ("E3EB3760-4362-48D6-ABF3-698B0C12C5A9", &[1][..]),
-        // MeshCombine
         ("EE0E56E8-5894-4D65-BAF4-9DAAF811307F", &[1, 2][..]),
-        // MeshReduce
         ("BE693D4C-741E-4794-A93E-5BFED71E9E13", &[2][..]),
-        // MeshRepair
         ("68691143-5EE3-428E-9CD3-F728E4718559", &[4][..]),
-        // MeshRemesh
         ("828DDA62-2750-447D-8728-06C9B7C2B117", &[2][..]),
-        // MeshSmooth
         ("F84CD988-9696-458D-8AF3-795D12E6B9EF", &[2][..]),
-        // MeshShell
         ("1514CDB8-BB81-4895-A953-7B12F4504F99", &[2][..]),
-        // MeshReverseNormals
         ("4AB7A6BD-C40C-4C44-B7CA-0D415B6E4412", &[0][..]),
     ] {
         for version in 0..6 {
@@ -706,7 +696,6 @@ fn a_mesh_operation_of_another_version_makes_no_state() {
 fn a_scope_that_names_one_state_is_unsettled_only_for_face_groups() {
     for (type_guid, unsettled) in [
         ("CA2AE956-FD81-4EBD-A601-F93A0F335722", Some(122)),
-        // MeshSection
         ("8FFFCBD2-7102-4A62-BCA0-8229A3C3B9DB", None),
     ] {
         let mut graph = synthetic_mesh_graph_with_body_count(false, 2);

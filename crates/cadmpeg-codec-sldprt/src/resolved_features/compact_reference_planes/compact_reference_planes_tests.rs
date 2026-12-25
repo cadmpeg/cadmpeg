@@ -102,7 +102,6 @@ fn padded_declared_record_names_its_plane_by_the_selector() {
         (8, Some(2), 89, 3, None),
         (8, Some(2), u32::MAX, 3, None),
         (0, Some(2), stamp, 3, padded(PrincipalPlane::Front, Some(2))),
-        // The word before lies in the class name: no cross-check.
         (0, None, stamp, 3, padded(PrincipalPlane::Front, None)),
     ] {
         assert_eq!(
@@ -621,7 +620,6 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
             .map(|placement| placement.plane),
         None
     );
-    // The trailer count word is 2, 3 or 4.
     for (count, expected) in [
         (1u32, None),
         (2, Some(PrincipalPlane::Top)),
@@ -656,8 +654,6 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
             .map(|placement| placement.plane),
         Some(PrincipalPlane::Right)
     );
-    // The selector names the plane; the source is the plane's feature number,
-    // which is one higher in parts that number the planes from 3.
     let mut shifted_top = top;
     shifted_top[layout::SOURCE..layout::SOURCE + 4].copy_from_slice(&4u32.to_le_bytes());
     let mut shifted_right = right;
@@ -707,7 +703,6 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
             .map(|placement| placement.plane),
         None
     );
-    // A Right selector with the Top matrix is no principal record.
     record[layout::SELECTOR] = 1;
     assert_eq!(
         CompactReferencePlaneIndex::new(&record)
@@ -743,8 +738,6 @@ fn padded_principal_component_record_names_its_plane_by_the_selector() {
     record[layout::TRAILER_KIND..layout::TRAILER_KIND + 4].copy_from_slice(&4u32.to_le_bytes());
     record[layout::TRAILER_SENTINEL..layout::TRAILER_SENTINEL + 4].fill(0xff);
     let index = CompactReferencePlaneIndex::new(&record);
-    // The 138-byte record starts at the time stamp, so an object that starts
-    // there holds it whole.
     for start in [0, layout::TIME_STAMP] {
         assert_eq!(
             index
@@ -816,7 +809,6 @@ fn own_declared_record_after_the_lane_class_name_is_the_profile_source() {
 /// another angle, gives none.
 #[test]
 fn turned_principal_record_gives_its_axes_on_the_named_plane() {
-    // Right turned a quarter turn: u = (0,-1,0), v = (0,0,-1), n = (1,0,0).
     let right_turned = [-0.0, -0.0, 1.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0];
     let half_turn_about_u = [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0];
     let half_turn_about_n = [-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0];
@@ -882,7 +874,6 @@ fn turned_principal_record_gives_its_axes_on_the_named_plane() {
             assert_eq!(index.inward_normal([0, 0, record.len()], frame), inward);
         }
     }
-    // The principal matrix gives the principal frame.
     let right_principal = [-0.0, 0.0, 1.0, -0.0, 1.0, 0.0, -1.0, 0.0, 0.0];
     let record = principal_record_bytes(1, right_principal, Second::None);
     assert_eq!(
@@ -894,7 +885,6 @@ fn turned_principal_record_gives_its_axes_on_the_named_plane() {
             principal_sketch_frame(PrincipalPlane::Right)
         ))
     );
-    // A record that ends past the interval gives none, and no plane record.
     let record = principal_record_bytes(2, TOP_TURNED, Second::Rotation(QUARTER_TURN));
     let index = CompactReferencePlaneIndex::new(&record);
     assert_eq!(index.principal_profile_plane(0, record.len() - 9), None);
@@ -963,8 +953,6 @@ fn component_frame_record_reads_trailer_kinds_four_and_three() {
             "trailer kind {kind}"
         );
         assert_eq!(index.placed_by_kind_three(0, end), kind == 3);
-        // A record of the preceding object places a profile that follows it
-        // only with the trailer-kind word `4`.
         let mut lane = payload.clone();
         let profile = lane.len();
         lane.extend([0xaa; 32]);

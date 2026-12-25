@@ -296,8 +296,6 @@ fn schema_31_body(
         match database_extension(ctx, &mut cursor, schema) {
             Ok(extension) => database.extension = Some(Box::new(extension)),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            // The header fields stay. The extension bytes are given up, so
-            // the bytes after the failure are not trailing bytes.
             Err(error) => {
                 database.extension_failure = Some(ExtensionFailure {
                     offset,
@@ -499,9 +497,6 @@ fn registry_body(
 
 pub(crate) fn parse_revisions(bytes: &[u8]) -> Result<RevisionTable, CodecError> {
     let mut cursor = Cursor::new(bytes, "RSe revision table");
-    // The version word is evidence, kept on the table, and not a gate: the
-    // version-3 grammar is attempted at any declared version, and a table that
-    // does not obey it fails structurally at the cursor.
     let version = cursor.u32("version")?;
     let count = cursor.count("revision count", 1_000_000)?;
     let mut entries = Vec::new();
@@ -755,8 +750,6 @@ mod tests {
             else {
                 panic!("the schema-31 grammar frames this body");
             };
-            // Read, and still labelled: the declaration is what the dialect
-            // classifier keys the unverified admission on.
             assert_eq!(database.schema, RseSchema(12));
             assert_eq!(database.note, "synthetic database");
         });
@@ -847,8 +840,6 @@ mod tests {
                 registry.secondary_keys,
                 RegistryKeys::Names(vec!["SyntheticClassC".to_owned()])
             );
-            // The identifier form reads the first name as identifier bytes
-            // and does not reach the end of the stream.
             assert!(parse_registry(ctx, &bytes, RseSchema::SCHEMA_31).is_err());
         });
     }
@@ -950,7 +941,6 @@ mod tests {
         push_utf16(&mut extension, "synthetic path");
         push_u32(&mut extension, 1);
         push_u32(&mut extension, 0);
-        // An empty reference table: the zero index ends it.
         push_u32(&mut extension, 0);
         push_u32(&mut extension, 0);
         extension.extend_from_slice(&band_registry_fixture(4));
@@ -975,7 +965,6 @@ mod tests {
                 RegistryKeys::Names(ref names) if names.len() == 2
             ));
         });
-        // A schema-31 stream ends after its note, so the same bytes do not frame.
         bytes[16..20].copy_from_slice(&31_u32.to_le_bytes());
         with_context(&bytes, |ctx| {
             assert!(matches!(
@@ -1034,8 +1023,6 @@ mod tests {
             assert_eq!(extension.closing_value, 0);
             assert_eq!(extension.registry.entries.len(), 1);
         });
-        // Without the zero index that ends the table, the registry count is
-        // read as an index and the extension does not frame.
         let end = bytes.len() - band_registry_fixture(4).len();
         let mut unterminated = bytes[..end - 8].to_vec();
         unterminated.extend_from_slice(&band_registry_fixture(4));
@@ -1067,7 +1054,6 @@ mod tests {
             assert_eq!(schema.registry_node_values(), node_values);
             assert_eq!(schema.registry_keys_are_names(), names);
         }
-        // A schema-27 stream ends after its note, as schema 31 does.
         let mut bytes = database_fixture();
         bytes[16..20].copy_from_slice(&27_u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 8]);

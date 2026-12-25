@@ -109,7 +109,6 @@ fn an_identity_that_an_earlier_state_stores_or_that_no_state_stores_selects_no_h
 
 #[test]
 fn a_history_state_that_another_scope_selects_alone_is_no_state_of_a_scope() {
-    // Scope 11 copies the body of scope 10 into history `a`, tags included.
     let histories = [
         history_of("a", &[&[], &[], &[-7, -8]]),
         history_of("b", &[&[], &[], &[-7]]),

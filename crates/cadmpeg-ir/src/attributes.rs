@@ -272,7 +272,6 @@ mod tests {
 #[cfg(test)]
 mod wire_forms;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_object, String, "object");
 
 mod identity_rewrite;

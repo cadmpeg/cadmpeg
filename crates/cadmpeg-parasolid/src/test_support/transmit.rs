@@ -428,7 +428,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
 
     let mut stream = transmit_header();
 
-    // BODY (12): general body (`body_type = 6`) with shell 4, region 3.
     node_head(&mut stream, 12, true, 2);
     stream.extend_from_slice(&20_u32.to_be_bytes());
     for _ in 0..6 {
@@ -451,7 +450,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, fixture.body_vertex);
 
-    // REGION (19): void region owning shell chain starting at shell 4.
     node_head(&mut stream, 19, true, 3);
     stream.extend_from_slice(&30_u32.to_be_bytes());
     tx_pointer(&mut stream, 1);
@@ -461,7 +459,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
     tx_pointer(&mut stream, 4);
     stream.push(b'V');
 
-    // SHELL (13): two acorn shells (4, 5) and one wire shell (6).
     for (index, (shell, next, edge, vertex)) in [
         (4_u16, 5_u16, 1_u16, fixture.shell4_vertex),
         (5, 6, 1, fixture.shell5_vertex),
@@ -482,7 +479,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
         tx_pointer(&mut stream, 1);
     }
 
-    // EDGE (16): wire edge owned by shell 6.
     node_head(&mut stream, 16, true, 7);
     stream.extend_from_slice(&70_u32.to_be_bytes());
     tx_pointer(&mut stream, 1);
@@ -495,7 +491,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, 6);
 
-    // FIN (17): paired wire-edge fins referencing vertices 10 and 11.
     for (index, (fin, vertex, other)) in
         [(8_u16, 10_u16, 9_u16), (9, 11, 8)].into_iter().enumerate()
     {
@@ -512,7 +507,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
         stream.push(b'+');
     }
 
-    // VERTEX (18).
     for (index, vertex) in fixture.vertices.iter().enumerate() {
         node_head(&mut stream, 18, index == 0, vertex.xmt);
         stream.extend_from_slice(&u32::from(vertex.xmt).to_be_bytes());
@@ -525,7 +519,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
         tx_pointer(&mut stream, vertex.owner);
     }
 
-    // POINT (29).
     for (index, point) in fixture.points.iter().enumerate() {
         node_head(&mut stream, 29, index == 0, point.xmt);
         stream.extend_from_slice(&u32::from(point.xmt).to_be_bytes());

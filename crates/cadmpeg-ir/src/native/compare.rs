@@ -144,7 +144,6 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
         let nested = self.container()?;
         let mut members = self.actual.and_then(object_members);
         if let Some(fields) = &mut members {
-            // Keep the first value for duplicate keys and count every member.
             fields.sort_by(|a, b| a.0.cmp(&b.0));
         }
         Ok(Object {

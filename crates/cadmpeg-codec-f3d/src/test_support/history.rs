@@ -107,7 +107,6 @@ pub(crate) fn history(
     budget_exceeded: bool,
     mut states: Vec<State>,
 ) -> AsmHistory {
-    // A fixture without link metadata names its states from newest to oldest.
     if states.len() > 1 && states.iter().all(|s| s.0.next_ref.is_none()) {
         for index in 0..states.len() - 1 {
             states[index].0.next_ref = Some(states[index + 1].0.node_index);

@@ -213,7 +213,6 @@ fn native_features_state_their_links() {
         NativeOption::List(vec![NativeOption::text("Other")])
     );
     assert_eq!(options["fcstd:Target"], NativeOption::List(Vec::new()));
-    // A link into another document, and two lists shorter than their count.
     assert_eq!(options.len(), 2);
     assert!(named.ends_with(": Support, Edges, Remote are not stated in the design operation."));
 }
@@ -252,7 +251,6 @@ fn native_features_name_each_value_no_option_holds() {
         ": Moved, Nodes, Proxy, Table, Twice, Weights are not stated in the design operation."
     ));
 
-    // `null` is the state of a proxy that keeps none.
     let (_, named) = native_values(&[
         r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Gear" class="Spur"/></Property>"#,
     ]);

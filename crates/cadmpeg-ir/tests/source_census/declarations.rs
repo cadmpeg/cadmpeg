@@ -307,8 +307,6 @@ impl Declarations {
             workspace_sources(&self.root)
                 .into_iter()
                 .map(|file| (relative_path(&self.root, &file), file))
-                // The leading separator makes a test tree at the workspace root
-                // one too.
                 .filter(|(relative, _)| {
                     !is_test_path(&format!("/{relative}"))
                         && !WIRE_ROOTS
@@ -355,8 +353,6 @@ impl TraitIndex {
                 index.collect(&parsed.items, &relative, &scope);
                 let found = tokens::scan(text, &scope, &test_module_spans(&parsed.items))
                     .expect("every source file in the wire crates parses, so it lexes");
-                // A `macro_rules!` body that spells only items, no fragment,
-                // is read where it is written.
                 for tree in &found.trees {
                     if tree.kind == TreeKind::Definition {
                         if let Some(items) = transcribed_items(&tree.stream) {
@@ -462,8 +458,6 @@ impl TraitIndex {
                         .variants
                         .iter()
                         .flat_map(|variant| variant.fields.iter().map(|field| &field.ty));
-                    // A tagged enum's own reader reads its payloads, so it
-                    // instantiates the types they name as a derived one does.
                     self.record_declaration_uses(
                         declaration(&declared.ident),
                         &declared.generics,
@@ -640,8 +634,6 @@ impl TraitIndex {
             self_type: Some((*implementation.self_ty).clone()),
             read: true,
         });
-        // An impl header instantiates the type it is written for and the
-        // trait it implements; its methods and consts what they spell.
         let implemented = (parameters.as_slice(), implementation.self_ty.as_ref());
         let header =
             self.signature_site(relative, scope, syn::Generics::default(), Some(implemented));
@@ -676,10 +668,8 @@ impl TraitIndex {
             return;
         };
         if implementation.modifiers.polarity.is_some() {
-            // A negative impl states no associated type.
             return;
         }
-        // A `Deserialize` impl reads the type it is written for.
         if trait_path
             .segments
             .last()
@@ -1079,9 +1069,6 @@ impl Declarations {
                 continue;
             }
             if let Some(forwarded) = impl_parameter(argument, written) {
-                // An impl parameter a header or method signature forwards,
-                // which the self type does not carry, is filled where the
-                // impl is used, as a function's own parameter is.
                 if !read && self.impl_parameter_carrier(written, forwarded).is_none() {
                     continue;
                 }
@@ -1478,7 +1465,6 @@ impl Declarations {
         }
         let mut optional = false;
         let mut found = false;
-        // A type an impl states names no parameter a declaration instantiates.
         let no_generics = syn::Generics::default();
         for implementation in &index.impls {
             if implementation

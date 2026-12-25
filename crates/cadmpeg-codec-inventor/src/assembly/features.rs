@@ -200,8 +200,6 @@ pub(crate) fn joins(
         };
         let token = segment.pair.token.as_str();
         let records = SegmentRecords::new(token, version, table);
-        // The occurrence-id paths of each participant record, through the
-        // participant bodies whose participant list names it.
         let mut paths: HashMap<u32, Vec<Vec<u32>>> = HashMap::new();
         for record in &table.records {
             if record.type_id != PARTICIPANT_BODY_TYPE {
@@ -214,9 +212,6 @@ pub(crate) fn joins(
                 paths.entry(*ordinal).or_default().push(join.path.clone());
             }
         }
-        // The kinds of the feature nodes of each holder. A holder with a node
-        // that does not parse or whose property list selects no record joins
-        // no kind.
         let mut kinds: HashMap<u32, Vec<Option<FeatureKind>>> = HashMap::new();
         let mut broken: HashSet<u32> = HashSet::new();
         for record in &table.records {

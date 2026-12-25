@@ -136,10 +136,8 @@ fn two_sided_distance_extrude_decodes_four_fixed_lanes() {
         })
     );
 
-    // A two-sided Extrude needs both distance lanes.
     let scope = distance_extrude(DesignExtrudeExtent::TwoSidedDistance, vec![11, 14, 30]);
     assert_eq!(decoded(&bytes, &scope), None);
-    // A one-sided Extrude has no second-side lanes.
     let scope = distance_extrude(
         DesignExtrudeExtent::OneSidedDistance,
         vec![11, 14, 17, 20, 30],
@@ -268,7 +266,6 @@ fn face_start_extrude_assigns_lanes_by_prologue_slot() {
         })
     );
 
-    // A lane that no slot names is not assigned.
     let (bytes, _, extent_at) = slotted_prologue(
         [None, None, Some(14), Some(30), None, Some(17), None],
         None,
@@ -333,7 +330,6 @@ fn swapped_two_lane_extrude_decodes_taper_and_distance() {
         })
     );
 
-    // Reversed table order
     let (bytes_rev, offsets_rev) = scalar_lanes(&[(14, 1, 3.5), (11, 0, 0.0)]);
     let scope_rev = distance_extrude(DesignExtrudeExtent::OneSidedDistance, vec![14, 11, 30]);
     assert_eq!(

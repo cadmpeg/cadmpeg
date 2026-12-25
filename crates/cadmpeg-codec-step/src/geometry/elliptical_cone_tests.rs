@@ -82,7 +82,6 @@ fn the_net_is_the_elliptical_cone_over_its_height_band() {
 fn a_band_beyond_the_apex_states_the_reversed_normal() {
     use cadmpeg_ir::math::portable::Portable;
     let cone = elliptical();
-    // The apex is where the section radius vanishes: -radius / tan(half_angle).
     let apex = -10.0 / 0.3_f64.portable_tan();
     let extent = ConeNetExtent {
         heights: [apex - 20.0, apex - 5.0],
@@ -113,7 +112,6 @@ fn a_band_that_reaches_the_apex_ends_its_net_there() {
             net.normal_reversed() == reversed,
             "the band keeps the normal of its side"
         );
-        // Every pole of the apex row coincides, so every `u` states the apex.
         for step in 0..=8 {
             let u = f64::from(step) * std::f64::consts::FRAC_PI_4;
             let written = nurbs_surface_point(EvaluationAdmission::Standard, &net, u, apex)

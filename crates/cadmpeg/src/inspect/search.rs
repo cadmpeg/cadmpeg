@@ -92,8 +92,6 @@ pub(super) fn find_all(
     if haystack.len() < pattern.len() {
         return hits;
     }
-    // Anchoring on a fixed byte lets `memchr` skip most of the file when the
-    // pattern does not start with a wildcard.
     let anchor = pattern
         .bytes()
         .iter()
@@ -202,7 +200,6 @@ const fn is_printable(byte: u8) -> bool {
 }
 
 fn encoded_runs(bytes: &[u8], min_len: usize, encoding: StringEncoding) -> Vec<FoundString> {
-    // A code unit is one ASCII byte, then zero bytes up to the unit width.
     let width = match encoding {
         StringEncoding::Ascii => 1,
         StringEncoding::Utf16le => 2,
@@ -321,7 +318,6 @@ mod tests {
 
     #[test]
     fn honours_wildcards_and_the_result_limit() {
-        // Hand-built: "ax1" at 0, "ay1" at 3, "az1" at 6.
         let haystack = b"ax1ay1az1";
         let pattern = parse_pattern("61??31").unwrap();
         assert_eq!(find_all(haystack, &pattern, None), vec![0, 3, 6]);

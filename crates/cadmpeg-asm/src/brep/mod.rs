@@ -463,8 +463,6 @@ fn count_kind(counts: &mut std::collections::BTreeMap<String, usize>, kind: &str
     }
 }
 
-// ---- geometry carrier decode -------------------------------------------------
-
 /// Formats the stable IR id for the entity emitted from record `index`.
 pub fn id(format: IdFormat, index: i64) -> Identity {
     format.brep_identity(&cadmpeg_ir::identity_component!("entity"), index)
@@ -1091,7 +1089,6 @@ fn decode_graph_with_workers(
             &mut dense,
         )?
     };
-    // A history decode states line placeholders, so it has no pcurve to restate.
     if topology != DecodePurpose::History {
         let mut tolerant_intervals = Vec::new();
         for (pos, raw) in records.iter().enumerate() {

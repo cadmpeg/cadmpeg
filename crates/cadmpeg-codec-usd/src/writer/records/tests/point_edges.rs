@@ -174,7 +174,6 @@ fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
             tolerance: None,
         });
     }
-    // (side, start vertex, end vertex, pcurve start, pcurve end)
     let sides = [
         ("bottom", 0, 1, [0.0, 0.0], [1.0, 0.0]),
         ("right", 1, 2, [1.0, 0.0], [1.0, 1.0]),

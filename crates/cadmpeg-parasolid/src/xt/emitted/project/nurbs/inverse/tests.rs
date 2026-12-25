@@ -491,7 +491,6 @@ fn degree_one_nurbs_cache_pcurve_continues_across_a_periodic_seam() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("test context");
-    // A closed ring in v whose seam at v = 0 lies inside the flat side x = 1.
     let ring = [(1.0, 0.0), (1.0, 1.0), (-1.0, 0.0), (1.0, -1.0), (1.0, 0.0)];
     let rows = [0.0, 1.0].map(|z| {
         ring.map(|(x, y)| cadmpeg_ir::math::Point3::new(x, y, z))
@@ -814,8 +813,6 @@ fn pcurve_vertex_miss_pairs_the_ends_with_the_nearer_vertex_order() {
         )
         .expect("degree-one pcurve"),
     };
-    // The vertices run against the pcurve; the end vertex is 1e-3 mm off
-    // the surface image of the pcurve start.
     let vertices = [Point3::new(7.0, 6.0, 0.0), Point3::new(2.0, 3.0, 1.0e-3)];
     let miss = with_test_context(|ctx| {
         super::pcurve_vertex_miss(ctx, &surface, &pcurve, [0.0, 1.0], vertices)

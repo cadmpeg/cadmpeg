@@ -71,7 +71,6 @@ impl RingedFace<'_> {
             return Ok(None);
         };
         let edges = || self.rings.iter().flat_map(|ring| ring.chunks(EDGE_SAMPLES));
-        // The first sample of an edge is its other end where the edge runs back.
         let points = || edges().flat_map(|edge| edge.iter().skip(1));
         let span = |axis: fn(&Point3) -> f64| {
             points().map(axis).fold(f64::NEG_INFINITY, f64::max)
@@ -193,7 +192,6 @@ impl RingedFace<'_> {
             };
             let advance = previous.distance(point);
             length += advance;
-            // The last step to a side of the surface can be a short one.
             let near = RING_REACH * advance * (step / (next - reach));
             let at_ring = self.rings.iter().any(|ring| {
                 let following = ring.iter().cycle().skip(1);

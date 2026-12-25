@@ -284,7 +284,6 @@ mod tests {
         bytes.extend([1, 1, 0, 0, 0]);
         reference(&mut bytes, 40);
         bytes.extend(2_u32.to_le_bytes());
-        // An empty property block, then the joint ordinal.
         bytes.extend([1, 0, 0, 0, 0]);
         bytes.extend(7_u32.to_le_bytes());
         if older.version == 4 {
@@ -369,7 +368,6 @@ mod tests {
                 None
             );
         }
-        // The versions place the slots at different offsets.
         assert_eq!(code(&older_record(OLDER, 11).0, 3), None);
     }
 }

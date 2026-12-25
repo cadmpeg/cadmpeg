@@ -734,7 +734,6 @@ fn clause_edges(index: &FaceRecipeIndex, clauses: &[&[i32]], edges: &[i64]) -> V
 
 #[test]
 fn a_one_clause_fan_counts_a_face_twice_where_its_seam_meets_the_closed_edge() {
-    // Face 100 is a cylinder with the seam 2 between the circles 1 and 3.
     let index = index_of_loops(
         &[(1, 5, 5), (2, 5, 6), (3, 6, 6)],
         &[(100, &[1, 2, 3, 2]), (101, &[1]), (102, &[3])],
@@ -752,8 +751,6 @@ fn a_one_clause_fan_counts_a_face_twice_where_its_seam_meets_the_closed_edge() {
 
 #[test]
 fn a_loop_can_run_along_an_edge_and_back() {
-    // The edges 1 and 2 bound face 101. Edge 3 starts at one of their
-    // vertices and ends inside face 100, which uses it twice in succession.
     let index = index_of_loops(
         &[(1, 5, 6), (2, 6, 5), (3, 6, 7)],
         &[(100, &[1, 3, 3, 2]), (101, &[2, 1])],
@@ -1093,7 +1090,6 @@ fn boundary_program_binds_aliased_neighbor_faces_and_vetoes_incomplete_candidate
         .resolve_boundary_program(&operand, &cadmpeg_core::decode::WorkBudget::new(0))
         .is_err());
 
-    // A candidate face without a complete boundary vetoes the whole binding.
     let mut incomplete = topology;
     incomplete.faces.push(199);
     let incomplete_index = FaceRecipeIndex::new(&incomplete);
@@ -1160,7 +1156,6 @@ fn mixed_edge_pair_operand(edge_10_ref: i64, edge_12_ref: i64) -> DesignFaceOper
     operand.recipe_references.push(edge_ref(4, edge_10_ref));
     operand.recipe_references.push(edge_ref(5, edge_12_ref));
     let mut program = vec![0, -1, 3];
-    // EdgePair node for edge 10 (lane 4) between faces 0 and 1, with explicit edge back-ref 4 on each side.
     program.extend([4, -1, 2, 0, -1, 1, -1, 2, -1]);
     for fan in [[0, 1, 3], [0, 1, 2]] {
         program.extend([
@@ -1168,12 +1163,10 @@ fn mixed_edge_pair_operand(edge_10_ref: i64, edge_12_ref: i64) -> DesignFaceOper
             -1,
         ]);
     }
-    // Pair node between faces 0 and 2.
     program.extend([-1, -1, 2, 0, -1, 2, -1, 2, -1]);
     for fan in [[0, 1, 2], [0, 2, 3]] {
         program.extend([3, fan[0], -1, fan[1], -1, fan[2], -1, 0, 0, -1]);
     }
-    // Bare edge back-ref node for edge 12 (lane 5).
     program.extend([5, -1, 0, 0, -1]);
     operand.recipe_program = program;
     operand.recipe_nodes.clear();
@@ -1198,7 +1191,6 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
         .resolve_boundary_program(&valid, &cadmpeg_core::decode::WorkBudget::new(0))
         .is_err());
 
-    // Contradictory edge id (edge 15 is not on face 100).
     let wrong_edge = mixed_edge_pair_operand(10, 15);
     assert_eq!(
         index
@@ -1210,7 +1202,6 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
         None
     );
 
-    // Extra trailing word breaks exact program consumption.
     let mut trailing = mixed_edge_pair_operand(10, 12);
     trailing.recipe_program.push(99);
     assert_eq!(
@@ -1223,7 +1214,6 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
         None
     );
 
-    // Negative design_reference on the edge lane removes its edge evidence.
     let mut negative = mixed_edge_pair_operand(10, 12);
     negative.recipe_references[4].design_reference = -1;
     assert_eq!(
@@ -1240,7 +1230,6 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
 #[test]
 fn zero_delimits_the_fields_of_a_node_with_an_edge_reference() {
     let index = FaceRecipeIndex::new(&tetrahedron_topology());
-    // The words after the two faces and the clause count of the first node.
     for delimiters in [&[7][..], &[9], &[11], &[7, 9, 11]] {
         let mut operand = mixed_edge_pair_operand(10, 12);
         for &at in delimiters {
@@ -1284,8 +1273,6 @@ fn mixed_face_with(
 fn a_node_with_an_edge_reference_reads_each_tag_after_a_face_ordinal() {
     let index = FaceRecipeIndex::new(&tetrahedron_topology());
     let operand = mixed_edge_pair_operand(10, 12);
-    // The tags after the two faces of each pair, and after the header and the
-    // scalars of each side.
     let tags = [7, 9, 14, 16, 18, 37, 39, 41, 62, 64, 69, 71, 73, 79, 81, 83];
     for tag in [0, 1] {
         assert_eq!(mixed_face_with(&index, &operand, &tags, tag), Some(100));
@@ -1298,7 +1285,6 @@ fn a_node_with_an_edge_reference_reads_each_tag_after_a_face_ordinal() {
         );
         assert_eq!(mixed_face_with(&index, &operand, &[at], 2), None, "{at}");
     }
-    // The delimiters after each clause count and after each side.
     for at in [11, 34, 57, 66, 76, 86] {
         assert_eq!(
             mixed_face_with(&index, &operand, &[at], 0),
@@ -1352,11 +1338,6 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
             edge_ref(2, e11_edge),
             edge_ref(3, e12_edge),
         ];
-        // 3 boundary edges of face 100:
-        // - EdgeFace node for free boundary edge 11 (lane 2) on face 100 (lane 0),
-        //   meeting open 2-face fan [0, 1] with edge 2 at vertex 2 and 1-face corner [0] with edges [2, 3] at vertex 3.
-        // - Pair node for shared edge between face 0 and face 1, meeting open 2-face fans with explicit edge back-refs.
-        // - Bare edge back-ref node for edge 12 (lane 3).
         let mut program = vec![0, -1, 3];
         program.extend([2, -1, 1, 0, -1, 2, -1]);
         program.extend([
@@ -1388,7 +1369,6 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
         Some(100)
     );
 
-    // Zero delimits the face and the clause count of the EdgeFace node.
     let mut zero = build(11, 12);
     for at in [7, 9] {
         assert_eq!(zero.recipe_program[at], -1);
@@ -1404,8 +1384,6 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
         Some(100)
     );
 
-    // The tags after the face of the EdgeFace node and after the header and the
-    // scalar of its sides.
     for tag in [0, 1] {
         assert_eq!(
             mixed_face_with(&index, &valid, &[7, 12, 14, 33], tag),
@@ -1414,7 +1392,6 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
     }
     assert_eq!(mixed_face_with(&index, &valid, &[9], 1), None);
 
-    // Swapping edge back-ref 11 with edge 14 (which belongs to face 101, not face 100) must reject.
     let wrong = build(14, 12);
     assert_eq!(
         index
@@ -1458,7 +1435,6 @@ fn loop_corner_vertices_and_vertex_edges_handle_two_coedge_loops_and_dedup() {
     assert_eq!(super::loop_corner_vertices(&[5, 6], &endpoints), None);
 
     let mut topology = tetrahedron_topology();
-    // Duplicate an edge_vertices row to verify vertex_edges keeps unique edge slots.
     let dup = topology.edge_vertices[0].clone();
     topology.edge_vertices.push(dup);
     let index = FaceRecipeIndex::new(&topology);

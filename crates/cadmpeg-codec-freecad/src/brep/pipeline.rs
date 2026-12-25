@@ -235,8 +235,6 @@ pub(crate) fn read<'p>(
                 drop(result);
                 run(ctx, job)
             };
-            // Each payload transfers into its own document, so a given-up
-            // shape leaves no record, position or occurrence behind.
             let failed = match result {
                 Ok((meta, Ok(item))) => {
                     output.shapes.push(meta);

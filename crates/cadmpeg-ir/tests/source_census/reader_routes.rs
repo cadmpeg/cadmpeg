@@ -581,8 +581,6 @@ impl DeclarationResolver {
         if self.resolve_in_wire_crate(file, scope, path, 0).is_some() {
             return true;
         }
-        // Also follow a bare `use Enum::Variant;` import whose qualifier is a
-        // non-module declaration.
         let Some(ident) = path.get_ident().filter(|_| path.leading_colon.is_none()) else {
             return false;
         };

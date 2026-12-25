@@ -299,7 +299,6 @@ fn a_draft_refuses_selectors_that_disagree_with_each_other_or_the_filled_slot() 
     ] {
         assert!(Fixture::new(selectors, held).read().is_none());
     }
-    // Another enumeration type, a second held operand, and none.
     for position in 0..3 {
         let mut fixture = Fixture::edges();
         fixture.selectors[position].0 += 1;

@@ -220,8 +220,6 @@ fn a_periodic_nurbs_inversion_continues_across_the_seam() {
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::Point3;
 
-    // A closed cubic profile in `u` over the domain `[0, 4]`, swept along
-    // `z` in `v`: the last three pole rows repeat the first three.
     let profile = [
         (1.0, 0.0),
         (0.0, 1.0),
@@ -262,10 +260,8 @@ fn a_periodic_nurbs_inversion_continues_across_the_seam() {
         .expect("the point inverts");
     assert!(floats_agree(uv[0], 4.3), "{uv:?}");
     assert!(floats_agree(uv[1], 0.5), "{uv:?}");
-    // Past the seam the carrier repeats, where the NURBS would extrapolate.
     let wrapped = carrier.point([4.3, 0.5]).unwrap().expect("a surface point");
     assert!(wrapped.distance(point) < 1.0e-12, "{wrapped:?} {point:?}");
-    // With no seed, a point just short of the seam inverts to itself.
     for u in [0.02, 3.98] {
         let point = carrier.point([u, 0.25]).unwrap().expect("a surface point");
         let uv = carrier

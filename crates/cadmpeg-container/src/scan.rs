@@ -103,7 +103,6 @@ impl<'a, 'b> ScanZip<'a, 'b> {
     ) -> Result<Self, StopReason> {
         budget.check()?;
         let mut bytes = ScanBytes::new(source, budget, physical);
-        // Most ZIP files have no comment, so their last bytes are the end record.
         let (start, tail) = bytes.tail(zip64_locator::LEN + end_record::LEN)?;
         let (mut ends, mut records) = candidates(tail, start);
         ends.retain(|end| end.end + u64_from_index(end_record::LEN) == bytes.length);
@@ -304,8 +303,6 @@ impl Directory {
         if claim.entries == 0 || bytes.take(start, 4)? == b"PK\x01\x02" {
             return Ok((start, claim.end));
         }
-        // The signature has a length of its own, so a search for it reads 64 KiB.
-        // A scan reads it only where the stated position puts it.
         let signature = claim.position.checked_add(claim.size);
         if let Some(at) = signature.filter(|at| *at < claim.end) {
             let length = directory_signature_len(bytes.take(at, digital_signature::LEN)?);

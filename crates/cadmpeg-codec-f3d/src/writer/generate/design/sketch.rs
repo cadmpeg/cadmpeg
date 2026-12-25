@@ -1240,14 +1240,11 @@ impl<'a> PlannedSketch<'a> {
                 let center = point(DefiningRole::Center, frame.point(center.u, center.v));
                 let source_start = point(DefiningRole::Start, frame.point(from.u, from.v));
                 let source_end = point(DefiningRole::End, frame.point(to.u, to.v));
-                // A reflection reverses the arc: its source end is Fusion's
-                // counterclockwise start.
                 let (first, start, end) = if frame.sense > 0.0 {
                     (frame.angle(start), source_start, source_end)
                 } else {
                     (frame.angle(end), source_end, source_start)
                 };
-                // Both stored angles lie within one turn of zero.
                 let mut first = first.rem_euclid(FULL_TURN);
                 if first + span > FULL_TURN {
                     first -= FULL_TURN;

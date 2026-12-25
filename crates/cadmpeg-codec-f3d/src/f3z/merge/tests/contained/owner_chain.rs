@@ -46,8 +46,6 @@ fn x_of(transform: cadmpeg_ir::transform::Transform) -> f64 {
 
 #[test]
 fn a_complete_present_chain_places_its_instance_and_another_chain_does_not() {
-    // The instance is below owner 9222, which is below 9300. A world pose of
-    // 200 mm is 195 mm below the owner at 5 mm.
     for (owners, x, loss) in [
         (&[9300, 9222][..], 195.0, F3dLossCode::XrefOwnedPose),
         (&[9222], 10.0, F3dLossCode::XrefOwnedPoseNative),
@@ -229,8 +227,6 @@ fn a_document_without_members_selects_among_its_own_poses_as_the_merge_does() {
 
 #[test]
 fn a_chain_places_no_instance_whose_owners_are_not_all_known() {
-    // Owner 9300 has no record, so the chain of the instance is not known to be
-    // [9222, 8506].
     for (merged, known) in [(true, true), (true, false), (false, true), (false, false)] {
         let chain = if known { &[9300, 9222][..] } else { &[9222] };
         let reference = with_owned(Vec::new(), vec![chained(11, chain, 20.0)]);
@@ -274,8 +270,6 @@ fn a_chain_places_no_instance_whose_owners_are_not_all_known() {
 
 #[test]
 fn a_chain_places_the_instance_whose_owners_are_all_known_alone() {
-    // Both instances list the owner 9222. Owner 9300 of the first one has no
-    // record.
     const SECOND: &str = "f3d:model:occurrence#second:xref-0-0";
     let reference = with_owned(Vec::new(), vec![chained(11, &[9222], 20.0)]);
     let mut ir = placed_reference_edit(with_owned(Vec::new(), Vec::new()), 10.0, |ir, parents| {
@@ -326,8 +320,6 @@ fn a_chain_places_the_instance_whose_owners_are_all_known_alone() {
 
 #[test]
 fn a_chain_that_places_its_occurrence_at_the_document_root_is_not_native() {
-    // The chain's pose is x = 200 mm. An occurrence at another pose does not
-    // take it, and neither does one that the chain is known not to name.
     for merged in [false, true] {
         for (stored, superseded, native) in [
             (200.0, false, false),
@@ -390,7 +382,6 @@ fn a_chained_pose_is_placed_below_the_operation_pose_of_its_owner() {
     assert!(!super::super::super::places_before_operation_tables(&chain));
     assert!(super::super::super::places_before_operation_tables(&listed));
 
-    // The table of owner 9222 states 80 mm; its placement states 5 mm.
     let table = BTreeMap::from([(
         OWNER.to_owned(),
         OperationPose {
@@ -449,7 +440,6 @@ fn validation_reads_the_owners_from_the_closing_chain() {
     other_owners.owned_poses[0].owner_record_indices = vec![9222];
     assert!(!crate::xref::owned_poses_match(&other_owners));
 
-    // The same record is not a current pose, which names no owner.
     let as_current = |chain: &[u64]| {
         let mut reference = with_owned(Vec::new(), Vec::new());
         let rows = translation(20.0, 4.0, 0.0);
@@ -486,12 +476,10 @@ fn validation_checks_the_superseded_mark_against_the_record() {
         first(),
         chained(12, &[9300, 9222], 21.0)
     ])));
-    // Two poses of one chain have one mark.
     assert!(!crate::xref::owned_poses_match(&marked(vec![
         first(),
         chained(12, &[9222], 21.0)
     ])));
-    // A placement without an owner decides no chain.
     let mut without_owner = marked(vec![first()]);
     without_owner.placement_source.as_mut().unwrap().owner = None;
     assert!(!crate::xref::owned_poses_match(&without_owner));
@@ -566,16 +554,12 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
     let instance = [occurrence("f3d:model:occurrence#inner", Some(OWNER), 0.0)];
     let listed = |owners: &[u64]| owned(11, owners, translation(20.0, 4.0, 0.0));
     for (pose, superseded) in [
-        // A path with three or more elements lists its owners innermost first
-        // and can omit outer ones.
         (listed(&[9222]), false),
         (listed(&[9222, 9300]), false),
         (listed(&[9300]), true),
         (chained(11, &[9300, 9222], 20.0), false),
         (chained(11, &[9222], 20.0), true),
-        // No decoded occurrence has record 7.
         (chained(11, &[7, 9222], 20.0), false),
-        // The component that occurrence 9400 places is not known.
         (chained(11, &[9300, 9400], 20.0), false),
     ] {
         for (local, superseded) in [(&instance[..], superseded), (&[], false)] {

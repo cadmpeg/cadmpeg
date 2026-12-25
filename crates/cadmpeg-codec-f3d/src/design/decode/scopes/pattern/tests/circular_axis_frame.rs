@@ -258,14 +258,11 @@ fn circular_pattern_payload_reads_the_older_distribution_block() {
     without_entries.drain(61..93);
     assert_eq!(parse(&without_entries, 3), Some((false, vec![])));
     assert!(parse(&bytes, 4).is_none());
-    // A Compute option of 3, the fixed byte, the entry count, and the scope
-    // reference.
     for (offset, value) in [(48, 3), (56, 0), (57, 3), (142, 11)] {
         let mut corrupt = bytes.clone();
         corrupt[offset] = value;
         assert!(parse(&corrupt, 3).is_none(), "offset {offset}");
     }
-    // Only one of the zero run and the sentinel.
     let mut zero_run_only = circular_payload(0, 0);
     zero_run_only.drain(64..68);
     assert!(parse(&zero_run_only, 3).is_none());
@@ -297,7 +294,6 @@ fn circular_pattern_payload_supplies_the_symmetric_byte() {
     assert!(parse(&bytes, [50, 53, 20], 3).is_none());
     assert!(parse(&bytes, [50, 52, 21], 3).is_none());
     assert!(parse(&bytes, [50, 52, 20], 4).is_none());
-    // The Compute option at offset 56: Optimized, Identical, or Adjust.
     for compute in 0..=2 {
         let mut bytes = bytes.clone();
         bytes[56] = compute;
@@ -306,9 +302,6 @@ fn circular_pattern_payload_supplies_the_symmetric_byte() {
             "Compute {compute}"
         );
     }
-    // The symmetric byte, the reference count, the zero run, a Compute option
-    // of 3, the sentinel, the fixed byte, the entry count, and the scope
-    // reference.
     for (offset, value) in [
         (21, 2),
         (44, 1),
@@ -346,12 +339,10 @@ fn circular_pattern_payload_reads_its_suppressed_instance_keys() {
     };
     let none = parse(&circular_payload(0, 0)).expect("no suppressed instance");
     assert!(none.value.is_empty());
-    // Instance 2 of three has key 3.
     let bytes = circular_payload_with_keys(0, 0, &[3]);
     let one = parse(&bytes).expect("one suppressed instance");
     assert_eq!(one.value, [3]);
     assert_eq!(one.offset, u64::try_from(bytes.len() - 11 - 8).unwrap());
-    // The seed, an instance past the count, a repeated key, and key zero.
     for keys in [&[1][..], &[4], &[2, 2], &[0]] {
         assert!(
             parse(&circular_payload_with_keys(0, 0, keys)).is_none(),

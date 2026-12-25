@@ -847,7 +847,6 @@ pub(super) fn standard_spline_cylinder_plane(
             if !on_ellipse(start) || !on_ellipse(end) {
                 return Ok(None);
             }
-            // The ellipse starts on the side to which the normal of the plane leans.
             let lean = cylinder_axis.perpendicular_part(normal_vector);
             let reference = if major.dot(lean) < 0.0 {
                 major.scale(-1.0)
@@ -1054,7 +1053,6 @@ pub(super) fn standard_analytic_curve_parameter_range(
 ) -> Option<[f64; 2]> {
     let start_angle = standard_analytic_curve_angle(geometry, start)?;
     let end_angle = standard_analytic_curve_angle(geometry, end)?;
-    // A short chord does not establish a closed edge. The same source vertex does.
     if start == end {
         if let Some(witness) = witness {
             standard_analytic_curve_angle(geometry, witness)?;
@@ -1748,7 +1746,6 @@ pub(super) fn build_standard_edge_curve_with_deferred(
             };
             [side(support.faces[0])?, side(support.faces[1])?]
         };
-        // Arc recovery and sphere charts read a circular section as a solved carrier.
         let circular = matches!(
             ir.geometry.curves[curve_index].geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
@@ -2069,7 +2066,6 @@ pub(super) fn native_support_circle_param_range(
             };
             let carrier_axis = standard_circle_axis_from_carrier(center, radius, surface)?;
             (carrier_axis.as_raw().dot(axis) >= 0.9999).then_some(())?;
-            // A non-finite lift is measured as a finite one is.
             support.lifted(ctx, side, parameters).transpose()
         };
         let [first_start, first_middle, first_end] = match lift(0)? {
@@ -2355,7 +2351,6 @@ pub(super) fn close_length(left: f64, right: f64) -> bool {
         && (left - right).abs() <= 1e-5 * (1.0 + left.abs().max(right.abs()))
 }
 
-// Preserve the squared-residual tolerance without forming unbounded squares.
 pub(super) fn close_squared_lengths(left: f64, right: f64) -> bool {
     if !left.is_finite() || !right.is_finite() {
         return false;
@@ -2527,8 +2522,6 @@ mod incidence_tests {
         assert!((uv_pole_start[0].u - 0.45).abs() < 1.0e-12);
         assert!((uv_pole_start[1].u - 0.45).abs() < 1.0e-12);
 
-        // Nonsingular points near the pole (0.5 deg away on radius 1e-2: distance ~8.7e-5 > 1e-8)
-        // must keep their distinct azimuths instead of snapping.
         let near_pole = Point3::new(1.0e-2 * 0.01_f64, 0.0, 1.0e-2 * (1.0 - 0.00005));
         let mut uv_nonsingular = [Point2::new(0.0, 1.56), Point2::new(1.1, 0.5)];
         super::snap_sphere_pole_azimuths(&sphere, near_pole, nonsingular, &mut uv_nonsingular);

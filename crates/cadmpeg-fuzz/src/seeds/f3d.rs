@@ -260,9 +260,6 @@ pub fn synthetic_smbh() -> io::Result<Vec<u8>> {
     let mut b = smbh_header_prefix()?;
     t_ident(&mut b, "body")?;
     t_end(&mut b);
-    // The active model ends on its own terminator; the history partition opens
-    // with the `delta_state` record name, whose length byte `t_ident` derives
-    // from the name itself.
     t_end(&mut b);
     t_ident(&mut b, "delta_state")?;
     b.extend_from_slice(&[0u8; 16]);

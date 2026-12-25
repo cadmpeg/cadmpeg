@@ -199,8 +199,6 @@ impl RevolvedForm {
                 );
             }
         }
-        // Near the axis, the difference that gives the radial part keeps a part
-        // along the axis from rounding, which the radius would then enlarge.
         let radial = radial - self.z.scale(radial.dot(self.z));
         let largest = [point, self.origin]
             .iter()
@@ -227,8 +225,6 @@ impl RevolvedForm {
         let (height, radial) = self.height_and_radial(point);
         let across = radial.norm();
         UnitVector3::normalized(match self.profile {
-            // The gradient of the size of the section through the point less
-            // the size of the section at its height.
             RevolvedProfile::Ruled { slope, ratio, .. } => {
                 let (outward, size) = if ratio == 1.0 {
                     (radial, across)
@@ -324,8 +320,6 @@ impl RevolvedForm {
             ([ratio, 1.0], [y, x])
         };
         let size = |p: f64, q: f64| (p / long).portable_hypot(q / short);
-        // The unknown is the denominator `1 + λ/short²`, which keeps its
-        // relative precision where it comes near to zero.
         let multiplier = |share: f64| short * short * (share - 1.0);
         let along_long = |share: f64| p / (1.0 + multiplier(share) / (long * long));
         let section_at = |share: f64| section / (1.0 - multiplier(share) * slope * slope);
@@ -347,8 +341,6 @@ impl RevolvedForm {
                 .then_some((distance, [foot_x, foot_y, height + rise]))
         };
 
-        // The foot of a point on the plane of the long semiaxis can leave that
-        // plane, on either side. The section then gives its place.
         if q == 0.0 {
             let (rho, kept) = (section_at(0.0).abs(), along_long(0.0).abs() / long);
             if rho >= kept {
@@ -356,8 +348,6 @@ impl RevolvedForm {
             }
         }
 
-        // `|ρ|` has no limit at the first bound, and the section through the
-        // foot is not larger than the one through the point at the second.
         let bound =
             (1.0 / (slope * slope)).min((p * long).portable_hypot(q * short) / section.abs());
         let (mut low, mut high) = (0.0, 1.0 + bound / (short * short));
@@ -581,8 +571,6 @@ mod tests {
 
     #[test]
     fn each_nappe_has_its_own_foot() {
-        // The rulings in the half plane of the point leave the apex at 45° up
-        // and down, so the feet are at the middle of the coordinates.
         let cone = cone(0.0, 1.0, FRAC_PI_4);
         let past_apex = Point3::new(3.0, 0.0, -1.0);
         assert_eq!(cone.nappe_at(past_apex), Some(Nappe::Negative));
@@ -721,7 +709,6 @@ mod tests {
             let displaced = on_surface.translated(X, 0.5);
             assert_eq!(surface.signed_distance(displaced), Some(0.5));
         }
-        // The normal of the cone lies at a right angle to its generator.
         let cone = cone(3.0, 0.5, FRAC_PI_4);
         let on_surface = Point3::new(5.0, 0.0, 2.0);
         let distance = |point| cone.signed_distance(point).expect("distance");

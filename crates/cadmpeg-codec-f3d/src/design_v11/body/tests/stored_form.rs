@@ -194,7 +194,6 @@ fn a_sweep_without_a_current_body_takes_the_form_of_the_bodies_it_inserts() {
     assert_eq!(inserted_form(NewBody, true, true), Some(BodyForm::Solid));
     assert_eq!(inserted_form(NewBody, false, true), Some(BodyForm::Sheet));
     assert_eq!(inserted_form(NewBody, true, false), None);
-    // A Cut keeps the form that its result operation implies.
     assert_eq!(inserted_form(Cut, false, true), Some(BodyForm::Solid));
 }
 

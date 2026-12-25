@@ -75,7 +75,6 @@ impl Serialize for CardId {
 
 impl Serialize for NativeCard<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members follow canonical record order, `id` and then ascending keys.
         #[derive(Serialize)]
         struct Wire<'a> {
             id: CardId,
@@ -1418,10 +1417,6 @@ fn attribute_table_rows<'a>(
     for attribute in 0..attribute_count {
         let count_index = 6 + attribute * 3;
         let declared = match definition_record.value(count_index) {
-            // The definition omits this attribute's count field, or the field
-            // lies past the record's own parameter end. `integer_or` states
-            // the format's default of one value for the first and states
-            // nothing for the second.
             None | Some(TokenValue::Omitted) => definition_record
                 .integer_or(count_index, 1)
                 .ok_or(UnstatableAttributeTable::ValueCount { attribute })?,
@@ -1440,7 +1435,6 @@ fn attribute_table_rows<'a>(
         return Ok(None);
     };
     let declared_rows = if form == 0 {
-        // A Form 0 instance states one row of the definition's values.
         1
     } else {
         let declared = record
@@ -1450,8 +1444,6 @@ fn attribute_table_rows<'a>(
     };
     let primary = match record.tokens().get(value_start..instance_end) {
         Some(primary) => primary,
-        // The record's primary parameters end before its first value, so it
-        // states no attribute value.
         None => &[],
     };
     let admitted = declared_rows
@@ -1819,8 +1811,6 @@ struct NativeEntity<'a> {
 
 impl Serialize for NativeEntity<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members follow canonical record order, `id` and then ascending keys,
-        // so the canonical writer stores the text without reordering it.
         #[derive(Serialize)]
         struct Wire<'a> {
             id: &'a str,
@@ -2303,8 +2293,6 @@ pub(crate) fn store(
             parameters: record.tokens().get(1..).unwrap_or(&[]),
         });
     }
-    // The native reading boundary is the retained trailing-group boundary
-    // clamped to the entity's primary layout.
     let clamped_primary_end = |sequence: u32, record: &ParameterRecord| {
         trailing_pointer_analysis
             .get(&sequence)
@@ -2483,8 +2471,6 @@ pub(crate) fn store(
             parameter_record: parameters,
             association_links,
             property_links,
-            // Populate these once, after native resolution appends all
-            // edges. No consumer reads the partial reference graph.
             links: Vec::new(),
             references: Vec::new(),
         };
@@ -2686,11 +2672,6 @@ pub(crate) fn store(
                     scale: parameters.and_then(|record| record.number(4)),
                 }
             } else {
-                // A Form 2 line font states the visible/blank lengths before the
-                // final hexadecimal pattern token, so the length run ends one
-                // token earlier. A record with no primary token states no
-                // length run, so the run is empty. No source-stated value is
-                // floored here.
                 let pattern_end = parameters
                     .map(|record| clamped_primary_end(entry.sequence, record))
                     .filter(|end| *end > 0)
@@ -3171,10 +3152,6 @@ pub(crate) fn store(
                 shell: closed_shell(1),
                 shell_orientation: record.and_then(|record| record.integer(2)),
                 declared_void_count: record.and_then(|record| record.integer(3)),
-                // Struct fields evaluate in written order, so the outer shell
-                // records its reference edge before any void pair records its
-                // own, pinning the serialized edge order to ascending
-                // parameter index.
                 voids: (0..count)
                     .map(|index| NativeVoidShell {
                         shell: closed_shell(4 + index * 2),
@@ -4560,8 +4537,6 @@ pub(crate) fn store(
                     definition,
                     value_start,
                 ),
-                // The instance has no Parameter Data record at all, which the
-                // give-up of its quarantined Parameter Data already names.
                 None => Ok(None),
             };
             let rows = match grid {
@@ -5081,9 +5056,6 @@ pub(crate) fn store(
                 id: format!("iges:presentation:view-visibility#D{}", entry.sequence),
                 source_entity: format!("iges:entity:directory#{}", entry.sequence),
                 form: entry.form,
-                // Both counts sit at fixed Parameter indices 1 and 2 for every
-                // form, so retention is unconditional; only the entity list's
-                // start moves with the view count.
                 declared_view_count: record.and_then(|record| record.integer(1)),
                 displays: (0..view_count)
                     .map(|index| {
@@ -5253,11 +5225,6 @@ pub(crate) fn store(
             let (view_count, annotation_count) = counts;
             let annotation_count_index = 2 + view_count * width;
             let declared_view_count = record.and_then(|record| record.integer(1));
-            // The annotation count's slot is fixed by the DECLARED view count
-            // under the Type 404 table, not the admitted `view_count`: on the
-            // refusal path `view_count` is 0 and index 2 holds the first view
-            // pointer, so deriving from the admitted count would retain a view
-            // pointer as a count. When the chain succeeds the two coincide.
             let declared_annotation_count = declared_view_count
                 .and_then(|count| usize::try_from(count).ok())
                 .and_then(|count| count.checked_mul(width))
@@ -5368,8 +5335,6 @@ pub(crate) fn store(
         global.global_table(),
     )?;
     let fem_entities = fem::build(directory, &by_directory, &parameter_resolver)?;
-    // Scan every definition for root-inference diagnostics, then restrict the
-    // map consumed by expansion to definitions admitted by structure.
     let occurrence_length_factor = global
         .length_context()
         .map(|context| context.length_factor_mm());
@@ -5435,11 +5400,6 @@ pub(crate) fn store(
         all_occurrence_definitions
             .insert(entry.sequence, OccurrenceDefinition { members, transform });
     }
-    // Keep parseable member lists as containment evidence even when semantic
-    // structure admission rejects their definitions. A rejected definition is
-    // not traversed below, but one of its admitted child instances must not be
-    // promoted to a root. Container-only decode passes None and retains every
-    // parseable structure record for expansion.
     let mut contained_instances = BTreeSet::new();
     for sequence in all_occurrence_definitions
         .values()

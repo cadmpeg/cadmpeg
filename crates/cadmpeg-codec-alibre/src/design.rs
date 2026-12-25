@@ -828,8 +828,6 @@ impl Projection<'_> {
         feature: &HistoryFeature,
         no_body: bool,
     ) -> Result<FeatureOperation, CodecError> {
-        // A state that does not read may have made a body, so only a feature
-        // whose earlier states all read can be a new body.
         let all_read = self.history.first_unread.is_none_or(|first| first > at);
         let new_body = all_read && no_body;
         let output = || SolidOutput {

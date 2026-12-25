@@ -528,8 +528,6 @@ fn a_release_that_stops_on_an_error_keeps_the_records_it_dropped() {
         .map(|vertex| vertex.id.clone())
         .collect();
     assert!(!needing.is_empty());
-    // The rewrite of the stubs after the release refuses an arena that
-    // states one stub id twice.
     let stub = NativeRecord::from_identity(
         crate::ids::Identity::new("cadir:record:unknown#0").unwrap(),
         [(

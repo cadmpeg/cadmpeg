@@ -51,8 +51,6 @@ fn an_edited_pcurve_moves_into_the_chart_of_its_retained_plane() {
     use cadmpeg_asm::nurbs::support_chart::NativeChart;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::Point2;
-    // Poles in the writer's unit chart: plane coordinates in internal
-    // centimetres.
     let unit = PcurveNurbs::from_lanes(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
@@ -71,9 +69,7 @@ fn an_edited_pcurve_moves_into_the_chart_of_its_retained_plane() {
         .into_iter()
         .map(cadmpeg_ir::units::FinitePoint2::get)
         .collect::<Vec<_>>();
-    // Coordinates in units of the half-length reference vector, v negated.
     assert_eq!(points, [Point2::new(2.0, -4.0), Point2::new(-6.0, -1.0)]);
-    // Both charts map the retained poles to the same plane points.
     for (unit_point, retained_point) in unit.control_points().into_iter().zip(&points) {
         let unit_chart = NativeChart::Plane {
             reverse_v: false,

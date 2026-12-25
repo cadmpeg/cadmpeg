@@ -1065,7 +1065,6 @@ fn scan_viewport_userdata(
         }
         let start = reader.position();
         let child = chunk_at(data, start, reader.end(), archive, false)?;
-        // The child cap drops this viewport userdata; the caller reports it.
         if children.len() >= child_cap {
             return Err(FramingError::InvalidLength {
                 offset: start,

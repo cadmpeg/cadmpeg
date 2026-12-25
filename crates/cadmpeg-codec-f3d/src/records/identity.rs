@@ -353,7 +353,6 @@ impl<T: Copy> MaybeRecordedValue<T> {
     }
 }
 
-// The wire adapter receives the optional field by reference, including its absence.
 #[cfg(test)]
 #[allow(clippy::ref_option)]
 pub(super) fn serialize_absent_u64_offset<S: serde::Serializer>(

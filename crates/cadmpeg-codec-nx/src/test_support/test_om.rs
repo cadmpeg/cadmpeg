@@ -287,8 +287,6 @@ pub(crate) fn composed_feature_history_section_with_classes(
             .windows(4)
             .any(|bytes| bytes == [0x97, 0x75, 0x01, 0x02])
     }) {
-        // Synthetic body writes use one-based class index 16.
-        // Keep the two existing declarations first, then complete their owner registry.
         let member = find(&bytes, b"m_target").unwrap() - 1;
         let mut classes = Vec::new();
         for ordinal in 3..=16 {
@@ -536,14 +534,11 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         datum_csys.extend_from_slice(&[0xf0, 0x03]);
     }
     datum_csys.extend_from_slice(&[0x01, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
-    // Single-reference datum-plane branch: descriptor index 5 (block5, a 40-byte
-    // descriptor) and object index 3 (block3, the object payload).
     let datum_plane = vec![
         0x22, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02, 0x23, 0x01, 0x02, 0x05, 0x01, 0xf0, 0x03, 0x00,
         0x14, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00,
     ];
 
-    // Object indices do not resolve; only the leading reference/header arenas populate.
     let point = b"\x72\x00\x00\x01\x00\x00\x00\xf1\x1c\x8f\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x0d\x01\x02\x01\x00\x00\x00\x89\x02\x01\x01\x01\x00\xa5\x57\x95\x01\x00\x00\xff\x02\xc0\x1f\xff\xfd\x01\x00\x00\x01\x01\x01\x03\x02\x01\x01\x01\x00\x00\x00\x00\x00\xaa".to_vec();
     let draft = {
         let prefix = b"\x67\x00\x00\x01\x00\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\x03\xff\xff\xff\xff\xff\xff\xff\xff\x01\x03\x80\x94\x82\x49".as_slice();
@@ -572,8 +567,6 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         payload
     };
     let projected_curve = projected_curve_payload();
-    // SIMPLE HOLE: two identical scalar runs, each followed by two block-reference
-    // tokens, then a canonical `Hole_...` template string.
     let simple_hole = {
         let mut payload = Vec::new();
         payload.extend_from_slice(&shifted_f64_bytes(508.0));
@@ -610,8 +603,6 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         (&[3, 0xff, 0xff, 0xff], "SIMPLE HOLE", simple_hole),
     ];
 
-    // Two-block offset-store named point `Point7` (leading name + scalar in
-    // block1, the second scalar in block2).
     let mut block1: Vec<u8> = Vec::new();
     block1.extend_from_slice(&[0x03, 0x08]);
     block1.extend_from_slice(b"Point7");
@@ -623,9 +614,7 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         0x50, 0x59, 0x66, 0x59, 0x00, 0x31, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
     ];
 
-    // Shared compatibility payload across block3 and the datum feature lanes.
     let mut block3: Vec<u8> = Vec::new();
-    // Point1: payload-leading name plus two PYf scalar fields.
     block3.extend_from_slice(&[0x03, 0x08]);
     block3.extend_from_slice(b"Point1");
     block3.push(0x00);
@@ -635,7 +624,6 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
     block3.extend_from_slice(&[
         0x50, 0x59, 0x66, 0x59, 0x00, 0x31, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
     ]);
-    // Point2: 66-form name plus one legacy signed Q1.55 fixed pair (no scalars).
     block3.extend_from_slice(&[0x66, 0x32, 0x03, 0x08]);
     block3.extend_from_slice(b"Point2");
     block3.push(0x00);
@@ -646,18 +634,14 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
     ]);
-    // Point3: 66-form name closing Point2's named-record interval.
     block3.extend_from_slice(&[0x66, 0x32, 0x03, 0x08]);
     block3.extend_from_slice(b"Point3");
     block3.push(0x00);
-    // Coordinate pair (object_payload_scalar_pairs SHORT discriminator).
     block3.extend_from_slice(&[
         0x08, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
         0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
     ]);
-    // The 0b branch remains in its legacy form in block3. The sketch operation
-    // addresses block6, where the clone uses the sketch-specific shifted-f64 form.
     let sketch_branch_discriminator = [
         0x0b, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
     ];
@@ -667,21 +651,17 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
     ]);
-    // datum_plane object scalar pair (6d 00 f0 + coordinate discriminator).
     block3.extend_from_slice(&[0x6d, 0x00, 0xf0]);
     block3.extend_from_slice(&[
         0x08, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
         0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
     ]);
-    // datum_csys descriptor identity: a maximal 31-char hex run bounded by nulls.
     block3.push(0x00);
     block3.extend_from_slice(COMPOSED_DESCRIPTOR_IDENTITY);
     block3.push(0x00);
     let block4: Vec<u8> = vec![0x00];
 
-    // The sketch operation addresses this independent clone. Patch only its
-    // two sketch fixed-pair branches; block3 remains the datum fixture.
     let mut block6 = block3.clone();
     for (offset, value) in [
         (
@@ -704,7 +684,6 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         block6[offset..offset + 8].copy_from_slice(&value);
     }
 
-    // block5: a 40-byte datum-plane descriptor block sharing the CSYS identity.
     let mut block5: Vec<u8> = Vec::new();
     block5.extend_from_slice(COMPOSED_DESCRIPTOR_IDENTITY); // hex identity (31)
     block5.extend_from_slice(b"?A"); // delimiter + form marker
@@ -849,7 +828,6 @@ pub(crate) fn offset_only_indexed_om_section_with_index_values() -> Vec<u8> {
     control.extend_from_slice(&0x1020u32.to_le_bytes());
     control.extend_from_slice(b"\x04\x01\x0eNX 2027.3102\0"); // the one product record
 
-    // Two column records, neither with a product marker.
     offset_store_section(&control, &[0xbb; 12], &[0xcc; 12])
 }
 

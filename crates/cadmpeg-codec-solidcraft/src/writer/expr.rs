@@ -71,8 +71,6 @@ pub(super) fn translate(
             }
             out
         }
-        // The decoder represents a bare name with a unit coercion as one
-        // unplaced reference. Emit the binding by ID, never the source text.
         WriterExpression::Own {
             tokens: [ExpressionToken::Text(text)],
             unplaced: [target],

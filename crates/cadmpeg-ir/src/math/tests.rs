@@ -265,7 +265,6 @@ fn reflected_knots_include_exterior_knots_and_canonical_zero() {
         let reflected = super::reflected_knots(&knots, [0.0, 1.0]);
         assert_eq!(reflected[0].to_bits(), 0.0_f64.to_bits());
     }
-    // `0.1 + 0.3` has a rounding error, which the reflected bounds do not get.
     assert_eq!(super::reflected_knots(&[0.1, 0.3], [0.1, 0.3]), [0.1, 0.3]);
     assert!(super::reflected_knots(&[f64::NAN], [0.0, 1.0])[0].is_nan());
 }
@@ -465,11 +464,9 @@ fn numerical_audit_domains_do_not_admit_disjoint_parameter_ranges() {
 #[test]
 fn scaled_hyperbolic_products_that_overflow_carry_their_plain_products() {
     use super::scaled_sinh_cosh;
-    // cosh(1) is finite; its product with MAX is not.
     let (sinh, cosh) = scaled_sinh_cosh(FiniteReal::new(f64::MAX).unwrap(), FiniteReal::ONE)
         .expect_err("the products overflow");
     assert_eq!((sinh, cosh), (f64::INFINITY, f64::INFINITY));
-    // Past the cosh range the products are exponentiated in thirds.
     assert_eq!(
         scaled_sinh_cosh(FiniteReal::ONE.negated(), FiniteReal::new(-2000.0).unwrap()),
         Err((f64::INFINITY, f64::NEG_INFINITY))
@@ -542,7 +539,6 @@ proptest::proptest! {
         near in proptest::bool::ANY,
     ) {
         let left = Vector3::new(x, y, z);
-        // A nearly parallel pair cancels in every cross product component.
         let other: [f64; 3] = if near {
             std::array::from_fn(|index| {
                 f64::from_bits([x, y, z][index].to_bits().wrapping_add_signed(units[index]))

@@ -354,8 +354,6 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 ),
             ],
         ),
-        // The decoder reads no faces, pull direction, angle or sense of a
-        // draft.
         Operation::Draft { neutral } => tally.operation(
             key::TRANSFERRED_DRAFT_FEATURE_COUNT,
             key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
@@ -423,7 +421,6 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 ),
             ],
         ),
-        // The decoder reads no operand of an intersection or a mirror.
         Operation::Intersect => {
             tally.count(key::TRANSFERRED_SECTION_SHAPE_FEATURE_COUNT);
             tally.count(key::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT);

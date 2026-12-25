@@ -522,7 +522,6 @@ impl DecodeReport {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_note, String, "note");
 
 #[cfg(test)]

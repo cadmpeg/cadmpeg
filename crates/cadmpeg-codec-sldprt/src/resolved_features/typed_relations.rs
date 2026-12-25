@@ -409,10 +409,6 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             }
         }
         if let Some((same_coordinate, _)) = single.axes() {
-            // Point targets disambiguate these operands when a local/object index
-            // happens to collide with the relation handle's index.
-            // Forward point links are explicit operands. Reverse incidences are
-            // ownership metadata and must not suppress those operands.
             let mut point_links = Vec::new();
             for link in marker.links() {
                 if link.entity_ref == marker.id()
@@ -1425,8 +1421,6 @@ pub(super) fn relation_link_is_geometric_operand(
     link: &crate::records::SketchInputLink,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
 ) -> bool {
-    // Relation markers are solver handles; geometric operands come from direct
-    // links or reverse incidence, never from a relation-to-relation chain.
     !relation_link_identifies_owner(relation, link)
         && !matches!(
             markers_by_id
@@ -2129,10 +2123,6 @@ fn current_coordinate_linked_line_endpoints<'a>(
         return None;
     }
     let local_id = u32::from(View::u16_le_at(cell, 2)?);
-    // A local-link endpoint can select a coordinate-bearing curve marker before
-    // the binding pass promotes it to a profile vertex. Keep that candidate in
-    // the graph; the binding pass retains it as a curve only when it resolves
-    // its own two endpoints.
     let mut endpoints = markers.iter().copied().filter(|marker| {
         marker.feature_ref == line.feature_ref
             && marker.id() != line.id()

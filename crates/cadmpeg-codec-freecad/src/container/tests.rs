@@ -163,9 +163,6 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
     use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    // The thumbnail is a streamed frame as a level-22 encoder writes it: a
-    // 128 MiB window and no content size. Laid out by `zip_fixture`: `zip` is
-    // built without its `zstd` feature.
     let bytes = zip_fixture::archive(&[
         RawEntry::stored("Document.xml", document.as_bytes()),
         RawEntry::compressed(
@@ -474,7 +471,6 @@ fn a_folder_entry_is_listed_and_holds_no_record() {
     std::io::Write::write_all(&mut zip, xml).expect("write entry");
     zip.add_directory("thumbnails/", SimpleFileOptions::default())
         .expect("add folder");
-    // A compressed folder entry stores the two bytes of an empty stream.
     zip.start_file(
         "shapes/",
         SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
@@ -922,7 +918,6 @@ fn equivalent_numeric_schema_declarations_select_the_same_persistence_grammar() 
     };
     let schema_two = rewrite_entry(GEOMETRY, "Document.xml", |data| {
         let text = std::str::from_utf8(data).unwrap();
-        // Schema 2 has no Dependencies attribute and uses the Feature vocabulary.
         let text = text
             .replace("SchemaVersion=\"4\"", "SchemaVersion=\"2\"")
             .replace("ObjectData", "FeatureData")

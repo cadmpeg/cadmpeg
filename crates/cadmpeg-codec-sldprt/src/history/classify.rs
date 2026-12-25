@@ -234,7 +234,6 @@ fn reserved_feature_tree_node_role(
         return None;
     }
     if feature.xml_tag.eq_ignore_ascii_case("Feature") && feature.name.is_empty() {
-        // The two nodes that the source leaves unnamed, whatever the layout.
         return feature.source_id.map(|source| match source.value() {
             Some(_) => TreeNodeRole::ExplodedViews,
             None => TreeNodeRole::SheetMetal,
@@ -535,9 +534,6 @@ pub(crate) fn joins_by_default<'a>(
 }
 
 pub(crate) fn extrude_feature_op(feature: &Feature) -> Option<BooleanOp> {
-    // The native cut class is authoritative over the localized
-    // Keywords type token. A localized BossExtrude token can remain on a
-    // feature whose feature-input object is the cut class.
     (feature.input_class.as_deref() == Some("moCut_c"))
         .then_some(BooleanOp::Cut)
         .or_else(|| extrude_op(&feature.kind))

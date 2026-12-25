@@ -187,7 +187,6 @@ fn unverified(losses: &[LossNote]) -> bool {
 #[test]
 fn a_hole_names_every_member_of_its_body_group_as_a_target() {
     use crate::records::feature::path_features::pipe::BODY_GUID;
-    // The type table does not register body 101 in the second row.
     for (registered, unregistered) in [(&[81, 91, 101][..], false), (&[81, 91][..], true)] {
         let read = |ordinal, role| {
             target_records(
@@ -198,7 +197,6 @@ fn a_hole_names_every_member_of_its_body_group_as_a_target() {
         let first = read(0, DesignOperandRole::BODIES_A);
         assert_eq!(first.0, Some(vec![81, 91, 101]));
         assert_eq!(unverified(&first.1), unregistered);
-        // The group after the parameter owners has the same meaning.
         assert_eq!(read(4, DesignOperandRole::BODIES_B), first);
     }
 }
@@ -549,8 +547,6 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
         panic!("expected the two distance parameters")
     };
     assert_eq!((first, second), (&ref_dim_1.id, &ref_dim_2.id));
-    // The reference-table order of the groups, not their record order, pairs
-    // the distances.
     let reversed = document(extent())
         .groups([
             group(1, 50, &[51], DesignOperandRole::ROLE_0X21),
@@ -582,8 +578,6 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
             (vec![51], ref_dim_2.id.clone())
         ]
     );
-    // A second distance with one edge, two edges with one distance, or a
-    // distance with no edge stays unread.
     for unpaired in [
         document(extent())
             .groups([edge(50)])
@@ -701,11 +695,9 @@ fn a_place_on_an_edge_is_compared_with_the_ends_of_the_edge() {
         (0.0, [10.0, 50.0], None, false),
         (1.0, [-30.0, 10.0], None, false),
         (0.0, [10.0, 10.0], None, false),
-        // The edge runs from the other end.
         (0.0, [50.0, 10.0], Some(true), true),
         (1.0, [10.0, -30.0], Some(true), true),
         (0.25, [40.0, 0.0], Some(true), true),
-        // The point lies at neither end.
         (0.0, [0.0, 50.0], None, true),
         (1.0, [0.0, 50.0], None, true),
     ] {
@@ -897,7 +889,6 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         alternate_selector_edges: Vec::new(),
         operand_offset: None,
     });
-    // A name with a nonzero discriminator that joins no face counts as none.
     let mut discriminated = named.clone();
     discriminated.recipe_references[0].discriminator = 0x0400_0200;
     let mut joined = discriminated.clone();
@@ -1292,7 +1283,6 @@ fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
     assert_eq!(bore(&unthreaded).diameter, drill);
     assert!(unthreaded.noted(F3dLossCode::HoleTappedDiameterStored));
 
-    // Centimetre values whose millimetre values exceed the f64 range.
     let unread_minor = tapped(
         HOLE_TAP_TAPPED,
         Some(hole_thread(1.7e308, 1.6e308, 1.5e308)),

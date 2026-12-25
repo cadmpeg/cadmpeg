@@ -100,7 +100,6 @@ pub(in crate::validate) fn check_component_records(
             };
             if definition.id != file.id {
                 owned.push(definition.id.as_str());
-                // A file the component file places owns its own records.
                 if is_component_file(definition) {
                     continue;
                 }

@@ -195,7 +195,6 @@ fn decode_reads_compact_null_owner_frames_and_reports_those_that_do_not_close() 
         panic!("expected one stream with an unparsed parameter frame");
     };
     assert_eq!(unparsed.frames.len(), 1);
-    // The detached flag states why the parameter has no owner.
     assert!(parameter.flags().detached);
     assert!(decoded.trailer_flags.is_empty());
     assert!(decoded.null_owners.is_empty());

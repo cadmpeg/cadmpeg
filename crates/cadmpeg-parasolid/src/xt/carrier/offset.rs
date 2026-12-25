@@ -96,9 +96,6 @@ pub(crate) fn saved_offset_carriers(
 
     let mut matches = BTreeMap::<u32, Vec<(&SurfaceId, f64)>>::new();
     let mut candidate_owners = BTreeMap::<&SurfaceId, Vec<u32>>::new();
-    // A fit depends only on the support, candidate, distance, and tolerance;
-    // cap the cache so a large offset roster cannot turn this optimization
-    // into unbounded model-sized storage.
     let mut fit_cache = std::collections::HashMap::<
         (&SurfaceId, &SurfaceId, u64, u64),
         Option<f64>,
@@ -1110,10 +1107,6 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     let distance = definition_payload.distance().get();
     let linear_extension = definition_payload.linear_support_extension() == Some(true);
     let domain = surface_parameter_domain_with_index(index, support, geometry_budget.ctx)?;
-    // The target lies on the offset carrier, so its distance from the base
-    // carrier may be the full offset distance even for an exact fit. Enlarge
-    // only the base-surface seed search; the iterations and final caller-side
-    // evaluation still certify the requested tolerance on the offset itself.
     let support_fit_tolerance = fit_tolerance.and_then(|tolerance| {
         let tolerance = tolerance + distance.abs();
         tolerance.is_finite().then_some(tolerance)
@@ -1180,9 +1173,6 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
             return Ok(Some(parameters));
         }
     }
-    // The target-space coarse seed evaluates the offset carrier directly. Try
-    // its certified Newton refinement before the more expensive support-wide
-    // inverse, while retaining the global route for a missed branch.
     if fit_tolerance.is_some() {
         let coarse = if let Some(domain) = domain {
             coarse_model_surface_parameters(index, surface, point, domain, geometry_budget)?
@@ -1556,9 +1546,6 @@ pub(super) fn parameter_derivative_step(parameter: f64, domain: Option<[f64; 2]>
         },
     )
 }
-
-// Keep the parameter-space and finite-difference policy explicit while passing
-// the caller-owned budget through every surface evaluation.
 
 struct SurfaceDerivative {
     parameters: Point2,
@@ -2001,9 +1988,6 @@ fn period_step<'a>(
     }
 }
 
-// Newton correction carries its chart, scale, and shared work slice together
-// so no nested solve can silently create an independent budget.
-
 struct IntersectionCorrection<'inputs> {
     surfaces: [&'inputs SurfaceId; 2],
     predictor: [f64; 4],
@@ -2335,10 +2319,8 @@ pub(crate) fn solve_damped_least_squares_4x4(
         .flatten()
         .map(|v| v.abs())
         .fold(0.0_f64, f64::max);
-    // A zero matrix bounds no binade and states no direction to correct along.
     let matrix_exponent = cadmpeg_ir::math::power_of_two_bound(matrix_scale)?;
     let rhs_scale = rhs.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
-    // A zero right-hand side is already solved.
     let Some(rhs_exponent) = cadmpeg_ir::math::power_of_two_bound(rhs_scale) else {
         return Some([0.0; 4]);
     };

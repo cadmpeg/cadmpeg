@@ -32,8 +32,6 @@ pub(crate) fn assert_borrowed_native_retained_limit<T: Serialize>(
         .unwrap();
     assert_eq!(stored.arenas()[arena_name].len(), 1);
 
-    // The stored text is the record's only retained charge, so a ceiling one
-    // byte below its length refuses the record.
     let text = json::to_string(&stored.arenas()[arena_name][0]).unwrap();
     let mut policy = DecodePolicy::service();
     policy.limits.max_retained_bytes = u64::try_from(text.len()).unwrap() - 1;

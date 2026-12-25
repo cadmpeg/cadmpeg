@@ -56,7 +56,6 @@ fn committed_native_cache_keeps_paths_when_earlier_map_keys_are_inserted() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut session = CommitSession::new(ir, &ctx, None).unwrap();
     assert!(session.contains(target).unwrap());
-    // Exercise the cache owner directly: map-key insertion does not reorder rows.
     session
         .state
         .base

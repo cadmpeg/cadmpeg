@@ -144,9 +144,6 @@ fn attach_indexed_om_unknowns(
     let object_sections = scan.container.indexed_om_sections();
     for (section_index, (entry, section)) in object_sections.iter().enumerate() {
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        // A section's records decode into typed records, except a control
-        // block with no admitted complete grammar; a container-only decode
-        // decodes none of them.
         let unclassified_control = section
             .as_offset_only()
             .is_some_and(|(control, _, records)| {
@@ -2103,8 +2100,6 @@ fn attach_feature_operations(
             .then(|| booleans.get(label.id.as_str()))
             .flatten()
         {
-            // A Boolean target writes its selected body image even when the
-            // operation has no separate primary-body field.
             if !matches!(
                 boolean_offset_store_resolution.as_ref(),
                 Some(BooleanOffsetStoreResolution::Unresolved)
@@ -2982,8 +2977,6 @@ fn delete_body_definition(
             format!("nx:om-object-index#{object_index}"),
         ),
     };
-    // A typed DELETE primary-body field names one exact feature input. It
-    // needs no cross-selection alias proof when it has no segment binding.
     Definition::DeleteBody { bodies }
 }
 

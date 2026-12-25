@@ -88,7 +88,6 @@ pub(crate) fn enumerate_instances<'ir>(
                      placement: Transform,
                      cause_entity: Option<&str>|
      -> Result<(), EnumerationFailure> {
-        // A body the geometry does not hold places nothing.
         let Some(&key) = bodies.get(body) else {
             return Ok(());
         };
@@ -134,9 +133,6 @@ pub(crate) fn enumerate_instances<'ir>(
         for body in &root.bodies {
             place(body.as_str(), Vec::new(), Transform::identity(), None)?;
         }
-        // Each entry: the path of occurrences from `root`, and the composed
-        // placement above the last one. Push children in reverse order so
-        // `pop()` visits occurrences in source order.
         let mut pending: Vec<(Vec<&Occurrence>, Transform)> = owned(root, &occurrences)
             .into_iter()
             .rev()

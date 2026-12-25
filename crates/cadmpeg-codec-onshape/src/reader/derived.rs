@@ -450,8 +450,6 @@ pub(super) fn map(
         super::microversion(manifest, key, text(document, "microversion")?)?;
     }
     let selected = selected_parts(feature)?;
-    // The checks that need only the host rollback states and the final parts of the
-    // referenced studio run before the referenced studio is read.
     let (before, after) = inputs.solid_parts_across(ordinal)?;
     if before.iter().any(|(id, name)| after.get(id) != Some(name)) {
         return Err("the derived feature changes an existing body; only an unchanged-placement Part Studio insert is supported yet".into());
@@ -480,8 +478,6 @@ pub(super) fn map(
         source_features,
         &mut scratch,
     );
-    // The final parts snapshot is needed only for a part subset and for a sole unnamed
-    // solid; its failure is raised there.
     let source_parts = source_inputs
         .solid_parts(source_features.len())
         .map_err(|reason| {
@@ -530,8 +526,6 @@ pub(super) fn map(
             "the derived bodies cannot be matched to the whole referenced Part Studio".into(),
         );
     }
-    // A STEP export can omit its sole solid's name. The name of the sole solid in the
-    // final rollback state then names the body.
     let sole_name = match source_bodies.as_slice() {
         [body] if body.name.as_ref().is_none_or(|name| name.trim().is_empty()) => {
             let parts = source_parts.as_ref().map_err(Clone::clone)?;
@@ -680,15 +674,12 @@ fn read_boolean<'a>(
             return Err(format!("Boolean parameter {key} is not supported yet"));
         }
     }
-    // The enumeration is exactly UNION, SUBTRACTION and INTERSECTION; UNION is its default.
     let operation = match features::value(feature, "operationType") {
         None | Some("UNION") => "UNION",
         Some("SUBTRACTION") => "SUBTRACTION",
         Some("INTERSECTION") => "INTERSECTION",
         Some(_) => return Err("this Boolean operation is not supported yet".into()),
     };
-    // The offset family is visible only for SUBTRACTION, and only `offset` set to true
-    // makes the rest operative. A hidden stale value is ignored.
     if operation == "SUBTRACTION"
         && features::parameter(feature, "offset")
             .ok()

@@ -233,7 +233,6 @@ pub(super) fn resolve_group(
                         return Ok(None);
                     }
                 }
-                // The further regions compose the first one.
                 if position == 0 && !stored.further.is_empty() {
                     composed = exterior
                         .iter()

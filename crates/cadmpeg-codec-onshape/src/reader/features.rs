@@ -469,7 +469,6 @@ fn whole_sketch_region_query(query: &Value) -> bool {
     };
     let expected = format!("query=qSketchRegion(id+\"{sketch}\",{inner});");
     let stripped: String = string.chars().filter(|c| !c.is_whitespace()).collect();
-    // The literal keeps its exact text, so ids that differ only in whitespace stay distinct.
     string.contains(&format!("\"{sketch}\""))
         && stripped == expected.replace(char::is_whitespace, "")
 }
@@ -1026,9 +1025,6 @@ pub(super) fn validate_dependencies(
                         .any(|operand| operand.get("deterministicIds").is_some()))
                     && !explicit.iter().any(|native| history.plane(native).is_ok())
             }) {
-                // A creation query names the feature that made the operand; a later
-                // feature may have re-identified it, and that feature produces the
-                // stored id.
                 let created = source.get("historyType").and_then(Value::as_str) == Some("CREATION")
                     || named.iter().any(|operand| {
                         operand.get("historyType").and_then(Value::as_str) == Some("CREATION")
@@ -1433,7 +1429,6 @@ pub(super) fn map(
             let profile = extrude_profile(feature, thin, ordinal, inputs);
             check_symmetric_bound(feature)?;
             if profile.is_err() && value(feature, "endBound") == Some("SYMMETRIC") {
-                // The design layer can still state this extrude.
                 symmetric_depth_assumed(feature, report)?;
             }
             let profile = profile?;
@@ -1698,7 +1693,6 @@ fn shell(
             "hollow shells are not supported yet",
         ));
     }
-    // Any `parts` row refuses, a repeated one too (`parameter` reports a repeat as an error).
     if rows(feature, "parameters")?
         .iter()
         .any(|p| p.get("parameterId").and_then(Value::as_str) == Some("parts"))

@@ -198,7 +198,6 @@ fn occurrence_interval_orders_and_bounds_native_stations() {
         Some(crate::test_support::test_b5::finite_pair([8.0, 2.0]))
     );
 
-    // Distinct stations that clamp to one end of the domain.
     assert!(bounded_occurrence_range(
         crate::test_support::test_b5::finite_pair([10.0 + 1.0e-11, 10.0 + 2.0e-11]),
         crate::test_support::test_b5::finite_pair([0.0, 10.0])
@@ -572,7 +571,6 @@ fn a_pcurve_without_a_span_loses_only_its_own_use() {
     let mut graph = walk_along_one_pcurve();
     let mut unspanned = graph.pcurves[&20].clone();
     unspanned.object_id = 21;
-    // Both ends pass the last knot and clamp to it.
     unspanned.parameter_range = Some(crate::test_support::test_b5::finite_pair([
         1.0 + 1.0e-12,
         1.0 + 2.0e-12,
@@ -1375,9 +1373,6 @@ fn assert_overflowing_supports_agree(surface: SurfaceGeometry) {
 
 #[test]
 fn b5_supports_with_an_overflowing_endpoint_agree_on_their_finite_endpoints() {
-    // The plane's origin is the largest finite x coordinate, so the pcurve
-    // start u = MAX lifts to a point without a finite x and the end u = -MAX
-    // lifts to the origin of the model.
     assert_overflowing_supports_agree(crate::test_support::test_geometry::xy_plane(Point3::new(
         f64::MAX,
         0.0,
@@ -1387,9 +1382,6 @@ fn b5_supports_with_an_overflowing_endpoint_agree_on_their_finite_endpoints() {
 
 #[test]
 fn b5_supports_with_an_overflowing_placed_endpoint_agree_on_their_finite_endpoints() {
-    // The placement adds the largest finite x coordinate, so the pcurve start
-    // u = MAX lifts to a point without a finite x and the end u = -MAX lifts
-    // to the origin of the model.
     assert_overflowing_supports_agree(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
         cadmpeg_ir::geometry::PlacedSurface::try_new(
             Box::new(SolvedSurfaceGeometry::Plane(

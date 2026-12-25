@@ -214,7 +214,6 @@ fn append_joint(bytes: &mut Vec<u8>, joint: u32, stored: &Stored) {
 fn append_motion(bytes: &mut Vec<u8>, freedom: Option<u32>) {
     indexed_header(bytes, *b"368", MOTION);
     append_parents(bytes, &[JOINT]);
-    // No property and no child record.
     bytes.extend([0; 9]);
     bytes.extend([0; 20]);
     bytes.extend(u32::from(freedom.is_some()).to_le_bytes());
@@ -361,7 +360,6 @@ fn decode_base(base: Fixture, stored: &Stored, carriers: Vec<DesignComponentOccu
     }
     indexed_header(&mut bytes, *b"494", 200);
     let stream = crate::ids::native_scope(BULK);
-    // A slider has no angle.
     let owners = owners
         .iter()
         .map(|owner| {
@@ -611,7 +609,6 @@ fn the_optional_members_of_the_joint_record_do_not_change_the_binding() {
             identity_frame: true,
             ..base.clone()
         },
-        // Another joint scope that does not name the joint record.
         Stored {
             claim: Some((OTHER_SCOPE, TYPE_GUID, false)),
             ..base
@@ -761,13 +758,11 @@ fn a_joint_record_that_another_scope_claims_does_not_bind() {
 
 #[test]
 fn a_path_with_an_unknown_occurrence_does_not_bind() {
-    // No local occurrence record holds the key.
     let mut partial = carriers();
     partial.remove(1);
     let (projection, scope) = project(&decode(&stored(), partial), &ALL);
     assert_unbound(&projection, &scope, "no occurrence record");
 
-    // The record is decoded, and the occurrence is not projected.
     let design = decode(&stored(), carriers());
     for projected in [&[300, 302][..], &[300, 301], &[302]] {
         let (projection, scope) = project(&design, projected);
@@ -785,7 +780,6 @@ fn a_withheld_scope_keeps_the_freedom_of_the_joint_record_before_it() {
         },
         carriers(),
     );
-    // The bound scope takes the fixed joint of the record that it states.
     let (projection, scope) = project(&design, &ALL);
     assert_eq!(joint_reference(&scope), Some(JOINT));
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);

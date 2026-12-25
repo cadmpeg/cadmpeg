@@ -91,7 +91,6 @@ impl Indicator {
     fn crossings(&self, held: usize, at: f64, from: f64, to: f64) -> Outcome<i64> {
         let run = 1 - held;
         let direction: i64 = if to >= from { 1 } else { -1 };
-        // The sense of a segment that crosses with `held` increasing.
         let sense: i64 = if held == 0 { 1 } else { -1 };
         let mut count = 0;
         for polyline in &self.loops {

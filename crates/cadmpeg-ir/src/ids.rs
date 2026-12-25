@@ -283,7 +283,6 @@ impl Identity {
     /// Copy the key whose grammar was admitted with this identity.
     #[must_use]
     pub fn key(&self) -> IdentityKey {
-        // Admission guarantees exactly one separator and a nonempty key.
         match self.0.split_once('#') {
             Some((_, rest)) => IdentityKey(IdentityKeyRepr::from_str_copied(rest)),
             None => IdentityKey(IdentityKeyRepr::from_string(
@@ -295,7 +294,6 @@ impl Identity {
     /// Replace the kind while retaining the admitted format, scope, and key.
     #[must_use]
     pub fn with_kind(&self, kind: &IdentityComponent) -> Self {
-        // Admission guarantees three namespace components and one key separator.
         let mut components = self.0.splitn(3, ':');
         let format = components.next().unwrap_or("");
         let scope = components.next().unwrap_or("");

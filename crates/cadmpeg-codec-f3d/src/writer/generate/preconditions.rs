@@ -1211,8 +1211,6 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
             entity_modules.insert(*entity_id, design_type.module.clone());
         }
     }
-    // A base type need not be registered by the same segment, so an unresolved
-    // base GUID is legal; a resolved chain must still terminate.
     for design_type in &native.design_types {
         if design_type
             .base_type_guid
@@ -1571,8 +1569,6 @@ pub(super) fn derived_body_kinds(
         .iter()
         .map(|curve| (&curve.id, curve))
         .collect::<HashMap<_, _>>();
-    // A curveless edge is written with a null curve reference, so a decoder
-    // reads it back as collapsed when both endpoints name one vertex.
     let collapsed = |edge: &cadmpeg_ir::ids::EdgeId| {
         edges.get(edge).is_some_and(|edge| {
             edge.ends

@@ -47,8 +47,6 @@ pub(super) fn build(tris: &[[u32; 3]]) -> Result<Adjacency, MeshBrepError> {
             .checked_add(1)
             .ok_or(MeshBrepError::Internal("bucket count overflow"))?;
     }
-    // Convert counts to starting offsets in place; after scattering, `write_at[lo]`
-    // holds the end offset of bucket `lo`.
     let mut total = 0_u32;
     for slot in &mut counts {
         let count = *slot;
@@ -257,9 +255,6 @@ fn angular_order(
             ordered.into_iter().map(|(_, he, f)| (he, f)).collect(),
         ));
     }
-    // Coincident triangles at the same angle (a zero-gap seam or back-to-back
-    // face pair) can sit in either order after sorting by half-edge id. Swap a
-    // tied pair when doing so restores alternating directions around the edge.
     if !ordered_alternates(&ordered) {
         let n = ordered.len();
         for start_i in 0..n {

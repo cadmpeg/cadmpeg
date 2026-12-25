@@ -177,8 +177,6 @@ pub(super) fn resolve_document_length_unit(
         });
     }
 
-    // No `GLOBAL_UNIT_ASSIGNED_CONTEXT` supplied a `LENGTH_UNIT`. Examine unscoped
-    // `LENGTH_UNIT` records if any exist; otherwise assume millimetre default.
     let mut unscoped_units = Vec::new();
     let mut unscoped_scales = Vec::new();
     let mut first_unscoped_id = None;

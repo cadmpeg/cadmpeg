@@ -23,8 +23,6 @@ const PREFIX: usize = 21;
 fn stream(selected: &[u32], members: &[u32]) -> (Vec<u8>, MetaStream, usize) {
     let (mut bytes, selection) =
         crate::test_support::body_reference_tail_fixture::frame(false, 9, 0);
-    // The fixture ends with the count of its second run, one reference, and
-    // the trailing word.
     bytes.truncate(selection.member_end - 4 - 11 - 4);
     bytes.extend_from_slice(&u32::try_from(selected.len()).unwrap().to_le_bytes());
     for node in selected {
@@ -82,8 +80,6 @@ fn a_group_of_one_selection_names_the_body_of_the_selected_node() {
 
 #[test]
 fn a_group_without_one_selected_node_names_no_body() {
-    // No member, two members, a member that is no selection, a selection of no
-    // node, of two nodes, and of a record that is no browser node.
     for (selected, members) in [
         (&[30][..], &[][..]),
         (&[30][..], &[17, 17][..]),

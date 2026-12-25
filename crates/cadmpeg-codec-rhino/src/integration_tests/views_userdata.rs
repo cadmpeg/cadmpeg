@@ -534,7 +534,6 @@ fn later_view_recovery_gives_up_a_view_whose_following_child_fails_with_one_loss
 
     assert_only_second_view(&result, "");
 
-    // The given-up view record has one loss: its charge.
     for tag in ["VIEW/TRACE_IMAGE/FILE_REFERENCE", "VIEW/TARGET"] {
         assert!(
             !has_tagged_loss(&result, tag),
@@ -593,7 +592,6 @@ fn later_view_recovery_gives_up_a_view_with_a_bad_end_marker_with_one_loss() {
         let case = format!("invalid_end={has_invalid_end_marker}");
         assert_only_second_view(&result, &case);
 
-        // The given-up view record has one loss: its charge.
         assert!(
             !has_tagged_loss(&result, "VIEW/VIEWPORT"),
             "{case}: {:#?}",

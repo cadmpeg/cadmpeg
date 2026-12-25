@@ -597,8 +597,6 @@ fn a_reversed_child_interval_names_itself_not_the_endpoint_join() {
             test_nurbs(0, vec![0.0, 1.0, 2.0], vec![point, point], None),
             [0.0, 2.0],
         );
-        // The second child states the interval [1.0, 0.0] over an ordinary knot
-        // vector: the stated interval, not the knots, runs backwards.
         let second = (test_nurbs(0, vec![0.0, 1.0], vec![point], None), [1.0, 0.0]);
         let error = concatenate_nurbs(
             decode_ctx,

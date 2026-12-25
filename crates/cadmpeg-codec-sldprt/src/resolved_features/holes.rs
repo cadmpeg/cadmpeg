@@ -44,8 +44,6 @@ fn hole_position_sketch_source(
         return None;
     }
     let name = feature_object_name(feature, lane)?;
-    // Legacy keyword records may omit the XML source id while the serialized
-    // object name still carries the stable object id used by the input lane.
     let source = feature
         .source_value()
         .or_else(|| name.object_id.and_then(ObjectId::value))?;
@@ -920,7 +918,6 @@ pub(crate) fn axial_hole_profile<'a>(
     if let Some(construction) = dimension_only {
         return Some(construction);
     }
-    // Direct geometry tests outside translation search have a fixed set of trials.
     let same_point = |left: Point2, right: Point2| {
         (left.u - right.u).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM
             && (left.v - right.v).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM

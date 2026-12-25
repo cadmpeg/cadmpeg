@@ -109,9 +109,6 @@ fn payload_admission_is_local_to_opened_members() {
 
 #[test]
 fn zstd_member_with_a_window_past_the_allowance_is_skipped_without_fusing() {
-    // A streamed frame as a level-22 encoder writes it: a 128 MiB window
-    // and no content size. Laid out by `zip_fixture`: `zip` is built
-    // without its `zstd` feature.
     let streamed = zip_fixture::zstd_streamed_frame(27, b"preview");
     let bytes = zip_fixture::archive(&[
         RawEntry::compressed("streamed.bin", zip_fixture::ZSTD, &streamed, b"preview"),
@@ -459,7 +456,6 @@ fn a_stored_member_declaring_a_span_under_its_payload_is_reported() {
     use cadmpeg_core::container::{ContainerRole, VerbatimLabel, VerbatimSize};
 
     let mut bytes = archive_bytes();
-    // "stored" is six bytes; the declaration now claims it expands to nine.
     patch_central_uncompressed_size(&mut bytes, "stored.bin", 9);
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())

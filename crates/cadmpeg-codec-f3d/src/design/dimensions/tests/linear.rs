@@ -936,7 +936,6 @@ fn exact_pair_suppresses_counted_frames_in_its_containing_companion() {
             && second == spatial_entities[1].id())
     ));
 
-    // A point and a line locus measure the point's distance to the line carrier.
     let point_line = |line_z: f64| {
         let line_record = SketchCurveIdentity {
             id: format!("{stream}:sketch-curve#43"),
@@ -991,8 +990,6 @@ fn exact_pair_suppresses_counted_frames_in_its_containing_companion() {
         );
         (constraints, line_entity)
     };
-    // The point (0, 0, 0) lies 2 mm from the line y = 0, z = 2, and 3 mm from
-    // the line y = 0, z = 3; the parameter is 2 mm.
     let (constraints, line_entity) = point_line(2.0);
     assert_eq!(constraints.len(), 1, "{constraints:#?}");
     assert!(matches!(

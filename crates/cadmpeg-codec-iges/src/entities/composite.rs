@@ -870,9 +870,6 @@ fn concatenate_nurbs<T>(
         segments.preceding.push(preceding);
     }
     let nurbs = joined.without_equal_weights().into_curve()?;
-    // The joined carrier evaluates at both of its own endpoints: reading the
-    // two points is the statement, and each names its own parameter when the
-    // carrier does not answer.
     let endpoint = |t: f64| -> Result<FinitePoint3, CompositeCurveError> {
         finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &nurbs, t),
@@ -1463,8 +1460,6 @@ fn project_with_type_130_policy(
     }
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
-    // Each policy pass projects only its own composites. A pass with none
-    // returns before indexing the document's curves, edges and vertices.
     let composites = directory
         .iter()
         .filter(|entry| {
@@ -1481,7 +1476,6 @@ fn project_with_type_130_policy(
             wire_edges,
         });
     }
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
@@ -1802,9 +1796,6 @@ fn project_with_type_130_policy(
                     ir,
                     &mut index,
                     carrier,
-                    // The error names its own cause: a carrier the IR
-                    // refuses, or a child that does not raise to the
-                    // composite degree.
                     match error {
                         error @ CompositeCurveError::Carrier(_) => {
                             CompositeRefusal::JoinedCarrier(error)

@@ -145,7 +145,6 @@ fn a_feature_without_a_state_before_it_stays_unread() {
         |_| true,
     );
     assert_eq!(unread.len(), 1);
-    // A feature that does not add material is not settled either.
     let first = state("First", StateBase::Current(at.clone()), Vec::new());
     let states = Settled {
         evaluations: vec![&first],

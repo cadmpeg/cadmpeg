@@ -96,16 +96,12 @@ fn delete_face_refusals_name_the_failing_slot() {
     let mut repeated = ok.clone();
     repeated[0] = collection(faces, &[32, 32]);
     assert_eq!(read(&source(), &repeated, &all), NativeReason::Faces);
-    // A face collection may be empty; the record then stays native for its
-    // heal mode, not for slot 0.
     let mut empty = ok.clone();
     empty[0] = collection(faces, &[]);
     assert_eq!(read(&source(), &empty, &all), NativeReason::Controls);
     let mut selection = ok.clone();
     selection[0] = collection(PmDcFeatureReferenceFamily::SelectionList, &[32]);
     assert_eq!(read(&source(), &selection, &all), NativeReason::Faces);
-    // Every face-collection member is a face-selection item; a surface-body
-    // wrapper member names slot 0.
     let mut not_face_item = ok.clone();
     not_face_item[0] = collection(faces, &[32, 34]);
     assert_eq!(read(&source(), &not_face_item, &all), NativeReason::Faces);
@@ -136,8 +132,6 @@ fn delete_face_refusals_name_the_failing_slot() {
             },
         )
     };
-    // An ordered body selection holds distinct surface-body wrappers and null
-    // members, with no member count.
     let mut wrappers = all.clone();
     wrappers.insert(34, WRAPPER_TYPE_ID);
     let mut two = ok.clone();

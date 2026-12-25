@@ -1124,9 +1124,6 @@ pub(super) fn encode_source_less_attributes(
         )?;
         records.push(0x11);
     }
-    // The link records of the edges, then the coedges, then the vertices,
-    // as `AttributeIndex::sketch_ordinals` counts them. An edge's links
-    // follow its persistent group.
     let link_owners = geometry
         .edges
         .iter()

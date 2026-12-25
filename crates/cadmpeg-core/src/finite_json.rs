@@ -1100,7 +1100,6 @@ mod tests {
             .replace('\n', "\n      ");
         assert_eq!(String::from_utf8(indented).unwrap(), prefix_expected);
 
-        // Non-finite refusal precedence: first non-finite value wins.
         let mut buf = Vec::new();
         let err = batch
             .render_at(0, &mut buf, &|adapter| {
@@ -1116,7 +1115,6 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err_f32, super::FiniteJsonError::NonFinite(v) if v.is_nan()));
 
-        // Raw JSON chunk inside PrettyBatch emits verbatim.
         let mut raw_out = Vec::new();
         let raw_depth = batch
             .render_at(1, &mut raw_out, &|adapter| {

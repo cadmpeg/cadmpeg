@@ -709,7 +709,6 @@ pub(super) fn document_rows(
             Fact::Text(class(placement.a)),
             Fact::Text(class(placement.b)),
         );
-        // The instance rows compare the placements; the classes inform.
         row.agrees = None;
         rows.put(row);
         rows.extend(instances);

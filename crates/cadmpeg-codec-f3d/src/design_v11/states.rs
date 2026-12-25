@@ -1363,8 +1363,6 @@ fn resolve(
     heads: &[Option<i64>],
     histories: &[History<'_>],
 ) -> Vec<(usize, String)> {
-    // An item stores the identity of the state that it commits, so a head
-    // without one is the state of no item.
     let mut at = histories
         .iter()
         .zip(heads)
@@ -1407,8 +1405,6 @@ fn resolve(
             } if !entry.stateless => {
                 let mut exact = Vec::new();
                 let mut forward = Vec::new();
-                // The state can be that of a stopped history, so a forward
-                // gap in another one proves nothing.
                 let unproven = stored.iter().any(|history| stopped.contains(history));
                 for &history in stored {
                     if stopped.contains(&history) {
@@ -1641,9 +1637,6 @@ fn plan_histories(
                     }
                 }
             }
-            // The items since this history last advanced have no state of it.
-            // One of an affected history, or that holds the state of every
-            // history, has no evaluation.
             let from = set[history];
             let mut removed = Vec::new();
             for (offset, mut item) in (from..).zip(planned.split_off(from)) {
@@ -1699,7 +1692,6 @@ fn plan_histories(
             }
         }
     }
-    // A gap names only the features that still state its history.
     let gaps = {
         let stated = planned
             .iter()
@@ -1763,7 +1755,6 @@ fn mark_removals(
     selected: impl Fn(&FeatureId) -> Option<usize>,
     keeps: impl Fn(usize, i64) -> Result<bool, CodecError>,
 ) -> Result<(), CodecError> {
-    // Each history is compared from its last item alone.
     let mut compared = BTreeMap::<usize, bool>::new();
     let mut keeps = |history: usize, state: i64| match compared.get(&history) {
         Some(&kept) => Ok(kept),
@@ -3146,7 +3137,6 @@ fn unread_owned(
         .difference(&bound(false))
         .filter_map(|&at| {
             let reason = match &reads[at] {
-                // The current geometry holds each state that the plan wants.
                 Err(_)
                     if last_items(entries, heads)[at].map(|(state, _)| state) == heads[at]
                         && wants.iter().all(|wants| {
@@ -3813,9 +3803,6 @@ impl<'r> Reader<'r, '_> {
         };
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        // A trailing stream larger than the light window needs the
-        // committed prefix's exact reach. Otherwise a shortened timeline
-        // can force a second walk of the entire stream.
         let parallel = histories
             .iter()
             .rposition(|history| u64_from_index(history.blob.len()) <= WINDOW)
@@ -3849,8 +3836,6 @@ impl<'r> Reader<'r, '_> {
             let use_heavy_first = !heavy_indices.is_empty() && !normal_indices.is_empty();
 
             if use_heavy_first {
-                // Run heavy histories first while `out` holds no accumulated normal walks,
-                // then drain normal waves and commit everything in canonical `0..parallel` order.
                 heavy_indices.sort_unstable_by(|&a, &b| {
                     histories[b].blob.len().cmp(&histories[a].blob.len())
                 });
@@ -4091,7 +4076,6 @@ impl<'r> Reader<'r, '_> {
                         });
                         let projected =
                             owners[index].is_some() || !consumed[index].unconsumed().is_empty();
-                        // The item indices identify the exact prefix of this history's target sequence.
                         if attempt.cancelled
                             || attempt.items
                                 != reach.targets(head.as_ref(), wants, index, projected).1
@@ -4245,13 +4229,6 @@ impl<'r> Reader<'r, '_> {
         inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
         for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
-            // Inert items that CADIR does not treat as stateless (RigidGroup, Ground,
-            // MotionLink, Canvas) carry no ASM state change of their own, yet a
-            // downstream feature anchored at Input stops at them when they have no
-            // evaluation. Forward the preceding entry's state through each such
-            // non-current, non-suppressed inert item strictly between this entry and
-            // the previously emitted (later) entry so the delta lands at the highest
-            // inert item and every lower item down to `entry` shares that state.
             let inerts: Vec<_> = match prev_position {
                 Some(upper) if !inert_entries.is_empty() => {
                     let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);

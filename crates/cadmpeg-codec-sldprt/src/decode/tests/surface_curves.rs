@@ -122,7 +122,6 @@ fn an_edge_on_a_bare_sp_curve_runs_from_the_domain_low_end() {
         .start
         .as_str()
         .ends_with("vertex#50"));
-    // A B-curve from vertex 51 to vertex 50 reverses the edge.
     let (_, edge) = decode_edge_41(&triangle_on_sp_curve(
         on_sp_curve,
         None,
@@ -195,7 +194,6 @@ fn a_fin_trim_states_its_use_from_parm_1_to_parm_2() {
             .expect("a stated use range")
             .endpoints()
     };
-    // FIN 31 runs from VERTEX 50 at the origin to VERTEX 51.
     assert_eq!(use_range([0.0, 0.0], [1.0, 0.0], [0.0, 1.0]), [0.0, 1.0]);
     assert_eq!(use_range([1.0, 0.0], [0.0, 0.0], [1.0, 0.0]), [1.0, 0.0]);
 }

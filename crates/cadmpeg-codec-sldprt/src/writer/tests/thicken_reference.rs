@@ -361,7 +361,6 @@ fn semantic_writer_round_trips_extrusion_with_unrecognized_end_condition() {
     assert_eq!(feature.properties["Vertex"], "vertex:2");
     assert_eq!(feature.parameters["Depth"], "4mm");
     assert_eq!(feature.parameters["Depth2"], "6mm");
-    // A rename keeps the stored text of every parameter.
     assert_eq!(feature.parameters["Draft"], "3deg");
 }
 

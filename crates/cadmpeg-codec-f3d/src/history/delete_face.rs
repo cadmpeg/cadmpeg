@@ -103,7 +103,6 @@ fn assign(
         if member.candidates.is_none() {
             continue;
         }
-        // Search a free face through the faces that earlier members can swap.
         let mut found_by = BTreeMap::<i64, usize>::new();
         let mut queue = VecDeque::from([start]);
         let mut free = None;

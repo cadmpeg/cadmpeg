@@ -144,7 +144,6 @@ impl LinearForm {
         [major_radius, minor_radius]: [PositiveLength; 2],
         range: Option<[Angle; 2]>,
     ) -> [f64; 2] {
-        // The value at the parameter t is middle + cos * cos(t) + sin * sin(t).
         let middle = self.at(center.get());
         let cos = major_radius.get() * (self.slope[0] * major_u + self.slope[1] * major_v);
         let sin = minor_radius.get() * (self.slope[1] * major_u - self.slope[0] * major_v);

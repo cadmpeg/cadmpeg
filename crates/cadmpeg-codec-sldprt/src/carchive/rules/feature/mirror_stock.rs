@@ -49,7 +49,6 @@ const MIRROR_STOCK_LINK_AT: usize = 26;
 pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moMirrorStock_c")?;
     if r.p == r.len() {
-        // The feature's block reaches the stream's end: no head or fields follow.
         return Ok(n);
     }
     let hd = bodyhead(r, "moMirrorStock_c")?;

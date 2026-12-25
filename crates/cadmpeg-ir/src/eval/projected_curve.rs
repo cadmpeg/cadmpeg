@@ -92,8 +92,6 @@ pub(super) fn projection_point(
         .geometry
         .solved()
         .ok_or(EvaluationFailure::NoValue)?;
-    // Past the apex of a cone the nearest point is on the other nappe, and the
-    // projection of a curve cannot change to it.
     if solved.nappe_at(point.get()) == Some(Nappe::Negative) {
         return Err(EvaluationFailure::NoValue);
     }

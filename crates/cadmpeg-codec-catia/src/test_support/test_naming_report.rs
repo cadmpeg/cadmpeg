@@ -73,7 +73,6 @@ pub(crate) fn report_with_ends(
             long(&mut body, result.members.len());
         }
         words(&mut body, &result.members);
-        // One extra word, and one tag entry without a tag.
         body.extend(optional(10, &[1, 0, 7, 0, 0, 0]));
         short(&mut body, result.tags.len() + 1);
         body.extend([0, 0]);
@@ -104,7 +103,6 @@ pub(crate) fn report_with_ends(
             long(&mut body, member.key.len());
             body.extend(member.key.as_bytes());
         }
-        // The second key is an integer.
         body.extend([4, 0, 5, 0, 0, 0]);
         body.extend(optional(10, &[1]));
         body.extend(optional(15, &[9]));

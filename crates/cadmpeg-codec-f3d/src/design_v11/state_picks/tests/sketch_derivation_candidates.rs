@@ -269,9 +269,6 @@ fn sibling_candidates_bind_unique_live_and_reject_ambiguous_or_dead() {
     assert_eq!(run_resolve(&[c_live, c_dead], cands.clone()), None);
     assert_eq!(run_resolve(&[], cands.clone()), None);
 
-    // When both sibling faces are live, an identity occurrence record naming
-    // live.smbh's prototype disambiguates cleanly; a non-identity transform
-    // rejects without Pick.context.
     let id_tx = cadmpeg_ir::transform::Transform::identity();
     let rot_tx = cadmpeg_ir::transform::Transform::affine([
         [0.0, 0.0, 1.0, 0.0],

@@ -189,7 +189,6 @@ pub(super) fn transfer(
         let first_key = format!("{owner_type}:{owner}");
         match owners.get(&(owner, owner_type)) {
             Some(Some(_)) => {}
-            // More than one annotation element claims the owner.
             Some(None) | None => {
                 unformed.push(pmi_record(&first_key));
                 continue;
@@ -291,8 +290,6 @@ pub(super) fn transfer(
                 unformed.push(pmi_record(&second_key));
             }
         }
-        // A decoration attribute of another value type is a partial fact
-        // of a tolerance that transferred.
         unresolved += usize::from(tolerance.invalid_decoration && !semantics.is_empty());
         if let Some((text, offset)) = tolerance.text_below.filter(|(text, _)| !text.is_empty()) {
             match std::str::from_utf8(text) {
@@ -326,8 +323,6 @@ pub(super) fn transfer(
                         source_settings: NativeOptions::new(),
                     });
                 }
-                // The frame text annotates tolerances, none of which
-                // transferred, or is not UTF-8.
                 _ => unformed.push(pmi_record(format_args!("{first_key}:text-below"))),
             }
         }

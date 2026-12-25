@@ -144,8 +144,6 @@ fn relation_scope_end(
                 .get(offsets.partition_point(|offset| *offset <= class.offset))
                 .copied()
         });
-    // The interval the class sits in states its own end; a class in no
-    // interval carries its relation over the unknown-feature span instead.
     let (feature_end, unknown_feature_limit) = match class_interval {
         Some((_, end, _)) => (*end, None),
         None => {
@@ -744,8 +742,6 @@ pub(super) fn relation_instances(
         linear_m,
     };
     let (main, _) = lane_formed.relations(&lane_declarations)?;
-    // An unclaimed display scalar and the driving scalar that the grouping
-    // joins to it are one dimension.
     let mut tried = HashSet::new();
     for (position, scalar) in lane.scalars.iter().enumerate() {
         if !seen.contains(scalar.id.as_str()) {
@@ -885,7 +881,6 @@ impl<'l> LaneForms<'l, '_> {
             .map(|class| class.offset)
             .collect::<Vec<_>>();
         relation_class_offsets.sort_unstable();
-        // Name lookup keeps the first directory record at a repeated identity.
         let mut names_by_id = HashMap::<&str, &str>::new();
         for name in &lane.names {
             names_by_id
@@ -947,8 +942,6 @@ impl<'l> LaneForms<'l, '_> {
                 let Some((last_index, last_scalar)) = group.scalars.last() else {
                     continue;
                 };
-                // Run the class interval search and operand comparisons only
-                // when this scalar can extend an existing group.
                 let same_scope = group.feature_ref == feature_ref
                     && *last_index + 1 == scalar_index
                     && relation_class_offsets
@@ -987,9 +980,6 @@ impl<'l> LaneForms<'l, '_> {
                 }
                 continue;
             };
-            // A display scalar can precede the declaration selected by its adjacent
-            // driving scalar. The driving scalar's declaration is authoritative for
-            // that pair; display-only scalars still stop at a class declaration.
             let gate = declaration
                 .token_only
                 .then_some(Gate::Declared(scalar.id.as_str()));
@@ -1059,14 +1049,6 @@ impl<'l> LaneForms<'l, '_> {
                 operands: group.operands.to_vec(),
             });
         }
-        // A class can declare more than one scalar relation. The ordinary
-        // instance grouper joins a display scalar to its adjacent driving scalar
-        // when their operand signatures agree; a second scalar with a different
-        // signature is still a declared relation binding and must not disappear.
-        // Promote only bindings whose scalar is not already claimed by an
-        // instance. A scalar has one relation-instance owner even if malformed
-        // input associates it with more than one class. Non-sketch bindings remain
-        // native-only, matching the existing relation-instance scope.
         for binding in &lane.relation_bindings {
             let Some(feature_ref) = binding
                 .feature_ref
@@ -1336,7 +1318,6 @@ impl<'a> CircleHandleDrivers<'a> {
                 .copied()
         };
         let handle = next_after(&self.handles)?;
-        // No following relation class states no upper bound on this relation.
         let next_relation = next_after(&self.relation_starts);
         let pairs = self.pairs.get(&handle_pair_key(first))?;
         let start = pairs.partition_point(|(display, _)| display.offset <= handle);

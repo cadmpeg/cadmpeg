@@ -292,7 +292,6 @@ macro_rules! vector_wire {
     };
 }
 
-// `FiniteVector3` names the finite displacement of three coordinates.
 vector_wire!(
     FiniteVector,
     "FiniteCoordinates",
@@ -331,8 +330,6 @@ crate::units::named_field!(deserialize_angular, PositiveAngle, "angular");
 
 const EPS_DOCUMENT_LINEAR_MM: f64 = 1.0e-6;
 const EPS_DOCUMENT_ANGULAR_RADIANS: f64 = 1.0e-10;
-// Admission runs during constant evaluation. An invalid policy literal fails
-// compilation; these branches are not runtime panic paths.
 const DEFAULT_LINEAR_TOLERANCE: PositiveLength = match PositiveLength::new(EPS_DOCUMENT_LINEAR_MM) {
     Some(value) => value,
     None => panic!("the default linear tolerance must be positive and finite"),
@@ -496,7 +493,6 @@ impl UnitVector3 {
     pub fn perpendicular_direction(self, value: Vector3) -> Option<Self> {
         let first = Self::normalized(self.perpendicular_part(value))?;
         let second = self.perpendicular_part(first.0);
-        // A part that loses half of its length again was rounding only.
         if second.norm() <= 0.5 {
             return None;
         }
@@ -2540,8 +2536,6 @@ mod tests {
             OrthonormalFrame3::right_handed(UnitVector3::Z_AXIS, tilted, UnitVector3::Y_AXIS)
                 .is_none()
         );
-        // The cross product is +z exactly, but the reference and the binormal
-        // are not perpendicular to 1e-12.
         let skewed = unit(2.0e-12, 1.0, 0.0);
         assert_eq!(
             UnitVector3::X_AXIS.as_raw().cross(*skewed.as_raw()),
@@ -2602,8 +2596,6 @@ mod tests {
             UnitVector3::Y_AXIS,
         )
         .is_none());
-        // The cross product is +z exactly, but the reference and the binormal
-        // are not perpendicular to 1e-12.
         let skewed = UnitVector3::new(Vector3::new(2.0e-12, 1.0, 0.0)).expect("unit");
         assert!(route(UnitVector3::Z_AXIS, UnitVector3::X_AXIS, skewed).is_none());
     }
@@ -2649,8 +2641,6 @@ mod tests {
         let unit = |x: f64, y: f64, z: f64| UnitVector3::new(Vector3::new(x, y, z)).expect("unit");
         assert_euclidean_refusals(OrthonormalFrame3::right_handed_euclidean);
 
-        // One component 1.5e-12 from the cross product: the componentwise
-        // route refuses it and the euclidean route admits it.
         let axis = unit(0.0, 1.5e-12, 1.0);
         assert!(
             OrthonormalFrame3::right_handed(axis, UnitVector3::X_AXIS, UnitVector3::Y_AXIS)
@@ -2661,8 +2651,6 @@ mod tests {
             axis,
             "the cross product is within 2e-12 of the axis",
         );
-        // Two components 1.5e-12 from the cross product: the distance is
-        // about 2.1e-12.
         assert!(OrthonormalFrame3::right_handed_euclidean(
             unit(1.5e-12, 1.5e-12, 1.0),
             UnitVector3::X_AXIS,
@@ -2776,8 +2764,6 @@ mod tests {
         assert!(
             UnitVector3::normalized_by_square_sum_division(Vector3::new(0.0, 0.0, 0.0)).is_none()
         );
-        // The square of 3e-161 is subnormal and loses precision, so the
-        // square-sum length is short and the quotient is not a unit vector.
         assert!(
             UnitVector3::normalized_by_square_sum_division(Vector3::new(3.0e-161, 0.0, 0.0))
                 .is_none()
@@ -2831,8 +2817,6 @@ mod tests {
             Vector3::new(0.0, 0.0, 0.0),
             Vector3::new(f64::INFINITY, 1.0, 0.0),
             Vector3::new(f64::NAN, 1.0, 0.0),
-            // The norm of two smallest subnormals rounds to one of them, so the
-            // quotients are (1, 1, 0), which is not a unit vector.
             Vector3::new(f64::from_bits(1), f64::from_bits(1), 0.0),
         ] {
             assert_eq!(UnitVector3::normalized_with_length(value), None);
@@ -2846,15 +2830,12 @@ mod tests {
         let unit = |x: f64, y: f64, z: f64| UnitVector3::new(Vector3::new(x, y, z)).expect("unit");
         assert_euclidean_refusals(OrthonormalFrame3::right_handed_euclidean_1e12);
 
-        // One component 0.9e-12 from the cross product is inside the band.
         let near = unit(0.0, 0.9e-12, 1.0);
         assert_admits_axis(
             OrthonormalFrame3::right_handed_euclidean_1e12,
             near,
             "the cross product is within 1e-12 of the axis",
         );
-        // One component 1.5e-12 from the cross product: the 2e-12 route
-        // admits it and this route refuses it.
         let far = unit(0.0, 1.5e-12, 1.0);
         assert!(OrthonormalFrame3::right_handed_euclidean(
             far,
@@ -2918,7 +2899,6 @@ mod tests {
         assert_eq!(UnitVector3::new(*binormal.as_raw()), Some(binormal));
         assert!(binormal.as_raw().dot(*axis.as_raw()).abs() <= 4.0 * f64::EPSILON);
         assert!(binormal.as_raw().dot(*reference.as_raw()).abs() <= 4.0 * f64::EPSILON);
-        // A frame at the 1e-9 perpendicularity limit of from_units.
         let skewed = UnitVector3::new(Vector3::new(1.0e-9, 1.0, 0.0)).expect("unit");
         let binormal = OrthonormalFrame3::from_units(UnitVector3::X_AXIS, skewed)
             .expect("perpendicular to 1e-9")

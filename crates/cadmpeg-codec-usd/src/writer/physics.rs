@@ -700,7 +700,6 @@ fn generic_limits(joint: &Joint, scale: f64) -> Option<Vec<GenericAxisBounds>> {
         let Some(bound) = bound else {
             continue;
         };
-        // A native motion states a locked axis as the range `[0, 0]`.
         if free.is_none() && bound == [Some(0.0); 2] {
             result.push((name, LOCKED));
         } else if bound.iter().any(Option::is_some) {
@@ -806,8 +805,6 @@ impl Writer<'_, '_> {
             sides.swap(0, 1);
         }
         let name = names.unique(feature.name.as_deref().unwrap_or("Joint"));
-        // The frames of a motion state the sense, and not that a solver may
-        // choose it.
         let sense_unwritten = match &joint.alignment {
             None => false,
             Some(Alignment::Aligned | Alignment::Opposed) => {
@@ -1148,7 +1145,6 @@ impl Writer<'_, '_> {
         for (instance, drive) in drives {
             let rotation = matches!(drive.axis, DriveAxis::Rotation { .. });
             let degrees = 180.0 / std::f64::consts::PI;
-            // See the reader for the inverse factors.
             let millimetres = self.millimetres_per_unit;
             let (position, response, force) = if rotation {
                 (

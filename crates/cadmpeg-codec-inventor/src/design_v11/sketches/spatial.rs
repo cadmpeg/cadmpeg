@@ -417,8 +417,6 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
                 end_point,
             },
         ) => {
-            // The reader does not evaluate a spline curve; only a point at a
-            // stored end pole agrees.
             displacement(*point, *start_point).norm() <= tolerance
                 || displacement(*point, *end_point).norm() <= tolerance
         }
@@ -626,7 +624,6 @@ fn transfer_members<'r, 'm>(
             continue;
         }
         if members.copied_curves.contains_key(&key) {
-            // A copied curve stores no geometry of its own.
             counts.unemitted += 1;
             continue;
         }
@@ -1275,8 +1272,6 @@ fn emit_relations(
                         shapes,
                         (Some(CurveShape::Point(_)), Some(CurveShape::Nurbs { .. }))
                     ) {
-                        // The reader does not evaluate a spline curve; only a
-                        // point at a stored end pole agrees.
                         counts.unevaluated_curves += 1;
                     } else {
                         counts.relations += 1;

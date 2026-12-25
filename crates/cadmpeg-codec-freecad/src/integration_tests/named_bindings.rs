@@ -579,7 +579,6 @@ fn a_binding_that_no_parameter_holds_or_reads_is_named() {
             .map(|note| note.message.clone())
             .collect::<Vec<_>>()
     };
-    // Two objects have the label `Twins`, so the label names neither.
     let dropped = messages(crate::loss::FreecadLossCode::ParameterDependencyDropped);
     assert!(
         matches!(dropped.as_slice(), [message] if message.contains("Box:Width")

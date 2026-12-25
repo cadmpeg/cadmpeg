@@ -112,7 +112,6 @@ pub(super) fn read(
     let angle = required!(Angle::new(required!(scalar("Angle")?).get().to_radians()));
     let left_handed = required!(flag("LeftHanded")?);
     let reversed = required!(flag("Reversed")?);
-    // A helix with no rise and no growth is no curve.
     if height.get() == 0.0 && growth.get() == 0.0 {
         return Ok(None);
     }

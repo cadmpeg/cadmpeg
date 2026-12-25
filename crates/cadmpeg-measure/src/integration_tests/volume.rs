@@ -245,16 +245,12 @@ fn each_face_and_edge_bounds_the_volume_by_its_own_tolerance() {
     let model = cuboid_volume_model(None, None, 0.0);
     let base = 240.0 * linear + 168.0 / 3.0 * linear * reach;
     assert!((model - base).abs() <= 1.0e-12, "{model} {base}");
-    // The side x = 10, of area 10.
     let model = cuboid_volume_model(Some(1.0e-3), None, 0.0);
     let expected = base + 10.0 * (1.0e-3 - linear);
     assert!((model - expected).abs() <= 1.0e-12, "{model} {expected}");
-    // The edge x = 10, z = 0: two uses of length 10.
     let model = cuboid_volume_model(None, Some(1.0e-3), 0.0);
     let expected = base + 2.0 * 10.0 / 3.0 * (1.0e-3 - linear) * reach;
     assert!((model - expected).abs() <= 1.0e-12, "{model} {expected}");
-    // The corner 1e-3 above the shared end of three edges of lengths 10, 10
-    // and 1, each on two faces.
     let gap = 1.0e-3;
     let model = cuboid_volume_model(None, None, gap);
     let expected = base + 2.0 * (10.0 + 10.0 + 1.0) / 3.0 * (gap - linear) * reach;

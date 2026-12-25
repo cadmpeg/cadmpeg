@@ -240,8 +240,6 @@ impl Termination {
                     ..
                 },
             ) => match (a_point, b_point) {
-                // Lanes write their point references at offsets of their own;
-                // the stored positions name the vertex in every lane.
                 (Some(a_point), Some(b_point)) => a_point
                     .iter()
                     .zip(b_point)
@@ -522,8 +520,6 @@ fn end_specs(
             0
         };
         let mut grouped_blind = HashMap::<String, usize>::new();
-        // `compact_extrusion_blind_at` requires `offset + 2..offset + 4 == [0, 0]`
-        // and `offset + 4..offset + 8 == 1u32.to_le_bytes()` (`EndSpecDirections::One`).
         let blind_header_tag: &[u8] = &[0, 0, 1, 0, 0, 0];
         let blind_offsets = if scan_end > 0 {
             &lane.native_payload[2..scan_end + 7]
@@ -581,13 +577,6 @@ fn end_specs(
             let feature_id = &feature.id;
             let has_depth =
                 feature.parameters.contains_key("Depth") || feature.parameters.contains_key("D1");
-            // Cosmetic-thread children may be serialized between an extrusion
-            // object and its end spec, and the dissected profile child that
-            // immediately follows an extrusion holds its end spec. So may the
-            // profile sketch its block holds, which the scan passes only where
-            // no end spec stands before it. Other following objects still
-            // delimit the scan so a later feature cannot supply the
-            // termination.
             let thread = |candidate: &crate::records::Feature| {
                 native_object_class(candidate.input_class.as_deref().unwrap_or_default())
                     == NativeClassKind::CosmeticThread
@@ -855,8 +844,6 @@ fn end_specs(
                         ..
                     } = vote
                     {
-                        // The compact form knows a blind and a through-all second end; the
-                        // walk reads the others.
                         let read = walked_end(lane, feature_id, lane_key, lane_index, walked);
                         if let Some(end @ SecondEnd::Read(_)) = read.and_then(|read| read.second) {
                             second = Some(end);
@@ -1148,8 +1135,6 @@ pub(crate) fn enrich_history_extrusion_terminations(
         let Some(vote) = spec.termination.clone() else {
             continue;
         };
-        // The flag belongs to the end spec's own termination: a Keywords end
-        // condition that names another one leaves the reversal unread.
         let same_termination = feature
             .properties
             .get("EndCondition")
@@ -2053,7 +2038,6 @@ fn walked_face(
         if selection.is_some() && foreign.is_none() {
             return vote;
         }
-        // Each lane writes the reference at an offset of its own; the list is the face's.
         *identity = format!("{foreign:?}:{list:?}");
         *walked = Some(WalkedFace {
             list: list.clone(),
@@ -2209,8 +2193,6 @@ pub(super) fn compact_extrusion_to_vertex_at(
     let point_m = stored_vertex(payload, child, end);
     let marker = match compact_termination_reference_offsets(ctx, payload, child, end, true)? {
         ReferenceOffsets::One(marker) => Some(marker),
-        // A reference to a sketch point has no component path; its vertex
-        // still stands after the reference's handle block.
         ReferenceOffsets::Empty if point_m.is_some() => None,
         ReferenceOffsets::Empty | ReferenceOffsets::Ambiguous => return Ok(None),
     };
@@ -2398,7 +2380,6 @@ pub(super) fn compact_extrusion_offset_from_face_at(
         } else {
             child
         };
-        // The reference body opens with lane tokens followed by the selector.
         let Some(open_start) = body.checked_add(2) else {
             return Ok(None);
         };
@@ -2461,11 +2442,6 @@ pub(super) fn compact_extrusion_to_face_at(
         if !declared && !compact_single_face_child_body_at(payload, body_offset) {
             return None;
         }
-        // A declared child begins with a fixed body header. Starting the marker
-        // search at that header lets the legacy path decoder reinterpret the
-        // header as a second, spurious compact reference. The modern marker is
-        // always after the header; an undeclared legacy child still needs the
-        // body offset as its fallback anchor.
         let search_start = if declared {
             body_offset.checked_add(11)?
         } else {
@@ -2525,7 +2501,6 @@ pub(super) fn declared_single_face_path(
     body: usize,
     end: usize,
 ) -> Result<Option<(usize, Vec<FeatureInputComponentPathEntry>)>, cadmpeg_core::CodecError> {
-    // The modern marker follows the declared child's fixed body header.
     let Some(search_start) = body.checked_add(11) else {
         return Ok(None);
     };
@@ -2960,8 +2935,6 @@ pub(super) fn compact_termination_reference_path_at(
         })
     };
     let mut cursor = marker + 18;
-    // A leading identifier-less cell repeats the first counted entry's
-    // signature immediately after its own.
     if entry_at(cursor).is_some()
         && entry_at(cursor + 16).is_some()
         && payload.get(cursor + 20..cursor + 32) == payload.get(cursor + 4..cursor + 16)

@@ -204,7 +204,6 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
             reader.index(byte_order, point_count, "mesh facet point")?,
             reader.index(byte_order, point_count, "mesh facet point")?,
         ];
-        // The three facet padding words are skipped, not read.
         for _ in 0..3 {
             reader.skip(4)?;
         }

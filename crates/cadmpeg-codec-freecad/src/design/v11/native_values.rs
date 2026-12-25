@@ -86,8 +86,6 @@ pub(super) fn project(
             }
             _ => continue,
         };
-        // The frame of a sketch is its placement, and its attachment states the
-        // support and the offset or reports them.
         let is_stated = |name: &str| match sketch {
             None => placed && name == "Placement",
             Some((settings, attached)) => {

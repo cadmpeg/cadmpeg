@@ -44,7 +44,6 @@ pub(super) fn revolve(
         None => source.unstated("the axis"),
         Some(value) => {
             line.reversed = opposes(&line, value, source.read).then_some(true);
-            // The side of the profile directs the axis.
             if !stored.turns_full() {
                 let exactness = match sense {
                     Some(_) => Exactness::Inferred,

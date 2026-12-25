@@ -252,7 +252,6 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         }
     }
     let mut reference = take_owned_reference(body, &mut at)?;
-    // Its target is a record of another segment; the pose does not read it.
     let crosses_segment = form == TableForm::PathOrdinals
         && matches!(reference, crate::bytes::Reference::CrossSegment { .. });
     if crosses_segment {
@@ -285,7 +284,6 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let count = View::u32_le_at(body, at + 4)?;
     at += 8;
     if (cursor, count) == (u32::MAX, 0) {
-        // A table that names an occurrence and has no entry for it stays native.
         return (path_record_indices.is_empty() && at == body.len()).then_some(ParsedTable::Empty);
     }
     let target_record_index = *path_record_indices.last()?;

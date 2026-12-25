@@ -719,8 +719,6 @@ fn trim_entity_bucket_counts_the_named_prototype_and_complete_bodies() {
 
 #[test]
 fn a_bucket_that_states_no_decoded_entry_count_is_not_complete() {
-    // `None` states that the scan decoded more entries than the stored `u32`
-    // count can be compared against, so the bucket states no completeness.
     let unstatable = crate::feature::definitions::FeatureTrimBucket {
         index: 0,
         declared_entry_count: 2,

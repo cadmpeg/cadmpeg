@@ -149,7 +149,6 @@ fn emit_inner(
     let scope = naming.scope;
     let key = |index: usize| scope.clone().colon(index);
 
-    // Vertices used by at least one edge, in welded order.
     let mut used = vec![false; mesh.pos.len()];
     let mut live_run_count = 0_usize;
     let mut edge_count_est = 0_usize;
@@ -188,7 +187,6 @@ fn emit_inner(
     }
     drop(used);
 
-    // Edges: one per run pair, numbered by the lower run.
     geometry.curves.reserve(edge_count_est);
     geometry.edges.reserve(edge_count_est);
     let mut edge_of_run = vec![NONE; run_set.runs.len()];
@@ -239,8 +237,6 @@ fn emit_inner(
     }
     drop(vertex_ids);
 
-    // Mint each live coedge id once so `id`, `radial_next`, and `LoopRing`
-    // share one allocation.
     let mut coedge_ids: Vec<Option<CoedgeId>> = (0..run_set.runs.len()).map(|_| None).collect();
     for (index, run) in run_set.runs.iter().enumerate() {
         if run.live {
@@ -248,8 +244,6 @@ fn emit_inner(
         }
     }
 
-    // Faces, loops, coedges. Regions without a boundary cannot occur for a
-    // finite planar patch and are skipped.
     let mut face_regions = Vec::new();
     let mut loop_total = 0_usize;
     for (region_index, region_rings) in run_set.rings.iter().enumerate() {
@@ -269,8 +263,6 @@ fn emit_inner(
         *first_triangle.slot_mut(to_usize(region)?)? = to_u32(t)?;
     }
 
-    // Compute shell assignment ahead of emitting faces so every `Face.shell`
-    // clones the single `ShellId` allocation for its shell.
     let mut face_groups: Vec<u32> = if mesh.groups.is_empty() {
         Vec::new()
     } else {
@@ -395,8 +387,6 @@ fn emit_inner(
     drop(edge_ids);
     drop(face_component);
 
-    // Regions: a component with no void parent bounds its own region; a void
-    // joins the region of its parent.
     let parent_shell = |shell: usize| -> Result<Option<usize>, MeshBrepError> {
         let component = *shell_component.slot(shell)?;
         let parent = shells.void_parent.get(component).copied().flatten();

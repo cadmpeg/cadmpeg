@@ -87,7 +87,6 @@ fn an_embedded_body_copy_is_an_instance_body_in_the_coordinates_of_its_document(
             configuration: None,
         }])
     );
-    // The part point (10, 0, 0) mm is at (0, 10, 0) R + t in the assembly.
     let point = body
         .transform
         .unwrap()

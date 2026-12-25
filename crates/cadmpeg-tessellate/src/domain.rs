@@ -199,12 +199,8 @@ pub(crate) fn reversed(nodes: &[Node]) -> Vec<Node> {
 pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Refusal> {
     let mut closed = Vec::new();
     let mut wraps: Vec<(usize, Ring)> = Vec::new();
-    // A loop whose samples run out and back along one chord, or enclose a
-    // strip narrower than the frame's width, bounds no area.
     let mut flat = false;
     for ring in rings {
-        // A ring of one point, the loop of one degenerate edge, bounds no
-        // area and leaves the face its domain, as a vertex loop does.
         if ring.nodes.len() < 2 {
             continue;
         }
@@ -216,8 +212,6 @@ pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Re
     }
     let mut outers = Vec::new();
     let mut holes = Vec::new();
-    // A ring around a whole period cell of a surface closed in both
-    // parameters bounds the whole surface, whichever way it runs.
     let cell = match frame.periods {
         [Some(u), Some(v)] => Some(u * v),
         _ => None,
@@ -227,7 +221,6 @@ pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Re
             flat = true;
             continue;
         }
-        // Twice the signed area, as `signed_area` returns it.
         let area = signed_area(&uvs(&nodes));
         let whole = cell.is_some_and(|cell| (area.abs() / 2.0 - cell).abs() <= CELL_RATIO * cell);
         if whole && area < 0.0 {
@@ -286,7 +279,6 @@ fn rectangle(domain: [[f64; 2]; 2], frame: &Frame, holes: &[Vec<Node>]) -> Vec<N
     for (axis, value) in low.iter_mut().enumerate() {
         if let Some(period) = frame.periods[axis] {
             if let Some(first) = holes.first().and_then(|hole| hole.first()) {
-                // A seam through the middle of the first hole's opposite side.
                 *value = first.uv[axis] - period / 2.0;
             }
         }
@@ -386,7 +378,6 @@ fn assign(
         .enumerate()
         .map(|(at, region)| Outline::new(at, &region.outer))
         .collect();
-    // Polygons that do not cross and hold one point nest, the smallest inside.
     outlines.sort_by(|a, b| a.area.total_cmp(&b.area));
     for mut hole in holes {
         let Some(probe) = hole.first().map(|node| node.uv) else {
@@ -416,8 +407,6 @@ fn strips(
 ) -> Result<Vec<Vec<Node>>, Refusal> {
     let period = frame.periods[axis]
         .ok_or_else(|| Refusal::new("a loop wraps around a parameter that has no period"))?;
-    // In the strip frame each ring rises (+x) with the face above it, or
-    // falls with the face below it.
     let mut entries: Vec<(f64, bool, Vec<Node>)> = Vec::new();
     for ring in rings {
         let nodes: Vec<Node> = ring
@@ -436,9 +425,6 @@ fn strips(
         entries.push((mean, rising, nodes));
     }
     entries.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // Across a periodic parameter, a falling ring with nothing below it
-    // bounds the strip that runs up through the seam to the next rising
-    // ring: it moves up one period.
     if let Some(cross) = frame.periods[1 - axis].filter(|_| entries.iter().any(|entry| entry.1)) {
         let mut moved = 0;
         while moved < entries.len() && entries.first().is_some_and(|entry| !entry.1) {
@@ -447,7 +433,6 @@ fn strips(
             for node in &mut entry.2 {
                 node.uv[1] += cross;
             }
-            // Insert after ties, as in a stable sort after appending the moved ring.
             let mean = entry.0;
             let end = 1 + entries[1..].partition_point(|other| !other.0.total_cmp(&mean).is_gt());
             entries[..end].rotate_left(1);
@@ -505,8 +490,6 @@ fn strips(
             };
             out.push(strip(lower.clone(), upper, period, &hole_ranges)?);
         } else {
-            // A falling ring with nothing below: the strip runs down to a
-            // bound. Turning the frame half around makes it rising.
             at += 1;
             let bound = bounds
                 .iter()
@@ -578,8 +561,6 @@ fn strip(
         .ok_or_else(|| Refusal::new("every seam of a strip crosses a hole"))?;
     let mut lower = lower;
     lower.rotate_left(start);
-    // The rotated ring is continuous only after the wrapped part moves up a
-    // period.
     let first_x = lower[0].uv[0];
     let mut unrolled = Vec::new();
     let mut offset = 0.0;

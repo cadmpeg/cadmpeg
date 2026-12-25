@@ -71,7 +71,6 @@ fn chord_slope(points: &[Point2], spans: &[f64], i: usize) -> [f64; 2] {
 fn slopes(points: &[Point2], spans: &[f64]) -> Vec<[f64; 2]> {
     let last = spans.len();
     let chord = |i| chord_slope(points, spans, i);
-    // Each eliminated row: the factor of the next slope and the right side.
     let mut rows = Vec::<(f64, [f64; 2])>::with_capacity(points.len());
     for i in 0..=last {
         let (before, own, after, right) = if i == 0 {

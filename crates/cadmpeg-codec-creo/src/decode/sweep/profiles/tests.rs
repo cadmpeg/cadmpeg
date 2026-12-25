@@ -396,7 +396,6 @@ fn extrusion_cap_pcurve_wraps_an_arc_stored_beyond_one_turn() {
             &mut crate::lane_refusal::LaneRefusals::new(),
         )
         .expect("quarter-turn cap geometry");
-        // One quarter turn: the curve midpoint is the angular midpoint.
         for (parameter, expected) in [
             (0.0, start),
             (0.5, [FRAC_1_SQRT_2, FRAC_1_SQRT_2]),

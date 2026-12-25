@@ -265,7 +265,6 @@ fn a_face_that_two_members_name_or_that_has_no_plane_is_not_selected() {
 
 #[test]
 fn of_the_pieces_of_a_split_face_the_one_that_a_join_or_a_cut_deletes_is_selected() {
-    // Faces 100, 101 and 103 repeat the stored name; face 100 binds more nodes.
     let pieces = [100, 101, 103];
     let mut topology = on_planes(tetrahedron_topology(), &pieces.map(|face| (face, 0.0)));
     topology.persistent_subentity_tags = pieces

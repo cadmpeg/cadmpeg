@@ -216,7 +216,6 @@ mod tests {
     fn a_section_that_follows_the_helix_keeps_its_lines_together() {
         let together = |telling| Some(Pair::Together { telling });
         assert_eq!(lines(line(5.0, 0.3, 1.0)), together(true));
-        // Two lines at one distance from the axis keep together under each law.
         assert_eq!(lines(line(4.0, 0.3, 1.0)), together(false));
     }
 
@@ -269,7 +268,6 @@ mod tests {
                 let lines = borders(&swept(poles, across, along_u), axis, pitch).expect("lines");
                 assert_eq!(lines[0], line(4.0, 0.0, 1.0)[..poles]);
                 assert_eq!(pair(&lines, axis), Some(Pair::Together { telling: true }));
-                // A helix of another pitch does not run along either direction.
                 assert_eq!(
                     borders(&swept(poles, across, along_u), axis, 3.0 * pitch),
                     None

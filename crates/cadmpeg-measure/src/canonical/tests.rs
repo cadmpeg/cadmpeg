@@ -302,8 +302,6 @@ fn a_reversed_torus_parameter_frame_charts_the_carrier_parameterization() {
         .unwrap()
         .get();
         assert!(partials.point.distance(expected) < 1.0e-12, "{u} {v}");
-        // The reversed frame places (u, v) at the standard (u + π, π − v),
-        // and its v partial is the negated standard one.
         let (u_standard, v_standard) = (u + std::f64::consts::PI, std::f64::consts::PI - v);
         let ring = 10.0 + 2.0 * v_standard.cos();
         let standard_point = Point3::new(

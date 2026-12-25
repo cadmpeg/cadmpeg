@@ -32,7 +32,6 @@ fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     let mut map =
         FastMap::with_capacity_and_hasher(topology_records.len(), FastBuildHasher::default());
     for (arena, id, offset) in topology_records {
-        // Preserve first-match scans for ambiguous IDs during validation.
         map.entry(id)
             .and_modify(|entry| *entry = (arena, None))
             .or_insert((arena, Some(offset)));

@@ -32,8 +32,6 @@ fn empty_solved_partition_retains_the_carrier_and_reports_the_blocking_loss() {
     );
     assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Blocking);
     assert!(!fidelity.retained_records().is_empty());
-    // The history chain of the carrier does not close: it is given up as a
-    // part whose digest stands beside the retained carrier.
     assert_eq!(
         fidelity.unrepresented(),
         std::collections::BTreeSet::from([cadmpeg_core::decode::ArenaClass::Design])

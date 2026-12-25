@@ -435,8 +435,6 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     payload[handles + 12..handles + 16].copy_from_slice(&[0; 4]);
     payload[handles + 16..handles + 20].copy_from_slice(&word(2).to_le_bytes());
     payload[handles + 73..handles + 77].copy_from_slice(&[0; 4]);
-    // Nine values: two zero values and a scalar, then the axis line. The
-    // first triple (0, 0, scalar) is not a point on the axis.
     write_values(
         &mut payload,
         handles + 20,
@@ -463,7 +461,6 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     write_source_cell(&mut payload, 64, word(1), token(0));
     write_handles(&mut payload, handles, 2);
     payload[handles + 12..handles + 16].copy_from_slice(&word(2).to_le_bytes());
-    // Eight values: one zero value and a scalar, then the axis line.
     write_values(
         &mut payload,
         handles + 16,
@@ -549,8 +546,6 @@ fn revolution_line_reference_inputs_decode_declared_pre_handle_address() {
     payload[source + 28..source + 32].copy_from_slice(&word(6).to_le_bytes());
     write_handles(&mut payload, handles, 2);
 
-    // Seven values, the scalar and the axis line whose last value is zero,
-    // end one zero byte before the class declaration.
     write_values(
         &mut payload,
         handles + 24,
@@ -602,8 +597,6 @@ fn revolution_line_reference_inputs_decode_declared_three_handle_layouts() {
         Point3::new(0.0, mm(9), 0.0),
         Vector3::new(0.0, 0.0, 1.0),
     );
-    // The record holds ten values: the class declaration follows one zero
-    // byte after a tenth zero value, so the axis line is the last six.
     assert_reads_axis(
         &make_payload(false),
         Point3::new(0.0, 0.0, 0.0),
@@ -627,8 +620,6 @@ fn revolution_line_reference_inputs_decode_extended_two_handle_layouts() {
         &[0.0, 0.0, 0.0, length(11), 0.0, 0.0, 0.0, 1.0],
     );
     declared[handles + 89..handles + 93].copy_from_slice(CLASS_MARKER);
-    // Ten values end one zero byte before the class declaration: two
-    // zero values follow the eight written here.
     assert_reads_axis(
         &declared,
         Point3::new(0.0, 0.0, 0.0),
@@ -716,8 +707,6 @@ fn two_handle_axis_payload_padded(values: &[f64], padding: usize) -> Vec<u8> {
 
 #[test]
 fn two_handle_axis_record_takes_nine_values_over_eight() {
-    // Nine values whose last is zero also end an eight-value read in zero
-    // bytes before the class declaration.
     let nine = two_handle_axis_payload(&[0.0, 0.0, length(5), 0.0, 0.0, 0.0, -1.0, 0.0, 0.0]);
     assert_reads_axis(
         &nine,
@@ -735,9 +724,6 @@ fn two_handle_axis_record_takes_nine_values_over_eight() {
 
 #[test]
 fn two_handle_eight_value_record_keeps_its_axis_before_long_zero_padding() {
-    // Sixteen zero bytes after an eight-value record also end a nine-value
-    // read; that read starts with a nonzero second value, so it is not the
-    // record.
     let values = [0.0, length(6), 0.0, -length(7), 0.0, 0.0, 1.0, 0.0];
     let expected = Some((
         SOURCE,
@@ -989,9 +975,6 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
         ))
     );
 
-    // The sketch marks two construction lines as its axis. The second line
-    // states no endpoints, so no record states which chord is the axis: the
-    // axis comes from the one line and no chord states it.
     lane.sketch_entities
         .push(marker("axis-two", 200, None, Some([0.05, 0.0195])));
     lane.sketch_entities[4].reclassify(SketchInputKind::LineOrCircle);

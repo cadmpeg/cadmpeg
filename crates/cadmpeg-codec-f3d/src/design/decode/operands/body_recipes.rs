@@ -223,8 +223,6 @@ pub(crate) fn decode_body_recipe_operands(
     let mut owner_counts = HashMap::<String, u32>::new();
     for operand in &out {
         if let Some(count) = owner_counts.get_mut(&operand.id) {
-            // Only a count of exactly one is kept, so a count that cannot
-            // grow further already means more than one.
             if let Some(next) = count.checked_add(1) {
                 *count = next;
             }
@@ -564,8 +562,6 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
         return None;
     }
     let mut cursor = start.checked_add(25)?;
-    // Each reference consumes 12 bytes; a count the remaining bytes cannot
-    // supply is corrupt and must not reach the allocator.
     if reference_count > bytes.len().checked_sub(cursor)? / 12 {
         return None;
     }
@@ -653,8 +649,6 @@ pub(crate) fn bind_body_recipe_operand_candidates(
             recipes_by_id.insert(recipe.id.as_str(), Some(recipe));
         }
     }
-    // The scopes of each (stream, record index), and the tags that name each
-    // Design reference.
     let mut scopes_by_record = HashMap::<_, Vec<&DesignParameterScope>>::new();
     for scope in scopes {
         scopes_by_record
@@ -693,8 +687,6 @@ pub(crate) fn bind_body_recipe_operand_candidates(
             .and_then(|recipe| recipe.design.as_ref()?.selector)
             .map(|selector| i64::from(selector.value));
         let operand_id = operand.id.clone();
-        // The tags of the bodies outside the current model answer an operand
-        // that no tag of a current body answers.
         for past in [false, true] {
             let mut answered = false;
             for reference in operand.reference_bindings_mut() {

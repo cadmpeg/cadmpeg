@@ -326,8 +326,6 @@ impl<'entry> SewingWorkspace<'entry> {
                 extra_surfaces.insert(s.id.clone(), s.clone());
             }
             for ps in &g.procedural_surfaces {
-                // Only `implicit_outer_domain` puts local surfaces into a staged draft, and
-                // it always owns a single derived Surface whose `procedural_construction` ID matches.
                 for s in &g.surfaces {
                     if s.geometry.procedural_construction() == Some(&ps.id) {
                         extra_procedural_surfaces.insert(s.id.clone(), ps.clone());
@@ -435,7 +433,6 @@ fn eval_edge_point(
         )?)?;
         return Ok(point.map(FinitePoint3::get));
     }
-    // EdgeCarrier::Free: evaluate on the coedge's pcurves in edge-forward order.
     let edge_frac = if target.coedge.sense == Sense::Reversed {
         1.0 - frac
     } else {
@@ -604,7 +601,6 @@ fn split_edges_at_shared_vertices(
     let mut split_points: Vec<Point3> = ws.points.values().map(|p| p.position().get()).collect();
     split_points.extend(collect_c0_kink_points(ws, carrier_index, ctx)?);
 
-    // Sort candidate points by X coordinate and deduplicate within epsilon for O(log N) lookup.
     split_points.sort_by(|a, b| {
         a.x.total_cmp(&b.x)
             .then_with(|| a.y.total_cmp(&b.y))
@@ -768,7 +764,6 @@ fn split_edges_at_shared_vertices(
                 continue;
             }
 
-            // Pick only the closest coarse segment(s) before running golden-section refinement.
             let mut best_win: Option<(usize, f64)> = None;
             for (w_idx, win) in samples.windows(2).enumerate() {
                 let d = point_segment_distance(target, win[0].1, win[1].1);
@@ -822,8 +817,6 @@ fn split_edges_at_shared_vertices(
         }
         split_params.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        // The parameter curves run in loop order. A point that has no place on
-        // them splits the edge nowhere, and the other points still do.
         let mut pcurve_slices_by_sub_edge = Vec::new();
         if !coedge.pcurves.is_empty() {
             let reversed = coedge.sense == Sense::Reversed;
@@ -1262,7 +1255,6 @@ fn partition_pcurves(
     let mut placed = Vec::with_capacity(stops.len());
     let mut slices = Vec::with_capacity(stops.len() + 1);
     for stop in stops {
-        // Every piece must keep some part of the curves, the last one too.
         let place =
             place_on_pcurves(target_ctx, &segments, previous, stop, tol)?.filter(|&place| {
                 !pcurves_between(&segments, previous, place).is_empty()
@@ -1547,11 +1539,9 @@ fn match_and_merge_edges(
         .flatten()
         .collect();
 
-    // Sort by minimum X coordinate and sweep only overlapping AABBs within max tolerance.
     descs.sort_by(|a, b| a.aabb_min[0].total_cmp(&b.aabb_min[0]));
     let max_tol = descs.iter().map(|d| d.tol).fold(0.0_f64, f64::max);
 
-    // Build all valid candidate edge-pair matches `(i, j, opposite_dir)`.
     let mut adj: Vec<Vec<(usize, bool)>> = vec![Vec::new(); descs.len()];
     for i in 0..descs.len() {
         let reach_x = descs[i].aabb_max[0] + max_tol;
@@ -1585,7 +1575,6 @@ fn match_and_merge_edges(
     let mut matched = vec![false; descs.len()];
     let mut accepted = Vec::<(usize, usize, bool)>::new();
 
-    // Pass 1: unambiguous degree-2 mutual matches (`adj[i] == [(j, opp)]` and `adj[j] == [(i, opp)]`).
     for i in 0..descs.len() {
         if matched[i] || adj[i].len() != 1 {
             continue;
@@ -1598,8 +1587,6 @@ fn match_and_merge_edges(
         }
     }
 
-    // Pass 2: if >2 edges meet geometrically (for example, two distinct shells touching along a
-    // shared edge), pair remaining edges only within the SAME Pass-1 connected face component.
     if adj
         .iter()
         .enumerate()
@@ -1635,7 +1622,6 @@ fn match_and_merge_edges(
         return Ok(Vec::new());
     }
 
-    // Union-find vertices across accepted edge merges, keeping `keep_edge` preferring 3D curves.
     let mut v_idx_map: HashMap<VertexId, usize> = HashMap::new();
     let mut v_ids: Vec<VertexId> = ws.vertices.keys().cloned().collect();
     for (idx, id) in v_ids.iter().enumerate() {
@@ -1672,7 +1658,6 @@ fn match_and_merge_edges(
         });
     }
 
-    // Canonicalize each merged vertex cluster to the centroid of its members and update tolerances.
     let mut cluster_members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for idx in 0..v_ids.len() {
         let root = disjoint_set::root(&mut v_parent, idx);
@@ -1747,7 +1732,6 @@ fn match_and_merge_edges(
     }
     v_ids.clear();
 
-    // Link merged coedge rings and widen canonical edge tolerances to cover curve/pcurve mismatch.
     for merge in &merges {
         let Some(ce_keep_id) = ws.coedge_by_edge.get(&merge.keep_edge).cloned() else {
             continue;
@@ -1919,7 +1903,6 @@ fn edges_match(
     let opp_ends = left.start.distance(right.end) <= tol && left.end.distance(right.start) <= tol;
     let against = match (same_ends, opp_ends) {
         (false, false) => return Ok(None),
-        // A closed edge has the same ends in both directions.
         (true, true) => {
             let apart = |(left, right): (&Point3, &Point3)| left.distance(*right);
             let [left, right] = [left, right].map(points_at_equal_lengths);
@@ -2268,7 +2251,6 @@ fn component_signed_volume(
                     carrier_index,
                 };
                 for step in 0..EDGE_SAMPLES {
-                    // Both uses of an edge take the same points of it.
                     let step = match ce.sense {
                         Sense::Forward => step,
                         Sense::Reversed => EDGE_SAMPLES - step,

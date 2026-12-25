@@ -74,7 +74,6 @@ pub(super) fn read(
         _ => return Err("its ArrayType is neither ortho nor polar".into()),
     };
     agree(&layout, record.element_transforms())?;
-    // The numbers give these copies, but no circular layout states them.
     if layout.turns_back_a_full_turn() {
         return Err("its Angle of -360 degrees places the last copy on the first, and a circular pattern reads a span of a full turn as equal steps".into());
     }

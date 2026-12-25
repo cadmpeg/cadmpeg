@@ -985,7 +985,6 @@ mod tests {
         let degenerate =
             |val: f64, diag: f64| val.abs() <= LOOP_DEGENERATE_RELATIVE_AREA * diag * diag;
 
-        // 1. CCW and CW smooth loops: coarse certifies without exact fallback.
         let ccw = make_loop(&[[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]);
         let cw = make_loop(&[[0.1, 0.1], [0.1, 0.9], [0.9, 0.9], [0.9, 0.1]]);
         for (lp, expect_pos) in [(&ccw, true), (&cw, false)] {
@@ -1002,8 +1001,6 @@ mod tests {
             assert_eq!(degenerate(cls.value, scale), degenerate(exact.value, scale));
         }
 
-        // 2. Near-degenerate sliver loops (~1e-13 * diag^2 and ~1e-11 * diag^2):
-        //    below threshold must fall back to exact; above threshold matches sign and non-degeneracy.
         let sliver_below = make_loop(&[
             [0.2, 0.2],
             [0.8, 0.2],
@@ -1038,8 +1035,6 @@ mod tests {
             assert_eq!(cls_above.value.to_bits(), exact_above.value.to_bits());
         }
 
-        // 3. Symmetric self-intersecting bowtie on a flat NURBS surface: exact cancellation
-        //    must fail the coarse certificate and fall back to exact.
         let mut flat_builder = Builder::new();
         let flat_rows: Vec<Vec<([f64; 3], f64)>> = (0..2)
             .map(|i| {

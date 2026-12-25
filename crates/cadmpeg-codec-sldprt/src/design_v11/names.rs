@@ -684,7 +684,6 @@ mod tests {
         for (copies, code, words, instance) in [
             (Copies::MirrorPattern, 59, &[][..], Some(vec![1])),
             (Copies::MirrorBody, 56, &[], Some(vec![1])),
-            // A hop of one mirror class that a feature of the other writes.
             (Copies::MirrorPattern, 56, &[], None),
             (Copies::MirrorBody, 59, &[], None),
             (two, 57, &[2, 0], Some(vec![2, 0])),
@@ -750,8 +749,6 @@ mod tests {
         assert_eq!(first, current.face(&b, |_| true).unwrap());
         assert_eq!(first, current.face(&c, |_| true).unwrap());
         assert!(matches!(first, TopoName::Generated { index: Some(5), .. }));
-        // A replayed state that stores other faces names a face the same way:
-        // the name reads only the face's own stored list.
         let replayed = names(&feature, vec![("b", b.as_slice()), ("d", d.as_slice())]);
         assert_eq!(replayed.face(&b, |_| true).unwrap(), first);
         assert_eq!(replayed.face(&c, |_| true).unwrap(), first);
@@ -859,7 +856,6 @@ mod tests {
         let mut names = names(&feature, Vec::new());
         names.linked = HashSet::from([45]);
         let name = names.face(&list, |_| true).unwrap();
-        // A list of one hop names a face that the feature itself made.
         let own = names.face(&[74, 45, 1, 0, 5], |_| true);
         assert_eq!(own, Some(face_name(&feature, 74, &[5], None)));
         assert!(matches!(

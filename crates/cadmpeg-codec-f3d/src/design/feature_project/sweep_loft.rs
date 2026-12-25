@@ -110,7 +110,6 @@ pub(crate) fn loft_groups<'a>(
         .iter()
         .filter(|group| !named.contains(&group.record_index))
         .collect::<Vec<_>>();
-    // A Boolean operation on a state with no body has no body to name.
     if bodies.len() > usize::from(construction.operation != DesignExtrudeOperation::NewBody)
         || bodies.iter().any(|group| {
             !matches!(
@@ -277,7 +276,6 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
         for link in &uses {
             let (entity, ends) = &edges[link.curve];
             points.push(ends[usize::from(link.reversed)]);
-            // Two joints span no plane; the middle of an arc or a spline does.
             if uses.len() == 2 {
                 if let Some([start, end]) = spatial_curve_range(&entity.geometry) {
                     let middle = f64::midpoint(start, end);

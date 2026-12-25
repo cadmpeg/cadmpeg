@@ -235,7 +235,6 @@ fn geometry_array_elements<'a>(
 ) -> Option<Vec<&'a ObjectRecord>> {
     let root = objects.child(None, root_name)?;
     let branch = objects.child(Some(root.offset), branch_name)?;
-    // An incomplete array of the same name is no second candidate.
     let mut arrays = objects
         .children(Some(branch.offset), array_name)
         .iter()
@@ -315,8 +314,6 @@ fn curve_pcurve(
     if *lane_width != 4 || *sample_count < 2 {
         return None;
     }
-    // One element per declared element, so the four-element window at each end
-    // of the expansion is the first and the last of the `sample_count` samples.
     let mut values = array
         .runs()
         .iter()
@@ -542,8 +539,6 @@ fn surface_carrier(
     let third = [slots[2], slots[5], slots[8]];
     valid_right_handed_local_system(first, second, third).then_some(())?;
     let origin = [slots[9], slots[10], slots[11]];
-    // The matrix admission above states the finite origin and the unit-length orthogonal
-    // pair the frame holds, so this construction is the one the carrier keeps.
     let frame = surface::PositionalFrame::new(origin, third, first)?;
     let geometry = match family {
         AnalyticFamily::Plane => LegacySurfaceGeometry::Plane { frame },

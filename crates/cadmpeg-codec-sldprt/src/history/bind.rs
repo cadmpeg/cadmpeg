@@ -49,8 +49,6 @@ pub(crate) fn bind_unique_sketch_feature(
     for &(index, sketch) in &bound {
         nodes[index].role = Role::Sketch(Some(sketch.id.clone()));
     }
-    // A sketch that reuses another sketch's contours can hold no geometry of
-    // its own.
     let profileless = |node: &Node| {
         matches!(&node.role, Role::Sketch(Some(id)) if sketches
             .iter()

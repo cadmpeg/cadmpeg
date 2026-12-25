@@ -102,7 +102,6 @@ impl<'a> BodyInput<'a, '_> {
                 Some(Ok(placement)) => placement.model_term(dimension, value),
                 _ => 0.0,
             };
-            // Without a body box, the union of the faces' reading boxes.
             let diagonal = match &bbox {
                 Quantity::Measured(bbox) => Ok(std::iter::once(bbox.value())
                     .chain(bbox.candidates().iter().map(Candidate::value))

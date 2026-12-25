@@ -193,7 +193,6 @@ impl DecodeContext<'_> {
     }
 
     fn read_detail_view(&mut self, pending: &PendingDetail) -> Result<usize, FramingError> {
-        // The camera of a detail lies in model space.
         let scale = self
             .neutral_scale()
             .ok_or_else(|| FramingError::structural(pending.view.start, "no model unit"))?;

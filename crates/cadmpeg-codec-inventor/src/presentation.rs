@@ -263,8 +263,6 @@ fn project_default_bindings(
     let appearance = match matches.as_slice() {
         [only] => only.id.clone(),
         [] => {
-            // No catalog entry joins the style: its own stored diffuse vector
-            // supplies the default appearance.
             let Some(colors) = style.colors else {
                 projection.unresolved_defaults = 1;
                 return Ok(projection);
@@ -296,7 +294,6 @@ fn project_default_bindings(
             id
         }
         _ => {
-            // An ambiguous catalog join states no unique default appearance.
             projection.unresolved_defaults = 1;
             return Ok(projection);
         }
@@ -338,8 +335,6 @@ fn project_face_bindings(
     let mut appearance_ids = std::collections::HashMap::<(&str, u32), AppearanceId>::new();
     let mut ordered_face_keys = face_keys.iter().collect::<Vec<_>>();
     ordered_face_keys.sort_unstable_by_key(|(left, _)| *left);
-    // Keep a unique face or a duplicate tombstone. Duplicate groups also keep
-    // whether any record has a style, which determines the reported omission.
     let mut graphics_faces =
         std::collections::HashMap::<u64, (Option<&Located<PmGraphicsFace>>, bool)>::new();
     for face in &inventory.graphics_faces {
@@ -411,7 +406,6 @@ fn project_face_bindings(
             )?;
             continue;
         };
-        // An empty member list stores no style. The face keeps the document default.
         if collection.style_references.references().is_empty() {
             continue;
         }
@@ -2293,9 +2287,6 @@ mod tests {
 
     #[test]
     fn compact_face_override_resolves_through_stored_record_positions() {
-        // The face is at ordinal 2, the collection at 4, and the style at 6.
-        // With stored records at ordinals 2, 4, and 6, the collection is the
-        // second and the style the third stored record.
         let mut inventory = face_override_inventory_with(42, 2, 3);
         let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
         let face_keys = std::collections::HashMap::from([(face_id, 42)]);

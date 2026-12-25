@@ -399,8 +399,6 @@ impl Builder<'_, '_> {
             let mut set = self.take(set)?;
             let set_name = variant_name(&set.element).to_owned();
             let variant_names = names(set.take("variantChildren"));
-            // A variant path is a child of the prim path, not of the variant
-            // set path.
             let in_set = |spec: &Node| {
                 spec.spec_type == VARIANT && variant_set_name(&spec.element) == set_name
             };

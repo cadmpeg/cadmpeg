@@ -162,8 +162,6 @@ fn bracket_owned<const N: usize>(
             }
         }
     } else {
-        // Seed `best_sq` from block heads so the AABB pass prunes most blocks
-        // even when the nearest seed lies late in the curve.
         for block in blocks.iter().skip(1) {
             let idx = block.start;
             let value = squared_distance(coords[idx], target);
@@ -1073,7 +1071,6 @@ mod polynomial_tests {
             assert!(!seeds.within(near_target, exact_dist * 0.5));
             assert!(!owned.within(near_target, exact_dist * 0.5));
 
-            // Verify SpanPointCache matches point_at bit-for-bit across all spans.
             let mut cache = super::SpanPointCache::new(&nurbs);
             for step in 0..=80 {
                 let t = f64::from(step) / 80.0;
@@ -1084,7 +1081,6 @@ mod polynomial_tests {
                 }
             }
 
-            // Verify rational (non-unit weight) SpanPointCache and AABB-pruned OwnedSeeds match bit-for-bit.
             let mut rational = nurbs.clone();
             for (i, w) in rational.weights.iter_mut().enumerate() {
                 *w = 0.5 + 0.3 * f64::from(u32::try_from(i).unwrap_or(0));

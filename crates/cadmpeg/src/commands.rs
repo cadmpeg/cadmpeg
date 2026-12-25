@@ -538,8 +538,6 @@ pub(crate) fn dump(
         if let Some(report) = loaded.decode_report() {
             print_decode_report(&mut io::stderr(), report, FullReport::of(report_path))?;
         }
-        // Dump does not check. Convert/check compose validate_neutral +
-        // fidelity + native; salvage mode may emit IR with findings.
         eprintln!("check: not run (a successful dump is not a checked model; run `cadmpeg check`)");
         write_command_report(
             path,

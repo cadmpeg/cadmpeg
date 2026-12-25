@@ -208,7 +208,6 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, St
                     ));
                 }
             }
-            // Whether a body is there to join.
             Edit::Suppressed(_) => {
                 let boolean = || ".output.boolean".to_owned();
                 derived.extend([
@@ -216,7 +215,6 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, St
                     (configurations(), boolean()),
                 ]);
             }
-            // What a dimension of the stored curves measures.
             Edit::Parameter(_)
             | Edit::ConfigurationValue(..)
             | Edit::EntityGeometry(_)
@@ -341,8 +339,6 @@ fn rename(value: &mut Value, names: &HashMap<String, String>) {
         }
         Value::Array(values) => values.iter_mut().for_each(|value| rename(value, names)),
         Value::Object(fields) => {
-            // A literal's text states a value the parameter holds, in a unit
-            // and with a display sign the stored text need not keep.
             if fields.contains_key("value") {
                 fields.retain(|field, stated| match field.as_str() {
                     "definition" => !stated.get("value").is_some_and(literal),

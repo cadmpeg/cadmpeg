@@ -396,7 +396,6 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     let mut selection = loop_selection(10, 0, &[0], true);
     let mut offset = 588;
-    // `counts` bytes of region counts precede the loop.
     let mut profile_loop = |counts: u64, outer: bool, entries: &[Stored]| {
         offset += counts;
         let entries = entries
@@ -587,7 +586,6 @@ fn a_run_of_lost_curves_takes_the_run_of_tracked_curves() {
     assert_eq!(bound.outline(), bound.curves(&WHOLE));
     bound.assert_settled();
 
-    // Both curves of a join have to name each other.
     let bound = bind(Case {
         loops: &loops,
         tracked: tracked(SECOND),
@@ -743,7 +741,6 @@ fn a_capped_reading_leaves_no_unique_reading() {
             short = limit;
         }
     }
-    // The least budget that gives a region pays for every reading.
     assert!(with_limit(enough).1.is_empty());
     let (bound, losses) = with_limit(short);
     bound.assert_native();
@@ -788,17 +785,13 @@ fn a_selection_of_two_regions_is_an_assumed_reading() {
 
 #[test]
 fn a_lost_curve_without_one_tracked_reading_keeps_the_native_profile() {
-    // Another held curve that the table tracks between the same neighbours.
     let mut two = RECTANGLE.to_vec();
     two.push((SECOND, (15.0, 0.0), (15.0, 10.0)));
     let mut ambiguous = grown();
     ambiguous.push(track(SECOND, BOTTOM, TOP));
-    // The table tracks no curve in place of the lost one.
     let mut unreplaced = grown();
     unreplaced.pop();
-    // The table does not track the lost curve.
     let untracked = grown().split_off(1);
-    // The replacing curve does not close the loop.
     let mut open = RECTANGLE;
     open[1].2 = (20.0, 5.0);
     let cases: [(&[Segment], Vec<TrackedCurve>); 5] = [

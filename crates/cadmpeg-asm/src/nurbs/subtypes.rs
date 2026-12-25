@@ -37,8 +37,6 @@ pub(super) fn owned_subtype_defs(bytes: &[u8], int_width: RefWidth) -> Option<Ve
         match bytes[pos] {
             0x0f => {
                 if depth == 0 && matches!(bytes.get(pos + 1), Some(0x0d | 0x0e)) {
-                    // A stream that ends at the name-length byte states no
-                    // name at all, which is not a name of zero bytes.
                     if let Some(&len) = bytes.get(pos + 2) {
                         if let Some(name) = bytes.get(pos + 3..pos + 3 + usize::from(len)) {
                             owned.push((pos, name));

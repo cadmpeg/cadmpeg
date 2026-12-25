@@ -85,9 +85,6 @@ fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
     assert!(first.removed.is_empty());
     let base = first.resolved;
     let second = snapshot(state("Pocket:Shape:B.brp", &[("1", 1.0), ("2", 2.0)]), base);
-    // The body, its region, and its shell keep the base's ids and equal its
-    // records, so they are shared; the point at x = 1 equals the base's
-    // second point and is shared under its id.
     assert!(second.records.bodies.is_empty());
     assert!(second.records.regions.is_empty());
     assert!(second.records.shells.is_empty());
@@ -450,22 +447,17 @@ fn every_stored_body_state_but_the_tip_is_an_evaluation_on_its_nearest_earlier_s
             .iter()
             .find(|evaluation| &evaluation.of == of)
     };
-    // A Body's first stored state is based on `Empty`; the `Tip`'s state is
-    // the current state and has no evaluation.
     let draft_base = evaluation(&after("DraftBase")).expect("DraftBase state");
     assert_eq!(draft_base.content.as_ref().unwrap().base, StateBase::Empty);
     assert!(evaluation(&after("Draft")).is_none());
     assert!(evaluation(&after("Hole")).is_none());
-    // A state after the `Tip` is based on the current state.
     let pattern = evaluation(&after("LinearPattern")).expect("LinearPattern state");
     assert_eq!(
         pattern.content.as_ref().unwrap().base,
         StateBase::Current(Position::After(Member::Feature(feature("PatternBase"))))
     );
-    // A hole's tool body is a state of its own.
     let tool = evaluation(&Evaluated::Tool(feature("Hole"))).expect("Hole tool body");
     assert_eq!(tool.content.as_ref().unwrap().base, StateBase::Empty);
-    // Each state resolves, and no body of the geometry is a Body member's.
     for evaluation in &ir.design.evaluations {
         let state = ir
             .resolved_evaluation_state(
@@ -519,8 +511,6 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
                 .iter()
                 .any(|binding| binding.target.state.is_some())
     );
-    // No binding the decode keeps names a record outside the geometry, but
-    // one that states the state that holds the record.
     let records = super::record_ids(&ir.geometry);
     for binding in &ir.model.appearance_bindings {
         if binding.target.state.is_some() {
@@ -591,7 +581,6 @@ fn a_geometry_decode_builds_no_shape_that_no_definition_lists() {
         .bodies
         .iter()
         .all(|body| listed.contains(&body.id)));
-    // The appearance state of the shapes left out is reported, not bound.
     let code = crate::loss::FreecadLossCode::AppearanceStateNotTransferred
         .note("")
         .code;

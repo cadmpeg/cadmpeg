@@ -1064,9 +1064,6 @@ impl ReplaySolves {
         items: &[I],
         read: impl Fn(&DecodeContext<'_>, &I) -> Result<Option<usize>, ResourceLimit> + Sync,
     ) -> Result<Vec<Option<usize>>, ResourceLimit> {
-        // Forks draw from one pool. A later rail can otherwise spend the
-        // last entity before an earlier cached rail replays its charge.
-        // Limit speculation only; unstarted items still run in input order.
         let speculative = usize::try_from(ctx.policy().limits.max_entities)
             .map_or(items.len(), |limit| items.len().min(limit));
         let leased = workers.min(speculative);

@@ -194,8 +194,6 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
             [0.0, 0.0, 0.0, 24.0, 16.0, 10.0],
         ),
     ] {
-        // The state after each feature: an evaluation, or the Body's current
-        // state at its `Tip` (§5.4).
         let state = crate::test_support::state_of(decoded.ir(), name, false)
             .unwrap_or_else(|| panic!("{name}: no state"));
         let [body] = state.geometry.bodies.as_slice() else {
@@ -573,7 +571,6 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
         .unwrap();
     assert!(owner(model, &product_occurrence.id).is_root());
     assert_eq!(product_occurrence.prototype, product.id);
-    // The part owns its members' occurrences, in member order.
     let members = ["Box", "Cylinder", "Cut", "Profile", "DesignedFeature"].map(|name| {
         model
             .occurrences

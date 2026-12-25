@@ -526,7 +526,6 @@ impl<'r, 'a> Placements<'r, 'a> {
             let [constant] = self.scalars(definition.record, "Length")?;
             frame.origin + normal.as_raw().scale(constant / length.get())
         };
-        // The definition has no horizontal direction, and a stored plane has one.
         definition.assumed = true;
         Some(plane(origin, normal))
     }

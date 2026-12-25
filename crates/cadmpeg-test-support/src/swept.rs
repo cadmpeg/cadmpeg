@@ -138,7 +138,6 @@ impl RevolvedSheet {
         }
         self.push_surface(&mut ir);
 
-        // The normal points to the axis, so this ring is counterclockwise in (u, v).
         let ruling = |angle: f64| ([0.0, angle], [1.0, 0.0], [0.0, length]);
         let turn = |along: f64| ([along, 0.0], [0.0, 1.0], ANGLES);
         let mut ring = Vec::new();

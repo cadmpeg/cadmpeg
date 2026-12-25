@@ -95,8 +95,6 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
     /// point near it, and points that are farther away. A caller with a limit
     /// on its work counts these.
     pub fn around(&self, point: P) -> impl Iterator<Item = usize> + '_ {
-        // The reach is half a tolerance beyond the points that are near, so
-        // that no rounding of a cell number hides one of them.
         let reach = 1.5 * self.tolerance;
         let low = self.cell(point.into(), -reach);
         let high = self.cell(point.into(), reach);
@@ -125,9 +123,6 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
         }
         point.map(|coordinate| {
             let step = ((coordinate + offset) / width).floor();
-            // A step too large for a number is wider than the tolerance, so
-            // that only equal coordinates are near, and one bit pattern names
-            // them.
             truncate_f64_to_i64(step).unwrap_or(step.to_bits().cast_signed())
         })
     }

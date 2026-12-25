@@ -1259,8 +1259,6 @@ fn face_payload(surface: u32, bound: u32) -> Vec<u8> {
 fn the_faces_of_an_axis_system_are_in_no_population() {
     use crate::test_support::test_b5::append_b5_record;
 
-    // Identities of the faces that stay, for a sheet with a face on each of
-    // `surfaces`.
     let kept = |carriers: &[u8], surfaces: &[u32]| {
         let mut bytes = open_ended_triangle_stream();
         for (id, &class) in (900..).zip(carriers) {
@@ -1298,7 +1296,6 @@ fn the_faces_of_an_axis_system_are_in_no_population() {
     assert_eq!(kept(&carriers, &[900, 901, 902]), Vec::<u32>::new());
     assert_eq!(kept(&carriers, &[902, 900, 901]), Vec::<u32>::new());
     assert_eq!(kept(&carriers[..5], &[900, 901, 902]), [960, 961, 962]);
-    // Two faces on one plane, a plane without a face, and a fourth face.
     assert_eq!(kept(&carriers, &[900, 901, 901]), [960, 961, 962]);
     assert_eq!(kept(&carriers, &[900, 901]), [960, 961]);
     assert_eq!(kept(&carriers, &[900, 901, 902, 903]), [960, 961, 962, 963]);

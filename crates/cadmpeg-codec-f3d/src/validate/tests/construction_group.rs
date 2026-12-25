@@ -1053,8 +1053,6 @@ fn a_path_pattern_group_role_matches_its_scope_reference_ordinal() {
     assert_eq!(findings(seed_table(), 1, DesignOperandRole::ROLE_0X5), 1);
     assert_eq!(findings(path_table(), 3, DesignOperandRole::ROLE_0X5), 0);
     assert_eq!(findings(path_table(), 3, DesignOperandRole::BODIES_B), 1);
-    // A seed group moves to reference three when references one and two
-    // name the count and distance owners of the scope.
     let owned_table = || vec![300, 301, 304, 100, 101];
     for role in [DesignOperandRole::BODIES_B, DesignOperandRole::ROLE_0X10] {
         assert_eq!(

@@ -144,7 +144,6 @@ pub(super) fn unfold(
             fixed: fixed_face(read, flat, stating),
             bends: Some(BendSet::All),
         },
-        // The wall states the allowance of its bend.
         allowance: None,
         native_options: NativeOptions::from([(
             cadmpeg_ir::codec_name!("fcstd:unfold"),

@@ -210,8 +210,6 @@ pub(super) fn creators(
         if crate::ids::document_prefix(&history.id) != crate::ids::document_prefix(&tail.tail_id) {
             continue;
         }
-        // The one inserted body is the body of the pair only in the history of
-        // the BREP blob that the pair names.
         if matches!(body, StoredBody::Unread { blob, .. }
             if blob.strip_prefix("BREP.") != historical_brep_source(&history.id))
         {

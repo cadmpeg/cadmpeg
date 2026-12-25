@@ -397,8 +397,6 @@ fn an_area_across_u_knots_integrates_to_rounding() {
     builder.line_pcurve(&face, [0, 1], [1.0, 0.0], [-1.0, 1.0], [0.0, 1.0]);
     builder.line_pcurve(&face, [0, 2], [0.0, 1.0], [0.0, -1.0], [0.0, 1.0]);
     let report = measure(&builder.finish(BodyKind::Sheet), &faces());
-    // On span `i` the area element is `2 √(3² + z'²)` with `z' = i + 1/2`,
-    // over the part of the span below `v = 1 − u`.
     let expected: f64 = (0..10)
         .map(|i| {
             let (low, high) = (f64::from(i) / 10.0, f64::from(i + 1) / 10.0);

@@ -180,7 +180,6 @@ impl Vector3 {
     #[cold]
     #[inline(never)]
     fn exact_dot(self, other: Vector3) -> f64 {
-        // A dot product that is not finite is the plain sum of the products.
         sum::finite_dot([self.x, self.y, self.z], [other.x, other.y, other.z])
             .map_or_else(|plain| plain, FiniteReal::get)
     }
@@ -207,7 +206,6 @@ impl Vector3 {
     /// non-finite or the length is within [`f64::EPSILON`] of zero.
     #[must_use]
     pub fn unit(self) -> Option<Vector3> {
-        // A component above `2ε` puts the norm above `ε`.
         let largest = self.x.abs().max(self.y.abs()).max(self.z.abs());
         if largest <= 2.0 * f64::EPSILON && self.norm() <= f64::EPSILON {
             return None;
@@ -219,7 +217,6 @@ impl Vector3 {
 #[cold]
 #[inline(never)]
 fn exact_cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
-    // A component that is not finite is the plain `a * c - b * d`.
     sum::finite_dot([a, -b], [c, d]).map_or_else(|plain| plain, FiniteReal::get)
 }
 
@@ -440,8 +437,6 @@ pub fn scaled_sinh_cosh(
     }
     let sinh = parameter.portable_sinh();
     if let Some(cosh) = FiniteReal::new(parameter.portable_cosh()) {
-        // The sinh magnitude stays below cosh, but each is its own rounded
-        // library result, so the sinh is admitted where it is read.
         let products = FiniteReal::new(sinh).and_then(|sinh| {
             Some((
                 multiply_divide(scale, sinh, FiniteReal::ONE)?,
@@ -574,8 +569,6 @@ pub fn reflect_parameter(
     start: FiniteReal,
     end: FiniteReal,
 ) -> Option<FiniteReal> {
-    // Where `start + end` has no rounding error, the subtraction is the one
-    // rounding of the exact result.
     let ends = start.get() + end.get();
     let added = ends - start.get();
     if (start.get() - (ends - added)) + (end.get() - added) == 0.0 {

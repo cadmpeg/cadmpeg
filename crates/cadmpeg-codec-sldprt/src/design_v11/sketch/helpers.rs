@@ -464,8 +464,6 @@ pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -
         .map(|entity| entity.id.as_str())
         .filter(|id| listed.contains(id) && !named.contains(*id))
         .collect::<HashSet<_>>();
-    // A block instance's copy of an entity leaves with that entity, and keeps it where something
-    // names the copy.
     let copies = design
         .sketch_entities
         .iter()

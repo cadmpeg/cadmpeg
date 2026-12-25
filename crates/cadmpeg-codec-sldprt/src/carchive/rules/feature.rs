@@ -970,7 +970,6 @@ fn corner_feature_tail(reader: &mut Reader<'_>, label: &str) -> Res<()> {
         && (reader
             .pu16(at + relief_tail::CLASS_TAG + U16_LEN)
             .is_ok_and(|word| word < RELIEF_OBJECT_WORD_FLOOR)
-            // A mark record opens with an identifier of any size.
             || isclass(reader, at + relief_tail::CLASS_TAG, PMARK)?);
     if !fixed {
         return Err(bad(format!("{label} tail")));
@@ -1628,11 +1627,9 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
     let owner = block_owner(class);
     for cursor in 0..count {
         if cursor != 0 && reader.p >= reader.len() {
-            // The children reach the stream's end.
             break;
         }
         if class == "moHem_c" && cursor != 0 {
-            // The second child of a hem is the first of the hem's own fields, which `hem` frames.
             break;
         }
         if cursor != 0
@@ -1652,7 +1649,6 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
             && cursor + 1 < count
             && isclass(reader, reader.p, &["moProfileRef_w"])?
         {
-            // A fold folder's profile reference between its children.
             kids.push(reader.ptr(Some(&["moProfileRef_w"]))?);
         }
     }
@@ -1663,7 +1659,6 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         )
     });
     while fold_last && isclass(reader, reader.p, &["moUiBend_c"])? {
-        // A bend feature after the fold transform data that ends the counted children.
         kids.push(block_kid(reader, owner.as_ref())?);
     }
     if let Some((_, at)) = reader
@@ -1712,12 +1707,10 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     {
         kids.push(reader.ptr(None)?);
         while isclass(reader, reader.p, &["moUiBend_c"])? {
-            // A bend feature that follows a fold's transform data.
             kids.push(block_kid(reader, owner.as_ref())?);
         }
     }
     if matches!(class, "moHem_c" | "moStock_c") && objat(reader, reader.p) {
-        // A hem's or a stock feature's block ends with its children.
         return Ok(V::from(kids));
     }
     if class == "moEdgeFlange_c" {
@@ -1730,7 +1723,6 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             reader.zeros(reader.p, z)
                 && tailat(reader, reader.p + z + fixed(class)).is_ok_and(|t| t.is_some())
         }) {
-            // The flange's block tail record after the last child's view block.
             reader.skip(z + fixed(class));
             if let Some(kind) = tailat(reader, reader.p)? {
                 reader.p = kind + BLOCK_TAIL_RECORD;
@@ -1758,7 +1750,6 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 .then_some(HOLE_CHILD_FLAGS_GAP)
             })
             .or_else(|| {
-                // A small u32 before a child.
                 (reader
                     .pu32(reader.p)
                     .is_ok_and(|w| w <= HOLE_CHILD_WORD_MAX)
@@ -1786,11 +1777,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         kids.push(reader.ptr(Some(short_head::UI_BEND))?);
     }
     while class == "moFoldUpDownSketchFolder_c" && isclass(reader, reader.p, &["moProfileRef_w"])? {
-        // A fold folder's profile references after its children.
         kids.push(reader.ptr(Some(&["moProfileRef_w"]))?);
     }
     if count != 0 && reader.p >= reader.len() {
-        // The children reach the stream's end: the block has no tail.
         return Ok(V::from(kids));
     }
     if let Some(end) = (class == "moInkMarkupFolder_c")
@@ -1897,7 +1886,6 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                     && tailat(reader, q).is_ok_and(|t| t.is_some())
                     && !(reader.p..q).any(|o| objat(reader, o))
             }) {
-                // The feature's own values (no objects) before the block's tail string.
                 reader.p = at - fixed(class);
                 0
             } else {
@@ -2355,7 +2343,6 @@ pub(crate) fn is76(r: &Reader<'_>, q: usize) -> bool {
 /// `isclass`: the object at `q` is of one of `names`.
 pub(crate) fn isclass(reader: &Reader<'_>, at: usize, names: &[&str]) -> Res<bool> {
     if at.checked_add(2).is_none_or(|end| end > reader.len()) {
-        // No object stands at the stream's end.
         return Ok(false);
     }
     let word = reader.pu16(at)?;
@@ -2387,7 +2374,6 @@ pub(crate) fn ftrlink(r: &mut Reader<'_>, c: &str) -> Res<V> {
         return Ok(V::List(Vec::new()));
     }
     if objat(r, r.p) {
-        // The next object ends the link.
         return Ok(V::List(Vec::new()));
     }
     if r.zeros(r.p, 8) {
@@ -2506,7 +2492,6 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
         r.u16()?;
         r.ptr(None)?;
         if objat(r, r.p) && !r.eq(r.p, &[0, 0]) {
-            // The next object follows the chooser at once.
             return Ok(());
         }
         if r.pu16(r.p)? > GEO_CHOOSER_OBJECTS && r.zeros(r.p + 2, 2) {
@@ -2551,7 +2536,6 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
             if let Some(zz) = zz {
                 r.skip(zz);
             } else if rest < 6 && r.zeros(r.p, rest) {
-                // The stream ends inside the trailer's zero bytes.
                 r.p = r.len();
             } else {
                 r.expect_zeros(6, "geometry trailer 6 zero")?;
@@ -2666,7 +2650,6 @@ fn grouped_components_tail(r: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn nonefolder(r: &mut Reader<'_>, c: &str) -> Res<V> {
     let mut n = feature(r, c)?;
     if n.get("name").as_str().is_some_and(end_tag_name) {
-        // An end-tag folder's link is one pointer, back to its opening folder.
         let open = r.ptr(None)?;
         n.set("open", V::from(open));
         if c == "moGroupedComponentsFolder_c" {
@@ -3166,7 +3149,6 @@ fn mate_body(r: &mut Reader<'_>, c: &str) -> Res<V> {
     if r.tagged_class_at(r.p)
         .is_some_and(|class| &**class == "suObArray")
     {
-        // The mate's entity helper data.
         r.ptr(Some(&["suObArray"]))?;
     }
     // No list: the mate's eight zero bytes and its analysis data follow.
@@ -3513,7 +3495,6 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
                 .into_iter()
                 .any(|gap| r.eq(r.p + gap, &FFFEFF)))
         {
-            // The placement's object in place of the gap and the last string.
             let object = r.ptr(None)?;
             record(r, entry.as_ref(), &name, &val, value_at, oid);
             return Ok(V::map([
@@ -3745,7 +3726,6 @@ fn scaled_bodies(r: &mut Reader<'_>) -> Res<()> {
         if list < lists {
             r.expect_zeros(SCALE_BODY_GAP, "scale body gap")?;
         } else if r.zeros(r.p, SCALE_BODY_GAP) && objat(r, r.p + SCALE_BODY_GAP) {
-            // The last body's gap before the next object.
             r.skip(SCALE_BODY_GAP);
         } else {
             r.expect_zeros(12, "scale 12 zero")?;
@@ -3907,7 +3887,6 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
     while objat(r, r.p) {
         let at = r.p;
         let x = r.ptr(None)?;
-        // `objat` admits only objects here, so `x[1]` is a class name.
         let Some(class) = x.obj_class().map(str::to_owned) else {
             return Err(bad("thread object is not an object"));
         };
@@ -4417,7 +4396,6 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.u32()?;
         let axis = reader.ptr(None)?;
         if axis.obj_class() != Some("moRevEndSpec_c") && !isclass(reader, reader.p, DISPLAY)? {
-            // The end specification can follow the axis at once.
             if !isclass(reader, reader.p, &["moRevEndSpec_c"])?
                 && !super::endspec::revolve_axis_tail(reader)?
             {
@@ -4641,7 +4619,6 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             // A few zero bytes before the end's display objects.
             reader.skip(z);
         } else if end_spec_null {
-            // No end block stands after a null end specification.
         } else if let Some(end) = super::endspec::offset_end_block(reader) {
             // `01 00 00 01 00 00`, an offset (f64) and words without `ff` bytes up to the next
             // object.
@@ -5055,7 +5032,6 @@ fn pmark_range(r: &mut Reader<'_>, big_x: u32, f: u32, b: u32) -> Res<V> {
         // Zero bytes, the version and u32 `0` before the next object.
         r.skip(z + 8);
     } else if !r.zeros(r.p, 2) && objat(r, r.p) {
-        // The next object follows at once.
     } else if r.zeros(r.p, 2) && !r.zeros(r.p, 6) && objat(r, r.p + 2) {
         // u16 `0` before the next object.
         r.skip(2);
@@ -6227,7 +6203,6 @@ pub(crate) fn savedext(r: &mut Reader<'_>) -> Res<V> {
         r.expect_zeros(55, "saved body 55 zero")?;
         let cfg = r.cstring()?;
         r.expect_zeros(4, "saved body 4 zero")?;
-        // Exactly four zero bytes remain.
         if r.p <= r.len() && r.len() - r.p == 4 && r.zeros(r.p, 4) {
             r.skip(4);
         }
@@ -6490,7 +6465,6 @@ pub(crate) fn localpattern(reader: &mut Reader<'_>) -> Res<V> {
     let parameters = reader.ptr(Some(&["moPatternParam_c"]))?;
     let mut axes = Vec::new();
     while isclass(reader, reader.p, &["moRefLine_c", "moRefLineData_c"])? {
-        // The pattern's axis and its data.
         axes.push(V::from(reader.ptr(None)?));
     }
     let has_axis = !axes.is_empty();
@@ -6511,10 +6485,8 @@ pub(crate) fn localpattern(reader: &mut Reader<'_>) -> Res<V> {
         );
         reader.p = reader.len();
     } else if has_axis && !objat(reader, reader.p) {
-        // After its axis the pattern's trailing fields end at the next object or the stream's end.
         let next = match next_object_within(reader, reader.p, LOCAL_PATTERN_TAIL_REACH)? {
             Some(next) => next,
-            // The pattern is the stream's last object.
             None if reader.len() - reader.p <= LOCAL_PATTERN_TAIL_REACH => reader.len(),
             None => return Err(bad(format!("local pattern tail at +{}", reader.p))),
         };
@@ -6706,7 +6678,6 @@ pub(crate) fn featrefwrapper(reader: &mut Reader<'_>) -> Res<V> {
         } else if last {
             Some((q + 32, None))
         } else if handles && reader.eq(q + 32, &[0, 0, 0, 0]) {
-            // Trailing fields (a named position and its values) up to the next object.
             (q + 32..q + 32 + WRAPPER_TAIL_REACH)
                 .find(|&t| objat(reader, t))
                 .map(|t| (q + 32, Some(t)))
@@ -6991,8 +6962,6 @@ pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
     }
     for group in 0..SHEET_METAL_END_GROUPS {
         if objat(r, r.p) && !isclass(r, r.p, DISPLAY)? {
-            // An object of the feature (a fixed face) in place of the
-            // display groups.
             break;
         }
         // A feature of three dimensions after the thickness writes one group, and the next object follows its
@@ -7115,7 +7084,6 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     r.skip(58);
     r.ptr(Some(PMARK))?;
     if isclass(r, r.p, SUOBLIST)? && !empty_list_at(r, r.p) {
-        // The face list stands after the mark record: the block's objects are read in turn.
         return Err(bad("shell: face list after the mark record"));
     }
     let Some(thickness) = next_named_head(r, r.p, SHELL_TAIL_MAX) else {
@@ -7395,7 +7363,6 @@ pub(crate) fn component_reference(r: &mut Reader<'_>) -> Res<V> {
         if !isclass(r, r.p, TOOLBOX_DATA)? {
             break;
         }
-        // The component's Toolbox part data, before its external feature.
         toolbox.push(V::from(r.ptr(None)?));
     }
     n.set("block", V::List(block));
@@ -7699,7 +7666,6 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
                 && r.zeros(t + 14, 4)
                 && r.eq(t + 26, &M12345[..8])
         }) {
-            // The face plane's selection tail.
             r.p = at;
             n.set("plane tail", contact::face_selection_tail(r)?);
         }
@@ -7723,7 +7689,6 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     let bare =
         (MIRROR_TAIL_BARE..=MIRROR_TAIL_BARE_REACH).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z));
     let short = if bare.is_some() {
-        // Zero bytes, with no flags.
         bare
     } else {
         // A tail that ends six zero bytes after its bytes `01 01`, or right after them, with no
@@ -7769,7 +7734,6 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     match r.u32()? {
         0 => {}
         1 => {
-            // The mirror plane: a point and a normal.
             f64s(r, 6)?;
         }
         _ => return Err(bad("mirror body plane flag")),
@@ -7845,8 +7809,6 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
         bodies.push(V::List(vec![V::from(body), V::List(ids), V::List(words)]));
     }
     let rotation = f64s(r, 9)?;
-    // The transform block ends at the matrix index helper, or at the feature's display objects
-    // when it writes none.
     let Some(tail) = (r.p..r.p + MOVE_COPY_TAIL_REACH)
         .find(|&q| isclass(r, q, &["moMatrixIndexHelper_c"]).unwrap_or(false))
         .or_else(|| {
@@ -8196,7 +8158,6 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
     displays(reader, &mut dims)?;
     let cf = reader.ptr(Some(&["moCompFeature_c"]))?;
     if let Some(lead) = bend_data::null_feature_lead(reader, &cf)? {
-        // No feature component: the bend's display objects follow the lead.
         reader.skip(lead);
     } else {
         reader.skip(33);
@@ -8307,7 +8268,6 @@ pub(crate) fn framed_tail_from(
                 reader.eq(q, &[1, 0, 0, 0])
                     && isclass(reader, q + 4, &["moPMarkRecord_c"]).unwrap_or(false)
             }) {
-                // A mark record after the map's identifiers.
                 reader.p = mark + 4;
                 dims.push(read_framed_member(reader)?);
                 objects = true;
@@ -8339,7 +8299,6 @@ pub(crate) fn framed_tail_from(
             .transpose()?
             .flatten()
         {
-            // After the block's objects, the next named feature ends the block.
             break next;
         }
         if objects || !before_frame.is_empty() {
@@ -8372,11 +8331,9 @@ pub(crate) fn framed_tail_from(
                 continue;
             }
             if reader.len() - reader.p <= BEND_VIEW_REACH {
-                // The feature is the stream's last: its block ends with the stream.
                 break reader.len();
             }
             if let Some(next) = next_named_object(reader, reader.p, FRAME_VALUES_REACH)? {
-                // The block's values run past the scan's reach up to the next named feature.
                 break next;
             }
             if let Some(next) = next_object_within(reader, reader.p, FRAME_VALUES_REACH)?
@@ -8391,7 +8348,6 @@ pub(crate) fn framed_tail_from(
             return Err(bad(format!("{missing} at +{}", reader.p)));
         };
         if objects && false_mark_at(reader, next) {
-            // The block's values run to the next named feature.
             if let Some(named) = next_named_object(reader, next + 1, FRAME_VALUES_REACH)? {
                 break named;
             }
@@ -8511,7 +8467,6 @@ pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Re
         // A declaration: its schema word, name length and name before the body.
         next + 6 + usize::from(r.pu16(next + 4)?)
     } else if r.eq(next, &LONG_REF_MARK) {
-        // A long class tag: the mark and a u32.
         next + LONG_REF_MARK.len() + 4
     } else {
         next + 2
@@ -8572,7 +8527,6 @@ fn framed_points_end(r: &Reader<'_>) -> Option<usize> {
             .filter(|n| (FRAMED_POINTS_MIN..=FRAMED_POINTS).contains(n))?;
         let n = usize::try_from(n).ok()?;
         if objat(r, start + 4) {
-            // Objects, not points, follow the count.
             return None;
         }
         let end = start + 4 + 24 * n;
@@ -9513,7 +9467,6 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
         rings.push(V::List(vec![V::from(ring), V::List(entries)]));
     }
     if r.zeros(r.p, 1) && objat(r, r.p + 1) {
-        // A zero byte before the next object.
         r.skip(1);
     } else {
         r.expect_bytes(&[1, 0, 0, 0, 0], "fill pattern u32 1 and u8 0")?;
@@ -9614,7 +9567,6 @@ pub(crate) fn directionspec(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..n {
         refs.push(r.ptr(None)?);
         if let Some(next) = direction_face::face_plane_end(r)? {
-            // The reference's face plane and values up to the next named feature.
             r.p = next;
         }
     }
@@ -9776,7 +9728,6 @@ pub(crate) fn surfacefeature(r: &mut Reader<'_>) -> Res<V> {
     let k = r.u16()?;
     let keeper = ptrs(r, usize::from(k))?;
     while isclass(r, r.p, PER_BODY_CHOOSERS)? {
-        // A body chooser written before the box.
         r.ptr(None)?;
     }
     let bbox = r.ptr(Some(&["moBBoxCenterData_c"]))?;

@@ -110,7 +110,6 @@ pub(super) fn read<'a>(
             }
         }
         let stated = element.get("id").and_then(Value::as_str);
-        // The give-up of the root names an invalid root id.
         if element.get("type").and_then(Value::as_str) == Some("ASSEMBLY")
             && !stated.is_some_and(element_id)
             && (stated.is_none() || stated != root_id)
@@ -793,7 +792,6 @@ impl Structure<'_, '_> {
                     .clone(),
             )
         };
-        // A path starts at the definition that lists the mate.
         let local = |path: &[String]| {
             (mate.listed.len() + 1..=path.len())
                 .map(|level| {
@@ -845,7 +843,6 @@ fn representation_name(
         .or_else(|| name.and_then(|s| NonBlankString::new(s.trim().to_owned())))
         .or_else(|| NonBlankString::new(body.as_str()))
         .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()))?;
-    // Each reserved name also tracks its next untried suffix as a base.
     if names.is_empty() {
         for existing in product.representations.iter().flatten() {
             names.insert(existing.name.as_str().to_owned(), 2);
@@ -1017,8 +1014,6 @@ impl Structure<'_, '_> {
                 Ok(occurrence) => {
                     product.occurrences.push(occurrence);
                     kept.insert(native, instance);
-                    // A later instance that holds the path of a given-up one
-                    // keeps the mates that name the path.
                     self.given_up.remove(&child);
                 }
                 Err(Error::Decode(reason)) => {
@@ -1240,8 +1235,6 @@ impl Structure<'_, '_> {
             eid
         };
         if let Some(body) = matched {
-            // Spellings of one part reference that bind the same final body
-            // place the definition that lists it first.
             if let Some((owner, representation)) = self.claimed.get(body) {
                 return Ok((owner.clone(), representation.clone()));
             }
@@ -1305,7 +1298,6 @@ impl Structure<'_, '_> {
             } else {
                 fetched.or(captured).unwrap_or(eid)
             };
-            // A local final body is keyed by the name of its part record, a fetched one by part id.
             let bound = if local_document {
                 name.and_then(|name| self.bodies.get(&(eid.to_owned(), name.to_owned())))
             } else {

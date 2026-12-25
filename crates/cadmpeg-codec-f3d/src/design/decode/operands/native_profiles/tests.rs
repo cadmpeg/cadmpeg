@@ -219,7 +219,6 @@ fn a_stated_reason_has_no_second_one() {
     let absent = F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(own.clone());
     assert_eq!(charged(id, &records, vec![absent]), [own]);
 
-    // The loss of the profile group takes the feature.
     let disputed = format!("Extrude profile group {id} stays native: a cap cannot be read.");
     for code in [
         F3dLossCode::FeatureExtrudeProfileFaceSetDisputed,
@@ -231,7 +230,6 @@ fn a_stated_reason_has_no_second_one() {
         );
     }
 
-    // The losses of another feature and of another group give no reason.
     let other = F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
         "{}1 keeps its profile as a native pick.",
         feature()
@@ -399,7 +397,6 @@ fn a_sketch_operand_that_a_sweep_does_not_keep_has_its_own_cause() {
     let (archive, _, headers, entities) = crate::test_support::multiple_profiles::fixture(2);
     let groups = [section(stream, 100)];
     let scope = sweep(stream, true);
-    // The operand 100 names the Sketch of the first entity header.
     for (entities, cause) in [
         (
             &entities[1..],
@@ -504,7 +501,6 @@ fn a_face_profile_that_no_state_holds_has_one_reason() {
     let mut losses = vec![
         F3dLossCode::FeatureProfileRegionUnresolved.note(region.to_owned()),
         F3dLossCode::FeaturePickStateUnstored.note(unstored.to_owned()),
-        // This loss of the operand names no cause.
         F3dLossCode::FeatureDesignOperandNative
             .note(format!("feature {}: native.", features[0].id)),
     ];
@@ -520,7 +516,6 @@ fn a_face_profile_that_no_state_holds_has_one_reason() {
     assert!(first.contains("[111]"), "{first}");
     assert!(last.starts_with("Feature f3d:model:feature#33 keeps"));
 
-    // A second call adds nothing.
     let count = losses.len();
     charge_unheld_profiles(&features, &mut losses);
     assert_eq!(losses.len(), count);

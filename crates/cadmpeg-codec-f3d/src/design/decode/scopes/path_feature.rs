@@ -102,11 +102,9 @@ fn two_sided_revolve_construction(
         marked_record_reference(bytes, start + two_sided_revolve::ANGLE_REFERENCE_MARKER)?;
     let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
     let opposite = two_sides_revolve_angle_owner(scope, parameter_owners, opposite_record_index)?;
-    // Symmetric mirrors one angle; both owners then hold the same value.
     if symmetric && angle.evaluated_value() != opposite.evaluated_value() {
         return None;
     }
-    // A negative side-two angle ends side two within the travel of side one.
     if angle.evaluated_value().get() + opposite.evaluated_value().get() <= 0.0 {
         return None;
     }
@@ -251,8 +249,6 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
             .then_some(())
     };
     let word = |at: usize, value: u32| (View::u32_le_at(bytes, at)? == value).then_some(());
-    // An optional slot is one null byte or an ordered reference. The result
-    // tells whether the slot is filled, and where the next field starts.
     let slot = |at: usize| {
         if bytes.get(at)? == &0 {
             Some((false, at + 1))
@@ -293,8 +289,6 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
         .ok()?
         .checked_mul(MARKED_REFERENCE_LEN)?
         .checked_add(nodes)?;
-    // A zero u32, the body-operand group count, the null GUID, and three zero
-    // bytes stand between the node list and the ordered-reference count.
     let guid_text = nodes_end.checked_add(12)?;
     let guid_end = guid_text.checked_add(usize::try_from(NULL_GUID_UNITS).ok()? * 2)?;
     if guid_end.checked_add(3)? != end {

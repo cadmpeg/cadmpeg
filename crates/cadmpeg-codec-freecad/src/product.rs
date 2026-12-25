@@ -267,8 +267,6 @@ pub(crate) fn transfer(
             (None, None, None)
         };
         let placed = object_placement(&owned, losses, &mut deferred)?;
-        // A link built without its member or element list places the wrong
-        // objects.
         if occurrence && !membership.is_empty() {
             unresolved.push(UnresolvedLink {
                 object: object.id().to_owned(),
@@ -311,7 +309,6 @@ pub(crate) fn transfer(
                     .loss(),
             );
         }
-        // A container keeps its placement and lists no member.
         for (property, error) in membership {
             let listed = linked_object_names(property.links());
             let listed = if listed.is_empty() {
@@ -850,8 +847,6 @@ impl<'a> Components<'a> {
             .iter()
             .map(|object| (object.id().as_str(), object))
             .collect::<HashMap<_, _>>();
-        // An assembly lists its joints and its joint group among its members;
-        // they constrain the components and are not components themselves.
         let constraint_objects = joints
             .iter()
             .map(JointRecord::object)
@@ -862,16 +857,11 @@ impl<'a> Components<'a> {
                     .map(|object| object.id().as_str()),
             )
             .collect::<HashSet<_>>();
-        // A datum is reference geometry, a feature and not a component (§6.2):
-        // a container that lists it does not place it, and its `Shape` is its
-        // display shape, which no definition owns.
         let datum_objects = objects
             .iter()
             .filter(|object| crate::design::is_datum_object(&object.type_name))
             .map(|object| object.id().as_str())
             .collect::<HashSet<_>>();
-        // Links place their own occurrences, also where the decoder gave up
-        // their record.
         let link_objects = objects
             .iter()
             .filter(|object| product_kind(&object.type_name) == Some(ProductKind::Occurrence))
@@ -880,9 +870,6 @@ impl<'a> Components<'a> {
         let dropped_link =
             |object: &str| link_objects.contains(object) && !record_by_object.contains_key(object);
         let mut component_objects = Vec::new();
-        // Components placed by a container of their own; the rest are reached
-        // only as a link's prototype and are placed by those links. An object a
-        // `PartDesign::Body` holds is placed only through the Body.
         let mut placed_objects = HashSet::new();
         let mut link_prototypes = HashSet::new();
         for record in records {
@@ -1054,8 +1041,6 @@ fn project(
             }
             continue;
         }
-        // `transfer` read and gave up the placement of a product object it
-        // states no record for.
         if object_by_id
             .get(owner)
             .is_some_and(|object| product_kind(&object.type_name).is_some())
@@ -1079,8 +1064,6 @@ fn project(
         .iter()
         .map(|property| (property.id.as_str(), property))
         .collect::<HashMap<_, _>>();
-    // An object's shape is its `Shape` property. Other payloads, such as a PartDesign
-    // feature's `AddSubShape`, are not bodies of its definition.
     let mut body_owners = HashMap::new();
     for payload in payloads {
         if let Some(property) = property_by_id
@@ -1117,7 +1100,6 @@ fn project(
             }
         }
     }
-    // A copy-on-change group shows its children only through itself.
     let copy_on_change_groups = records
         .iter()
         .filter_map(ProductNodeRecord::copy_on_change_group)
@@ -1178,7 +1160,6 @@ fn project(
     let mut charged_links = HashSet::new();
     let mut transforms = HashMap::new();
     let mut occurrences = Vec::new();
-    // The container object of each occurrence, parallel to `occurrences`.
     let mut containers: Vec<Option<&str>> = Vec::new();
     let mut externals = BTreeMap::<String, ProductDefinition>::new();
     for record in records
@@ -1196,8 +1177,6 @@ fn project(
         if listing.is_empty() {
             continue;
         }
-        // The definition of an array places its copies, and the occurrence of
-        // that definition carries the placement of the array.
         let is_product = matches!(record.node, ProductNode::Array(_));
         let own_placement = record
             .local_transform()
@@ -1228,8 +1207,6 @@ fn project(
             let element_object = (is_array && expanded)
                 .then(|| record.element_objects().get(index))
                 .flatten();
-            // `None` where the element's placement is stored in a form the
-            // decoder cannot read.
             let element_transform = match element_object {
                 Some(object) if unplaced.contains(object.as_str()) => None,
                 Some(object) => Some(
@@ -1259,7 +1236,6 @@ fn project(
                         Stored::Absent => Some([1.0; 3]),
                         Stored::Read(scale) => Some(scale.map_or([1.0; 3], FiniteVector::get)),
                         Stored::Unreadable(property, error) => {
-                            // `transfer` reports the scale of a link element.
                             if !restore_uniform {
                                 deferred.push(Deferred {
                                     object: property.owner.clone(),
@@ -1309,8 +1285,6 @@ fn project(
                 ) => {
                     let scale = link_scale_transform(record.scale().unwrap_or([1.0; 3]))?;
                     let element_scale = link_scale_transform(element_scale)?;
-                    // A link that follows its object's placement is placed at
-                    // its own placement composed after the object's.
                     let composed = own_placement
                         .compose(scale)
                         .and_then(|transform| transform.compose(element_transform))
@@ -1459,9 +1433,6 @@ fn project(
         });
     }
 
-    // Definition bodies, instance bodies, and an object's mesh are in their
-    // object's frame, so a link prototype with geometry needs its own occurrence
-    // unless it is shown only through a listing object.
     let tessellation_ids = tessellations
         .iter()
         .map(|tessellation| tessellation.id.as_str())
@@ -1565,8 +1536,6 @@ fn project(
         }
         ordinals
     };
-    // Each container's definition, and the document for the rest, lists its
-    // occurrences in member order.
     let mut order = (0..occurrences.len()).collect::<Vec<_>>();
     order.sort_by_key(|&index| (ordinals[index], index));
     let mut root = None::<ProductDefinition>;
@@ -1722,7 +1691,6 @@ fn linked_prototype_transform(
 ) -> Result<Prototype, CodecError> {
     let _depth = ctx.enter_nested("resolve FCStd nested link transform")?;
     if let Some((value, depth)) = links.transforms.get(&record.object) {
-        // Walk the chain normally if this caller may exceed the nesting limit.
         if *depth <= ctx.nesting_headroom() {
             links.depth = *depth;
             return Ok(value.clone());
@@ -1758,7 +1726,6 @@ fn compose_prototype(
     }
 
     let target_record = records.get(prototype).copied();
-    // The copies of an array hold what it follows.
     let nested: Result<Prototype, CodecError> = target_record
         .filter(|target| !matches!(target.node, ProductNode::Array(_)))
         .map_or(Ok(Prototype::At(Transform::identity())), |target| {

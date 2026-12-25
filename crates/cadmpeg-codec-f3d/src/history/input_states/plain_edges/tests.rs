@@ -161,7 +161,6 @@ fn the_concave_edge_of_an_angle_is_not_plain() {
 fn an_edge_of_a_face_that_shares_its_surface_is_not_plain() {
     let mut topology = prism(&BLOCK);
     let mut surfaces = topology.face_surfaces.iter().cloned().collect::<Vec<_>>();
-    // Face 2 is the top; the edges 2 and 3 stand on its corners.
     surfaces.push(AsmHistoricalCarrierBinding {
         entity: 99,
         carrier: surfaces[2].carrier,
@@ -269,7 +268,6 @@ fn a_face_in_the_plane_of_another_body_makes_its_own_edges_not_plain() {
     assert_eq!(plain(&beside(0.0, 12.0), 4), [2, 3]);
     assert_eq!(plain(&beside(-5.0, 10.0), 4), [0, 1]);
     assert_eq!(plain(&beside(-5.0, 12.0), 4), [0, 1, 2, 3]);
-    // The bottom of the second block looks against the top of the first.
     assert_eq!(plain(&beside(10.0, 20.0), 4), [0, 1]);
 }
 
@@ -296,7 +294,6 @@ fn no_edge_is_plain_beside_a_face_of_an_unread_surface() {
     let first = block(0.0, 15.0, 0.0, 10.0);
     let mut state = two_bodies(&first, &block(25.0, 40.0, -5.0, 12.0));
     assert_eq!(plain(&state, 4), [0, 1, 2, 3]);
-    // Face 1002 is the top of the second block.
     state.face_samples = state
         .face_samples
         .iter()

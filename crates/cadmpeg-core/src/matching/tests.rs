@@ -66,8 +66,6 @@ fn one_free_partner_or_one_ring_is_another_matching() {
 
 #[test]
 fn every_small_choice_agrees_with_a_trial_of_all_ways() {
-    // Four items, and for each the subset of five partners that three bits
-    // and the item number select.
     for code in 0..4096_usize {
         let choices = (0..4)
             .map(|item| {
@@ -95,7 +93,6 @@ fn every_small_choice_agrees_with_a_trial_of_all_ways() {
 
 #[test]
 fn a_long_chain_of_exchanges_needs_no_recursion() {
-    // Item `n` can take partners `n` and `n + 1`, and the last item only 0.
     let count = 20_000_i64;
     let mut choices = (0..count)
         .map(|item| vec![item, item + 1])

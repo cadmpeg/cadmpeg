@@ -139,8 +139,6 @@ fn a_vertex_parameter_on_a_plane_takes_no_period_lift() {
         )
         .expect("a plane"),
     ));
-    // The vertex lies off the line by the across distance that a lift of u
-    // by 2π cancels.
     let slope = 0.1 * LINEAR_RESOLUTION_MM;
     let across = std::f64::consts::TAU * slope;
     let line = PcurveGeometry::Line(

@@ -327,7 +327,6 @@ impl Reader<'_> {
             Some(_) => None,
             None => self.direction_face(index),
         };
-        // The segment of a face stands on its normal: it is no line that the pattern picks.
         let segment = direction
             .and_then(|direction| direction.segment)
             .filter(|_| face.is_none());
@@ -340,8 +339,6 @@ impl Reader<'_> {
                 None => self.placed("the direction references of a linear pattern", resolved),
             };
         if let Some(segment) = segment {
-            // The direction before its flip runs with the line; an unread
-            // flag leaves the sense of the direction unstated.
             construction = on_segment(
                 construction,
                 Relation::Parallel,

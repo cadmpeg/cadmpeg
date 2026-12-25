@@ -275,7 +275,6 @@ fn parallel_probe_matches_serial_depth_and_non_finite() {
     assert_eq!(parallel.1.records, serial.1.records);
     assert_eq!(parallel.1.outside, serial.1.outside);
 
-    // Also match Measure on the plain Doc.
     let plain = Doc {
         ir_version: "11",
         geometry: Geometry { points: &rows },
@@ -283,7 +282,6 @@ fn parallel_probe_matches_serial_depth_and_non_finite() {
     let (measured, _) = walks(unlimited(), Floats::Refused, &plain);
     assert_eq!(parallel.1.records, measured.1.records);
 
-    // Refusal via recursion depth cap matches serial.
     for max_depth in [8_u64, 16, 64] {
         let arena_s = DecodeArena::new();
         let mut pol = DecodePolicy::service();
@@ -307,7 +305,6 @@ fn parallel_probe_matches_serial_depth_and_non_finite() {
         assert_eq!(par_lim.1.records, serial_lim.1.records);
     }
 
-    // Non-finite float inside an arena element matches serial first error and partial bounds.
     let float_rows: Vec<FloatRow> = (0..600)
         .map(|i| FloatRow {
             id: format!("f{i}"),

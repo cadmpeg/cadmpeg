@@ -264,8 +264,6 @@ fn body_scope_requires_one_document_root_and_one_named_carrier_segment() {
     }
     .admits(&wrapper, "other"));
 
-    // A root that names a repeated segment name selects no segment, so it is
-    // no second document root.
     let repeated = |token: &str, segment_id: &str| {
         let mut other = meta.clone();
         other.token = token.into();
@@ -738,7 +736,6 @@ fn a_label_names_only_the_body_of_its_own_wrapper() {
 #[test]
 fn a_body_without_a_label_or_join_keeps_no_name() {
     let wrapper = wrapper_at(7);
-    // No label owns the wrapper.
     let mut ir = model_with_bodies(&[("body:a", None)]);
     named(
         &mut ir,
@@ -747,7 +744,6 @@ fn a_body_without_a_label_or_join_keeps_no_name() {
         &[(&wrapper, "body:a")],
     );
     assert_eq!(names(&ir), [None]);
-    // The label owns the wrapper but the wrapper joins no body.
     let mut ir = model_with_bodies(&[("body:a", None)]);
     named(&mut ir, vec![wrapper], vec![name_label(7, 3)], &[]);
     assert_eq!(names(&ir), [None]);
@@ -756,7 +752,6 @@ fn a_body_without_a_label_or_join_keeps_no_name() {
 #[test]
 fn ambiguous_label_or_wrapper_joins_leave_the_body_unnamed() {
     let (first, second) = (wrapper_at(7), wrapper_at(9));
-    // Two labels own one wrapper.
     let mut ir = model_with_bodies(&[("body:a", None)]);
     named(
         &mut ir,
@@ -765,7 +760,6 @@ fn ambiguous_label_or_wrapper_joins_leave_the_body_unnamed() {
         &[(&first, "body:a")],
     );
     assert_eq!(names(&ir), [None]);
-    // Two wrappers join one body.
     let mut ir = model_with_bodies(&[("body:a", None)]);
     named(
         &mut ir,

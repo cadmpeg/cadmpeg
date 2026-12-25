@@ -513,11 +513,6 @@ pub(crate) fn apply_to_parameters(
             native_ref: record.id.clone(),
         };
         if let Some(parameter) = existing_parameter.map(|index| &mut parameters[index]) {
-            // Keywords is the authoritative design value when it already
-            // supplied this parameter. PMI still contributes its semantic
-            // annotation and source identity. A bare number Keywords shows
-            // for a length is the record's value in the document's unit, so
-            // the record supplies the length.
             let round = matches!(
                 semantic.subtype,
                 PmiDimensionSubtype::Diameter | PmiDimensionSubtype::Radial
@@ -791,9 +786,6 @@ fn collect_dimensions(
             }
             Ok(None) => {}
             Err(PmiParseError::Malformed(message)) => {
-                // The scan finds a candidate map by its keys, outside a
-                // record frame, so it does not tell a defect from a form it
-                // does not read.
                 losses.push(
                     cadmpeg_ir::unknown::part::GivenUpRecord::new(
                         cadmpeg_ir::ids::Identity::new(format!(
@@ -877,8 +869,6 @@ fn extract_dimension(
         if work.exhausted() {
             return Err(PmiParseError::Capped);
         }
-        // Only attribute a loss when the window still names the PMI keys; a
-        // bare GUID before an unrelated fixmap is common in UnQLite payloads.
         return if looks_like_pmi_map(payload, offset) {
             Err("failed to parse MessagePack map".into())
         } else {
@@ -1049,7 +1039,6 @@ fn parse_value<'a>(
     parse: Parse<'_>,
 ) -> Result<Option<SpannedValue<'a>>, CodecError> {
     let _depth = ctx.enter_nested("parse SLDPRT PMI MessagePack")?;
-    // The nesting cap rejects this one MessagePack value.
     if depth > 16 {
         return Ok(None);
     }

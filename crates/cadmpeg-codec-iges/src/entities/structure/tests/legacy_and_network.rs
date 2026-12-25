@@ -235,8 +235,6 @@ fn decode_rejects_cyclic_solid_assembly_definitions() {
             .count(),
         2
     );
-    // The pass only validates the assemblies, whose native records the
-    // document keeps, so its findings give up nothing and pin no floor.
     crate::test_support::assert_gives_up(result.report(), &[]);
     IgesCodec
         .decode(
@@ -695,10 +693,6 @@ fn decode_rejects_non_decreasing_subfigure_nesting_depth() {
 
 #[test]
 fn a_definition_whose_member_is_undecoded_is_dropped_with_it_and_not_unreadable() {
-    // In inches, the double-precision translation of D3 overflows to a
-    // non-finite millimetre value: the stored placement is valid, and this
-    // decoder cannot evaluate it. D5 holds D3 as a member, so D5 is lost
-    // with D3 and its bytes break no rule.
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,1,4HINCH,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let result = decode(owned_test_file_with_global(
         &[
@@ -756,8 +750,6 @@ fn decode_omits_occurrences_for_rejected_structure_entities() {
         .iter()
         .filter(|loss| crate::test_support::reports(loss, IgesLossCode::EntityNotProjected))
         .partition(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code));
-    // The instance of the given-up definition has no record of its own to
-    // drop, so the give-up of the definition is the one entry for it.
     assert_eq!(
         (given_up.len(), noted.len()),
         (3, 0),

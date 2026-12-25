@@ -260,8 +260,6 @@ impl Candidate<'_> {
             Binding::Parameter(id) => parameters.driven(id, quantity)?,
             Binding::Literal(_) => None,
         };
-        // The stated value in Fusion's database units; a driven parameter
-        // without a cached value is its measurement.
         let value = match (&binding, &driven) {
             (_, Some(driven)) => driven.evaluated,
             (Binding::Parameter(parameter), None) => {
@@ -296,8 +294,6 @@ impl Candidate<'_> {
         let value = value.unwrap_or(measured);
         let is_driven = driven.is_some();
         let parameter = match (binding, driven) {
-            // The record keeps the literal its source record stores, which
-            // can differ from the measured value.
             (_, Some(driven)) => match driven.literal.clone() {
                 Some(literal) => {
                     parameters.take_driven(&driven, literal.text, literal.value, ordinal)
@@ -568,7 +564,6 @@ impl Geometry<'_> {
         if sine.abs() <= self.angular {
             return Err("the lines are parallel");
         }
-        // The carriers meet at `s1 + t d1` with `(s1 + t d1 - s2) × d2 = 0`.
         let t = cross(sub(s2, s1), d2) / cross(d1, d2);
         Ok(Measure::Angle {
             points: [e1, s1, e2, s2],

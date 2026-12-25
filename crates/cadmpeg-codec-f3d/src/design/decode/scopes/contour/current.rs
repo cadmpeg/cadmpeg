@@ -126,7 +126,6 @@ pub(super) fn operation(
         value: PositiveReal::new(view.f64_le()?)?,
     };
     word(&mut view, 2)?;
-    // A zero word, two null references and an empty result run.
     zeros(&mut view, 10)?;
     word(&mut view, 1)?;
     let profile_group = local(&mut view, types, Some(GROUP_GUID)).filter(member)?;

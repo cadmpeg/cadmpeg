@@ -200,7 +200,6 @@ impl<'a> Corner<'a> {
                 }
             };
             let distance = reach - half[1 - index];
-            // A round outline that does not reach the line has no reach.
             if !(distance > EPS_VERTEX_MM && distance < self.length[index] - EPS_VERTEX_MM) {
                 return None;
             }

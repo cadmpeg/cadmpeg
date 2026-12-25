@@ -219,8 +219,6 @@ fn a_shell_whose_region_another_body_owns_is_given_up_with_its_body_and_faces() 
 
 #[test]
 fn a_partial_shell_keeps_a_body_with_no_record_that_no_charge_names() {
-    // SHELL 3 names BODY 20, which no record carries, and its one face has no
-    // surface, so the shell stays in its region in the partial form.
     let mut stream = topology_partition_stream();
     let shell = node_at(&stream, NodeKind::Shell, 3);
     put_ref(&mut stream, shell.0 + 10, 20);
@@ -253,8 +251,6 @@ fn a_partial_shell_keeps_a_body_with_no_record_that_no_charge_names() {
 
 #[test]
 fn the_loops_of_a_face_whose_loop_chain_does_not_resolve_are_given_up_with_their_fins() {
-    // LOOP 5 names no FIN, so FACE 4's loop chain does not resolve and the
-    // face is stated partial with none of its loops.
     let mut stream = schemaless(topology_partition_stream());
     let loop_ = node_at(&stream, NodeKind::Loop, 5);
     put_ref(&mut stream, loop_.0 + 10, 1);

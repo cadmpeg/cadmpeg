@@ -624,8 +624,6 @@ pub(super) fn transfer_closed_face_topology(
 
         let mut edge_ids = Vec::new();
 
-        // Each allocation edge pushes exactly one edge id and the loop has no `continue`,
-        // so `edge_ids[i]` is the edge of `allocation_edges[i]` by construction.
         for candidate in allocation_edges {
             let first_occurrence = &occurrences
                 [*occurrence_by_support.get(&candidate.uses[0].support_record_ordinal)?];
@@ -740,7 +738,6 @@ pub(super) fn transfer_closed_face_topology(
                 surface: copied_id!(surface_ids_by_position[&run.carrier_pos], SurfaceId),
                 sense: outer_sense,
                 loops: match loop_ids.split_first() {
-                    // The source states the outer boundary first.
                     Some((outer, inner)) => {
                         let inner = inner.to_vec();
                         cadmpeg_ir::topology::FaceLoops::classified(

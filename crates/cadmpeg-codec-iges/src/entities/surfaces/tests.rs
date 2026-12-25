@@ -209,8 +209,6 @@ fn type_140_indicator_parameters_use_bounded_midpoint_or_unbounded_origin() {
 
 #[test]
 fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
-    // The midpoint normal admits the first indicator, which reaches the NURBS
-    // support that has no exact offset carrier; it rejects the second.
     for (indicator, reason) in [
         (
             "-0.4082482904638631D0,-0.4082482904638631D0,0.8164965809277261D0",
@@ -270,10 +268,6 @@ fn decode_skips_a_nurbs_surface_over_its_pole_limit() {
 
 #[test]
 fn project_skips_a_revolution_surface_over_its_pole_limit() {
-    // A full-circle angular basis has 9 controls; 111_112 generatrix poles
-    // yield 1_000_008 surface poles, one above MAX_SURFACE_POLES. The poles
-    // live on an in-memory NURBS so the skip does not parse a megabyte of
-    // Type 126 Parameter Data.
     let pole_count = 111_112_usize;
     let last = u32::try_from(pole_count - 1).unwrap();
     assert!(super::revolution_pole_count_exceeds_limit(pole_count, 9));
@@ -612,8 +606,6 @@ fn ruled_carrier_of_long_interleaved_rails_partitions_by_search() {
 fn ruled_rails_over_the_blend_limit_are_skipped_with_a_loss() {
     use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
 
-    // 129 + 129 - 1 aligned spans of degree 255 + 256 need 257 * 512² blends,
-    // over 2^26.
     let rail = |label: &str, degree: u32, y: f64| {
         OwnedTestEntity::new(
             126,
@@ -1097,8 +1089,6 @@ fn type122_projection_keeps_rational_directrix_weights() {
 
 #[test]
 fn a_directrix_pointer_to_no_directory_entry_is_unreadable() {
-    // The Directory section is read in full and holds no D9, so the pointer
-    // breaks the format.
     let bytes = owned_test_file(&[OwnedTestEntity::new(
         122,
         0,
@@ -1241,7 +1231,6 @@ fn type128_parallel_staging_matches_serial_and_refuses_deterministically() {
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 70);
     assert_lossless(&result);
 
-    // Directory parse charges 70 entities; each Type 128 surface charges 2 entities.
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 70 + 25 * 2 + 1;
     let err = IgesCodec

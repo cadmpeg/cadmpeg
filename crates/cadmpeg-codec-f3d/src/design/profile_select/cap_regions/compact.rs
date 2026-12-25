@@ -1131,8 +1131,6 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         plane.before = held_before;
         plane.after = held_after;
     }
-    // A plane that no face of the transition changed still shows material
-    // that the transition retained.
     let mut offsets: Vec<f64> = Vec::new();
     for topology in [before, after] {
         let index = HistoricalTopologyIndex::new(topology);

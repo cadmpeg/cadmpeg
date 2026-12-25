@@ -157,7 +157,6 @@ fn prefixed_legacy_placements_keep_their_owner_key_and_insertion_frame() {
                 assert_eq!(count(F3dLossCode::XrefPlacementUndecoded), 0);
                 assert_eq!(count(F3dLossCode::XrefPlacementIdentityAssumed), 0);
                 assert_eq!(count(F3dLossCode::XrefPlacementMetadataNative), 1);
-                // No operation table and no component path states the pose.
                 assert_eq!(count(F3dLossCode::XrefPlacementPoseUnstated), 1);
                 assert_eq!(
                     count(F3dLossCode::XrefPlacementOrdinalPrefixOneAssumed),
@@ -185,7 +184,6 @@ fn a_prefixed_legacy_placement_with_one_wrong_field_does_not_close() {
         zero_ordinal[prefix_at + 1..prefix_at + 5].fill(0);
         assert!(!details(&zero_ordinal));
     }
-    // The object prelude follows the property block.
     assert!(!details(&prefixed(false, Some(&cross), 0, None).0));
     let with = |change: &dyn Fn(&mut Prelude)| {
         let mut prelude = cross.clone();
@@ -289,8 +287,6 @@ fn the_closing_role_of_an_unread_placement_needs_its_target_and_its_closing_byte
         assert_eq!(read(&frame).as_deref(), Some(role));
         let end = frame.len();
         assert_eq!(read(&frame[..end - 1]), None);
-        // The zero byte, the presence and the target of the owner reference,
-        // and the entity of the first target.
         for (at, value) in [
             (end - 12, 1),
             (end - 11, 0),
@@ -349,7 +345,6 @@ fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> V
     let (mut frame, _) = prefixed(false, None, 0, Some(MATRIX));
     let owner = frame.len() - 10;
     frame[owner..owner + 8].copy_from_slice(&201_u64.to_le_bytes());
-    // The payload follows the class tag and the low half of the record index.
     let mut records = vec![ExtraRecord {
         type_guid: super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
         version: 2,
@@ -377,7 +372,6 @@ fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> V
     let (bulk, meta) = nested_local_component_design_with(&[], &[], &records);
     let redirections =
         crate::test_support::assembly_fixture::redirections_json("root.f3d", &[("part.f3d", ROLE)]);
-    // The body map of the design names this body.
     crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets(
         &[(
             "BREP.module.smbh",
@@ -716,8 +710,6 @@ fn a_contained_path_states_the_pose_of_the_placement_that_it_places() {
     let part = crate::test_support::zip_fixture::f3d_with_smbh(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
     );
-    // Each path states the insertion frame, moved along x by its distance in
-    // centimetres. The insertion stands at the identity.
     for (form, moved, insertion_x, contained_x, kept, disagree) in [
         (Untagged, &[5.0][..], 50.0, 20.0, true, false),
         (Untagged, &[5.0, 6.0][..], 0.0, 20.0, true, true),
@@ -804,7 +796,6 @@ fn deriving_document() -> Vec<u8> {
     bulk.push(1);
     bulk.extend_from_slice(&0_u32.to_le_bytes());
     lp_utf16(&mut bulk, crate::manifest::GENERATED_ASSET_FOLDER_GUID);
-    // The root component of the source.
     bulk.push(1);
     bulk.extend_from_slice(&3_u64.to_le_bytes());
     bulk.push(1);
@@ -856,7 +847,6 @@ fn a_derive_source_is_charged_by_the_poses_of_its_own_instances() {
             ],
         ));
         assert!(decoded.ir().model.occurrences.is_empty());
-        // The pose passes of the source describe no output.
         assert!(!charged(&decoded, F3dLossCode::XrefOwnedPose));
         let messages = unstated_poses(&decoded);
         assert_eq!(messages.len(), usize::from(kept.is_some()), "{messages:?}");
@@ -891,7 +881,6 @@ fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
     );
     let stream = given_up_stream(unreadable[0], decoded.source_fidelity());
     assert!(crate::ids::member_key(stream).is_some(), "{stream}");
-    // The derive names the merged document, not an external one beside it.
     assert!(decoded
         .ir()
         .model

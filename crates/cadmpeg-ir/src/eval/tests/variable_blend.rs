@@ -355,7 +355,6 @@ fn current_variable_blend_uses_the_solved_cache_for_points_and_partials() {
     });
 
     let index = crate::index::ModelIndex::build(&ir);
-    // A point-only reader does not spend its allowance on an unused normal.
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for admission in [
         crate::eval::admission::EvaluationAdmission::Decode(&ctx),
@@ -1007,8 +1006,6 @@ fn both_routes_reach_no_coordinate(ir: &CadIr, surface: &SurfaceId, u: f64, v: f
 
 #[test]
 fn a_constant_rolling_ball_whose_section_center_overflows_reaches_no_coordinate() {
-    // The slice line along y through (MAX, 0, 0), placed by a transform that
-    // adds MAX to x, reaches x = +inf: the section has no finite center.
     let (ir, blend_surface) = constant_rolling_ball_fixture(overflowing_placed_line());
     assert!(both_routes_reach_no_coordinate(
         &ir,
@@ -1020,8 +1017,6 @@ fn a_constant_rolling_ball_whose_section_center_overflows_reaches_no_coordinate(
 
 #[test]
 fn a_circular_variable_blend_whose_radius_overflows_reaches_no_coordinate() {
-    // The radius runs from MAX to -MAX over [0, 1]; at v = 0.5 the
-    // interpolation reaches -inf.
     let (ir, blend_surface) = variable_blend_eval_fixture(
         Point3::new(0.0, 0.0, 0.0),
         [
@@ -1212,7 +1207,6 @@ fn assert_first_support_partial_overflows(ir: &CadIr) {
 
 #[test]
 fn a_ruled_variable_blend_whose_support_partial_overflows_keeps_its_point() {
-    // The zero-radius chamfer rules from (3, v, 0) to (0, v, 3).
     let (ir, blend_surface) =
         steep_support_blend_fixture(VariableBlendCrossSection::RoundedChamfer { radius: None });
     assert_first_support_partial_overflows(&ir);
@@ -1255,8 +1249,6 @@ fn a_ruled_variable_blend_whose_support_partial_overflows_keeps_its_point() {
 
 #[test]
 fn a_circular_variable_blend_whose_support_partial_overflows_reaches_no_coordinate() {
-    // The circular section reads the support normals, which the
-    // overflowing partial leaves without a value.
     let (ir, blend_surface) = steep_support_blend_fixture(VariableBlendCrossSection::Circular {});
     assert_first_support_partial_overflows(&ir);
     assert!(both_routes_reach_no_coordinate(
@@ -1269,7 +1261,6 @@ fn a_circular_variable_blend_whose_support_partial_overflows_reaches_no_coordina
 
 #[test]
 fn a_constant_rolling_ball_whose_support_partial_overflows_keeps_its_point() {
-    // The section centered on the spine reads the contact points alone.
     let (mut ir, blend_surface) =
         constant_rolling_ball_fixture(CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
@@ -1313,9 +1304,6 @@ fn a_constant_rolling_ball_whose_support_partial_overflows_keeps_its_point() {
 
 #[test]
 fn a_circular_variable_blend_whose_contact_pcurve_has_no_tangent_keeps_its_point() {
-    // The first contact pcurve offsets the line u = 5 twice by 1 toward
-    // smaller u: its point is (3, t) and an offset over an offset states no
-    // tangent.
     let (mut ir, blend_surface) = variable_blend_eval_fixture(
         Point3::new(0.0, 0.0, 0.0),
         [

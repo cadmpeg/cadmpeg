@@ -327,8 +327,6 @@ impl<'a> Geometry<'a> {
                 Ok(Operand::Line(self.lines.len() - 1))
             }
             PlanarCurve::Circle { center, radius } => {
-                // The centre's record precedes the circle's point, as in
-                // native sketches.
                 let centre = self.point(id, CENTRE, frame.place(center.get()), 1)?;
                 let at = self.points[centre].at;
                 let radius = radius.get() * METRES_PER_MILLIMETRE;
@@ -342,7 +340,6 @@ impl<'a> Geometry<'a> {
                     .ends()
                     .ok_or_else(|| format!("sketch entity {id} ends outside the finite plane"))?
                     .map(|end| frame.place(end.get()));
-                // A native arc runs counterclockwise in its plane.
                 let mut ends = [(START, start), (END, end)];
                 if frame.flipped {
                     ends.reverse();

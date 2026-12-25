@@ -634,7 +634,6 @@ fn a_dimension_owner_without_a_scope_belongs_to_the_feature_of_its_sketch() {
     let of_sketch = Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
         feature,
     ));
-    // The owner without a scope stores no local ordinal.
     assert_eq!(
         projected
             .iter()

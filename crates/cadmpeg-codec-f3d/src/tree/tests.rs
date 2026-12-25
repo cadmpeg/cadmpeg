@@ -658,8 +658,6 @@ fn a_two_level_reference_keeps_the_outer_insertion_and_native_keys() {
     assert_eq!(original, translated(29.5));
     let losses = own_once_with(&mut ir, &mut joints, &BTreeMap::new());
     assert!(losses.is_empty(), "{losses:?}");
-    // The operand path reaches the same occurrence, so the stored frame is
-    // unchanged and the placements apply once.
     assert_eq!(joints[0].connectors[1].frame, translated(0.5));
     assert_eq!(
         *bolt_container(&joints),
@@ -713,7 +711,6 @@ fn an_operand_names_an_external_instance_by_its_identity_segment() {
         .set_arena(&ctx, "xref_references", &[reference])
         .unwrap();
     let mut joints = bolt_joint("f3d:model:occurrence#a:xref-0-0", &[]);
-    // The frame is in the space of the inserted document.
     joints[0].connectors[1].frame = translated(2.0);
     let losses = own_once_with(&mut ir, &mut joints, &BTreeMap::new());
     assert!(losses.is_empty(), "{losses:?}");
@@ -725,9 +722,7 @@ fn an_operand_names_an_external_instance_by_its_identity_segment() {
             occurrence_path: vec!["xref-0-0".to_owned()],
         }
     );
-    // The path reaches the placed instance, so the stored frame is unchanged.
     assert_eq!(connector.frame, translated(2.0));
-    // World origin: container (10), external placement (3), stored frame (2).
     assert_eq!(
         placed(&ir, "f3d:model:occurrence#a")
             .transform

@@ -41,9 +41,6 @@ fn a_stored_chain_of_five_states_stands_in_node_index_order() {
         .collect::<Option<Vec<_>>>()
         .expect("four preamble references");
     assert_eq!(references, [-1, 0, 1, -1]);
-    // Identity, previous, next and node references in stream order: the
-    // head state first, the root state second, and a state between them
-    // last.
     let headers = delta_state_offsets(&stream)
         .into_iter()
         .map(|offset| {

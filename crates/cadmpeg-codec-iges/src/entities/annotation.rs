@@ -246,10 +246,6 @@ fn general_note_valid_for_global_table(
 }
 
 fn general_note_suffix_structurally_valid(record: &ParameterRecord, primary_end: usize) -> bool {
-    // A malformed pointer target must not invalidate the note's own primary
-    // fields, but arbitrary tokens after that primary span are not a suffix.
-    // Check the two counted group shapes without requiring their targets to
-    // resolve; reference validation owns that separate decision.
     if record.tokens().len() == primary_end || record.parameter_end() == primary_end {
         return true;
     }

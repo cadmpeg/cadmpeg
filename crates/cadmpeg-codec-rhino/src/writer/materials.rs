@@ -255,9 +255,6 @@ impl<'a> MaterialPlan<'a> {
                 })
                 .collect::<Result<Vec<([u8; 16], i32)>, CodecError>>()?;
 
-            // Reuse existing parent material only if it has no conflicting channels yet;
-            // otherwise create a dedicated parent material for this Brep so other objects
-            // sharing the base material do not inherit unrelated face channels.
             let parent_idx = match style.material_index {
                 Some(idx) => {
                     let pos = usize::try_from(idx)

@@ -5220,7 +5220,6 @@ fn column_slots_by_block<'a>(
     target_rows: &'a [DataBlockTargetIndexRow],
     tables: &'a [DataBlockColumnIndexTable],
 ) -> BTreeMap<&'a str, Vec<ColumnSlot<'a>>> {
-    // A row listed twice, in one table or in two, has no sole table.
     let mut row_tables = BTreeMap::new();
     for table in tables {
         for row in std::iter::once(table.opening_linked_row.as_str())
@@ -7333,7 +7332,6 @@ fn deserialize_reference_lane_count<'de, D: serde::Deserializer<'de>>(
 #[cfg(test)]
 mod test_support;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
 cadmpeg_core::named_optional_field!(deserialize_tag, u8, "tag");
 cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");

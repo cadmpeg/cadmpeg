@@ -51,8 +51,6 @@ fn push_planar_128_trimmed_face(
     } = cfg;
 
     let surf_seq = dir_seq(entities.len());
-    // Type 128 bilinear surface: K1=1, K2=1, M1=1, M2=1, PROP1=0, PROP2=0, PROP3=0, PROP4=0, PROP5=0
-    // Knots u=[0,0,1,1], v=[0,0,1,1], weights=[1,1,1,1], poles (v runs outer, u runs inner: p00, p10, p01, p11)
     entities.push(entity(
         128,
         0,
@@ -106,7 +104,6 @@ fn push_planar_128_trimmed_face(
         seq
     };
 
-    // 2D parameter-space boundary [0,0]->[1,0]->[1,1]->[0,1]->[0,0]
     let u_pts = [
         [0.0, 0.0, 0.0],
         [1.0, 0.0, 0.0],
@@ -209,19 +206,12 @@ fn push_box_144(entities: &mut Vec<OwnedTestEntity>, spec: BoxTestSpec) {
     let y1 = y0 + dy;
     let z1 = z0 + dz;
 
-    // Deliberately vary surface normals (some inward, some outward) to exercise BFS shell orientation.
     let face_corners: Vec<[[f64; 3]; 4]> = vec![
-        // bottom (z = z0)
         [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]],
-        // top (z = z1) - omit when testing open 5-face sheet
         [[x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [x1, y0, z1]],
-        // front (y = y0)
         [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
-        // back (y = y1)
         [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
-        // left (x = x0)
         [[x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]],
-        // right (x = x1)
         [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]],
     ];
 
@@ -283,8 +273,6 @@ fn validate_and_measure_volumes(result: &cadmpeg_ir::codec::DecodeResult) -> Vec
 #[test]
 fn two_boxes_type_144_with_relaxed_flags_sew_into_two_solids() {
     let mut entities = Vec::new();
-    // Common-producer relaxed flags: non-physically-dependent 102 children ("00000000")
-    // and pcurves missing entity-use flag 05 ("00000000").
     push_box_144(
         &mut entities,
         BoxTestSpec {
@@ -325,7 +313,6 @@ fn two_boxes_type_144_with_relaxed_flags_sew_into_two_solids() {
         result.ir().geometry.bodies
     );
 
-    // Every relaxed flag produces a warning-level DirectoryMetadataNoncanonical loss (no errors).
     assert!(
         !result
             .report()
@@ -357,7 +344,6 @@ fn two_boxes_type_144_with_relaxed_flags_sew_into_two_solids() {
 #[test]
 fn single_box_type_144_with_102_126_curves_and_pcurve_only_face_sews_into_one_solid() {
     let mut entities = Vec::new();
-    // Cube [0..2]^3 using Type 102 + Type 126 NURBS boundary curves, with face 0 having CPTR = 0.
     push_box_144(
         &mut entities,
         BoxTestSpec {
@@ -529,7 +515,6 @@ fn check_disk_in_hole(of_disk: &str, of_hole: &str) {
         panic!("one edge has two uses: {shared:#?}");
     };
     assert_ne!(disk.sense, hole.sense);
-    // Both faces keep the side of the one plane that they lie on.
     assert_eq!(geometry.faces[0].sense, geometry.faces[1].sense);
 }
 
@@ -643,7 +628,6 @@ fn a_bowl_with_a_rim_that_slopes_inward_has_its_outside_out() {
     let senses = senses_of_one_solid(&result);
     assert_eq!(senses[0], Sense::Reversed, "the outside looks down");
     assert_eq!(senses[1..], [Sense::Forward; 5], "the others look up");
-    // The space below the outer rim less that in the bowl and between the rims.
     let expected = 16000.0 / 9.0 - 8192.0 / 9.0 - 976.0 / 3.0;
     let volumes = validate_and_measure_volumes(&result);
     assert!((volumes[0] - expected).abs() < 0.5, "{volumes:?}");
@@ -684,7 +668,6 @@ fn a_vertex_off_the_parameter_curve_leaves_the_other_splits_in_place() {
     };
     let mut entities = Vec::new();
     push_planar_128_trimmed_face(&mut entities, rectangle([0.0, 4.0], [0.0, 1.0]), config);
-    // The first child after the surface is the parameter curve of the edge at y = 0.
     entities[1] = entity(
         126,
         0,
@@ -731,8 +714,6 @@ fn a_spline_with_a_corner_is_split_there() {
     };
     let mut entities = Vec::new();
     push_planar_128_trimmed_face(&mut entities, square(0.0, 0.0), config);
-    // The children are the surface, four parameter curves with their composite, and
-    // four model curves with theirs.
     entities[1] = bent("PBENT", config.pcurve_status);
     entities[5] = entity(102, 0, "PCMP", config.pcurve_status, "102,3,3,7,9;".into());
     entities[6] = bent("MBENT", config.child_status);
@@ -755,7 +736,6 @@ fn a_spline_with_a_corner_is_split_there() {
 
 #[test]
 fn open_trimmed_surfaces_remain_sheet_bodies() {
-    // Case A: single trimmed face remains 1 open sheet body.
     let mut single_face = Vec::new();
     push_planar_128_trimmed_face(
         &mut single_face,
@@ -777,7 +757,6 @@ fn open_trimmed_surfaces_remain_sheet_bodies() {
     assert_eq!(single_result.ir().geometry.bodies.len(), 1);
     assert_eq!(single_result.ir().geometry.bodies[0].kind, BodyKind::Sheet);
 
-    // Case B: 5-face open box sews into 1 open Sheet body (NOT Solid).
     let mut open_box = Vec::new();
     push_box_144(
         &mut open_box,
@@ -846,7 +825,6 @@ fn parallel_edge_sampling_matches_serial_over_large_open_sheet_count() {
         use_126_curves: false,
         pcurve_only: false,
     };
-    // 18 disjoint 4-edge trimmed faces produce 72 edges, which are more than one sample chunk.
     let mut entities = Vec::new();
     for i in 0..18 {
         let z = f64::from(i) * 5.0;

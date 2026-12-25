@@ -233,7 +233,6 @@ fn hem_group_selects_the_changed_edge_outside_the_support_boundaries() {
         )
     };
     assert_eq!(resolve(Some(7)).complete(), Some((7, &[63][..])));
-    // Without a prior history state the transition edge has no input state.
     assert!(matches!(resolve(None), GroupEdges::Unread));
 }
 
@@ -562,7 +561,6 @@ fn two_side_operand(
 fn a_two_reference_group_selects_the_edges_its_transition_deletes() {
     use crate::design::edge_resolve::shared_reference_deleted_edge_group_candidates;
     let deleted = [10, 11, 12];
-    // Two members share the faces of edges 10 and 12; the third names edge 11.
     let operands = [
         two_side_operand(
             1,
@@ -594,13 +592,11 @@ fn a_two_reference_group_selects_the_edges_its_transition_deletes() {
         shared_reference_deleted_edge_group_candidates(&operands)
     };
     assert_eq!(resolve(&operands), Some(vec![10, 11, 12]));
-    // A transition that deletes another edge does not state the group.
     let mut extra = operands.clone();
     for operand in &mut extra {
         operand.transition_deleted_edge_slots = vec![10, 11, 12, 13];
     }
     assert_eq!(resolve(&extra), None);
-    // Members that leave a deleted edge uncovered state nothing.
     let mut uncovered = operands.clone();
     uncovered[2] = two_side_operand(
         3,

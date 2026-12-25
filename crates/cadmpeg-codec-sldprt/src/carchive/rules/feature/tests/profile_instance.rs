@@ -56,8 +56,6 @@ fn the_short_prefix_requires_the_planar_profile_and_one_instance() {
 #[test]
 fn the_short_prefix_requires_zero_bytes_and_both_tail_marks() {
     let bytes = zero_run_then_fixed_bytes_and_tail(11, 35);
-    // The byte before the tail's `ff ff 00 00` can be `0` or `1`: flipping
-    // bit 1 breaks it as it breaks the other marks.
     for at in [0, 10, 46, 50, 104] {
         let mut broken = bytes.clone();
         broken[at] ^= 2;

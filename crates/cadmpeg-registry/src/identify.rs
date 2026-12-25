@@ -413,8 +413,6 @@ mod tests {
         let bytes = include_bytes!("../../cadmpeg-codec-rhino/tests/golden/fixtures/arc.3dm");
         let starved = InspectOptions {
             limits: ResourceLimits {
-                // Enough for the 32-byte archive header the prefix detector
-                // reads, far short of the whole file the inspection acquires.
                 max_input_bytes: 64,
                 ..ResourceLimits::desktop()
             },
@@ -434,8 +432,6 @@ mod tests {
         assert_eq!(*confidence, Confidence::High);
         assert!(matches!(error, CodecError::ResourceLimit(_)), "{error}");
 
-        // The same bytes under the default budget do settle the dialect, so
-        // the difference above is the budget and not the fixture.
         assert!(run(bytes, &inspection()).is_ok());
     }
 

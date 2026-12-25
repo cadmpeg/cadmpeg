@@ -1601,8 +1601,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             .map_err(CodecError::malformed)?;
         let vertex_id = VertexId::mint(crate::native::model_id("vertex", &self.payload.id, &label))
             .map_err(CodecError::malformed)?;
-        // A finite point and a finite location still multiply and add to a
-        // non-finite coordinate, which states no position.
         let Some(position) = transform.transform.apply_point(point.get()) else {
             return Err(CodecError::malformed(format_args!(
                 "placed vertex {} position contains a non-finite coordinate",
@@ -1662,7 +1660,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 &cadmpeg_ir::identity_namespace!("fcstd", "model", "curve"),
                 id.key().colon(cadmpeg_ir::identity_key!("construction")),
             );
-            // A base with no solved geometry is placed as a replica of it.
             let placed = transform_curve(&base.geometry, transform)?;
             let unsolved = placed.is_none();
             let geometry = placed.unwrap_or_else(|| CurveGeometry::Procedural {
@@ -1916,7 +1913,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             TextEdgeRepresentation::PcurvePair { .. } => reversed,
             _ => return Ok(None),
         };
-        // A curve that did not reach the model has its loss from the emission.
         let Some(&parameter_range) = self.pcurve_ranges.get(&(edge_use.shape, index, secondary))
         else {
             return Ok(None);
@@ -1943,8 +1939,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
             let shape = self.shape(index)?;
             let kind = match shape.kind() {
-                // A solid bounds a volume only when every shell it owns is
-                // closed; an open one leaves a sheet.
                 TextShapeKind::Solid => {
                     let mut kind = (!shape.children.is_empty()).then_some(BodyKind::Solid);
                     for child in &shape.children {
@@ -2085,7 +2079,6 @@ fn normalize_pcurve_parameter_range(
         .map(FiniteReal::get)
         .chain(domain)
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    // Snap neighborhoods must not overlap, even on a small or translated domain.
     let tolerance =
         (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min((0.25 * domain[1] - 0.25 * domain[0]).abs());
     for value in &mut range {
@@ -2372,7 +2365,6 @@ fn transform_surface(
     transform: Transform,
 ) -> Result<SurfaceGeometry, CodecError> {
     uniform_scale(transform)?;
-    // A base with no solved geometry is placed by its replica construction.
     let Some(basis) = geometry.solved().cloned() else {
         return Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             record: None,
@@ -2865,8 +2857,6 @@ fn occt_subset_local_range(
         .and_then(SolvedCurveGeometry::period)
         .map(|period| period.upper() - period.lower())
         .filter(|period| period.is_finite());
-    // The subset's range is on the source's own parameter, which is not the
-    // file's for a parabola.
     let range = match source {
         Some(source) if is_parabola(source) => normalize_occt_curve_range(source, Some(range))?,
         _ => range,

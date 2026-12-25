@@ -370,7 +370,6 @@ pub(super) fn read(
     {
         return None;
     }
-    // The ten records of each constraint account for every table member once.
     let claimed = constraints
         .iter()
         .flat_map(|constraint| {

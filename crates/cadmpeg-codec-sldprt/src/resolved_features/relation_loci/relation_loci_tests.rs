@@ -1170,7 +1170,6 @@ fn a_chain_of_linked_markers_is_followed_to_its_end() {
     let markers = (0..count)
         .map(|index| {
             let mut linked = marker(&id(index), 0, 10, SketchInputKind::LineOrCircle, None);
-            // The last marker links back to the first.
             linked.links = marker_links(0, &[(0, id((index + 1) % count).as_str())]);
             linked
         })

@@ -36,7 +36,6 @@ fn written(
 ) -> (Vec<(String, String)>, Vec<PmiAnnotation>) {
     let mut decoded = decoded(source);
     edit(&mut decoded.ir_mut().model.pmi);
-    // A PMI edit alone, or none, must not decide whether the part is replayed.
     decoded.ir_mut().geometry.bodies[0].name = Some("Renamed".into());
     let plan = SldprtCodec
         .plan(EncodeInput::new(

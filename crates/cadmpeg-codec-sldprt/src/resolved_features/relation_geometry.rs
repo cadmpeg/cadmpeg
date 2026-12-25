@@ -514,8 +514,6 @@ pub(crate) fn project_relation_point_geometry(
         sketches_by_feature.insert(native_ref, sketch_id);
     }
     let transforms = marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
-    // The fit of an added point leaves out every relation point drawn before,
-    // which come from the same markers.
     let added_transforms = entities
         .iter()
         .any(|entity| entity.id().as_str().starts_with(RELATION_POINT_PREFIX))
@@ -1925,8 +1923,6 @@ pub(super) fn implicit_circle_marker<'a>(
     index: u16,
     expected_radius: f64,
 ) -> Option<(&'a SketchInputEntity, f64)> {
-    // CircleDiameter selects the semantic family; native operand tags are only
-    // carrier kinds and must not narrow the geometric witness search.
     if !matches!(operand_kind, FeatureInputOperandKind::Native(_))
         || !expected_radius.is_finite()
         || expected_radius <= 0.0
@@ -2422,10 +2418,6 @@ pub(super) fn declared_entity_handle_circular_marker<'a>(
     };
     let child_pairs = declared_entity_handle_declared_child_pairs(lane, feature);
     let pairs = declared_entity_handle_pairs(lane, feature);
-    // An explicit radial identity is stronger than one feature-scoped child
-    // declaration. Resolve it first because an unrelated line or arc child
-    // can coexist with the circular-dimension point pair. Multiple child
-    // declarations remain ambiguous, even when one point pair also matches.
     if child_pairs.len() <= 1 {
         if let Some(entity_ref) = operand.entity_ref.as_deref() {
             let mut unique = None;
@@ -2449,10 +2441,6 @@ pub(super) fn declared_entity_handle_circular_marker<'a>(
         }
     }
     if let [child_pair] = child_pairs.as_slice() {
-        // The relation operand identifies the radial child when present. Use
-        // that identity to reject a mismatched child. The scoped child
-        // declaration already identifies this pair, so unrelated linked
-        // pairs in the same feature do not make it ambiguous.
         let operand_identifies_child = operand
             .entity_ref
             .as_deref()
@@ -2752,8 +2740,6 @@ pub(crate) fn project_relation_bindings_with_cache(
     for parameter in parameters {
         parameters_by_id.insert(&parameter.id, parameter);
     }
-    // The native-reference index keeps the earliest constraint for duplicate
-    // references and is updated when this projection appends a constraint.
     let mut constraints_by_native_ref = HashMap::<String, usize>::new();
     for (index, constraint) in constraints.iter().enumerate() {
         if let Some(native_ref) = constraint.native_ref.as_deref() {
@@ -2819,9 +2805,6 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
             entities.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
             entities.dedup();
-            // A marker can also have an entity in a sketch the feature does
-            // not bind, such as its unbound marker sketch beside a stream
-            // circle; the constraint names only entities of its own sketch.
             entities.retain(|entity| entity_sketches.get(entity.as_str()) == Some(sketch));
             let typed_definition = match relation.family {
                 FeatureInputRelationFamily::PointPointHorizontalDistance
@@ -3359,8 +3342,6 @@ fn relation_parameter_matches_display_scalar(
                         |value| same_dimension_length(value, scalar_value.get() * 1000.0),
                     )
                 }
-                // An untyped native real is still in the source scalar's SI
-                // units until relation typing applies the family unit.
                 Some(crate::design_read::parameters::ParameterValue::Real(value)) => {
                     same_dimension_length(value.get(), scalar_value.get())
                 }

@@ -310,7 +310,6 @@ fn sense_decides(stored: &DesignCircularPatternConstruction, angle: f64, full: b
         return true;
     }
     let count = f64::from(stored.count.get());
-    // One further step after the last instance leads back to the seed.
     let closed =
         (angle * count - std::f64::consts::TAU * (count - 1.0)).abs() <= EPS_FULL_TURN * count;
     let balanced = stored
@@ -403,9 +402,6 @@ fn circle(
         );
     }
     let symmetric = stored.symmetric.as_ref().map(|value| value.value);
-    // A symmetric partial turn of an even count has one more instance against
-    // its direction of travel, and a run with `SymmetricMeasure::Total` has it
-    // along its axis.
     let against_travel = symmetric == Some(true) && !full && stored.count.get().is_multiple_of(2);
     let reversed = against_travel != (stored.angle.get() < 0.0);
     let sides = match symmetric {
@@ -476,8 +472,6 @@ fn circle(
             )
         }
     };
-    // An axis from the record's own origin and displacement has no reference
-    // that a flip step can act on.
     let flip = reversed && !inputs.is_empty();
     let inputs = if inputs.is_empty() && resolved.is_none() {
         vec![input(source.unread("the axis"), None)]
@@ -832,7 +826,6 @@ pub(super) fn path(
         .and_then(|stored| stored.start_fraction.as_ref())
         .map(|fraction| fraction.value);
     let displaced = start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
-    // The signed distance from each instance to the next in the run direction.
     let step = stored
         .filter(|_| start_fraction.is_some() && displaced)
         .and_then(|stored| stored.first_distance.as_ref())
@@ -994,7 +987,6 @@ pub(super) fn path(
         run: PatternRun::new(spacing, sides),
         orientation,
     };
-    // Whether a member of a role 0x4 group selects a feature here is assumed.
     let identities = seeds
         .members()
         .iter()

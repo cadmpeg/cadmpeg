@@ -184,7 +184,6 @@ pub(super) fn pattern_profile_objects(spec: &PatternSpec<'_>) -> Vec<Object> {
         _ => panic!("a pattern references lines and arcs"),
     }));
     let mut extra = profile_group(PATTERN_SET, spec.frame, 1, FIRST_MEMBER, &members);
-    // The first member stands for the pattern object.
     for object in &mut extra {
         if object.id == FIRST_MEMBER {
             object.form = PATTERN_2D_FORM;
@@ -228,7 +227,6 @@ pub(crate) fn older_pattern_document(spec: &PatternSpec<'_>, class: &str) -> Vec
     let mut extra = pattern_profile_objects(spec);
     for object in &mut extra {
         if object.id == PATTERN_2D_OBJECT {
-            // The parameters are the last 50 bytes; their first 8 are unstated.
             let start = object.body.len() - 50;
             object.body.drain(start..start + 8);
             object.body.extend_from_slice(&[0; 8]);

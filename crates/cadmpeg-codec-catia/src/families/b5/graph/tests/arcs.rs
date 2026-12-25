@@ -146,7 +146,6 @@ fn cubic_payload(origin: u8, arcs: [u8; 2], limits: [f64; 2], terminal: &[u8]) -
         payload.extend_from_slice(&knot.to_le_bytes());
     }
     payload.extend_from_slice(&[0x11, 0x05, 0x09, 0x11]);
-    // The Greville abscissae make the first coordinate equal the parameter.
     let knots = [-1.0f64, -1.0, -1.0, -1.0, 0.0, 2.0, 2.0, 5.0, 5.0, 5.0, 5.0];
     for pole in 0..7 {
         let abscissa = (knots[pole + 1] + knots[pole + 2] + knots[pole + 3]) / 3.0;
@@ -245,7 +244,6 @@ fn an_incidence_parameter_is_local_to_its_arc() {
 #[test]
 fn a_rolling_ball_pcurve_runs_to_the_construction_radius_across_the_section() {
     let mut stream = a8_freeform_curve_stream();
-    // The second station repeats the section of the first at a unit height.
     let (first, second) = stream[36..196].split_at_mut(80);
     second.copy_from_slice(first);
     for height in [2, 5, 8] {

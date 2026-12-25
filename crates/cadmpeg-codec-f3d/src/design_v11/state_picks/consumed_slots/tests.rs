@@ -26,8 +26,6 @@ fn the_ownership_chains_of_a_solid_end_at_its_body() {
         assert_eq!(owners.bodies(*kind, id), [body], "{id}");
     }
 
-    // A chain that ends before a body gives no owner, unless another topology
-    // has the rest of it.
     let mut faces = solid.clone();
     faces.shells.clear();
     let mut shells = Topology::default();
@@ -39,7 +37,6 @@ fn the_ownership_chains_of_a_solid_end_at_its_body() {
         assert_eq!(joined.bodies(*kind, id), [body], "{id}");
     }
 
-    // A body that takes over the records is a second owner.
     let mut moved = Topology::default();
     moved.regions.clone_from(&solid.regions);
     for region in &mut moved.regions {

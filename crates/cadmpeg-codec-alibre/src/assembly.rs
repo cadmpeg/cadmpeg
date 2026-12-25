@@ -439,8 +439,6 @@ fn vector(part: &Part21, id: u32, entity: &str) -> Option<[f64; 3]> {
 
 fn placement(part: &Part21, id: u32) -> Option<Placement> {
     let operator = part.of(id, "CARTESIAN_TRANSFORMATION_OPERATOR_3D")?;
-    // The name and the description come first, then the two axes, the local
-    // origin, the scale, and the third axis.
     let axis = |index: usize| vector(part, operator.arg(index)?.as_ref()?, "DIRECTION");
     let origin = vector(part, operator.arg(5)?.as_ref()?, "CARTESIAN_POINT")?;
     let scale = operator.arg(6)?.as_real()?;
@@ -468,8 +466,6 @@ fn member(part: &Part21, id: u32) -> Option<Member> {
             .and_then(Value::as_str)
             .filter(|guid| !guid.is_empty())
             .map(str::to_owned),
-        // Attribute 6 is null or a GUID; a member that states anything else
-        // is unreadable and charged with the inclusion.
         target: match record.arg(6)? {
             Value::Null => None,
             value => Some(value.as_str().filter(|guid| !guid.is_empty())?.to_owned()),
@@ -501,7 +497,6 @@ fn inclusion(part: &Part21, record: &Instance) -> Option<Inclusion> {
         .map(|(index, _)| *index)
         .chain(INCLUSION_ARITY..record.args.len())
         .collect::<Vec<_>>();
-    // A flexible flag that is no logical is lost; the inclusion reads rigid.
     let flexible = match record.arg(INCLUSION_FLEXIBLE).map(Value::as_logical) {
         Some(Some(flag)) => flag,
         Some(None) => {
@@ -516,7 +511,6 @@ fn inclusion(part: &Part21, record: &Instance) -> Option<Inclusion> {
         .filter(|guid| !guid.is_empty())
         .map(str::to_owned);
     if guid.is_none() {
-        // The occurrence has no reference to carry: the attribute is lost.
         unmapped.push(INCLUSION_GUID);
     }
     Some(Inclusion {
@@ -689,8 +683,6 @@ fn deviations(
     others: &[Target],
 ) -> Vec<String> {
     let mut out = Vec::new();
-    // The logicals at attributes 3 to 6 and 8 are the same in every specimen
-    // of a class.
     let usual = match kind {
         MateKind::Concentric => [true, true, true, false, true],
         MateKind::Coincident | MateKind::Distance => [false, true, false, false, false],
@@ -710,7 +702,6 @@ fn deviations(
             ));
         }
     }
-    // The value, and whether the parameter states an equation.
     let second_distance = |index: usize| {
         let parameter = operation
             .arg(index)
@@ -927,7 +918,6 @@ fn datum_problem(part: &Part21, root: &Instance) -> Option<String> {
                 }
                 continue;
             }
-            // Do not follow back into the assembly or the feature model.
             if instance.name == "DESIGNASSEMBLY" {
                 continue;
             }
@@ -1078,8 +1068,6 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
         );
     }
     if let Some(active) = assembly.active_configuration() {
-        // The occurrence states attribute 10; the list of the active
-        // configuration must agree with it.
         if let Some(listed) = &active.flexible {
             let odd = assembly
                 .inclusions
@@ -1104,7 +1092,6 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
             ));
         }
     }
-    // A list that is missing or null states no constraint.
     if let Some(list) = root
         .arg(ASSEMBLY_CONSTRAINTS)
         .filter(|value| value.as_list().is_some())

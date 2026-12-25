@@ -113,7 +113,6 @@ pub(super) struct Streams<'a> {
 fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)> {
     let mut name = u16::try_from(class.len()).ok()?.to_le_bytes().to_vec();
     name.extend_from_slice(class.as_bytes());
-    // The tag and the schema before the name length.
     let head = DECLARATION.len() + 2;
     bytes
         .get(from..)?
@@ -241,7 +240,6 @@ fn record(bytes: &[u8]) -> Option<Record> {
     let plane = declaration(bytes, PLANE_CLASS, header)
         .filter(|(start, _)| *start < data)
         .and_then(|(_, end)| only_plane(bytes.get(end..data)?));
-    // A word of unestablished meaning precedes the orientation code.
     let code = View::u16_le_at(bytes, data_class.checked_add(2)?)?;
     let (_, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
     let count = usize::from(View::u16_le_at(bytes, words)?);
@@ -397,7 +395,6 @@ pub(super) fn project(
                     Some(why),
                 ),
             };
-            // A copy does not state the centre of its reversal.
             let unstated = matches!(
                 &operation,
                 FeatureOperation::MirrorComponents(mirror)

@@ -498,7 +498,6 @@ fn an_annotation_is_placed_on_what_it_names() {
         .source_settings
         .keys()
         .any(|key| key.as_str() == "fcstd:AnnoText"));
-    // What a balloon holds is not drawn from its label.
     assert_eq!(
         placement(&result, "OnBalloon"),
         on_annotation(&result, "Balloon", None)
@@ -756,7 +755,6 @@ fn a_dimension_states_what_it_measures_and_where() {
     assert_eq!(stated.measured, view(&linear));
     assert_eq!(stated.along, Some(MeasuredAlong::SheetY));
 
-    // A full length is measured in the model, where the sheet has no axis.
     let full = measure(
         PLAIN,
         vec![selection("Type", 2), selection("MeasureType", 0)],
@@ -1038,7 +1036,6 @@ fn a_dimension_states_its_own_line_directions() {
         form(&distance, "Dim")["line_directions"],
         json!({"dimension_line": std::f64::consts::FRAC_PI_2, "extension_lines": 0.0})
     );
-    // An angle has no straight dimension line.
     let angle = angles(6);
     assert_eq!(
         form(&angle, "Dim"),
@@ -1070,7 +1067,6 @@ fn a_dimension_measures_the_model_where_it_references_it() {
         .targets
         .iter()
         .all(|target| matches!(target.entity, PmiTarget::Unresolved { .. })));
-    // The elements of the view are the same references, projected.
     assert_eq!(options(annotation), BTreeSet::from(["References2D"]));
 }
 

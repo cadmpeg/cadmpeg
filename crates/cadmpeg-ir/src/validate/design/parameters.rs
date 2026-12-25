@@ -45,7 +45,6 @@ pub(super) fn boolean_in<'a>(
     let Expression::Neutral(Neutral(root)) = expression else {
         return None;
     };
-    // The cache of a measure is that of the base.
     if !measures(root).is_empty() {
         return None;
     }

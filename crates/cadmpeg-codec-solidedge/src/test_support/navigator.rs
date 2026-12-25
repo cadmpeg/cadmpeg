@@ -92,7 +92,6 @@ pub(crate) fn part_body(function: &str) -> Vec<u8> {
 
 /// As [`part_body`], with the state word `state` at object offset 8.
 pub(crate) fn part_body_state(function: &str, state: u32) -> Vec<u8> {
-    // The frame is 8 bytes; the counted block starts at object offset 132.
     let mut body = vec![0_u8; 132 - 8];
     body[..4].copy_from_slice(&state.to_le_bytes());
     body.extend_from_slice(&6_u32.to_le_bytes());

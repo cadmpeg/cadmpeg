@@ -1285,7 +1285,6 @@ fn an_occurrence_exists_from_its_creating_feature_on() {
         (Some(Rollback::End), vec![]),
         (before(2), vec![occurrence(2)]),
         (before(1), vec![occurrence(1), occurrence(2)]),
-        // A rollback that names no member of its container.
         (before(9), vec![]),
     ] {
         let containers = vec![ordered(1, vec![member(1), member(2)], rollback.clone())];
@@ -1307,7 +1306,6 @@ fn a_later_placement_creates_nothing() {
     assert!(absent(&document).is_empty());
     let document = with_history(vec![combine_into(1), place(1)], containers());
     assert!(absent(&document).is_empty());
-    // A `Combine` creates the occurrence, also where a `Place` is built.
     let document = with_history(vec![place(1), combine_into(1)], containers());
     assert_eq!(absent(&document), [occurrence(1)]);
     let set = FeatureOperation::PlaceSet(Box::new(PlaceSet {
@@ -1339,7 +1337,6 @@ fn a_cut_and_paste_creates_nothing() {
         )];
         absent(&with_history(operations, containers))
     };
-    // The creating feature is not stated.
     let native = || FeatureOperation::unresolved(OperationFamily::Place);
     assert!(absent_before(vec![native(), cut(1)], 2).is_empty());
     assert!(absent_before(vec![native(), cut(1)], 1).is_empty());

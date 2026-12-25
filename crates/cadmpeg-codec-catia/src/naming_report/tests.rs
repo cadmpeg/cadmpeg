@@ -121,7 +121,6 @@ fn an_integer_key_is_no_text() {
 fn a_member_of_version_10_can_end_after_its_tags() {
     let stored = bytes(10);
     let whole = read_segment(&stored);
-    // The last row is the member without a key and without a tag.
     let mut short = stored[..stored.len() - 1].to_vec();
     let length = stored.len() - 21 - row::LEN + row::BODY_LENGTH;
     assert_eq!(short[length], 21);

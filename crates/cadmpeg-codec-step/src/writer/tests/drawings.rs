@@ -219,7 +219,6 @@ fn sheets_and_views_read_back() {
             cadmpeg_core::json!({"number": "D-1", "revision": "A", "intended_scale": "1:2",
                 "sheets": [{"sheet": named(&back, "Sheet").id.as_str(), "number": "7"}]})
         );
-        // The group turns the place of its view, and its view with it.
         for (name, position, turn) in [
             ("Front", [50.0, 60.0], FRAC_PI_2),
             ("Top", [100.0, 30.0], 2.0 * FRAC_PI_2),
@@ -256,15 +255,12 @@ fn sheets_and_views_read_back() {
                 .map(|curve| &curve.geometry)
                 .collect::<Vec<_>>()
         );
-        // The view of a group takes the scale and the shape of the group. The
-        // point under its origin is made up, and so is not read.
         let top = view(&back, "Top");
         near(&[top.scale.unwrap().get()], &[0.5]);
         assert_eq!(top.shows, front.shows);
         assert!(text.contains("CAMERA_MODEL_D3('origin assumed',"));
         assert!(text.contains("CARTESIAN_POINT('',(5.,5.,5.))"));
         assert_eq!(top.origin, None);
-        // The arc keeps its way around.
         let [arc] = top.curves.as_slice() else {
             panic!("{:#?}", top.curves);
         };
@@ -278,7 +274,6 @@ fn sheets_and_views_read_back() {
         near(middle.as_raw(), &[1.0, -5.0]);
         near(end.as_raw(), &[-4.0, 0.0]);
         assert!(view(&back, "Loose").direction.is_none());
-        // The curves of a view are no presentations.
         assert!(back.model.pmi.is_empty(), "{:#?}", back.model.pmi);
     }
 }
@@ -441,7 +436,6 @@ fn record<'t>(text: &'t str, entity: &str) -> &'t str {
 fn a_camera_shows_the_shown_bodies_alone() {
     let (text, report) = write_loose(&two_bodies());
     assert!(is_charged(&report, "the product of what it shows"));
-    // The two views show the one body, in one representation with one item.
     let (_, items) = record(&text, "SHAPE_REPRESENTATION")
         .split_once(",(")
         .expect("items");
@@ -522,7 +516,6 @@ fn the_extent_of_a_shared_subassembly_is_taken_once() {
     let shows = cadmpeg_core::json!([{"entity": {"kind": "product",
         "product": "test:model:product-definition#000"}}]);
     let (text, _) = write_loose(&assembly(40, &shows));
-    // Forty steps of 20 mm, and the cube of 10 mm.
     let centre = "CARTESIAN_POINT('',(405.,5.,5.))";
     assert!(text.contains(centre), "{text}");
 }
@@ -585,7 +578,6 @@ fn domed() -> CadIr {
 fn the_assumed_origin_is_the_centre_of_what_lies_on_the_part() {
     let (text, _) = write_loose(&domed());
     assert!(text.contains("CARTESIAN_POINT('',(5.,5.,5.))"), "{text}");
-    // A face that covers the sphere reaches all of it.
     let mut ir = domed();
     for face in &mut ir.geometry.faces {
         if face.name.as_deref() == Some("top face") {
@@ -647,9 +639,7 @@ fn notes_on_a_drawing_read_back_in_the_frame_of_the_sheet() {
     };
     for (name, area, at, rotation) in [
         ("on-sheet", "Sheet", [10.0, 20.0], 0.0),
-        // A view's sheet frame has the axes of the sheet.
         ("on-front", "Front", [3.0, 4.0], 0.25),
-        // A quarter turn of the group about its origin.
         ("on-group", "Sheet", [100.0, 25.0], FRAC_PI_2),
         ("offset", "Front", [4.0, 5.0], 0.0),
     ] {

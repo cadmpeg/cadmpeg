@@ -129,7 +129,6 @@ fn a_companion_consumes_the_tool_from_another_component() {
     let (operation, codes) = combine_operation(include_bytes!(
         "../../../../corpus/f3d/combine_cross_component.f3d"
     ));
-    // The blob of the consumed tool decodes and gives no current body.
     assert!(codes
         .iter()
         .any(|code| code == "design.history-only-body-omitted"));
@@ -147,8 +146,6 @@ fn a_companion_consumes_the_tool_from_another_component() {
 #[test]
 fn a_tool_of_another_component_is_valid_beside_a_document_that_keeps_its_history_rows() {
     let part = include_bytes!("../../../../corpus/f3d/combine_cross_component.f3d");
-    // Every body of this member is consumed: its body maps name none, and its
-    // BREP stream holds a history.
     let consumed = f3d_with_empty_model_maps(
         &DesignScale {
             states: 4,

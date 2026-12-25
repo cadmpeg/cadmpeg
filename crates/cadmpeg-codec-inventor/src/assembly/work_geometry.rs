@@ -434,7 +434,6 @@ mod tests {
         assert!(matches!(&nodes[6].kind, NodeKind::WorkPoint(Some(_))));
         assert_eq!(nodes[0].name.as_deref(), Some("Feature 101"));
         assert_eq!(nodes[7].name.as_deref(), Some("Feature 108"));
-        // The work plane at ordinal 11 that no label lists stays native.
         assert!(nodes.iter().all(|node| !node.record.ends_with("-11")));
     }
 

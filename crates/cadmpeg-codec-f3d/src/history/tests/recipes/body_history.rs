@@ -328,7 +328,6 @@ fn a_body_operand_keeps_an_open_slot_in_a_state_of_two_bodies_or_of_another_brep
 #[test]
 fn a_combine_operand_does_not_select_an_only_body_that_an_unnamed_feature_made() {
     use crate::records::feature::scope::DesignFeatureKind;
-    // The one face clause of the operand names Design reference 301.
     let case = |kind, design_id| {
         linked_sole_body_case(kind, "f3d:brep:entity#99", vec![7], Some(design_id))
     };
@@ -389,8 +388,6 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
         .into(),
         ..AsmHistoricalTopology::default()
     };
-    // Scope 10 enters state 1, whose body has the link `first`. Scope 11
-    // enters state 3, whose body has the link of the operand's clause.
     let slots = |first: &str| {
         let operand = |scope_record_index, id: &str| {
             let (_, _, mut operands, _) = body_recipe_history_fixture();
@@ -1106,7 +1103,6 @@ fn a_body_recipe_whose_face_clauses_name_no_face_of_a_body_selects_its_design_li
 
 #[test]
 fn the_design_link_of_the_last_clause_selects_the_body_before_the_face_clauses() {
-    // Body 7 holds face 70. A later join gives that face the tags of body 8.
     let links = [(7, 5), (8, 7)];
     let case = |design_id, selector, last_clause| {
         disputed_case(
@@ -1120,7 +1116,6 @@ fn the_design_link_of_the_last_clause_selects_the_body_before_the_face_clauses()
     };
     assert_eq!(case("308", 7, 308), (Some(8), Some(7)));
     assert_eq!(case("308", 5, 308), (Some(7), None));
-    // No body stores the recipe's pair, so the clauses select the body.
     assert_eq!(case("312", 7, 312), (Some(7), None));
 }
 
@@ -1130,7 +1125,6 @@ fn the_design_link_of_an_earlier_clause_does_not_replace_the_body_of_the_face_cl
     let case = |clauses: &[&[&str]]| disputed_case("308", 7, &links, clauses, 319, |_| {});
     let first: &[&str] = &["f3d:brep:entity#70"];
     assert_eq!(case(&[first, first]), (Some(7), Some(8)));
-    // The clauses reach both bodies, so the link selects the body.
     assert_eq!(
         case(&[&["f3d:brep:entity#70", "f3d:brep:entity#80"]]),
         (Some(8), None)
@@ -1150,7 +1144,6 @@ fn body_recipe_intersects_populated_clauses_when_vacuous_clauses_are_absent_from
         ),
         Some(7)
     );
-    // Negative: disagreeing populated clauses leave the slot unresolved even with vacuous clauses.
     assert_eq!(
         design_linked_topology_case(
             "308",
@@ -1161,7 +1154,6 @@ fn body_recipe_intersects_populated_clauses_when_vacuous_clauses_are_absent_from
         ),
         None
     );
-    // Negative: a face present in the preceding state whose body closure is unreadable stays unresolved.
     assert_eq!(
         design_linked_topology_case(
             "308",

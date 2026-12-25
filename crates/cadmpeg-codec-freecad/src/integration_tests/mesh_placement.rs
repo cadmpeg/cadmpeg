@@ -581,8 +581,6 @@ fn a_link_to_a_mesh_places_after_the_mesh_occurrence() {
         &[],
     );
     let ir = result.ir();
-    // The mesh is in its object's frame (§6.7): the object's own appearance is
-    // an occurrence at its `Placement`.
     let own = ir
         .model
         .occurrences

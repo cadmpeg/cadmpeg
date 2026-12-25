@@ -197,7 +197,6 @@ fn feature(
     let FeatureOperation::Primitive(primitive) = &neutral.definition.operation else {
         return Err(refuse(format!("{label} has no serializer")));
     };
-    // An absent placement is the model frame.
     let (origin, [x, y, z]) = match &primitive.placement {
         None => (
             [0.0; 3],
@@ -1302,7 +1301,6 @@ fn document(
     ))
 }
 
-// A failed serializer can stop before a later pick reaches the lineage checks.
 fn check_marker_picks(
     value: &Value,
     omitted: &BTreeMap<&str, &FeatureId>,
@@ -1426,8 +1424,6 @@ fn assembly_imports(
             ));
         }
     }
-    // A stored import must select the final geometry, even if the failed
-    // feature has a historical evaluation with the same body ids.
     let mut final_state = CadIr::empty();
     final_state.tolerances = ir.tolerances;
     final_state.geometry = ir.geometry.clone();
@@ -2108,7 +2104,6 @@ fn build_document(
                 let Some(scope) = lowered.scope.as_ref() else {
                     break;
                 };
-                // A feature that changes no state leaves the one before it.
                 let after = lowered.features[cut + 1..].iter().take_while(|item| {
                     !item.rolled_back
                         && ir

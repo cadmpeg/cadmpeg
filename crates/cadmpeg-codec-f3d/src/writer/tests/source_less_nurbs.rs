@@ -1030,8 +1030,6 @@ fn generated_source_less_writes_revision_gated_extrusion_definition() {
     assert_eq!(actual.definition(), expected.definition());
     assert_eq!(actual.cache_fit_tolerance(), expected.cache_fit_tolerance());
 
-    // The directrix sense Boolean is stored, not assumed: the opposite value
-    // survives the same round trip.
     source_less.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Extrusion(definition_payload_0) = definition else {
             panic!("revision-gated extrusion")

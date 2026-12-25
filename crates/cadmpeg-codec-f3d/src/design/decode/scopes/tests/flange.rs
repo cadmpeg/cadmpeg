@@ -154,7 +154,6 @@ fn base_flange_scope_has_exact_profile_and_thickness_fields() {
 
 #[test]
 fn edge_flange_scope_resolves_every_role_from_its_marked_slot() {
-    // Settings before edge/aggregate groups; roles come from marked slots, not table position.
     let references = [201, 204, 207, 218, 221, 240, 243, 251, 254];
     let frame = edge_flange_frame(&EdgeFlangeFixture {
         header_shift: 0,
@@ -201,8 +200,6 @@ fn edge_flange_scope_resolves_every_role_from_its_marked_slot() {
         operation.height_datum,
         crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum::InnerFaces
     );
-    // The one table entry no slot claims is the width-distance owner, which
-    // makes this the symmetric edge-width mode.
     assert_eq!(
         operation
             .selection

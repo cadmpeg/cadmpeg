@@ -404,7 +404,6 @@ impl SketchScope<'_> {
             } else {
                 self.loci.curves.get(&index).cloned().map(Operand::Entity)
             };
-            // An index that names no entity stays a scalar field.
             if let Some(operand) = operand {
                 operands.push(operand);
                 skip.push(field);

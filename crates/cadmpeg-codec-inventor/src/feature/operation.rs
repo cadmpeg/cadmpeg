@@ -602,7 +602,6 @@ impl Operation {
                     (target, tools)
                 };
                 let (mut named_target, mut named_tools) = resolve(bodies);
-                // A body is not combined with itself.
                 if named_target.shares_body(&named_tools) {
                     (named_target, named_tools) = resolve(&HashMap::new());
                 }
@@ -642,8 +641,6 @@ impl Operation {
                     }
                 }
             }
-            // A new body's list names the body it makes, which the result
-            // states; the other operations name the bodies they change.
             Self::Extrude {
                 op,
                 bodies: operand,

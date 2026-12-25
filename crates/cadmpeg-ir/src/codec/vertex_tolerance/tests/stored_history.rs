@@ -95,10 +95,6 @@ fn widened(mut ir: CadIr, measured: Measured) -> (CadIr, Annotations, Vec<LossNo
 
 #[test]
 fn measuring_the_region_of_each_stored_state_widens_as_measuring_it_whole() {
-    // Six chained evaluations over three cubes, each restating a moved
-    // corner; besides, `step-2` removes an edge of cube 1 and restates
-    // nothing, and `step-4` also restates the line of cube 2's first edge
-    // moved 0.05 along -z.
     let mut ir = history(3, 6);
     let edge = ir
         .geometry
@@ -142,8 +138,6 @@ fn measuring_the_region_of_each_stored_state_widens_as_measuring_it_whole() {
 
 #[test]
 fn a_state_whose_chain_of_bases_does_not_resolve_is_charged_and_the_others_are_measured() {
-    // Three chained evaluations over three cubes, each restating a moved
-    // corner; `step-0`'s base names no evaluation.
     let mut ir = history(3, 3);
     let missing = id("evaluation", "missing");
     ir.design.evaluations[0].content.as_mut().unwrap().base = StateBase::Evaluation(missing);
@@ -176,11 +170,6 @@ fn a_state_whose_chain_of_bases_does_not_resolve_is_charged_and_the_others_are_m
 
 #[test]
 fn a_state_on_a_settled_base_widens_nothing_outside_its_delta_region() {
-    // `after-extrude`, on the current state, moves corner 0 off its three
-    // edges, corner 1 along edge 0 toward corner 0, and corner 2 along edge 1
-    // toward corner 1; measured until a measure widens nothing, it widens all
-    // three. `a-chained`, based on it, changes no record: its resolved state
-    // widens nothing, measured whole or over its delta's region.
     let mut ir = document();
     let points = super::chained_corner_points(&ir);
     let base = &mut ir.design.evaluations[0];
@@ -211,16 +200,6 @@ fn a_state_on_a_settled_base_widens_nothing_outside_its_delta_region() {
 
 #[test]
 fn measuring_the_changed_vertices_of_each_state_of_one_body_widens_as_measuring_it_whole() {
-    // One cube, whose bottom face carries a line pcurve per coedge, and six
-    // chained evaluations, the last on the current state. `step-5` adds a
-    // plane, which no face uses, 0.03 below the bottom face; `step-4`
-    // restates a bottom pcurve with the image of another; `step-3` removes
-    // another bottom coedge; `step-2` moves a top corner off its three edges;
-    // `step-1` puts the bottom face on the added plane, off the bottom
-    // corners; `step-0` moves the added plane to 0.05 below. The corner at
-    // (0, 0, 10) lies in the middle of its vertical edge's line: that range
-    // is off, so the corner keeps its tolerance, although its other two
-    // edges, which `step-2` compares again, miss it.
     let (cube, _) =
         super::cube_with_face_pcurves(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
     let mut ir = document();

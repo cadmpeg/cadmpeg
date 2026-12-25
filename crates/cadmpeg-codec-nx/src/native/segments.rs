@@ -452,9 +452,6 @@ fn terminal_feature_body_indices(
         }
     }
     for operand in operands {
-        // Offset-store operands use the operation-body namespace, even when
-        // their serialized index happens to equal a segment-body identity.
-        // Only the resolved segment-binding lane can consume a segment image.
         if operand.segment_body_bindings.is_empty()
             || !matches!(
                 operation_kinds.get(operand.operation_label.as_str()),
@@ -651,7 +648,6 @@ pub(super) fn segment_om_links(
     };
     let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
     let sections = container.om_sections()?;
-    // Last matching section wins, as in the original reverse lookup.
     let roles: BTreeMap<_, _> = sections
         .iter()
         .filter(|(candidate, _)| candidate.name == entry.name)
@@ -1495,8 +1491,6 @@ mod tests {
     #[test]
     fn feature_body_lineage_allows_a_writer_after_delete() {
         let label = |ordinal: u32, value| numbered_label(ordinal, value, u64::from(ordinal));
-        // Feature-history labels are newest-first within one section. The raw
-        // order places the later writer before the earlier delete.
         let labels = [label(0, "EXTRUDE"), label(1, "DELETE")];
         let references = [numbered_body_10_reference(0), numbered_body_10_reference(1)];
         let bindings = [binding(0, 10, 11)];
@@ -1513,8 +1507,6 @@ mod tests {
     #[test]
     fn feature_body_lineage_consumes_a_writer_before_a_delete_in_raw_order() {
         let label = |ordinal: u32, value| numbered_label(ordinal, value, u64::from(ordinal));
-        // The raw order is newest-first, so this encodes a writer followed by
-        // a delete in chronological history.
         let labels = [label(0, "DELETE"), label(1, "EXTRUDE")];
         let references = [numbered_body_10_reference(0), numbered_body_10_reference(1)];
         let bindings = [binding(0, 10, 11)];

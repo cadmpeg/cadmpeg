@@ -214,13 +214,7 @@ impl SurfaceClasses {
         }
         let last_first_use = first_use.values().copied().max()?;
         inline.retain(|(_, first, _)| *first < last_first_use);
-        // A class declared after the first use of every cell names none of
-        // them: each cell is first used after its class's declaration.
         declared.retain(|(_, first, _)| *first < last_first_use);
-        // Where the inline identities do not pair with the cells but the
-        // declared classes do, every declared class takes a cell: a class
-        // whose first identity the lane does not hold inline still takes the
-        // next cell in its turn.
         if inline.len() != cells.len() {
             if declared.len() != cells.len() {
                 return None;
@@ -667,9 +661,6 @@ impl SideGenerators {
         let Some(classes) = SurfaceClasses::of(lane, tags.get(&lane.id)) else {
             return;
         };
-        // Every identity of the extrusion needs a class: a side face of a
-        // cell left unclassified would be missing from the sides the join
-        // settles the first record by.
         let mut sides = BTreeSet::new();
         for identity in &lane.generated_surface_identities {
             if identity.feature_source_id.value() != source {

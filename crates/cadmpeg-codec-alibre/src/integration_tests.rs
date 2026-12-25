@@ -348,8 +348,6 @@ fn a_top_edge_fillet_is_a_torus_that_removes_its_corner_ring() {
     let body = measured_body(decode(CYLINDER_FILLET).ir());
     assert_eq!(kind_count(&body, SurfaceKind::Torus), 1);
     assert_eq!(face_total(&body), 4);
-    // Pappus: the removed section is the square of the fillet radius less the
-    // quarter disc, revolved about the axis at its centroid.
     let rf = FILLET_RADIUS;
     let section = rf * rf * (1.0 - PI / 4.0);
     let inward =
@@ -398,9 +396,6 @@ fn a_revolved_triangle_is_a_cone_frustum_ring() {
     assert_eq!(kind_count(&body, SurfaceKind::Cone), 1);
     assert_eq!(kind_count(&body, SurfaceKind::Cylinder), 1);
     assert_eq!(kind_count(&body, SurfaceKind::Plane), 1);
-    // Pappus on the right triangle with legs CONE_OUTER_RADIUS -
-    // CONE_INNER_RADIUS and CONE_HEIGHT, whose corners lie at the inner radius
-    // and the outer radius.
     let area = 0.5 * (CONE_OUTER_RADIUS - CONE_INNER_RADIUS) * CONE_HEIGHT;
     let centroid = (2.0 * CONE_INNER_RADIUS + CONE_OUTER_RADIUS) / 3.0;
     assert_volume(&body, 2.0 * PI * centroid * area);
@@ -625,7 +620,6 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
             let uv = pcurve_uv(EvaluationAdmission::Standard, &pcurve.geometry, t)
                 .unwrap()
                 .get();
-            // The stored end parameters pass the `u` domain by rounding.
             let across = uv.u.clamp(0.0, 1.0);
             let at = surface_point_solved(EvaluationAdmission::Standard, blend, across, uv.v)
                 .unwrap()
@@ -863,7 +857,6 @@ fn every_loft_edge_has_a_three_dimensional_carrier() {
     let result = decode(LOFT);
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.edges.len(), 12);
-    // Twelve edge curves and the two directrices of each ruled face.
     assert_eq!(geometry.curves.len(), 20);
     assert!(geometry
         .edges
@@ -1109,7 +1102,6 @@ fn an_unterminated_stream_chain_is_charged_as_noncanonical() {
 #[test]
 fn a_header_scale_other_than_the_centimetre_is_charged() {
     let patched = with_sab(BOX, |stream| {
-        // The first header double, tagged `0x06`, is the scale 10.0.
         let scale = position(stream, &[0x06, 0, 0, 0, 0, 0, 0, 0x24, 0x40]);
         stream[scale + 1..scale + 9].copy_from_slice(&1.0_f64.to_le_bytes());
     });
@@ -1120,8 +1112,6 @@ fn a_header_scale_other_than_the_centimetre_is_charged() {
 #[test]
 fn a_header_tolerance_that_is_not_positive_is_charged_and_left_at_its_default() {
     let patched = with_sab(BOX, |stream| {
-        // The header doubles are tagged `0x06`: the scale 10.0, then the
-        // resolved absolute tolerance, then the resolved normal tolerance.
         let scale = position(stream, &[0x06, 0, 0, 0, 0, 0, 0, 0x24, 0x40]);
         for at in [scale + 9, scale + 18] {
             stream[at + 1..at + 9].copy_from_slice(&0.0_f64.to_le_bytes());
@@ -1144,8 +1134,6 @@ fn a_header_tolerance_that_is_not_positive_is_charged_and_left_at_its_default() 
 
 #[test]
 fn a_stream_whose_geometry_classes_are_unknown_decodes_no_carriers() {
-    // The first use of each identifier loses its last letter to `z`: a class
-    // the decoder does not know, so no record becomes a face, surface, or point.
     let patched = with_sab(BOX, |stream| {
         for name in ["face", "plane", "point"] {
             let first_use = format!("{name}%");
@@ -1185,8 +1173,6 @@ fn face_surface_reference(stream: &[u8]) -> ShellFace {
     let records = sab::frame_solved(&ctx, stream, kernel.records_at, &kernel.header)
         .unwrap()
         .records;
-    // The shared entity fields hold the face's shell at 5 and its surface
-    // at 7 once the extended entity base is removed.
     let (face, surface) = records
         .iter()
         .filter(|record| record.head() == "face" && record.ref_at(5).is_some())
@@ -1206,8 +1192,6 @@ fn face_surface_reference(stream: &[u8]) -> ShellFace {
             .find(|record| i64::try_from(record.index) == Ok(index))
             .expect("a reference names a record")
     };
-    // A loop names its next loop at 3 and its first coedge at 4; a coedge
-    // names the next coedge of its ring at 3.
     let mut loops_and_coedges = Vec::new();
     let mut next_loop = face.ref_at(4);
     while let Some(lp) = next_loop {

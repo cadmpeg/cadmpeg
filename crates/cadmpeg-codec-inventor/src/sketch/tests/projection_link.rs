@@ -108,7 +108,6 @@ fn a_projection_link_whose_source_does_not_resolve_counts_the_loss() {
         let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
         assert_eq!(projected.unresolved_projection_sources, 1);
         assert!(projected.reads.projected_edges.is_empty());
-        // The decode report charges this count as the loss below.
         assert_eq!(
             crate::loss::InventorLossCode::SketchProjectionSourceUnresolved.code(),
             "sketch.projection-source-unresolved"

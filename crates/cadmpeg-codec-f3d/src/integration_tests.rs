@@ -616,11 +616,6 @@ fn container_only_pipeline_retains_native_sections_without_semantic_projection()
 
 #[test]
 fn a_version_only_manifest_drift_decodes_as_unverified_and_charges_the_recovery() {
-    // The archive differs from the known-version archive in the manifest
-    // version field alone, so the whole decode runs the same code the known
-    // version runs. What changes is the identity claim: the row is the
-    // recovery row, the admission names the strategy applied, and the report
-    // charges the dialect-unverified loss.
     let known = decode(f3d_with_smbh(&synthetic_geometry_smbh()));
     let drifted = decode(f3d_with_smbh_and_manifest_version(
         &synthetic_geometry_smbh(),
@@ -668,11 +663,6 @@ fn a_version_only_manifest_drift_decodes_as_unverified_and_charges_the_recovery(
         "a known version charges no recovery"
     );
 }
-
-// --------------------------------------------------------------------------
-// Resolution of a write request against the source and target-report honesty
-// on every write path.
-// --------------------------------------------------------------------------
 
 fn plan(
     result: &EditableDecodeResult,

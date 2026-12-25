@@ -96,7 +96,6 @@ impl Moves {
                         release(surface.id.as_str(), construction);
                     }
                 }
-                // The support that a parameter curve states is not written.
                 Err(_) if !of_faces.contains(&surface.id) => {}
                 Err(error) => return Err((surface.id.as_str().to_owned(), error)),
             }
@@ -186,7 +185,6 @@ pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Restated, 
     let (restated, released) = transforms
         .apply(&mut ir.geometry)
         .map_err(|(record, error)| {
-            // A copy of a record that bodies share is for one of them alone.
             let error = naming(&record, error);
             match placed_records(&ir.geometry, placement).get(record.as_str()) {
                 Some((_, body)) => naming(body.as_str(), error),
@@ -347,7 +345,6 @@ fn transform_curve(geometry: &mut CurveGeometry, transform: Transform) -> Result
         }
     }
     match geometry {
-        // The segments are curves of the body, which move themselves.
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. }) => {}
         CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed))
             if !matches!(

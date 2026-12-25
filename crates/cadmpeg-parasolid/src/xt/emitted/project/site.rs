@@ -734,8 +734,6 @@ pub(crate) fn restate_refined_chart_edges(
                         stated_range: Option<[f64; 2]>,
                         endpoint_positions: [Option<cadmpeg_ir::math::Point3>; 2]|
      -> Result<(Option<[f64; 2]>, f64), CodecError> {
-        // An edge without a range is closed: its one vertex is searched for
-        // from both ends of the chart, and the nearer foot counts.
         let mut ends = stated_range.unwrap_or(domain);
         let mut gaps = Vec::with_capacity(2);
         for (end, position) in ends.iter_mut().zip(endpoint_positions) {
@@ -758,8 +756,6 @@ pub(crate) fn restate_refined_chart_edges(
         let range = stated_range.map(|stated| if ends[0] < ends[1] { ends } else { stated });
         let mut gap = gap;
         if let Some(range) = range.filter(|range| *range != ends) {
-            // A re-read that would reverse the range keeps the stated one,
-            // and the gap is read at its ends.
             for (parameter, position) in range.into_iter().zip(endpoint_positions) {
                 let (Some(position), Some(point)) = (
                     position,
@@ -2026,8 +2022,6 @@ pub fn complete_blend_surface_caches(
     let mut issues = Vec::new();
     let mut solved = Vec::new();
     let mut recharted = std::collections::HashSet::new();
-    // A blend that rolls on another blend solves after it, so that its
-    // section solve reads the support's cache.
     let levels = blend_support_levels(brep);
     if levels.is_empty() {
         return Ok(BlendCaches::default());
@@ -2463,8 +2457,6 @@ where
                         None => key.add([0].into_iter())?,
                     }
                 }
-                // Only a stored line can infer its span from the two
-                // vertices. A procedural line requires a stated range.
                 let Some(carrier) = edge.curve() else {
                     key.add([0].into_iter())?;
                     continue;
@@ -2500,8 +2492,6 @@ where
         }
         Some(key)
     };
-    // Faces can share one blend surface. Its one cache has to cover all of
-    // them, so the solve is per surface.
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut group_of_surface = HashMap::default();
     for &position in positions {
@@ -2552,9 +2542,6 @@ where
             let mut vertices = Vec::new();
             let mut boundary = Vec::new();
             let mut edges_of_faces = HashSet::default();
-            // For each face, the points the kept cache must cover, which are
-            // its vertices and the samples of the edges that state their own
-            // span, and the miss that its edges' tolerances allow.
             let mut face_points = Vec::with_capacity(group.len());
             for &position in group {
                 let mut own_vertices = Vec::new();
@@ -2615,9 +2602,6 @@ where
                     .and_then(|&pos| surfaces[pos].geometry.solved())
                     .or_else(|| sweep_patches.get(surface))
             };
-            // A linear sweep that no FACE carries states no ruling extent of its
-            // own: the boundary of the blend FACE bounds it, one ball diameter
-            // past each end of the ruling.
             let mut boundary_points = vertices.clone();
             boundary_points.extend_from_slice(&boundary);
             let points = FacePoints {
@@ -2710,12 +2694,6 @@ where
             let (fitted, cache, spine) = if let Some(cache) = held {
                 (cache.fit_tolerance, cache, spine)
             } else {
-                // A blend the section solve leaves without a cache that holds
-                // takes the rolling-ball fit, which also rolls against a support
-                // blend; the section cache that misses a vertex is the fallback.
-                // A refined spine chart can end where no ball centre solves, or
-                // miss the face's vertices; the stored chart it replaced, in the
-                // same parameters, is then the second spine the ball rolls along.
                 let stored = blend
                     .spine()
                     .as_ref()
@@ -2729,8 +2707,6 @@ where
                         for blend in memo.borrow().values().flatten() {
                             blend.reset_seed();
                         }
-                        // A support pair that is not two solved surfaces rolls the
-                        // ball on the member the blend face meets.
                         sides[slot] = match support {
                             Some(support) => {
                                 match rolling.side(&support.surface, fit_spine, points, 0, &memo)? {
@@ -2798,8 +2774,6 @@ where
                                 sections: Box::new(sections),
                                 rolling: failure.to_string(),
                             };
-                            // Only a failure of the spine itself takes the
-                            // stored chart.
                             if !matches!(
                                 failure,
                                 super::super::blend_fit::FitFailure::SpineInterval
@@ -2877,7 +2851,6 @@ where
             std::sync::Arc::new(run()?)
         };
         let (cache, issues) = &*fit;
-        // A solve reused from an earlier state names that state's faces.
         let issues = issues
             .iter()
             .filter_map(|(member, issue)| {
@@ -3573,8 +3546,6 @@ impl<'a> RollingIndex<'a> {
                     }
                     if self.blends.contains_key(construction) {
                         key.add([1].into_iter())?;
-                        // `pair_support` picks a single adjacent member when
-                        // a zero-radius support blend is solved via adjacency.
                         let surface_edges = static_ctx.surface_edges(faces);
                         let face_edges =
                             face_edges_cache.get_or_insert_with(|| static_ctx.face_edges(face));
@@ -3729,7 +3700,6 @@ impl<'a> RollingIndex<'a> {
         let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
             return None;
         };
-        // A zero-radius pair selects a wedge or member by adjacency to other faces.
         if signed_radius.get() == 0.0 {
             if !allow_zero_radius_pair {
                 return None;
@@ -3740,8 +3710,6 @@ impl<'a> RollingIndex<'a> {
                 key.surface_geometry(second)?;
                 return Some(());
             }
-            // Match `RollingSides::candidates`: when a zero-radius support blend's
-            // supports are not both solved, both members supply sides directly.
             key.add([4].into_iter())?;
             for support in blend.supports() {
                 let Some(support) = support.as_ref() else {
@@ -3810,8 +3778,6 @@ impl<'a> RollingIndex<'a> {
                     construction,
                     cache,
                 } => {
-                    // A non-blend support supplies just its cache. A sweep
-                    // without one may depend on vertices of another face.
                     if !self.blends.contains_key(construction) {
                         match cache {
                             Some(cache) => {
@@ -3892,7 +3858,6 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
                         .map(Box::new)
                         .map(Side::Wedge));
                 }
-                // A support that is no such blend rolls the ball on its cache.
                 Ok(match self.blend(construction, points, depth + 1, memo)? {
                     Some(blend) => Some(Side::Blend(blend)),
                     None => self.index.cached.get(surface).map(Side::Surface),
@@ -4146,7 +4111,6 @@ pub fn derive_boundary_geometry(
     let brep = &mut *sink.brep;
     let annotations = &mut *sink.annotations;
     let mut out = DerivedBoundary::default();
-    // Full-turn phasing: carrier replacements and derived field annotations.
     let phased =
         super::phase_full_turn_edge_ranges(&brep.vertices, &brep.points, &brep.curves, &brep.edges);
     if !phased.moved.is_empty() {
@@ -4166,7 +4130,6 @@ pub fn derive_boundary_geometry(
             .map_err(CodecError::malformed)?;
     }
 
-    // Derived pcurve passes, in the host order.
     let lookup = super::BrepLookup::from_parts(
         &brep.faces,
         &brep.surfaces,
@@ -4731,8 +4694,6 @@ pub(super) fn align_periodic_loop_pcurves(
         &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     )|
      -> Result<Vec<(usize, [f64; 2])>, CodecError> {
-        // Each coedge's pcurve slot, whether it is a line, and its ends in
-        // the coedge's direction.
         let mut chain = Vec::new();
         for coedge in ring.coedges() {
             let Some(coedge) = coedges.get(coedge) else {
@@ -4980,7 +4941,6 @@ mod tests {
             key
         };
 
-        // Warm slot 1 (middle item) at step 0 so step 1 sees [miss, hit, miss].
         let warm_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let warm = solves.at_mark(&baseline, 10);
         let warm_state = warm.version().unwrap();
@@ -5006,7 +4966,6 @@ mod tests {
         let replay = solves.at_mark(&baseline, 20);
         let state = replay.version().unwrap();
 
-        // Chart lane: slot 0 (miss, charges 1) -> slot 1 (hit, charges 1) -> slot 2 (miss, refuses).
         let chart_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
         let chart_calls = Mutex::new(Vec::new());
         let Err(chart_err) =
@@ -5031,11 +4990,6 @@ mod tests {
         assert_eq!(chart_limit.operation, "chart-2");
         assert!(chart_calls.lock().unwrap().contains(&0));
 
-        // Slot 0 was committed to the memo and slot 1 remains a memo hit.
-        // Under parallel `fork_each`, slot 2 may speculatively draw a shared
-        // pool token before slot 1 (populating the memo or forcing slot 1's
-        // speculative fork to fall through `accept_trace`), while `commit_fork`
-        // still enforces exact serial charge and refusal order (`chart-2`).
         let check_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let slot0_calls = std::cell::Cell::new(0);
         state
@@ -5054,7 +5008,6 @@ mod tests {
             .unwrap();
         assert_eq!(slot1_calls.get(), 0);
 
-        // Face lane: slot 0 (miss, charges 1) -> slot 1 (hit, charges 1) -> slot 2 (miss, refuses).
         let face_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
         let face_calls = Mutex::new(Vec::new());
         let Err(face_err) = ordered_fits(&face_ctx, Some(&replay), &[0u64, 1, 2], |ctx, &slot| {

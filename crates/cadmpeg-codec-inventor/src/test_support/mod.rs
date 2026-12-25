@@ -213,7 +213,6 @@ pub(crate) fn read_entity(
 
 /// A service-policy context over no input that lives for the whole test.
 pub(crate) fn context() -> cadmpeg_core::decode::DecodeContext<'static> {
-    // The arena outlives every test context.
     let arena: &'static cadmpeg_core::decode::DecodeArena =
         Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
     cadmpeg_core::decode::DecodeContext::from_root_bytes(

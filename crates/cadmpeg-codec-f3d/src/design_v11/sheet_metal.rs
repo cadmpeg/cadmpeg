@@ -841,7 +841,6 @@ pub(super) fn edge_flange(
     let angle = stored.angle(source);
     let width = stored.width(&mut native_options, source);
     let height_datum = match stored.datum {
-        // The datum measures a distance. It has no typed form beside another height.
         Some(datum) if !matches!(height, Some(FlangeHeight::Distance(_))) => {
             let code = match datum {
                 DesignSheetMetalHeightDatum::InnerFaces => 1,
@@ -1022,7 +1021,6 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
     if shown.is_some() {
         source.mark("value.kind.value.form", Exactness::Derived);
     }
-    // A flat or open hem runs from the outer apex of its fold to its free end.
     let length_basis = Some(HemLengthBasis::OuterApex);
     let form = match form {
         DesignHemForm::Flat => HemForm::Flat {

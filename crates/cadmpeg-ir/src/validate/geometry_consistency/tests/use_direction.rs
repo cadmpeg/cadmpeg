@@ -39,7 +39,6 @@ fn a_stated_pcurve_interval_runs_in_the_direction_of_its_coedge() {
     assert_eq!(broken_rules(Sense::Forward, Some(back), false), [AGAINST]);
     for sense in [Sense::Forward, Sense::Reversed] {
         assert_eq!(broken_rules(sense, None, false), none);
-        // The ends of a closed edge do not tell its direction.
         let turn = [FRAC_PI_2, FRAC_PI_2 + TAU];
         assert_eq!(broken_rules(sense, Some(turn), true), none);
     }

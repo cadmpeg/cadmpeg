@@ -65,7 +65,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
         });
         ir.geometry.edges.push(closed_edge(&key, &key, &key));
     }
-    // Each face with its loops, each loop a ring of coedge uses.
     let mut faces: Vec<(String, Sense, Vec<Vec<Use>>)> = Vec::new();
     for at in 0..count {
         let next = (at + 1) % count;
@@ -75,8 +74,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
             continue;
         }
         if (za - zb).abs() <= f64::EPSILON {
-            // Outward normal (dz, -dr) of the counterclockwise polygon:
-            // `-z` where r grows, `+z` where it shrinks.
             let up = rb < ra;
             ir.geometry.surfaces.push(Surface {
                 id: id(SurfaceId::mint, "surface", &face),
@@ -155,7 +152,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
             faces.push((face, sense, vec![ring]));
         }
     }
-    // The plane coedge on a circle runs against the cylinder coedge on it.
     let mut uses = std::collections::HashMap::<String, Vec<(String, Sense)>>::new();
     for (face, _, loops) in &faces {
         for ring in loops {

@@ -261,8 +261,6 @@ fn drawn_sketch_on_face_binds_marker_entities_instead_of_support_face() {
     let result = decode(bytes);
     let design = &result.ir().design;
 
-    // Both Sketch1 and Sketch2 bind their drawn `sketch#markers:` geometry;
-    // the support-face sheet transmit in Sketch2 is not emitted as a sketch.
     assert_eq!(design.sketches.len(), 2);
     assert!(design
         .sketches

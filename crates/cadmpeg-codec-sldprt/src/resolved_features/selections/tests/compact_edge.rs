@@ -1013,8 +1013,6 @@ fn compact_reference_list_accepts_unframed_surface_cut_targets() {
     )
     .unwrap());
 
-    // SurfaceCut target vectors retain the same role byte with any lane-local
-    // low subtype.  The operation scanner must not require subtype zero.
     payload[4] = 0x7f;
     let lane = feature_lane("lane", payload.clone());
     let selections = operation_surface_selection_candidates(
@@ -1317,7 +1315,6 @@ fn an_edge_vector_that_a_face_of_the_blend_bounds_is_no_operand() {
         }
     };
     let face = |producer, local| vec![hop(0x8118, producer, local)];
-    // A blend with object id 90 over an extrusion with object id 20.
     let first = [face(90, 1), face(20, 3), face(20, 4), face(20, 5)];
     let second = [face(20, 3), face(90, 1), face(20, 4), face(20, 5)];
     let vertex_hop = [

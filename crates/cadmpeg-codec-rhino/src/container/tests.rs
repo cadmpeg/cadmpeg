@@ -316,8 +316,6 @@ fn archive_word_5_uses_the_four_byte_chunk_scan() {
 
 #[test]
 fn an_undeclared_archive_word_scans_and_reports_an_unverified_admission() {
-    // The residual row runs the chunked route, not a header-only stop: the
-    // scan reaches the tables without claiming a declared row was substituted.
     let archive = ArchiveVersion::from_word(100);
     let bytes = minimal_document(
         "100",
@@ -352,8 +350,6 @@ fn an_undeclared_archive_word_scans_and_reports_an_unverified_admission() {
 
 #[test]
 fn an_undeclared_word_over_broken_framing_fails_structurally() {
-    // The attempt is self-limiting: an undeclared word buys the chunked scan,
-    // not a recovery of bytes the scan cannot frame.
     let error = RhinoCodec
         .decode(&mut Cursor::new(header("100")), &DecodeOptions::default())
         .expect_err("a header with no chunk sequence cannot be framed");

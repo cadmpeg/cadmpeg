@@ -225,7 +225,6 @@ impl<'a> FeatureIndex<'a> {
                     if at_rank[rank] != Some(index) {
                         match thread_holders[index] {
                             Some(Rank::Unique(holder))
-                                // Other holders can reorder unrelated timeline members.
                                 if matches!(
                                     self.features[holder].definition.operation,
                                     FeatureOperation::Unresolved {

@@ -312,7 +312,6 @@ fn tessellation_owner_parallel_matches_serial() {
         parallel_ir.model.tessellations
     );
 
-    // Tight work cap: parallel fallback must match serial refusal/capped counts.
     let mut serial_capped_ir = build_ir();
     let mut parallel_capped_ir = build_ir();
     let mut serial_capped_losses = Vec::new();

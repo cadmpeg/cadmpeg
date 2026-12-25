@@ -28,8 +28,6 @@ pub struct BlendSupport {
 }
 
 /// One parameter station of a rolling-ball jet, with its complete value rows.
-// A source states raw values; `RollingBallJetStations` holds the admitted
-// station, whose scalars, vectors and points are checked.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -333,8 +331,6 @@ pub struct G2BlendFullSupport {
 }
 
 /// Full native G2 blend construction graph.
-// A source states raw values; a `G2BlendSurfacePayload` holds the admitted
-// construction, whose scalars and vectors are checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -408,9 +404,6 @@ pub struct RollingBallSideExtension<P = PcurveGeometry> {
 }
 
 /// One complete native rolling-ball support side.
-// A source states raw values; a blend construction holds the admitted side,
-// whose endpoints are `FiniteReal` values and whose location is a
-// `FinitePoint3`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(bound(
@@ -559,8 +552,6 @@ impl<T: JsonSchema> JsonSchema for RollingBallRadiusSelector<T> {
 }
 
 /// Complete byte-backed rolling-ball or three-surface blend context.
-// A source states raw values; a `BlendSurfacePayload` holds the admitted
-// construction, whose scalars, vectors and points are checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

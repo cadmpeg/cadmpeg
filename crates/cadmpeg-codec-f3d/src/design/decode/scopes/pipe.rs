@@ -246,7 +246,6 @@ pub(crate) fn bind_constructions(
         let Ok(frames) = scan_design_primary_frames(scan, &entry.name, &meta) else {
             continue;
         };
-        // A record repeated in the primary index has no unique frame.
         let mut indexed = HashMap::new();
         for frame in &frames {
             indexed
@@ -467,8 +466,6 @@ fn read_construction(
         {
             return None;
         }
-        // Exactly one marked reference between the prefix and the reference
-        // table names the point-data record.
         let after_prefix = usize::try_from(construction.opaque_post_operation_offset)
             .ok()?
             .checked_add(2)?;

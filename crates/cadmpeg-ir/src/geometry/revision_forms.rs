@@ -19,8 +19,6 @@ use std::num::NonZeroI64;
 /// integer, optional support bounds and reference-curve endpoints, a
 /// carrier-specific boolean run, and the shared tail enum, discontinuity
 /// arrays, tail boolean, and post-tail boolean run.
-// A source states raw scalars; a surface construction holds the admitted
-// form, whose scalars are `FiniteReal` values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(deny_unknown_fields)]
 #[serde(bound(
@@ -731,8 +729,6 @@ impl TryFrom<RevisionCompoundLoftConstructionWire> for RevisionCompoundLoftConst
 
 /// Trailing parameter bounds of a revision compound loft.
 /// Both bounds select a trailing curve; all other forms contain no curve.
-// A source states raw bounds; a `RevisionCompoundLoftConstruction` holds the
-// admitted tail, whose bounds are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,

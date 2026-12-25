@@ -379,7 +379,6 @@ impl From<DesignRecipeGroupIndex> for u32 {
 
 /// One selected flange edge and its aggregate operand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Field names are the native record serialized keys.
 pub(crate) struct DesignEdgeFlangeEdge {
     pub(crate) wrapper: u32,
     pub(crate) group_record_index: DesignRecipeGroupIndex,

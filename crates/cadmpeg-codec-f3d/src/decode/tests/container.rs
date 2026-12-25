@@ -68,7 +68,6 @@ fn brep_less_part_reports_an_absent_stream_not_a_failed_decode() {
         "no ASM BREP stream (.smb/.smbh) was found in the container"
     );
 
-    // The decode ran; advising the reader to run it is container-only advice.
     assert!(
         !decoded
             .report()
@@ -196,7 +195,6 @@ fn a_text_carrier_with_geometry_decodes_through_the_shared_brep_path() {
         panic!("sphere carrier expected, got {:?}", surface.geometry);
     };
     let radius = sphere_surface.radius().get();
-    // 25 stream units at scale 1 (millimetres per unit) are 25 mm.
     assert!((radius - 25.0).abs() < 1.0e-9);
 }
 
@@ -488,28 +486,22 @@ fn a_zero_pair_body_map_classifies_the_blob_it_names_and_selects_no_body() {
     let unclassified = "do not classify every binary BREP entry exactly once";
     let other: &[u8] = &[0; 16];
 
-    // The archive holds the named blob: the carrier classifies it.
     assert_eq!(
         selected(&blobs, "BREP.other.smbh", &[("BREP.other.smbh", other)]),
         model_only
     );
-    // The archive holds no blob of that basename.
     assert_eq!(selected(&blobs, "BREP.other.smbh", &[]), model_only);
-    // The carrier names the blob a populated map names.
     assert_eq!(selected(&blobs, "BREP.model.smbh", &[]), model_only);
-    // A blob no carrier names stays unclassified.
     assert!(
         selected(&blobs, "BREP.other.smbh", &[("BREP.third.smbh", other)])
             .unwrap_err()
             .contains(unclassified)
     );
-    // A zero-pair carrier names a `.smbh` basename: a `.smb` name is no carrier.
     assert!(
         selected(&blobs, "BREP.other.smb", &[("BREP.other.smb", other)])
             .unwrap_err()
             .contains(unclassified)
     );
-    // Zero-pair carriers alone state no map: every archive blob is a model blob.
     assert_eq!(
         selected(&[], "BREP.other.smbh", &[("BREP.other.smbh", other)]),
         Ok((vec!["BREP.other.smbh".to_string()], false))
@@ -685,8 +677,6 @@ fn the_file_definition_is_the_root_occurrence_prototype_or_the_one_unplaced_defi
         super::super::file_definition(model).map(|id| id.as_str().to_owned())
     };
 
-    // The decoder's expanded tree: the file root lists the top level, and a
-    // definition the occurrences its placement holds.
     let place = |model: &mut cadmpeg_ir::document::Model, parents: &[(&str, Option<&str>)]| {
         model
             .product_definitions

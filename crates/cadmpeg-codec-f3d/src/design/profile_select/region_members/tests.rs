@@ -298,9 +298,6 @@ fn a_unique_joining_line_is_not_a_bridge() {
 
 #[test]
 fn a_region_refused_only_by_an_assumption_gate_is_not_bridged() {
-    // The listed rectangle closes a region only when the island absence of an
-    // ellipse that crosses its side is assumed. An arc outside the rectangle
-    // joins two of its corners and leaves it closed.
     let id = rounded_id();
     let mut entities = vec![
         line(&id, 1, (0., 0.), (2., 0.)),

@@ -177,7 +177,6 @@ fn copies() -> Vec<FeatureInputGeneratedSurfaceIdentity> {
 #[test]
 fn copy_identities_name_the_seeds_of_linear_and_mirror_patterns() {
     let mut copies = copies();
-    // The last component of the copy of source 7 names another face.
     copies[4].local_identity = 4;
     for class in ["moLPattern_c", "moMirrorPattern_c"] {
         let mut part = Part::new(class);
@@ -350,8 +349,6 @@ fn a_declared_reference_anchors_the_flag_word() {
         .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
         .directions();
     assert_eq!(directions, [lined(UnitVector3::X_AXIS, Some(true))]);
-    // Where no flag word precedes the declaration, the sense stays unread,
-    // though the interval holds a reference head.
     let directions = Part::new("moLPattern_c")
         .at(260, &declared_head(1, 1))
         .declared(270)

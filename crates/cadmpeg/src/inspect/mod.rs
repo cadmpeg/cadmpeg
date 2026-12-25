@@ -766,8 +766,6 @@ fn structure(args: &StructArgs) -> Result<()> {
         );
     }
     let bytes = read_window(file_path, args.offset, span - args.offset)?;
-    // `fields()` yields exactly the named fields, so a layout that names none
-    // prints no field line. Zero is the identity of a maximum over lengths.
     let name_width = layout.names().map(str::len).fold(0, usize::max);
     for (index, record) in layout.split(&bytes).enumerate() {
         let base = args.offset + cadmpeg_core::decode::u64_from_index(index) * record_size;

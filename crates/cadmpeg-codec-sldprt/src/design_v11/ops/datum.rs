@@ -384,8 +384,6 @@ fn offset_plane(
     offset: &Offset,
     read: &Read<'_>,
 ) -> Construction<kinds::Plane> {
-    // A configuration has the document's reference where it stores none of
-    // its own, or the frame of that plane.
     let document = read
         .document
         .offsets
@@ -613,7 +611,6 @@ mod tests {
             (vec![Some(plane(1.0))], placed, Support::Contradicted),
             (vec![Some(side)], placed, Support::Contradicted),
             (vec![None], placed, Support::Contradicted),
-            // A face that the solid holds and a plane that is unread confirm nothing.
             (vec![Some(plane(0.0))], None, Support::Contradicted),
             (Vec::new(), placed, Support::Absent),
             (Vec::new(), None, Support::Absent),

@@ -23,8 +23,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Mutually exclusive legacy and revision-gated exact-spline layouts.
-// A source states raw scalars; an `ExactSurfacePayload` holds the admitted
-// spline, whose scalars are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -597,8 +595,6 @@ pub(super) fn set_variable_blend_cache(
 }
 
 /// Subtype-specific tail of a native taper spline surface.
-// A source states raw values; a `TaperSurfaceConstruction` holds the admitted
-// tail, whose scalars and draft vector are checked.
 #[derive(
     Debug,
     Clone,

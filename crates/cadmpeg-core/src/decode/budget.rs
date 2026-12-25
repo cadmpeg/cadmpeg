@@ -1216,7 +1216,6 @@ mod tests {
 
     #[test]
     fn work_budget_debit_fast_path_matches_general_chain() {
-        // Depth 0: standalone budget.
         let root = WorkBudget::new(5);
         assert!(root.charge_by(3));
         assert_eq!(root.remaining(), 2);
@@ -1224,7 +1223,6 @@ mod tests {
         assert!(root.exhausted());
         assert!(!root.charge());
 
-        // Depth 1: child charging parent, including parent exhaustion without exhausting parent.
         let parent = WorkBudget::new(5);
         let child_a = parent.charging_slice(10);
         let child_b = parent.charging_slice(4);
@@ -1241,7 +1239,6 @@ mod tests {
         assert!(!parent.charge());
         assert!(!child_a.charge());
 
-        // Depth 2: grandchild falls back to debit_slow and charges all ancestors.
         let root2 = WorkBudget::new(7);
         let mid2 = root2.charging_slice(6);
         let leaf2 = mid2.charging_slice(5);
@@ -1254,7 +1251,6 @@ mod tests {
         assert!(!mid2.exhausted());
         assert!(!root2.exhausted());
 
-        // Pool-backed chain: pool cap applies across siblings and depth >= 1.
         let pool = Arc::new(AtomicWorkPool::new(4, 2));
         let pooled = WorkBudget::drawing_from(&pool, 10);
         let pooled_child = pooled.charging_slice(10);

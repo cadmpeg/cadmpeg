@@ -411,7 +411,6 @@ fn a_flip_word_of_zero_is_a_flipped_dimension_and_the_reading_is_named() {
         let mut angle = mate(Class::New("moMatePlanarAngleDim_c"), "Angle1", 32);
         angle.value = Some(std::f64::consts::FRAC_PI_6);
         angle.tail = angle_tail(u32::from(word));
-        // A record ends where the next record starts.
         let mates = read(&list(2, &[distance, angle]));
         assert_eq!(mates.unread, Vec::<String>::new());
         assert_eq!(mates.records[0].dimension_flip, Some(flip));
@@ -452,7 +451,6 @@ fn a_record_without_the_operand_head_keeps_its_name_and_components() {
         1,
         &[mate(Class::New("moMateCoincident"), "Coincident1", 30)],
     );
-    // The marker of the operand-list head.
     let marker = bytes
         .windows(9)
         .position(|window| window == [1, 0, 1, 0, 0, 2, 0, 0, 0])

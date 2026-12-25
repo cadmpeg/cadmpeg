@@ -318,7 +318,6 @@ fn type228_implementor_forms_are_admitted_from_iges_5_0_onward() {
 #[test]
 fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
     let cases = [
-        // V5.0 ECO-created entity additions.
         (306, 0, true),
         (141, 0, true),
         (143, 0, true),
@@ -328,7 +327,6 @@ fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
         (316, 0, true),
         (180, 0, true),
         (184, 0, true),
-        // V5.0 ECO-created form additions.
         (214, 12, true),
         (216, 1, true),
         (216, 2, true),
@@ -347,7 +345,6 @@ fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
         (322, 2, true),
         (422, 0, true),
         (422, 1, true),
-        // B-rep and its analytic carriers were held for IGES 5.1.
         (123, 0, false),
         (186, 0, false),
         (190, 0, false),
@@ -356,7 +353,6 @@ fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
         (514, 1, false),
         (180, 1, false),
         (184, 1, false),
-        // Later gray-page and post-5.0 forms remain outside the profile.
         (402, 6, false),
         (402, 8, false),
         (402, 10, false),

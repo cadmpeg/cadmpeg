@@ -344,10 +344,6 @@ impl<'a> ModelTables<'a> {
         let pad = 0.25 * (high - low) + 1.0e-3 * radius;
         let mut heights = [low - pad, high + pad];
         if slope != 0.0 {
-            // The apex is where the section radius vanishes. A band end
-            // stops halfway from its face to it; a face that reaches the
-            // apex ends its band at the apex, and a face with vertices on
-            // both sides of it crosses it, which the net refuses.
             let apex = -radius / slope;
             if apex > high + APEX_HEIGHT_ROUNDING {
                 heights[1] = (high + pad).min(high + 0.5 * (apex - high));
@@ -1533,7 +1529,6 @@ fn encloses_no_area(tables: &ModelTables<'_>, face: &Face) -> bool {
         else {
             return false;
         };
-        // Each use states the interval in its own direction.
         if first_use.parameter_range
             != second_use
                 .parameter_range
@@ -2057,8 +2052,6 @@ fn emit_pcurve_with<'a, S: EmitStore<'a>>(
     if s.surface_is_fitted_helix(surface_id) {
         return None;
     }
-    // The net that writes an elliptical cone exactly states its own u
-    // parameter, not the stored section angle, so its pcurves are left out.
     if s.surface_is_elliptical_cone_net(surface_id) {
         return None;
     }
@@ -2187,9 +2180,6 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                 return None;
             }
             let reference = reference?;
-            // An offset and a replica take the chart and the normal of the
-            // surface they are written over. The parameters of a subset run as
-            // those of its record do.
             let written_over = match definition {
                 ProceduralSurfaceDefinition::Replica { source, .. } => Some(source),
                 _ => definition.uniform_offset().map(|(support, _)| support),
@@ -2241,8 +2231,6 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                             extent.and_then(|extent| geometry::elliptical_cone_net(cone, &extent));
                     }
                     Err(limit) => {
-                        // A refused evaluation propagates the limit; the cone
-                        // is not reduced to a circular carrier for it.
                         s.record_surface_error(limit.into());
                         return None;
                     }

@@ -215,7 +215,6 @@ pub(super) fn project(
         for name in values.parameters.keys() {
             let parameter = entries.owned(&feature.id, name.as_str());
             if parameter.is_some_and(|id| span_parameters.contains(id) || ruled.contains(id)) {
-                // The span of the revolve or the sheet-metal rule states this value.
                 continue;
             }
             let option = parameter

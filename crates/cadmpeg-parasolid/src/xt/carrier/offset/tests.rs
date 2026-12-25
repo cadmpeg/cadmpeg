@@ -470,8 +470,6 @@ fn offset_inverse_continues_past_a_linear_support_boundary() {
         .expect("evaluation stays within session limits")
         .is_some());
 
-        // Move the support to Z=-1 so its unit offset lies at Z=0. A small
-        // off-surface residual is then representable without adding it to 1.
         let mut near_zero = ir.clone();
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support)) =
             &mut near_zero.geometry.surfaces[0].geometry
@@ -694,7 +692,6 @@ fn refine_across_the_overflowing_step(ir: &CadIr, offset: &SurfaceId) -> Option<
 
 #[test]
 fn the_offset_refinement_halves_a_step_whose_offset_point_overflows() {
-    // The support point stays finite; its offset leaves the finite range.
     let (ir, offset) = offset_cylinder_model(1.701e308, None, 5.0e306, 5.0e306);
     let refined =
         refine_across_the_overflowing_step(&ir, &offset).expect("the halved step converges");
@@ -703,7 +700,6 @@ fn the_offset_refinement_halves_a_step_whose_offset_point_overflows() {
 
 #[test]
 fn the_offset_refinement_halves_a_step_whose_placed_support_point_overflows() {
-    // The placed support point itself leaves the finite range.
     let (ir, offset) = offset_cylinder_model(0.0, Some(1.701e308), 1.0e307 - 1.0e290, 1.0e290);
     let refined =
         refine_across_the_overflowing_step(&ir, &offset).expect("the halved step converges");
@@ -801,9 +797,6 @@ fn an_offset_distance_follows_the_sense_oriented_serialized_normal() {
     let (mut ir, _, spun_id) = axis_revolution_on(line);
     assert_eq!(super::offset_distance_factor(&ir, &spun_id, false), -1.0);
     assert_eq!(super::offset_distance_factor(&ir, &spun_id, true), 1.0);
-    // `P(u, v) = (10 cos v, 10 sin v, u)` states `∂P/∂u × ∂P/∂v =
-    // (-10 cos v, -10 sin v, 0)`: a serialized offset of 1 mm over a forward
-    // SPUN_SURF moves the point at `v = 0`, `u = 2` towards the axis.
     let distance = super::offset_distance_factor(&ir, &spun_id, false);
     let (_, inner_id) = push_offset(&mut ir, spun_id, distance);
     assert_eq!(super::offset_distance_factor(&ir, &inner_id, false), -1.0);
@@ -871,8 +864,6 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
         )
     );
     let map = maps.get(&ir, &geometry).expect("an offset of a cylinder");
-    // Serialized cylinder parameters are the angle and the axial length in
-    // metres; the lane crosses the seam between its first two samples.
     let lane = [[TAU - 0.02, 0.001], [0.03, 0.002], [0.08, 0.003]]
         .map(|pair| cadmpeg_ir::units::FiniteVector::new(pair).expect("finite"));
     let side = super::intersection_side(
@@ -985,8 +976,6 @@ fn periodic_prism(u_knots: Vec<f64>) -> NurbsSurface {
 
 #[test]
 fn a_derived_lane_on_a_periodic_b_surface_continues_across_its_knot_domain_end() {
-    // Degree-1 U knots `0 0 1 2 3 4 4` over five poles: the active knot
-    // domain is [0, 4], so the U period is 4.
     let nurbs = periodic_prism(vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0]);
     let surface = SurfaceId::mint("test:model:surface#periodic-nurbs").expect("identity");
     let mut ir = CadIr::empty();

@@ -37,7 +37,6 @@ const VALUE_TOLERANCE: f64 = 1.0e-12;
 const FACE: &str = "inventor:brep:entity#10";
 const OTHER_FACE: &str = "inventor:brep:entity#11";
 
-// Record ordinals of the dimension fixture.
 const PLANE_AT: u32 = 1;
 const LAYOUT_AT: u32 = 2;
 const VALUE_AT: u32 = 3;
@@ -855,7 +854,6 @@ fn fit_classes_split_letters_and_grade() {
     assert!(fit("g6", "").is_none());
 }
 
-// Record ordinals of the frame fixture.
 const FRAME_OWNER_AT: u32 = 30;
 const ROW_AT: u32 = 31;
 const MAGNITUDE_AT: u32 = 32;
@@ -1269,9 +1267,6 @@ fn plain_hole_note_transfers_its_diameter_deviations() {
 
 #[test]
 fn hole_parameters_are_the_references_before_the_plain_flags() {
-    // A float 0.533 and four floats -1.0: read from the last byte of the
-    // first float, the u32 values are qualified references to records 62 and
-    // 190.
     let mut between = Vec::new();
     between.extend(0x3f08_8ce7_u32.to_le_bytes());
     for _ in 0..4 {

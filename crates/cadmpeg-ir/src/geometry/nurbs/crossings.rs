@@ -186,8 +186,6 @@ impl PlanarSpans {
                 .map(|at| {
                     let [first, middle, last] =
                         [at, at + 0.5, at + 1.0].map(|at| point_at(from + at * step));
-                    // The tangents at the ends meet at the middle pole, on the
-                    // way from the center through the middle of the piece.
                     let pole = [
                         middle.u - center.u + center.u * weight,
                         middle.v - center.v + center.v * weight,
@@ -293,7 +291,6 @@ impl PlanarSpans {
             .collect::<Vec<_>>();
         let mut turned = 0.0;
         while let Some((piece, depth)) = open.pop() {
-            // From outside the hull a piece turns by less than half a turn.
             if depth == MAX_TURN_DEPTH || !point_in_box(at, piece.bounds, 0.0) {
                 let (first, last) = piece.chord;
                 let (first, last) = (
@@ -371,7 +368,6 @@ impl PlanarSpans {
             .flat_map(|p| [p.u.abs(), p.v.abs()])
             .fold(1.0_f64, f64::max);
         if !speed.is_finite() || speed <= MIN_TANGENT_SPEED_FACTOR * scale {
-            // Fallback when first derivative vanishes at a clamped endpoint leg.
             let mut pts = Vec::with_capacity(oriented.len());
             for c in oriented.drain(..) {
                 pts.push(projected(c)?);
@@ -485,8 +481,6 @@ impl PlanarSpans {
         for parameter in parameters {
             let point = self.point_at(parameter);
             if let Some(&(last, before)) = kept.last() {
-                // The two ends of a closed curve are one point, but the curve
-                // between them leaves it.
                 if near(before, point) && near(before, self.point_at(0.5 * (last + parameter))) {
                     if parameter == r_hi && kept.len() > 1 {
                         kept.pop();
@@ -904,7 +898,6 @@ fn nearest_fractions(left: (Point2, Point2), right: (Point2, Point2)) -> ([f64; 
     let (along, across) = (to(left.0, left.1), to(right.0, right.1));
     let between = to(left.0, right.0);
     let turn = cross(along, across);
-    // Rounding alone can cross two chords of one line, but not at one point.
     let met = [across, along].map(|chord| cross(between, chord) / turn);
     let crossed = met.iter().all(|at| (0.0..=1.0).contains(at));
     [

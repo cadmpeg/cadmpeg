@@ -55,15 +55,12 @@ pub(crate) fn f3d_with_flange_wall(smbh: &[u8], wall: Wall) -> Vec<u8> {
     let mut body = vec![0; 9];
     body.push(1);
     body.extend_from_slice(&[0; 64]);
-    // Bend position 3, one edge without a wrapper, null settings, height datum
-    // 2, and a null angle owner.
     body.extend_from_slice(&3_u32.to_le_bytes());
     body.extend_from_slice(&1_u32.to_le_bytes());
     body.extend_from_slice(&[0; 2]);
     body.extend_from_slice(&2_u32.to_le_bytes());
     body.push(0);
     nullable(&mut body, Some(HEIGHT_OWNER));
-    // Side code 4, the flip, ten zero bytes, the scalar and its code 2.
     body.extend_from_slice(&4_u32.to_le_bytes());
     body.push(u8::from(wall.flipped));
     body.extend_from_slice(&[0; 10]);
@@ -72,8 +69,6 @@ pub(crate) fn f3d_with_flange_wall(smbh: &[u8], wall: Wall) -> Vec<u8> {
     body.extend_from_slice(&[0; 4]);
     nullable(&mut body, offset_owner);
     nullable(&mut body, target_group);
-    // One null result, the separator, a null aggregate group, and one null
-    // edge group.
     body.extend_from_slice(&1_u32.to_le_bytes());
     body.push(0);
     body.extend_from_slice(&0_u32.to_le_bytes());

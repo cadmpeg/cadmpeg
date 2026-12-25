@@ -695,7 +695,6 @@ Co
 
 #[test]
 fn an_edge_of_three_faces_holds_every_use_in_one_radial_ring() {
-    // Three triangles about the edge from the origin to (0, 0, 1).
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -749,7 +748,6 @@ Sh 1001000 +4 0 +3 0 +2 0 *
                 .expect("a radial ring names a stated coedge")
         })
         .collect();
-    // Each wire lists the shared edge first.
     assert_eq!(next, [3, 1, 2, 6, 4, 5, 0, 7, 8]);
     let errors = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
@@ -1328,7 +1326,6 @@ Sh 1001000 +2 0 *
 
 #[test]
 fn names_the_wire_of_a_planar_face_that_bounds_nothing() {
-    // The face's one wire holds its edge as an internal use.
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -1524,7 +1521,6 @@ Co 1001000 +2 1 +2 3 *
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
-        // Two uses of a solid whose one shell is open: a sheet.
         cadmpeg_ir::topology::BodyKind::Sheet
     );
     assert_eq!(
@@ -1535,7 +1531,6 @@ Co 1001000 +2 1 +2 3 *
             .count(),
         2
     );
-    // OCCT's closed flag does not close a shell whose edges are used once.
     let flagged = String::from_utf8_lossy(brep).replacen("Sh 1001000", "Sh 1001100", 1);
     let flagged = archive_entries(&[
         ("Document.xml", document.as_bytes()),

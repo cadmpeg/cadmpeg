@@ -287,7 +287,6 @@ pub fn drop_unused_carriers(
     let mut keep = ctx.alloc_filled(total, true, "carriers in use")?;
     let mut dropped = Vec::new();
     {
-        // A slot is the position of a carrier in this list.
         let carriers = || {
             (geometry.surfaces.iter().map(Carrier::Surface))
                 .chain(geometry.curves.iter().map(Carrier::Curve))
@@ -309,7 +308,6 @@ pub fn drop_unused_carriers(
             .enumerate()
             .map(|(slot, carrier)| (carrier.id().as_str(), slot))
             .collect();
-        // Slot `n` references `targets[ends[n - 1]..ends[n]]`.
         let mut targets: Vec<usize> = Vec::new();
         let mut ends: Vec<usize> = Vec::with_capacity(total);
         for carrier in carriers() {

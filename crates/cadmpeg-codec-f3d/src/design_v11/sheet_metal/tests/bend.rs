@@ -225,7 +225,6 @@ fn each_angle_of_a_two_line_bend_stands_with_its_line() {
         assert_eq!(listed_angles(&assumed), listed_angles(&stated));
     }
 
-    // The table gives no angle to the first line.
     let references = [110, 111, 200, 203, 300, 103, 205, 305];
     let linked = two_line_bend(&references, owners, agreeing);
     assert!(linked.complete());

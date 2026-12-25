@@ -1150,9 +1150,6 @@ pub(crate) fn project_assembly_joints_with_paths(
                 if motion.is_some_and(conflicting_rotation_limits) {
                     native_angular_limits += 1;
                 }
-                // A scope with an additional-owner run (versions 4 and 5) whose
-                // joint record has no decoded motion projects with the fixed
-                // fallback; say so even when it has no additional owners.
                 if motion.is_none()
                     && scope
                         .assembly_alignment()
@@ -1183,8 +1180,6 @@ pub(crate) fn project_assembly_joints_with_paths(
                 let members =
                     rigid_group_member_joints(scope, stream, &occurrences, scopes, inserts, paths);
                 let activation = assemble_joint_activation(scope, motion);
-                // A feature that its scope or its configuration states as
-                // suppressed is not assumed active.
                 if activation.is_none()
                     && scope.stated_suppression().or(scope.configured_suppression) != Some(true)
                 {
@@ -1441,8 +1436,6 @@ fn project_assembly_joint(
         return if rigid_as_built_scope(scope) {
             Err(unresolved_rigid_group())
         } else if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble {
-            // A joint scope whose tail grammar does not read is a lost joint,
-            // not an unrelated scope.
             Err(CodecError::NotImplemented(
                 "Assemble scope tail is unresolved".into(),
             ))
@@ -1463,7 +1456,6 @@ fn project_assembly_joint(
             "As-built joint motion is unresolved".into(),
         ));
     }
-    // A rigid group's joint record has a motion record with no freedom entry.
     if rigid_as_built_scope(scope) && motion.is_some_and(|motion| !motion.freedoms.is_empty()) {
         return Err(CodecError::NotImplemented(
             "rigid group joint record states a freedom".into(),
@@ -2603,7 +2595,6 @@ mod tests {
             projection.losses[0].code,
             crate::loss::F3dLossCode::AssemblyRootPathIdentitiesNative.kind()
         );
-        // The body context of a component of the same stream names it.
         let component = |stream: &str, uuid: &str| {
             let mut space = crate::design::test_support::component_naming_space(6, uuid);
             space.id = format!("{stream}:component-naming-space#6");
@@ -2646,7 +2637,6 @@ mod tests {
             );
         }
 
-        // Occurrence identity pairs keep the joint and say it with a loss.
         let projection = super::project_assembly_joints(&scopes(true, true), &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 1);
         assert_eq!(
@@ -2661,7 +2651,6 @@ mod tests {
             ]
         );
 
-        // A stored frame sense is the neutral joint's frame sense.
         let mut sensed = scopes(true, false);
         sensed[0]
             .try_edit(|draft| {
@@ -2682,8 +2671,6 @@ mod tests {
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
 
-        // A rigid group's members after its first two each tie to its first
-        // member, and every joint names the group's scope.
         let member =
             |qualifier| crate::records::feature::assembly::DesignQualifiedAssemblyOperand {
                 frame: DesignAssemblyOperandFrame {
@@ -2726,7 +2713,6 @@ mod tests {
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
 
-        // The pairs loss counts each projected joint whose paths carry pairs.
         let projection =
             super::project_assembly_joints(&grouped(true, vec![third()]), &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 2);
@@ -2744,8 +2730,6 @@ mod tests {
         );
         assert!(activation.message.starts_with("2 projected"));
 
-        // A member whose operand does not project is counted on its own, and
-        // the group's other joints still project.
         let unresolved = member(DesignAssemblyOperandQualifier::JointOrigin {
             scope_record_index: 99,
             class_tag: "300".to_owned().try_into().unwrap(),
@@ -2794,8 +2778,6 @@ mod tests {
             })
             .unwrap();
         assert!(super::rigid_as_built_scope(&null_group[0]));
-        // The kind code of a joint record tells a pair, and a larger scope is a
-        // group.
         for (code, version, group, pair) in [
             (
                 None,
@@ -2860,7 +2842,6 @@ mod tests {
             assert!(super::joint_code_holds(&scope), "{code:?}");
             assert_eq!(kind(&scope), Some(pair), "{code:?} {version}");
         }
-        // The kind code belongs to the rigid-group layout.
         let mut assemble = group[0].clone();
         assert!(super::joint_code_holds(&assemble));
         assemble.assembly_alignment_mut().unwrap().joint_code =
@@ -2982,7 +2963,6 @@ mod tests {
         assert_eq!(projection.joints.len(), 3);
         assert!(matches!(projection.losses.as_slice(), [loss] if loss.code == unstated));
 
-        // The class tag alone admits no external path and no untyped arity.
         assert!(path(11, false).is_err());
     }
 
@@ -3010,7 +2990,6 @@ mod tests {
             );
             scopes.push(scope);
         }
-        // The second connector sits 1 cm up its operand's own z axis.
         let frames = [1, 2].map(|index| {
             let mut rows = cadmpeg_ir::transform::Transform::identity().rows();
             rows[2][3] = if index == 2 { 1.0 } else { 0.0 };
@@ -3029,7 +3008,6 @@ mod tests {
                     },
                 },
             );
-        // The joint record is 9; its Assemble scope is 10.
         let assemble = |angle| {
             let mut scope = DesignParameterScope::empty(
                 "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -3100,7 +3078,6 @@ mod tests {
 
         let rigid = project(&[]);
         assert_eq!(kind(&rigid), JointMotion::Rigid);
-        // Connector frames stay in their operand's own space, in millimetres.
         let [first, second] = rigid.joints[0]
             .connectors
             .each_ref()
@@ -3131,7 +3108,6 @@ mod tests {
             );
             let projected = project(&[zero_lane]);
             assert_eq!(kind(&projected), expected);
-            // The connector frames stay as stored for a motion on another axis.
             for (connector, stored) in projected.joints[0]
                 .connectors
                 .iter()
@@ -3180,7 +3156,6 @@ mod tests {
                 let mut projection = project(std::slice::from_ref(&stated));
                 crate::test_support::loss_codes(&projection.take_losses(depth))
             };
-            // From the design depth, the joint feature states or charges them.
             assert!(at(DecodeDepth::Design).is_empty());
             at(DecodeDepth::Geometry)
         };
@@ -3196,8 +3171,6 @@ mod tests {
             );
         }
 
-        // Below the design depth, where no joint feature states it, an enabled
-        // rest is charged; a rest value without the flag is not reported.
         let resting = |flag: u8| {
             let mut resting = motion(&[1], [1, 1]);
             if let Some(lanes) = resting.limits.as_mut() {
@@ -3220,7 +3193,6 @@ mod tests {
         assert!(at(resting(1), DecodeDepth::Design).is_empty());
         assert!(at(resting(0), DecodeDepth::Geometry).is_empty());
 
-        // A slider keeps the angle that its scope states.
         let mut angled = scopes.clone();
         angled[2] = assemble(0.25);
         let inserts = crate::design::components::ComponentInserts::default();
@@ -3231,8 +3203,6 @@ mod tests {
         assert!((angle - 0.25).abs() < f64::EPSILON);
         assert!(at(angled, DecodeDepth::Geometry).is_empty());
 
-        // A rigid group is fixed: one whose joint record states a freedom is
-        // left unprojected.
         let rigid_scopes = {
             let mut rigid_scopes = scopes.clone();
             let group = rigid_scopes.last_mut().unwrap();
@@ -3294,7 +3264,6 @@ mod tests {
             [crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()]
         );
 
-        // Limit flags do not change the kind.
         for (codes, flags, expected) in [
             (&[0][..], [0, 0], revolute(FrameAxis::X)),
             (&[2][..], [1, 0], revolute(FrameAxis::Z)),
@@ -3313,8 +3282,6 @@ mod tests {
             assert!(at(projection, DecodeDepth::Geometry).is_empty());
         }
 
-        // Two translations are no joint kind, and a malformed lane can hide a
-        // freedom.
         let undecoded = crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind();
         for unmapped in [
             motion(&[6, 7], [0, 0]),

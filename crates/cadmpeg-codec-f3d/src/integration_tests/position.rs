@@ -104,10 +104,8 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
     let assumed = PositionFrameAssumed.kind();
     let cases: [(u32, u32, Change, bool, Option<_>); 11] = [
         (6, 4, |_, _| {}, true, None),
-        // Another class version has no known layout.
         (3, 4, |_, _| {}, true, Some(&unparsed)),
         (7, 4, |_, _| {}, true, Some(&unparsed)),
-        // A set flag adds one zero word.
         (
             6,
             4,
@@ -118,7 +116,6 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
             true,
             None,
         ),
-        // Without its reference count, the record has no scope.
         (
             6,
             4,
@@ -126,7 +123,6 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
             false,
             Some(&unparsed),
         ),
-        // A scope can have an empty reference table without a history state only.
         (
             6,
             4,
@@ -148,7 +144,6 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
             false,
             Some(&unparsed),
         ),
-        // A row flag is zero or one.
         (6, 4, |bulk, _| bulk[prefix::LEN] = 2, true, Some(&unparsed)),
         (
             6,
@@ -159,14 +154,12 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
                 joint.extend(crate::test_support::position::reference(802, false));
                 joint.extend_from_slice(&2_u32.to_le_bytes());
                 bulk[prefix::JOINT_COUNT] = 1;
-                // The joints follow their count.
                 let joints_at = prefix::JOINT_COUNT + 4;
                 bulk.splice(joints_at..joints_at, joint);
             },
             true,
             Some(&assumed),
         ),
-        // Base version 1 stores one zero byte before the reference count.
         (
             6,
             1,

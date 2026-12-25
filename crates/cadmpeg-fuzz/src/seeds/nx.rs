@@ -86,7 +86,6 @@ pub fn just_magic() -> Vec<u8> {
 /// the end-anchored four-string table that closes the payload.
 fn external_reference_stream() -> Result<Vec<u8>, CodecError> {
     let mut p = b"EXTREFSTREAM".to_vec();
-    // Header through byte 24, which is zero.
     p.extend_from_slice(&[0; 13]);
     // Record index in ascending offset order: record 7 at 45, record 6 at 51,
     // then the zero terminator.

@@ -132,7 +132,6 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
             panic!("one end spec: {anchors:?}")
         };
         assert_eq!(anchor.offset + end_spec::REVERSAL, KIND_AT - 6);
-        // Without the walk, the writer finds no end spec to clear.
         let unwalked = WalkedStartTags::default();
         assert!(reversed_end_specs(&ctx, &histories, lanes, &unwalked)
             .unwrap()
@@ -150,14 +149,12 @@ fn a_walked_one_direction_traversal_gives_the_end_and_its_side() {
     let next = walked(1, 2, &[None]);
     assert!(matches!(next.termination, Some(Termination::ThroughNext)));
     assert!(next.second.is_none());
-    // A second direction ends as the word after the end type states: code 0 is blind.
     let two = walked(0, 1, &[None]);
     assert!(matches!(two.termination, Some(Termination::ThroughAll)));
     assert!(matches!(
         two.second,
         Some(SecondEnd::Read(Termination::Blind { depth_m: None }))
     ));
-    // Two end specs, and an end type with no target, give no end.
     assert!(walked(1, 1, &[None, None]).termination.is_none());
     assert!(walked(1, 4, &[None]).termination.is_none());
 }
@@ -224,7 +221,6 @@ fn a_compact_face_takes_the_walked_face_of_another_part_at_its_reference() {
     let face = walked(120, foreign.clone()).expect("the face of another part");
     assert_eq!(face.list, [81, 1123, 7]);
     assert_eq!(face.foreign, foreign);
-    // A face of this part keeps its list beside the selection of the compact scan.
     let own = walked(120, None).expect("the face of this part");
     assert_eq!((own.list, own.foreign), (vec![81, 1123, 7], None));
     assert_eq!(walked(121, foreign), None);
@@ -288,7 +284,6 @@ fn two_walked_directions_take_their_references_in_order() {
             ],
             "ToFace",
         ),
-        // A reference that the walk does not resolve, and a missing one, leave the end unread.
         (4, 4, vec![Some(face(120)), None], "unread"),
         (4, 4, vec![Some(face(120))], "unread"),
     ] {
@@ -405,7 +400,6 @@ fn a_compact_blind_end_takes_its_second_end_from_the_walk() {
     let mut other = lane.clone();
     other.id = "other".into();
     let lanes = [lane, other];
-    // The walk of each lane reads one end spec.
     let read = |references: [Vec<Option<WalkedEndTarget>>; 2]| {
         let mut exact = ExactProfiles::default();
         for (lane, references) in lanes.iter().zip(references) {
@@ -431,7 +425,6 @@ fn a_compact_blind_end_takes_its_second_end_from_the_walk() {
     assert!(
         matches!(&known.second, Some(SecondEnd::Read(end)) if end.condition() == "OffsetFromFace")
     );
-    // A second end that one lane does not read stays unresolved, and the first end stands.
     for unread in [[vec![None], vec![None]], [vec![Some(face)], vec![None]]] {
         let unknown = read(unread);
         assert!(matches!(

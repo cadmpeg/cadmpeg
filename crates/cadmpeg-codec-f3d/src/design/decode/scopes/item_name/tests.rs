@@ -207,7 +207,6 @@ fn an_unknown_code_an_unset_ordinal_and_another_version_name_nothing() {
         }),
         None
     );
-    // Another family reads no joint record.
     assert_eq!(
         joint_name(SECOND_REVOLUTE, DesignFeatureKind::Extrude),
         None

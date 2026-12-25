@@ -490,12 +490,6 @@ impl<'a> RseInventory<'a> {
                 streams.inventory(snapshot, entry, stream_part(entry, kind), unread.as_ref())?;
             }
         }
-        // The registry takes the grammar of the schema the `RSeDb` streams
-        // declared, and the schema-31 grammar when they declared nothing or
-        // disagreed. What the grammar cannot frame degrades here, which is a
-        // structural outcome; the declarations decide the admission, not
-        // whether the attempt is made. A database that holds the registry in
-        // its band extension supplies it when the registry stream is absent.
         let schema = registry_schema(&database_descriptors);
         let registry = match snapshot.stream("RSeStorage/RSeSegInfo") {
             None => database_descriptors
@@ -1463,8 +1457,6 @@ mod tests {
             0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59,
             0x01, 0x7a,
         ];
-        // A kernel-entity link of 23 bytes, and the same record with its
-        // class-offset word at offset 6.
         let mut plain = Vec::new();
         plain.extend_from_slice(&1u32.to_le_bytes());
         plain.extend_from_slice(&2u16.to_le_bytes());
@@ -1503,8 +1495,6 @@ mod tests {
             let super::RecordFrameState::Framed(table) = &bulk.records else {
                 panic!("framed records")
             };
-            // The carrier keeps its stored bytes; the kernel-entity link
-            // reads through its derived payload.
             assert_eq!(table.records.len(), 2, "major {major}");
             assert_eq!(
                 table.records[0].type_id,

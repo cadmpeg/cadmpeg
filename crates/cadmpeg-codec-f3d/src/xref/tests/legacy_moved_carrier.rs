@@ -70,8 +70,6 @@ fn a_component_insert_binds_a_legacy_carrier_that_kept_its_moved_pose() {
     };
     assert!(!bound(&references, &other_carrier));
 
-    // A reference that holds neither the scope transform nor its own frame's
-    // placement stays unbound.
     let mut overridden = references.clone();
     overridden[0].transform = Some(
         [

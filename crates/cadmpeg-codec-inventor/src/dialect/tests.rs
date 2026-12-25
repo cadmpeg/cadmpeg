@@ -226,9 +226,6 @@ fn decoded(bytes: &[u8]) -> (DialectMatch, Vec<LossNote>) {
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("both version gates degrade rather than refuse");
     let report = decoded.report();
-    // The report also carries the non-primary `acis:` kernel layer. These
-    // fixtures carry an ASM carrier, which is admitted at every save format, so
-    // the only dialect-unverified charge they can raise is the host's.
     let primary = report
         .dialects()
         .as_ref()
@@ -362,9 +359,6 @@ fn each_document_classifies_into_the_row_its_declarations_match() {
 
 #[test]
 fn the_totality_row_never_carries_a_verified_admission() {
-    // `inventor:unknown` states that no declared row's discriminants matched. A
-    // document there was necessarily read with a grammar no row declares for
-    // it, so the pair (unknown, Admitted) must be unreachable.
     for case in CASES {
         let (matched, _) = decoded(&case.bytes());
         if matched.dialect().as_str() == InventorDialect::Unknown.id().as_str() {
@@ -568,11 +562,6 @@ fn coverage(bytes: &[u8]) -> std::collections::BTreeMap<String, usize> {
 
 #[test]
 fn a_foreign_declaration_is_read_with_the_verified_grammar_not_declined() {
-    // The unverified label is earned by the declaration, and the streams are
-    // still read: every foreign-declaration document covers exactly what the
-    // verified one covers, because the schema-31 and version-8 grammars are
-    // applied to it rather than withheld. A decline would show up here as an
-    // empty registry, empty metadata, or both.
     let verified = coverage(&primary_envelope_fixture_with(
         EnvelopeDeclarations::default(),
     ));

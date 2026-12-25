@@ -510,7 +510,6 @@ fn field_definition_at(
         }
         name_end.checked_add(width)?
     } else {
-        // A partial legacy registry proves the counted name, not its owner.
         name_end.checked_add(1)?
     };
     Some(FieldDefinition {

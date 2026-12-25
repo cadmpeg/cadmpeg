@@ -257,7 +257,6 @@ fn negative_cone_face_pcurve_is_written_in_reversed_chart() {
 
     let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert!(text.contains("PCURVE("));
-    // The half-turn of the chart is applied to the pcurve itself.
     assert!(!text.contains("CURVE_REPLICA("));
     assert!(!text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_2D("));
     assert!(!report
@@ -459,7 +458,6 @@ fn a_pcurve_on_a_cone_past_a_right_angle_is_written_in_the_reversed_chart() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::PcurveCarrierUnwritable.kind()));
-    // The chart's half-turn is applied to the pcurve itself.
     assert!(!text.contains("CURVE_REPLICA("), "{text}");
     assert!(
         !text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_2D("),
@@ -515,8 +513,6 @@ fn an_unplaced_elliptical_cone_is_written_as_an_exact_net() {
 #[test]
 fn an_elliptical_cone_face_that_reaches_the_apex_is_written_as_an_exact_net() {
     use cadmpeg_ir::math::portable::Portable;
-    // The front face spans the heights 0 and 10 over the axis; the cone's
-    // apex sits at the height of its lower vertices.
     let origin_height = 2.0 / 0.5_f64.portable_tan();
     assert_cone_written_as_net(
         2,

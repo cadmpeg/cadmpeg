@@ -38,8 +38,6 @@ pub(super) fn apply(
     let stream_name: Rc<str> = Rc::from(stream);
     let mut assigned: Vec<(usize, Property)> = Vec::new();
     let mut local = Residue::default();
-    // The cursor is one more than the definition index it selects, so the
-    // initial index −1 is 0.
     let mut cursor = 0_usize;
     for set in root.children() {
         let step = if set.is(family::PROPERTY_SET, token::DESC_CHILDREN, None) {

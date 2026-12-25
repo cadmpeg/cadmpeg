@@ -739,7 +739,6 @@ fn side_pcurve_departure(
     };
     let [low, high] = domain.endpoints();
     let budget = cadmpeg_core::decode::WorkBudget::new(SUPPORT_PROJECTION_WORK);
-    // A parameter-space query reaches a surface parameter, not a point.
     let without_point = |failure: EvaluationFailure<Point2>| match failure {
         EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_) => EvaluationFailure::NoValue,
         EvaluationFailure::WorkExhausted => EvaluationFailure::WorkExhausted,

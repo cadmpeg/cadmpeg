@@ -705,7 +705,6 @@ fn a_curve_with_no_proved_interval_withholds_only_the_faces_it_bounds() {
         &BTreeSet::from([10]),
         &mut losses,
     );
-    // Face 2 shares curve 11 with face 1, and none of its curves is refused.
     assert_eq!(eligible.keys().copied().collect::<Vec<_>>(), [2]);
     assert_eq!(losses.len(), 1);
 }

@@ -484,7 +484,6 @@ mod tests {
         ] {
             assert_eq!(label_for(&policy, site, "FALLBACK"), label, "{site:?}");
         }
-        // Sites the caller labels from its annotation profile keep that label.
         for site in [
             XtProjectionSite::Vertex,
             XtProjectionSite::Surface,

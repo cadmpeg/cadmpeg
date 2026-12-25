@@ -196,7 +196,6 @@ fn an_uncached_body_target_names_its_single_body_creator() {
 fn a_creator_that_inserts_the_body_of_the_pair_charges_no_assumption() {
     for (slot, pair, assumed) in [
         (6, TargetPair::Current, false),
-        // The body that the creator keeps.
         (9, TargetPair::Current, true),
         (600, TargetPair::Current, true),
         (6, TargetPair::Unread, true),

@@ -151,7 +151,6 @@ fn typed_path_record_reads_whatever_its_class_tag() {
     assert_eq!(path.occurrence_guids().len(), 1);
     assert_eq!(path.identity_guids().len(), 4);
 
-    // A typed path stores its identity suffix.
     let bare = identity_qualified_path_bytes(*b"384", false);
     assert!(
         exact_assembly_operand_path(&bare, 0, 65, bare.len(), path_link(), Some(TYPED))
@@ -159,7 +158,6 @@ fn typed_path_record_reads_whatever_its_class_tag() {
             .is_none()
     );
 
-    // An admitted class keeps its own reading and is not marked typed.
     let listed = identity_qualified_path_bytes(*b"390", true);
     let path = exact_assembly_operand_path(&listed, 0, 65, listed.len(), path_link(), None)
         .unwrap()
@@ -235,7 +233,6 @@ fn wide_scope_locator_is_admitted_by_its_record_type() {
 fn typed_path_reads_a_decimal_occurrence_key() {
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID as TYPED;
     let guid_path = identity_qualified_path_bytes(*b"366", true);
-    // Replace the 36-unit occurrence GUID at offset 25 with the key "34".
     let mut bytes = guid_path[..25].to_vec();
     bytes.extend_from_slice(&2_u32.to_le_bytes());
     for unit in "34".encode_utf16() {
@@ -281,7 +278,6 @@ fn typed_path_reads_a_list_of_four_occurrence_identities() {
         keys
     );
 
-    // A count that does not cover the stored keys is refused.
     let count_at = bytes.len() - 4 * 76 - 4;
     for count in [0_u32, 1, 5, 65] {
         let mut changed = bytes.clone();
@@ -382,13 +378,10 @@ fn typed_path_reads_its_occurrence_identity_pairs() {
     );
     assert_eq!(path.identity_guids().len(), 4);
 
-    // The plain zero tail has no lists; a key count past the stored keys is
-    // refused.
     let plain = exact_assembly_operand_path(&plain, 0, 65, plain.len(), path_link(), Some(TYPED))
         .unwrap()
         .expect("typed path without pairs");
     assert!(plain.occurrence_lists().is_empty());
-    // A path its class admits, not its type, has no pairs.
     let mut untyped = bytes.clone();
     untyped[4..7].copy_from_slice(b"390");
     assert!(
@@ -425,7 +418,6 @@ fn wide_locator_path_continues_over_typed_records() {
         let mut bytes = wide_envelope_bytes(scope.record_index, false);
         bytes.truncate(97);
         write_reference(&mut bytes, 97 - 17, if continued { 67 } else { 66 });
-        // The first record ends in one occurrence identity list.
         let first = identity_qualified_path_bytes(*b"366", true);
         bytes.extend_from_slice(&first[..first.len() - 8]);
         for word in [0_u32, 1, 2, 2] {
@@ -474,7 +466,6 @@ fn wide_locator_path_continues_over_typed_records() {
     assert_eq!(occurrences, [GUID, "77777777-7777-7777-7777-777777777777"]);
     assert_eq!(path.identity_guids().len(), 8);
     assert_eq!(path.link().wrapper_record_index, 67);
-    // The joined path keeps the first record's pair and its type.
     assert!(path.admitted_by_type());
     let pairs = path
         .occurrence_lists()
@@ -484,7 +475,6 @@ fn wide_locator_path_continues_over_typed_records() {
         .collect::<Vec<_>>();
     assert_eq!(pairs, ["43", "66666666-6666-6666-6666-666666666666"]);
 
-    // A continuation record that its type does not admit does not continue.
     let untyped = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, 5)),
         (65, (TYPED, 4)),
@@ -646,8 +636,6 @@ fn assemble_reads_one_path_record_before_a_wrapper_that_skips_an_index() {
         "88888888-8888-8888-8888-888888888888",
     ];
     let scope = DesignParameterScope::empty("generated:scope", DesignFeatureKind::Assemble, 10);
-    // The envelope with its wrapper at `wrapper`, the wrapper's path count and
-    // the path record that it names.
     let envelope = |locator_version: u32, keys: usize, wrapper: u32, count: u32, named: u32| {
         let template = versioned_rigid_group_envelope(locator_version, false, true);
         let stride = if locator_version == 2 { 51 } else { 11 };
@@ -699,23 +687,17 @@ fn assemble_reads_one_path_record_before_a_wrapper_that_skips_an_index() {
                 .map(|key| key.value.as_str())
                 .eq(KEYS[..keys].iter().copied()));
         }
-        // One key.
         assert!(read(&envelope(version, 1, 67, 1, 65), &registered).is_none());
         assert!(read(&envelope(version, 1, 66, 1, 65), &types(3, version, 66)).is_some());
-        // Another path count, and another path record.
         assert!(read(&envelope(version, 3, 67, 2, 65), &registered).is_none());
         assert!(read(&envelope(version, 3, 67, 1, 66), &registered).is_none());
-        // Two skipped indexes.
         assert!(read(&envelope(version, 3, 68, 1, 65), &types(3, version, 68)).is_none());
-        // A registered record at the skipped index.
         let mut occupied = registered.clone();
         occupied.insert(66, ("11111111-1111-1111-1111-111111111111", 0));
         assert!(read(&envelope(version, 3, 67, 1, 65), &occupied).is_none());
-        // Another wrapper type.
         let mut untyped = registered.clone();
         untyped.remove(67);
         assert!(read(&envelope(version, 3, 67, 1, 65), &untyped).is_none());
-        // Later scope versions.
         for scope_version in [4, 5] {
             assert!(read(
                 &envelope(version, 3, 67, 1, 65),

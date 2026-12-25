@@ -74,11 +74,7 @@ type Evaluate<'f> = dyn FnMut(f64, f64) -> Option<Point3> + 'f;
 struct FitEvaluation<'c> {
     context: &'c DecodeContext<'c>,
     work: WorkBudget,
-    // Separate from `work`, because an exact curve can fall back to its chart while a
-    // surface that runs out of work drops its face from the shell.
     exact_curve_work: WorkBudget,
-    // Strict-limit attempts draw on their own counter, so an attempt that fails does not
-    // exhaust the work that the free-form limit needs.
     strict_curve_work: WorkBudget,
     refusal: Cell<Option<ResourceLimit>>,
     /// The pools a fit run ahead draws on.
@@ -140,13 +136,10 @@ impl<'c> FitEvaluation<'c> {
             .zip(pools.start_work)
             .enumerate()
         {
-            // Once `settle` exhausted this counter, `counter.consumed()` includes the forfeited
-            // remainder (`self.limit`) rather than real work spent by this item.
             if exhausted_here.get() {
                 continue;
             }
             let spent = counter.consumed();
-            // A counter's consumption only grows.
             if let Some(added) = spent.checked_sub(drawn_work.replace(spent)) {
                 sums.add(drawn.item, added);
             }
@@ -633,8 +626,6 @@ impl<'a> Approximator<'a> {
     /// A sampled B-spline carrier for a procedural surface. A surface whose
     /// fit failed is not sampled again.
     pub fn surface(&mut self, surface: &str) -> Option<SolvedSurfaceGeometry> {
-        // Every evaluation charges a work step first, so once the work is spent a fit can only
-        // fail, unless the session refused and a fit would report that refusal.
         let spent = self.evaluation.work.exhausted()
             && self.evaluation.context.resource_refusal().is_none();
         if spent || self.failed_surfaces.contains(surface) {
@@ -883,7 +874,6 @@ impl<'a> Approximator<'a> {
         } else {
             true
         };
-        // A fit that drew nothing on a counter runs the same on a spent one.
         let affordable = strict_matches
             && counters.iter().zip(ahead.work).all(|(counter, work)| {
                 work == 0 || (!counter.exhausted() && work <= counter.remaining())
@@ -895,7 +885,6 @@ impl<'a> Approximator<'a> {
         }
         let ahead = forked.value?;
         for (counter, work) in self.evaluation.counters().into_iter().zip(ahead.work) {
-            // Within the remainder, so the charge cannot exhaust the budget.
             let charged = work == 0 || counter.charge_by(work);
             debug_assert!(charged);
         }
@@ -952,8 +941,6 @@ fn fit_surface(
         definition => {
             let faces = faces.get(owner);
             let by_spine = || spine_blend_face_domain(index, edges, faces, definition, evaluation);
-            // Pcurves of closed rails can start past the seam of a closed spine, and a band
-            // that stops short of its seam has no surface for the two rails to bound.
             let ranges = if has_closed_rail(index, faces) {
                 by_spine().or_else(|| face_domain(index, faces))
             } else {
@@ -1461,9 +1448,6 @@ fn fit_exact_intersection(
     let range = nurbs_curve_parameter_domain(chart)
         .map(crate::topology::IncreasingParameterInterval::endpoints)?;
     let seeds = &SmoothChart::of(chart)?;
-    // A curve on a free-form surface first tries the strict limit. A piecewise support can
-    // make that limit unreachable within the work caps, and the curve then keeps the
-    // free-form limit, which the export states.
     let attempts: &[(f64, &WorkBudget)] = if free_form {
         &[
             (strict_limit, evaluation.strict_curve_work()),
@@ -1475,8 +1459,6 @@ fn fit_exact_intersection(
     } else {
         &[(strict_limit, &evaluation.exact_curve_work)]
     };
-    // Keep repeated projections within a fit local to its worker. Sharing
-    // the store between unrelated curves serializes every projection.
     Arc::<SupportFeet>::default().scope(|| {
         crate::eval::with_section_memo(|| {
             let mut fit = None;
@@ -1599,8 +1581,6 @@ fn sample_curve_with_limit(
         evaluation.settle(1);
         point.map(crate::units::FinitePoint3::get)
     };
-    // A uniform fit cannot converge across a corner that falls between its samples, so
-    // supply known corner parameters as axis breaks.
     let axis = match procedural.definition().plane_offset() {
         Some(offset) => {
             let source = index.curves(offset.source.as_str(), StandardIndex)?;
@@ -1774,9 +1754,6 @@ fn isocurve_of_spline_surface(
         return None;
     };
     let domain = |knots: &[f64]| Some((*knots.first()?, *knots.last()?));
-    // The isocurve keeps the surface's own knots, so it has the parameters of this line only
-    // when the line covers the same parameter interval. A line that runs backward takes the
-    // reversed isocurve.
     let line_domain = domain(nurbs.knots().as_slice())?;
     let crossing = |domain: (f64, f64), a: f64, b: f64| {
         (line_domain == domain)
@@ -1882,9 +1859,6 @@ fn isocurve_of_linear_sweep(
     };
     let knots = directrix.knots().as_slice();
     let line_knots = nurbs.knots().as_slice();
-    // The moved directrix keeps its own knots, so it has the parameters of this line only when
-    // the line covers the same parameter interval. A line that runs backward takes the reversed
-    // directrix.
     let domain = (*knots.first()?, *knots.last()?);
     if first.v != last.v || (*line_knots.first()?, *line_knots.last()?) != domain {
         return None;
@@ -2740,9 +2714,6 @@ fn sample(
     if !tolerance.is_finite() || tolerance <= 0.0 {
         return None;
     }
-    // Points evaluated so far, by the bits of their parameters. Refinement halves patches, so
-    // the grid of each pass holds the previous grid and the probes at patch midpoints, and an
-    // axis that does not refine probes the same parameters again.
     let mut known: HashMap<(u64, u64), Point3> = HashMap::new();
     let poles_left = budget.poles;
     let (samples, ran_out) = (&mut budget.samples, &mut budget.samples_ran_out);
@@ -2853,8 +2824,6 @@ fn sample(
         for (axis, grow) in axes.iter_mut().zip(&grow) {
             axis.refine(grow);
         }
-        // Keep only the points the next pass can ask for again, on its grid and its probes,
-        // so the memo stays the size of one pass.
         let [next_u, next_v] = axes.each_ref().map(|axis| {
             let probes = axis
                 .patches

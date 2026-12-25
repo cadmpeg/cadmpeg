@@ -717,7 +717,6 @@ mod tests {
         let sides = [1.0e-6; 2].map(|alpha| (chart.clone(), alpha, 1.0));
         let key = (record.id.as_str(), "first", "second");
         let (edges, placements) = (fast_map(), fast_map());
-        // What asking the vote twice gives, each time under a pass of `allowance`.
         let ask_twice = |allowance: usize, known: Option<KnownVote>| {
             let mut votes = fast_map();
             votes.extend(known.map(|known| (key, known)));

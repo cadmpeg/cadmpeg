@@ -6,7 +6,6 @@ use crate::test_support::with_root;
 /// The coded form of the specification example (spec §9.4).
 fn example_coded() -> Vec<u8> {
     let mut coded = 1_i32.to_le_bytes().to_vec();
-    // Codes 1, 0, 0, 3 and 1, 0, 1.
     coded.extend_from_slice(&[0b1100_0001, 0b0001_0001]);
     coded.push(123);
     coded.extend_from_slice(&100_000_i32.to_le_bytes());
@@ -33,7 +32,6 @@ fn decodes_the_specification_example() {
 #[test]
 fn wide_codes_use_wider_differences() {
     let mut coded = 0_i64.to_le_bytes().to_vec();
-    // Codes 1, 2, 3.
     coded.push(0b0011_1001);
     coded.extend_from_slice(&(-2_i16).to_le_bytes());
     coded.extend_from_slice(&70_000_i32.to_le_bytes());
@@ -47,7 +45,6 @@ fn wide_codes_use_wider_differences() {
 #[test]
 fn differences_wrap_at_the_width() {
     let mut coded = 0_i32.to_le_bytes().to_vec();
-    // Codes 3, 1.
     coded.push(0b0000_0111);
     coded.extend_from_slice(&i32::MAX.to_le_bytes());
     coded.push(1);

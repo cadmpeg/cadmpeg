@@ -278,8 +278,6 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
         };
         assert_eq!(profile, regions(vec![region(3, &[hole]), expected]));
     }
-    // The ring in the closed part is no region of the profile, and it does not
-    // keep the disc in its hole.
     let shown = regions(vec![region(3, &[4]), region(0, &[5]), disc(5)]);
     let rings = Stored {
         absent: true,
@@ -379,13 +377,10 @@ fn a_region_inside_a_part_that_is_not_shown_is_refused() {
 
 #[test]
 fn regions_that_contradict_open_rings_are_refused() {
-    // A stored curve around the profile is around no region.
     let lacking = stored(&[1, 2], &[1, 2], &[], false);
     assert!(matches!(check(&loops(&[1]), lacking), Checked::Refused));
-    // A region has a curve around it that no ring names.
     let added = stored(&[1], &[1], &[], false);
     assert!(matches!(check(&loops(&[1, 2]), added), Checked::Refused));
-    // The curve can stand for one that the Sketch lost.
     let replaced = Stored {
         absent: true,
         ..stored(&[1], &[1], &[], false)
@@ -421,7 +416,6 @@ fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
         assert_eq!(matches!(checked, Checked::Assumed(_)), assumed, "{sides:?}");
         assert_eq!(matches!(checked, Checked::Refused), !assumed, "{sides:?}");
     }
-    // The hole of a region is outside its circle.
     let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![region(3, &[0])]).unwrap();
     for (sides, assumed) in [(REVERSED, true), (FORWARD, false)] {
         let rings = Stored {
@@ -472,7 +466,6 @@ fn a_region_without_a_measure_shows_no_other_side() {
 fn the_stored_rings_decide_what_an_inner_loop_is() {
     const NO: bool = false;
     const YES: bool = true;
-    // Named by an exterior ring, named by a hole ring, hole ring lost, shown.
     for (case, expected) in [
         ([NO, NO, NO, NO], Inner::Part),
         ([NO, NO, NO, YES], Inner::Part),

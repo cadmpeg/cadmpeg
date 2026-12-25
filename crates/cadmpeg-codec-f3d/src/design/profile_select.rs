@@ -330,12 +330,6 @@ pub(crate) fn bind_extrude_profile_selections(
                 Vec::new()
             };
             let mut done = 0;
-            // A round forks a window of extrusions and ends at the first fork
-            // that the serial order does not admit. That extrusion binds
-            // serially, and the rest fork again. A round that admits its whole
-            // window doubles the next window. A round that stops early limits
-            // the next window to one more than it admitted, so that fewer
-            // forks run past the next stop.
             let mut ahead: usize = 2;
             let mut limit: Option<usize> = None;
             while done < extrusions.len() {
@@ -346,8 +340,6 @@ pub(crate) fn bind_extrude_profile_selections(
                     break;
                 }
                 let mut end = done;
-                // A flag that an earlier step left open belongs to the next
-                // serial bind, so no extrusion forks while one is set.
                 if let Some(forks) = profile_work.forks(workers) {
                     end = ahead
                         .min(8)
@@ -829,20 +821,13 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut historical_face_sketch_info: Option<(String, String)> = None;
         let mut historical_face_offset_info: Option<f64> = None;
         let mut curved_face_note: Option<cadmpeg_ir::report::loss::LossNote> = None;
-        // Whether the profile holds the curves that replace the absent ones.
         let mut absent_curves_read = false;
         let mut planar_source = None;
-        // Whether a profile of the spatial Sketch is turned to its plane.
         let mut turned_profile = false;
-        // Whether the stored rings contradict the regions of the transition.
         let mut transition_refused = false;
-        // The loss of a profile that has the regions of the transition. The cap
-        // of the state after the Extrude can still replace these regions.
         let mut transition_loss = None;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
-                // A same-sketch profile group stays unresolved unless its regions
-                // compose below.
                 let unresolved_profile_group = scope
                     .extrude_native_profiles()
                     .is_some_and(composable_sketch_profiles);
@@ -1043,8 +1028,6 @@ fn bind_one_extrude_profile_selection_indexed(
                             break 'feature_edit;
                         }
                     }
-                    // A group whose first region is the union of its further
-                    // regions resolves only when no certified reading does.
                     if matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))) {
                         for &(group, path_resolution) in &candidates {
                             if let Some(selection) = resolve_profile_curve_arrangement_regions(
@@ -1083,7 +1066,6 @@ fn bind_one_extrude_profile_selection_indexed(
                     }
                     break 'feature_edit;
                 }
-                // The records name the Sketch of the operand as a planar one.
                 if let ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) = &*profile {
                     if let Some(spatial_sketch) = (!unresolved_profile_group)
                         .then(|| spatial_sketch_of(sketch_id, resolution.spatial_sketches))
@@ -1156,8 +1138,6 @@ fn bind_one_extrude_profile_selection_indexed(
                             }
                             None => break 'feature_edit,
                         };
-                    // The travel of the Extrude runs along the normal of the
-                    // Sketch plane.
                     let placement = curve_resolution.placements.iter().find(|placement| {
                         native_stream(&placement.id) == Some(stream)
                             && placement.entity_id == operand.entity_id
@@ -1167,7 +1147,6 @@ fn bind_one_extrude_profile_selection_indexed(
                     if turned_profile {
                         break 'feature_edit;
                     }
-                    // The curves of several profiles do not state them.
                     let stated = profiles.len() == 1;
                     let height = match (profiles.as_slice(), placement) {
                         ([index], Some(placement)) => {
@@ -1239,7 +1218,6 @@ fn bind_one_extrude_profile_selection_indexed(
                     break 'feature_edit;
                 };
                 planar_source = Some(sketch);
-                // A text operand names its text by record.
                 if !picks_text {
                     if let Some((selected, note)) = text_picks::text_glyph_selection(
                         feature_id.as_str(),
@@ -1268,7 +1246,6 @@ fn bind_one_extrude_profile_selection_indexed(
                         );
                     }
                 }
-                // The regions of the Sketch curves are no part of a text.
                 if picks_text {
                     break 'feature_edit;
                 }
@@ -1660,9 +1637,6 @@ fn bind_one_extrude_profile_selection_indexed(
                             .history_state_id()
                             .zip(effective_previous_history_state_id)
                         {
-                            // A Cut's removed planes cannot see a profile over no
-                            // material, so only a Join or New Body far cap narrows
-                            // the whole Sketch.
                             if let Some(candidate) = cap_regions::compact::added_candidate(
                                 sketch,
                                 scoped_resolution,
@@ -2407,8 +2381,6 @@ fn historical_face_profile_selection(
         if candidates.next().is_some() {
             return Ok(None);
         }
-        // A profile face is planar; a face on a curved carrier shows that
-        // the member identity named another entity.
         if carriers.is_curved(face) {
             *curved_face_note = Some(crate::loss::F3dLossCode::FeatureExtrudeProfileFaceCurved.note(format!(
                 "Extrude profile group {}: its selection reads face {face} of the preceding state, which is on a curved carrier; the profile stays native.",
@@ -2890,7 +2862,6 @@ pub(in crate::design) fn resolve_historical_faces_to_sketch(
         }
     }
 
-    // Collect edges of selected faces and adjacent faces in prev_topology
     let mut loops_by_face: FastMap<i64, Vec<&[i64]>> = FastMap::with_capacity_and_hasher(
         prev_topology.face_loops.len(),
         FastBuildHasher::default(),
@@ -3496,8 +3467,6 @@ fn transition_profile_selection_step(
         .iter()
         .find(|s| s.state_id == previous_state_id)
         .and_then(|s| history.topology(s));
-    // The document linear tolerance is admitted at or above the analytic floor
-    // when the kernel header is read, so it drives the comparisons unchanged.
     let tolerance = resolution.linear_tolerance;
     let face_points = FacePoints::new(&topology);
     let mut cylindrical_selections = Vec::new();
@@ -3654,9 +3623,6 @@ fn transition_profile_selection_step(
         }
         return Ok(Some(sel));
     }
-    // A cap lies in one plane parallel to the Sketch and repeats the profile.
-    // Side faces that a Boolean merges with existing faces can select other
-    // loops, so agreeing caps prove the selection over differing side faces.
     if !cap_selections.is_empty() && cap_selections.iter().all(Option::is_some) {
         if let Some(selection) = unique_resolved_selection(cap_selections) {
             if let ResolvedProfileSelection::Loops(ref loops) = selection {
@@ -3721,7 +3687,6 @@ fn transition_profile_selection_step(
             return Ok(Some(ResolvedProfileSelection::Loops(circle_loops)));
         }
     }
-    // Deleted faces exist in the state immediately before the transition.
     let immediate_previous_state_id = geometric!(state
         .transition
         .as_ref()
@@ -4385,7 +4350,6 @@ fn resolved_spatial_extrude_profile_selection(
     history_state_id: Option<i64>,
     previous_history_state_id: Option<i64>,
 ) -> Result<Option<u32>, CodecError> {
-    // The profile that each member names, where its curve is in one profile.
     let named: Vec<_> = member_run(group, members)
         .unwrap_or_default()
         .into_iter()
@@ -4397,7 +4361,6 @@ fn resolved_spatial_extrude_profile_selection(
         })
         .collect();
     if let Some(profile) = named.iter().copied().flatten().next() {
-        // The curves of one group bound one profile.
         if named.iter().flatten().any(|other| *other != profile) {
             return Ok(None);
         }
@@ -4419,9 +4382,6 @@ fn resolved_spatial_extrude_profile_selection(
     } else {
         None
     };
-    // A member can name a curve without resolving to one record, so every curve
-    // that its local identity matches counts. The only profile is not proven to
-    // be the selection when one of them is in no profile.
     let unprofiled = |curve: &SketchCurveIdentity| {
         resolution.spatial_entities.iter().any(|entity| {
             entity.sketch == sketch.id
@@ -4462,8 +4422,6 @@ fn transition_spatial_profile_selection(
     let Some(topology) = history.topology(state) else {
         return Ok(None);
     };
-    // The document linear tolerance is admitted at or above the analytic floor
-    // when the kernel header is read, so it drives the comparisons unchanged.
     let tolerance = linear_tolerance;
     let unique = |faces: &[i64],
                   topology: &crate::history_records::AsmHistoricalTopology|
@@ -4489,7 +4447,6 @@ fn transition_spatial_profile_selection(
     if let Some(index) = unique(&transition.topology.faces.inserted, &topology)? {
         return Ok(Some(index));
     }
-    // Deleted faces exist in the state immediately before the transition.
     let Some(immediate_previous_state_id) = transition.previous_state_id else {
         return Ok(None);
     };
@@ -4865,8 +4822,6 @@ fn historical_selection_regions(
     profile_work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    // The document linear tolerance is admitted at or above the analytic floor
-    // when the kernel header is read, so it drives the comparisons unchanged.
     let tolerance = linear_tolerance;
     let mut states = HashMap::new();
     for (history, state) in histories
@@ -5137,8 +5092,6 @@ fn resolved_selection_member_point(
     let record_id = crate::ids::neutral_sketch_record_id(&sketch.id, *record_index);
     let tag_id = persistent_id
         .map(|persistent_id| crate::ids::neutral_sketch_point_id(&sketch.id, persistent_id));
-    // A point that repeats the tag of an earlier point of its Sketch has only
-    // the record-index key.
     let SketchGeometry::Curve(PlanarCurve::Point(position)) = &entities
         .iter()
         .find(|entity| entity.id() == &record_id && entity.sketch == sketch.id)
@@ -5480,8 +5433,6 @@ fn resolve_profile_curve_regions(
     if curve_cursor != curves.len() {
         return None;
     }
-    // A later member can repeat a group whose first region is the union of
-    // its further regions; the further regions still cover it.
     regions.retain(|region| !unions.contains(region));
     PlanarProfileRef::sketch_regions(sketch, regions)
         .ok()
@@ -5682,8 +5633,6 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
         for group in &selection.groups {
             let group_start = regions.len();
             let mut first_end = None;
-            // A first region that resolves to no face can be the union of the
-            // further regions; its curves are checked after them.
             let mut unresolved_first = None;
             let mut further_found = Vec::new();
             let mut subset_further = false;
@@ -5933,8 +5882,6 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
     if cursor != curves.len() {
         return Ok(None);
     }
-    // A later member can repeat a group whose first region was removed as
-    // the union of its further regions; the further regions still cover it.
     regions.retain(|region| !unions.contains(region));
     if !allow_assumptions
         && (assumed || flags_read || !RingAssumptions::PIECE_PARTITION.holds(ring_assumptions))
@@ -6703,8 +6650,6 @@ fn resolved_spatial_sketch_profile_regions(
         angular_tolerance: resolution.angular_tolerance,
     };
     let Some(selection) = profile.region_selection.as_ref() else {
-        // Without a stored selection, only a Sketch with one distinct
-        // profile proves the section.
         let count = u32::try_from(spatial_sketch.profiles.len()).ok()?;
         let all: Vec<u32> = (0..count).collect();
         return match spatial_regions::distinct_profiles(&frame, &all)?.as_slice() {
@@ -6892,7 +6837,6 @@ fn unresolved_revolve_reason(
                 && selection.scope_record_index == scope.record_index
         })
         .then(|| {
-            // An operand without a region selection states its whole Sketch.
             let stated = match operand {
                 Some(_) => "its whole Sketch",
                 None => "a native pick within its Sketch",
@@ -7367,7 +7311,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 }) {
                     let feature = crate::record_ids::neutral_feature_id(scope);
                     for loss in profile_work.coincident_losses(coincident, &feature) {
-                        // Several sections of one Loft give one loss.
                         if !losses.contains(&loss) {
                             losses.push(loss);
                         }
@@ -7778,9 +7721,6 @@ fn loft_open_sketch_curve_entities(
     }) {
         return Ok(None);
     }
-    // Only admit clearly open curves (at least one degree-1 endpoint in 2D, and
-    // no intrinsically closed Circle/Ellipse), so failed closed-region picks
-    // stay unresolved rather than silently degrading into flat curve lists.
     let mut endpoints = Vec::new();
     for curve_id in &curves {
         let Some(entity) = resolution

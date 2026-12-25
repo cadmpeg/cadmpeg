@@ -157,7 +157,6 @@ impl TraitIndex {
                 candidates.insert((file, true, i));
             }
         }
-        // Preserve file order, with macro trees before headers in each file.
         for (file, is_header, i) in candidates {
             let (relative, found) = &self.tokens[file];
             if !is_header {

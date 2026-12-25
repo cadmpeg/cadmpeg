@@ -747,8 +747,6 @@ fn generated_f3d_rewrites_topology_bound_nurbs_curve() {
 fn nurbs_pcurve_block_decodes_without_length_scaling() {
     use cadmpeg_asm::nurbs::pcurve::decode_pcurve_cache;
 
-    // A degree-1 2D pcurve. Unlike model-space NURBS control points, these
-    // are UV parameters and therefore must not be converted from cm to mm.
     let b = generated_pcurve_block();
 
     let pcurve = decode_pcurve_cache(&b).expect("2D pcurve block decodes");

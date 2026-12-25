@@ -214,8 +214,6 @@ impl SketchRelationMembers {
 
     /// Resolve every member while retaining its position metadata.
     pub(crate) fn resolve(&mut self, mut resolve: impl FnMut(u32) -> SketchRelationOperand) {
-        // Resolve every row before writing any, so a panicking resolver leaves
-        // the run unchanged.
         let resolved = self
             .0
             .iter()
@@ -283,8 +281,6 @@ impl SketchRelationReturnMembers {
 
     /// Resolve every member while retaining its position metadata.
     pub(super) fn resolve(&mut self, mut resolve: impl FnMut(u32) -> SketchRelationOperand) {
-        // Resolve every row before writing any, so a panicking resolver leaves
-        // the run unchanged.
         let resolved = self
             .0
             .iter()

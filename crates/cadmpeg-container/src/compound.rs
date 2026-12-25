@@ -696,7 +696,6 @@ impl<'a> CompoundSnapshot<'a> {
         let mut by_path = BTreeMap::new();
         let mut streams_by_id = BTreeMap::new();
         for (index, entry) in entries.iter().enumerate() {
-            // A key holds at most two bytes per path byte.
             let key_bytes = u64_from_index(entry.path().len())
                 .checked_mul(2)
                 .ok_or_else(|| CodecError::malformed("CFB path index size overflows"))?;
@@ -1040,7 +1039,6 @@ impl<'a> CompoundSnapshot<'a> {
                         attributes,
                     },
                     CompoundEntry::Stream(stream) => {
-                        // An empty stream owns no sectors and has no allocation.
                         if let Some(allocation) = stream.allocation() {
                             attributes.insert("allocation".into(), allocation.label().into());
                         }
@@ -1165,8 +1163,6 @@ impl CompoundState {
             if data.len() != sector_size {
                 return malformed("CFB FAT sector is truncated");
             }
-            // `sector_size` is 512 or 4096, both exact multiples of four;
-            // the length check above proves this sector has that width.
             fat.extend(data.as_chunks::<4>().0.iter().copied().map(le_u32_array));
         }
         if fat.len() < sector_count {
@@ -1215,8 +1211,6 @@ impl CompoundState {
             sector_count,
             mini_fat_chain.iter().flat_map(SectorChain::iter),
         )?;
-        // Every joined sector passed the same exact-width proof above, so the
-        // joined mini FAT is an exact sequence of four-byte words.
         let mini_fat: Vec<u32> = mini_fat_bytes
             .as_chunks::<4>()
             .0
@@ -1270,7 +1264,6 @@ impl CompoundState {
         walk_directory(ctx, &self.directory, |id, depth, entry| {
             nesting.truncate(depth + 1);
             let path = path.enter(depth, entry.name.as_str());
-            // Every entry repeats its storage path, so each copy is charged.
             ctx.retain_bytes(u64_from_index(path.len()), "CFB storage path")?;
             let path = path.to_owned();
             let entry = match entry.kind {
@@ -1450,7 +1443,6 @@ impl CompoundState {
                 return malformed("CFB regular sector has duplicate structural ownership");
             }
         }
-        // A cut or broken chain leaves the sectors after the cut unowned.
         if stream_deviations(entries).next().is_some() {
             return Ok(());
         }
@@ -1582,8 +1574,6 @@ impl CompoundPrefixProbe {
         ctx: &DecodeContext<'_>,
         input: &mut ProbeInput<'_>,
     ) -> Result<Option<Self>, CodecError> {
-        // Acquire the complete fixed header before classifying a short input.
-        // A borrowed prefix keeps its existing incomplete-header semantics.
         let header_prefix_len = match input {
             ProbeInput::Borrowed(_) => 32,
             ProbeInput::Reading { .. } => HEADER_SIZE,
@@ -1613,7 +1603,6 @@ impl CompoundPrefixProbe {
             let Some(raw) = input.sector(ctx, sector_size, id)? else {
                 break;
             };
-            // Each acquired sector is complete and its width is a multiple of four.
             fat.extend(raw.as_chunks::<4>().0.iter().copied().map(le_u32_array));
         }
         allocation.check_roles(&fat)?;
@@ -1998,7 +1987,6 @@ fn range_lock_sector(version: CompoundVersion, file_size: u64) -> Option<u32> {
     if version != CompoundVersion::V4 || file_size <= RANGE_LOCK_END {
         return None;
     }
-    // V4 fixes the sector size at 4096 bytes; this address fits a u32 sector id.
     u32::try_from(RANGE_LOCK_START / u64_from_index(version.sector_size()) - 1).ok()
 }
 
@@ -3085,8 +3073,6 @@ mod tests {
 
     #[test]
     fn difat_free_terminator_is_admitted_only_at_the_exact_declared_count() {
-        // 110 FAT sectors: 109 in the header DIFAT and one in DIFAT sector 121,
-        // whose next link is FREESECT rather than ENDOFCHAIN.
         let mut file = fixture();
         file.resize(SECTOR_SIZE * 124, 0xff);
         put_u32(&mut file, 44, 110);
@@ -3125,7 +3111,6 @@ mod tests {
             END_OF_CHAIN,
         );
         assert!(snapshot_parses(&canonical) && !deviations(&canonical));
-        // A second, empty DIFAT sector exceeds the count the FAT requires.
         put_u32(&mut file, 72, 2);
         put_u32(sector_mut(&mut file, 121), SECTOR_SIZE - 4, 122);
         put_u32(sector_mut(&mut file, 11), 122 * 4, DIFAT_SECTOR);
@@ -3222,8 +3207,6 @@ mod tests {
 
     #[test]
     fn a_stream_that_opens_does_not_hold_a_sector_a_broken_chain_reached() {
-        // `Store` starts inside `Large`'s chain and needs eight sectors, but
-        // the chain ends after five.
         let file = fixture_with_second_regular_stream(5, 4096);
         let (streams, deviations) = opened_streams(&file);
         assert_eq!(

@@ -337,8 +337,6 @@ fn is_open_chain(curves: &[[Point2; 2]]) -> bool {
         });
         corners_of.push(ends);
     }
-    // A connected graph with one corner more than curves is a tree, and a tree
-    // with no corner of three curves is a chain.
     if corners.len() != curves.len() + 1 || at_corner.values().any(|curves| curves.len() > 2) {
         return false;
     }

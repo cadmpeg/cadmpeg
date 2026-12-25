@@ -458,7 +458,6 @@ fn chunked_depth_aware_emitter_byte_identical() {
         .is_none());
     }
 
-    // Exercise multi-chunk flush (> 8 MiB) and past-range prim truncation across chunk boundary.
     let mut big = Emitter::default();
     let big_line = "x".repeat(64 * 1024);
     for _ in 0..140 {
@@ -540,7 +539,6 @@ fn live_stream_matches_contiguous_output_and_tracks_holds_prims() {
     assert_eq!(got, expected.text);
     assert_eq!(digest, Sha256Digest::digest(got.as_bytes()));
 
-    // Header-only stream reports `holds_prims == false`.
     let empty_spool = MemorySpool::default();
     let mut empty = Emitter::default();
     let mut empty_state = super::StreamState::new(&empty_spool, header.len());
@@ -560,7 +558,6 @@ fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
     let header = "#usda 1.0\n\n";
     let line = "b".repeat(64 * 1024);
 
-    // A prim whose earlier chunk is already drained latches rollback and abort.
     let spool = MemorySpool::default();
     let mut em = Emitter::default();
     let mut state = super::StreamState::new(&spool, header.len());
@@ -581,7 +578,6 @@ fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
     assert!(state.is_aborted());
     assert_eq!(chunked.meta.prims, ["/BigBad"]);
 
-    // A prim already marked past-range is held back until close, then aborts cleanly.
     let spool2 = MemorySpool::default();
     let mut em2 = Emitter::default();
     let mut state2 = super::StreamState::new(&spool2, header.len());
@@ -600,7 +596,6 @@ fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
     assert!(state2.is_aborted());
     assert!(!em2.stream_rollback);
 
-    // Any PhysX placeholder aborts live streaming immediately.
     let spool3 = MemorySpool::default();
     let mut em3 = Emitter::default();
     let mut state3 = super::StreamState::new(&spool3, header.len());

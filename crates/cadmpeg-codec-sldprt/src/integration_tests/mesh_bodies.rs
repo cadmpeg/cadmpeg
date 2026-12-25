@@ -102,8 +102,6 @@ fn received_parasolid_mesh_file_pairs_with_partition_and_decodes() {
     let result = decode(source);
     assert_decodes_the_tetrahedron(&result);
 
-    // Without the following `: MESH FILE`, the received MESH reports
-    // `geometry.mesh-body-not-transferred`.
     let mut without_mesh_file = outer_header();
     without_mesh_file.extend(make_block(0x41, "Contents/Config-0-Partition", &transmit));
     let missing_result = decode(without_mesh_file);

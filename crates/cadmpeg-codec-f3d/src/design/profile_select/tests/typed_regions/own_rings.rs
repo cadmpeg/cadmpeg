@@ -548,7 +548,6 @@ fn a_ring_curve_without_an_entry_on_an_edge_still_makes_it_coincident() {
 
 #[test]
 fn hole_loops_that_share_a_node_have_no_reading() {
-    // Two squares, clockwise, the second one moved along its diagonal.
     let squares = |at: f64| {
         [
             Shape::Line((3.0, 2.0), (3.0, 4.0)),

@@ -554,8 +554,6 @@ fn parse_split_boolean(
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "split Boolean", |cursor| {
-        // Segment major versions with class-offset words store no name and no
-        // name value.
         let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
             0
         } else {

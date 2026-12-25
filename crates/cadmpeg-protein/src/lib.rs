@@ -861,9 +861,6 @@ mod tests {
     fn schema_past_the_zstd_window_allowance_is_unsupported_without_a_refusal() {
         use cadmpeg_test_support::zip_fixture::{self, RawEntry};
         let xml = br#"<Schema><UID val="Simple"/><String id="comment"/></Schema>"#;
-        // A streamed frame as a level-22 encoder writes it: a 128 MiB window and no
-        // content size. Laid out by `zip_fixture`: `zip` is built without its `zstd`
-        // feature.
         let protein = zip_fixture::archive(&[RawEntry::compressed(
             "Schemas/SimpleSchema.xml",
             zip_fixture::ZSTD,
@@ -1427,7 +1424,6 @@ mod tests {
             properties["ExchangeGUID"].value().unwrap().clone(),
             PropertyValue::String(String::new())
         );
-        // Consumed as the fourth record header string.
         assert!(!properties.contains_key("AssetLibID"));
         assert!(!properties.contains_key("renamed_color"));
         assert!(!properties.contains_key("ignored_readonly"));
@@ -1687,8 +1683,6 @@ mod tests {
             header
         };
         for record in records {
-            // A marker or continuation page always contributes its whole body,
-            // so only the terminal page can hold a partial tail.
             if record.len() < BODY {
                 let mut header = [0_u8; 8];
                 header[..4].copy_from_slice(TERMINAL_MARKER);

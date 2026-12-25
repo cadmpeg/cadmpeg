@@ -396,8 +396,6 @@ pub(crate) fn draft_exchange_offset(bytes: &[u8]) -> Option<usize> {
     if starts_with_exchange_magic(bytes, b"STEP;", true) {
         return Some(0);
     }
-    // A leading identifier ends at a comment delimiter. A complete comment
-    // followed by the draft magic supplies a known exchange boundary.
     let prefix_end = bytes
         .iter()
         .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
@@ -496,9 +494,6 @@ fn inspect_zip(
     let mut losses = std::mem::take(&mut inspected.losses);
     losses.extend(archive::recovery::losses(&archive));
     notes.extend(resource_notes);
-    // ZIP packaging is a container fact, not an identity axis: the
-    // `ISO-10303.p21` root carries the FILE_SCHEMA that classifies the
-    // document, so the root's own match is this summary's match.
     Ok(ContainerSummary::classified(
         DialectLayers::of(inspected.matched),
         cadmpeg_ir::ContainerKind::Iso10303Zip,
@@ -572,10 +567,6 @@ pub(crate) fn is_part28_xml(bytes: &[u8]) -> bool {
         return true;
     }
 
-    // A configured UOS can use a local name other than the document marker.
-    // Its governing-schema namespace varies by AP, but the Part 28 common
-    // namespace remains the bounded admission marker. Schema selection and
-    // the derived XML Schema remain caller inputs.
     PART28_COMMON_NAMESPACES
         .iter()
         .any(|namespace| has_namespace_value(attributes, namespace))

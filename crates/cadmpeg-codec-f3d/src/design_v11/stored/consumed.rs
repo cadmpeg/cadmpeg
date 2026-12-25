@@ -157,8 +157,6 @@ fn consumed_results(
         return Ok(found);
     }
     let mut states = None;
-    // Each stored state is based on the state after it, so the walk from the
-    // last member finds that base in the cache of the resolver.
     for (at, member) in scope.members.iter().enumerate().rev() {
         let Member::Feature(id) = member else {
             continue;

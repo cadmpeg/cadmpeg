@@ -181,7 +181,6 @@ mod tests {
 
     #[test]
     fn reports_the_first_difference_and_each_byte_at_gap_zero() {
-        // Differ at offsets 1 and 3 only.
         let summary = compare(b"abcde", b"aXcYe", 0, None);
         assert_eq!(summary.first(), Some(1));
         assert_eq!(summary.differing, 2);
@@ -190,12 +189,10 @@ mod tests {
 
     #[test]
     fn coalesces_spans_separated_by_at_most_the_gap() {
-        // Differ at 1 and 3, so one equal byte lies between them.
         let summary = compare(b"abcde", b"aXcYe", 1, None);
         assert_eq!(summary.differing, 2);
         assert_eq!(summary.runs, [run(1, 3)]);
 
-        // Differ at 0 and 4, so three equal bytes lie between them.
         let wide = compare(b"abcde", b"XbcdY", 1, None);
         assert_eq!(wide.runs, [DiffRun::single(0), DiffRun::single(4),]);
         let merged = compare(b"abcde", b"XbcdY", 3, None);

@@ -237,7 +237,6 @@ fn ingest_node(
             }
         }
         Value::Array(items) => {
-            // Index-free nested paths, matching graph `--follow` (`pcurves.pcurve`).
             for item in items {
                 if let Value::Object(map) = item {
                     for (key, child) in map {

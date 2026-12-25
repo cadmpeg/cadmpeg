@@ -162,9 +162,6 @@ fn synthetic_geometry_with_pcurve_block_smbh(block: Vec<u8>) -> Vec<u8> {
     let records = solved_records(&bytes);
     point_at_added_record(&mut bytes, COEDGE_PCURVE);
 
-    // Move the coedge's edge endpoints onto the pcurve's neutral surface image.
-    // The native chart of a `forward_v` plane stores neutral `(u, v)` as
-    // `(u / 10, v / 10)`.
     for (index, position_cm) in [(16usize, [0.025, 0.05, 0.0]), (17, [0.075, 0.15, 0.0])] {
         let point = &records[index];
         let record = &mut bytes[point.offset..point.offset + point.len];

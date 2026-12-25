@@ -115,7 +115,6 @@ fn malformed_absent_and_null_text_records() {
         read(&format!("{null}1 2 ->\n")),
         Some(Err("the model stores more than one record"))
     );
-    // The record of another object is not the model's.
     assert_eq!(read(&null.replace("Solid", "draft_ptr")), None);
     let drawing = text_record(TEXT_LINEAR, TEXT_ANGULAR, "").replace("Solid", "draft_ptr");
     assert_eq!(read(&drawing), None);

@@ -122,7 +122,6 @@ const MESH_CUT_SCOPE_BASE_TYPE_GUID: &str = "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1F
 /// record of the geometry state that they make before that of the state that
 /// they take.
 const MESH_STATE_SCOPE_TYPES: [(&str, &[u32]); 8] = [
-    // MeshPlaneCut
     (MESH_CUT_SCOPE_TYPE_GUID, &[1]),
     // MeshCombine
     ("EE0E56E8-5894-4D65-BAF4-9DAAF811307F", &[1, 2]),
@@ -2172,8 +2171,6 @@ impl MeshBodyParts<'_> {
         let owner_record = parse_mesh_body_owner(self.bytes, body_owner_frame)?;
         let index = body.placement.record().record_index();
         let made_by = self.state_scopes.made.get(&body.guid_record_index).copied();
-        // A copy of the made state is newer than the operation, and so is the
-        // feature scope of the copy.
         let disordered = made_by.filter(|made_by| {
             index > *made_by
                 && body

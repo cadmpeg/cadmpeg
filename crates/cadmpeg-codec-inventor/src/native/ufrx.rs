@@ -1626,7 +1626,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_document_id, String, "document_id");
 cadmpeg_core::named_optional_field!(
     deserialize_legacy_active_design_view,

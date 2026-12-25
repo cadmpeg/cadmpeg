@@ -158,12 +158,6 @@ fn preserved_body(input: EncodeInput<'_>, preserved: Preserved) -> ExportBody {
         },
         PreservedWritePath::VerbatimReplay => WritePath::VerbatimReplay,
     };
-    // Replay runs only while the document digest matches its decode baseline.
-    // The patcher refuses unless the patched baseline digests equal to the
-    // target document outside the design, and names each design edit it leaves
-    // out, so every arena is carried; the configuration tables it writes
-    // report what they state otherwise. Bytes the decode kept without decoding
-    // are carried too, and reported.
     let mut losses = carried_source_losses(input.fidelity, &write_path);
     losses.extend(preserved.losses);
     losses.extend(dropped_edits(LABEL, &preserved.dropped));

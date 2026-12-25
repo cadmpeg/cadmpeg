@@ -191,8 +191,6 @@ fn a_complete_invalid_analytic_frame_owns_its_bytes() {
     put_ref(&mut stream, 2, 2);
     stream[18] = b'+';
 
-    // A valid LINE-looking record begins inside the complete PLANE frame. The
-    // outer plane remains invalid because its normal reads the line origin.
     stream[24] = 0;
     stream[25] = 0x1e;
     put_ref(&mut stream, 26, 3);

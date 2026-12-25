@@ -510,7 +510,6 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
     }
 
     for lane in lane_refs {
-        // Name lookup keeps the first directory record at a repeated identity.
         let mut names_by_id = HashMap::<&str, &str>::new();
         for name in &lane.names {
             names_by_id
@@ -765,7 +764,6 @@ pub(crate) fn type_display_relation_parameters(
         }
         match family {
             FeatureInputRelationFamily::Angle => {
-                // Every relation that owns the parameter is an angle relation.
                 if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {
@@ -1093,11 +1091,6 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
         return None;
     }
 
-    // A legacy VarFillet with exactly the two ordered controls 0 and 1 may
-    // omit endpoint markers entirely. Its three-reference edge-control
-    // roster supplies one feature-wide radius profile for every selected edge.
-    // Require that roster shape and reject any endpoint-bearing reference so a
-    // feature with several endpoint-specific profiles cannot enter this path.
     let has_legacy_edge_control_roster = selections.iter().any(|selection| {
         selection.references.len() == 3
             && selection.local_edge_ids.len() == selection.references.len()
@@ -1453,7 +1446,6 @@ fn roster_endpoints<'a>(
     if controls.len() != 2 || !unique(selected) {
         return None;
     }
-    // The control that omits an endpoint states the radius of the other.
     let retaining = |omitted| {
         let mut matching = controls.iter().enumerate().filter(|(_, (_, references))| {
             references.len() + 1 == selected.len()

@@ -150,7 +150,6 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
     let run = |workers, refuse| {
         cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
-            // The model lookup and the plane use two frames. A placement adds a third.
             |policy| policy.limits.max_recursion_depth = 2,
             |ctx| {
                 let budget = GeometryWorkBudget::from_context(ctx, 1);
@@ -374,8 +373,6 @@ fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
         })
     };
     let in_order = run(1);
-    // One lane runs on the rail line; the other on the rail on y = 0, at
-    // the distance between the two rails.
     let rails = [0.0, BLEND_RADIUS * std::f64::consts::SQRT_2];
     let departure = |ordinal: usize| in_order[ordinal].1.expect("a rail of the blend evaluates");
     for (ordinal, (ends, _)) in in_order.iter().enumerate() {

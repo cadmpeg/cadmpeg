@@ -276,7 +276,6 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let tolerance = 1.0e-5;
 
-    // Attach pcurves and set tolerance on edges 0 (Unknown), 1 (agrees -> restored), and 2 (disagrees -> kept).
     let setup_edge = |ir: &mut cadmpeg_ir::CadIr, edge_idx: usize, tag: &str| {
         let edge_id = ir.geometry.edges[edge_idx].id.clone();
         let coedge_idx = ir
@@ -478,8 +477,6 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
         ir.geometry.edges[2].carrier
     );
 
-    // The curve recovered for edge 1 is no record of the document, so the
-    // report does not name it.
     let plan = StepCodec::default()
         .plan(EncodeInput::new(&ir, None))
         .unwrap();

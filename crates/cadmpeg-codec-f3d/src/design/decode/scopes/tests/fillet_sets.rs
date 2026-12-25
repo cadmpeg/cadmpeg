@@ -489,14 +489,11 @@ fn unset_current_flag_run_bytes_keep_each_refusal_of_the_prefix() {
         .copy_from_slice(&[b'n', 0, b'o', 0, b't', 0, b'e', 0]);
     assert!(decode_bytes(&bytes, &scope).is_some());
     for (at, value) in [
-        // The corner byte, the zero byte, and the flag.
         (CURRENT_RUN_AT, 2),
         (CURRENT_RUN_AT + 1, 1),
         (CURRENT_RUN_AT + 2, 2),
-        // The group count and the presence byte of the group reference.
         (CURRENT_RUN_AT + 12, 2),
         (CURRENT_RUN_AT + 16, 0),
-        // The code-unit count of the entity GUID.
         (CURRENT_RUN_AT + 27, 35),
     ] {
         let mut broken = bytes.clone();
@@ -735,7 +732,6 @@ fn the_face_group_of_a_set_follows_the_edge_group() {
             .unwrap(),
         );
     }
-    // The edge group and the face group of each set, in reference order.
     let assigned = |ordinal: u32, owners: usize| DesignFilletRadiusGroup {
         id: format!("{STREAM}:design-fillet-radius-group#{}", GROUP + ordinal),
         group_ordinal: ordinal,

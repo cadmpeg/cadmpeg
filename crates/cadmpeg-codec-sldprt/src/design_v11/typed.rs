@@ -1029,7 +1029,6 @@ mod tests {
     #[test]
     fn the_profile_note_leaves_out_an_extrude_whose_caps_pick_its_regions() {
         let mut ir = cube();
-        // The 10 mm square the extrusion extrudes and a strip beside it.
         let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
         curves.extend([
             line([10.0, 0.0], [14.0, 0.0]),

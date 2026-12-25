@@ -351,7 +351,6 @@ impl<'ir> Stage<'_, 'ir> {
         self.edges(&mut measured, edges, Work::Row)?;
         measured.closed = self.closed(&measured.edges, |body| scope.contains(body));
         self.origins(&mut measured, scope);
-        // A declared volume or centroid can print the adaptive error itself.
         let reports_moments =
             self.measurer
                 .input
@@ -420,7 +419,6 @@ impl<'ir> Stage<'_, 'ir> {
         self.edges(measured, edges, Work::Orientation)?;
         measured.closed = self.closed(&measured.edges, |_| true);
         let closed = measured.closed.clone();
-        // No finding reads a flux of an open body.
         measured.origins.retain(|body, _| closed.contains(body));
         self.origins(measured, &closed);
         let results = self.faces(measured, &faces, Work::Orientation)?;
@@ -588,8 +586,6 @@ impl<'ir> Stage<'_, 'ir> {
                 })
                 .filter_map(|face| Some(&owners.face(face)?.shell))
                 .collect();
-            // A witness can establish the last orientation and make the
-            // body's closure error observable for the first time.
             if unconfirmed
                 .into_iter()
                 .any(|shell| can_settle_by_sign(owners, &measured.faces, shell))
@@ -616,8 +612,6 @@ impl<'ir> Stage<'_, 'ir> {
                 measured.faces.insert(face.id.as_str(), result);
                 continue;
             }
-            // The face check finished. Only the shell witness and the body
-            // check lack a reading, so keep the original face findings.
             if let Some(original) = measured.faces.get_mut(face.id.as_str()) {
                 original.flux = None;
             }
@@ -1055,8 +1049,6 @@ mod tests {
                 .collect::<Result<Vec<_>, ResourceLimit>>()
                 .expect("no refusal");
             let parallel = PassAllowance::with_limits(allowance, limit, limit);
-            // Several workers whatever `CADMPEG_THREADS` says, so that the
-            // parallel path runs.
             let got = super::measured_in_order(&ctx, &parallel, ItemKind::Edge, 4, &units, measure)
                 .expect("no refusal");
             assert_eq!(expected, got, "{allowance}");
@@ -1417,12 +1409,10 @@ mod tests {
             .measure_for(&eval_rep, face, FaceNeeds::Report)
             .expect("report");
 
-        // ClosureFlux skips area computation (left as not_computed).
         assert!(matches!(
             &res_cf.row.measures.area,
             Quantity::Unavailable(u) if u.reason() == UnavailableReason::EvaluationWorkExhausted
         ));
-        // Flux values and adaptive error bounds match Report bit-for-bit.
         let flux_cf = res_cf.flux.expect("flux").expect("ok").declared;
         let flux_rep = res_rep.flux.expect("flux").expect("ok").declared;
         assert_eq!(
@@ -1479,7 +1469,6 @@ mod tests {
         let ir = builder.finish(BodyKind::Sheet);
         let ctx = service_context();
         let items: Vec<usize> = (0..ir.geometry.faces.len()).collect();
-        // Tight allowance: prefix exhausts PassAllowance well before the heavy NURBS tail.
         let allowance = 1_000_usize;
         let pass_serial = PassAllowance::with_limits(allowance, 600, 600);
         let pass_par = PassAllowance::with_limits(allowance, 600, 600);

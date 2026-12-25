@@ -96,8 +96,6 @@ pub(super) fn profile_region_link(
     else {
         return false;
     };
-    // The selection follows the tail marker, or takes its index when the marker
-    // is a separate record.
     let selection_index_matches = selection
         .record_index
         .checked_sub(profile.record_index)

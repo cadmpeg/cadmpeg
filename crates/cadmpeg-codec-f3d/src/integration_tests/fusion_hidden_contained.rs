@@ -80,8 +80,6 @@ fn a_part_hidden_inside_one_linked_insertion_hides_only_that_part() {
     assert_eq!(subs.len(), 2);
     let first = at(&subs, [0.0; 3]);
     let second = at(&subs, [100.0, 0.0, 0.0]);
-    // b is hidden inside the first insertion only; neither insertion is
-    // hidden, and b's own base state is not.
     assert_ne!(first.visible, Some(false));
     assert_ne!(second.visible, Some(false));
     assert_ne!(b.visible, Some(false));
@@ -90,7 +88,6 @@ fn a_part_hidden_inside_one_linked_insertion_hides_only_that_part() {
     for name in ["a", "c"] {
         assert_ne!(named(name).visible, Some(false), "{name}");
     }
-    // The second insertion of the single-part design is hidden whole.
     let root = cadmpeg_ir::products::owner(&ir.model.product_definitions, &first.id)
         .expect("the root definition")
         .id

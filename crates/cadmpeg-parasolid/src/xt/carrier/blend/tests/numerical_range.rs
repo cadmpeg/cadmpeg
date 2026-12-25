@@ -400,8 +400,6 @@ fn a_decoded_surface_point_that_overflows_is_returned_without_a_fallback() {
 #[test]
 fn a_decoded_placed_surface_point_that_overflows_is_returned_without_a_fallback() {
     crate::test_support::with_decode_context(|geometry_ctx| {
-        // The plane through the origin, placed by a transform that adds the
-        // largest finite x coordinate: its point at u = MAX has no finite x.
         let surface_id =
             SurfaceId::mint("test:nx:surface#placed-overflow").expect("identity grammar");
         let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(

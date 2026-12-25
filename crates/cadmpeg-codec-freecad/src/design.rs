@@ -370,7 +370,6 @@ pub(crate) fn transfer(
         let cyclic = in_cycle.contains(object.id().as_str());
         let cleanup = feature::read_cleanup(ctx, &owned)?;
         let stored = keeps_stored_shape(object, &owned);
-        // A control with no value keeps the object native.
         let operation = match read.filter(|_| cleanup.is_some()) {
             Some(read) => read,
             None if cleanup.is_some() && stored => ReadOperation::Stored,
@@ -400,9 +399,6 @@ pub(crate) fn transfer(
             outputs.extend(matched.into_iter().map(|index| body_ids[index].clone()));
         }
         let dependencies = if cyclic {
-            // The native object and property arenas retain the exact cycle.
-            // A neutral edge would require a decoder-owned cycle break and
-            // would change when persisted declaration order changes.
             Vec::new()
         } else {
             let mut dependency_objects = Vec::new();
@@ -610,7 +606,6 @@ fn read_operation(
             let normal = profile_target(owned)
                 .filter(|(_, target)| references.objects.contains_key(*target))
                 .and_then(|(_, target)| {
-                    // An object with no property has no entry in the map.
                     sketch_frame(
                         references
                             .properties_by_owner
@@ -1018,7 +1013,6 @@ fn append_spreadsheet(
                 && !large_ranges.iter().any(|existing| existing.contains(start))
             {
                 let end = range.end();
-                // Keep large spans compact even for extreme sheet dimensions.
                 if (u64::from(end.row() - start.row()) + 1)
                     * (u64::from(end.col() - start.col()) + 1)
                     <= 16
@@ -1215,7 +1209,6 @@ fn offset_cell_address(address: &str, rows: u32, columns: u32) -> Option<String>
     let (row, mut column) = cell_address(address)?;
     let row = row.checked_add(rows)?;
     column = column.checked_add(columns)?;
-    // Seven base-26 letters hold every nonzero u32 column index.
     let mut label = [0_u8; 7];
     let mut start = label.len();
     while column > 0 {
@@ -2208,8 +2201,6 @@ fn mirrors(loci: &[SketchLocus], entities: &EntityIndex<'_>) -> bool {
     };
     match third {
         SketchLocus::Entity(_) => entity.geometry.is_linear() || entity.geometry.is_point(),
-        // A line segment's mid position and a closed curve's endpoints are
-        // not neutral loci.
         SketchLocus::Center(_) => entity.geometry.admits_center(),
         SketchLocus::Start(_) | SketchLocus::End(_) => !entity.geometry.is_circle(),
     }

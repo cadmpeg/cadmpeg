@@ -379,7 +379,6 @@ pub fn closed_cylinder_body() -> Vec<u8> {
 pub fn sphere_patch_body() -> Vec<u8> {
     let mut b = Vec::new();
     b.extend(sphere_carrier(100, [0.0, 0.0, 0.0], 1.0));
-    // Each circle runs along its edge in a loop without forward links.
     for (attr, axis) in [
         (70, [1.0, 0.0, 0.0]),
         (71, [0.0, 1.0, 0.0]),
@@ -394,7 +393,6 @@ pub fn sphere_patch_body() -> Vec<u8> {
     b.extend(coedge(30, 20, 31, 50, 0, 40, false));
     b.extend(coedge(31, 20, 32, 51, 0, 41, false));
     b.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    // Each edge is the great circle through its vertices.
     b.extend(edge_use(40, 72));
     b.extend(edge_use(41, 70));
     b.extend(edge_use(42, 71));

@@ -486,10 +486,6 @@ fn up_axis_round_trips_and_is_absent_from_the_wire_when_unstated() {
 
 #[test]
 fn json_round_trip_preserves_ulp_edge_scalars_exactly() {
-    // Byte-backed writers compare parsed documents against fresh decodes with
-    // exact f64 equality, so JSON parsing must be correctly rounded. The
-    // values one to a few ULPs below 1.0 are the ones a fast non-roundtrip
-    // float parser misparses by one ULP.
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let edge_values: Vec<f64> = (1..40)
         .map(|n| 1.0f64 - f64::from(n) * f64::EPSILON / 2.0)
@@ -914,7 +910,6 @@ fn repeated_finalize_admits_thousands_of_sorted_long_identities() {
     geometry.finalize();
     assert_eq!(geometry, before);
     ctx.finish_session().unwrap();
-    // Public-arena mutation must be observed on the next finalize call.
     geometry.curves.reverse();
     geometry.finalize();
     assert_eq!(geometry, before);
@@ -1033,8 +1028,6 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
     let sorted = json::to_value(&ir).expect("a sorted document writes");
     assert!(ir.geometry.points.len() >= 2);
 
-    // Serialization sorts an arena out of order, as `finalize` does, and
-    // keeps records of one id in their order.
     let mut unsorted = ir.clone();
     unsorted.geometry.points.swap(0, 1);
     let report = validate_neutral(&unsorted).expect("validate in memory");
@@ -1058,7 +1051,6 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
     assert_eq!(points[0]["position"]["y"].as_f64(), Some(2.0));
     assert_eq!(points[0]["position"]["z"].as_f64(), Some(3.0));
 
-    // The strict reader refuses an arena out of order and a repeated id.
     let mut swapped = sorted;
     swapped["geometry"]["points"]
         .as_array_mut()

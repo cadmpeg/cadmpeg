@@ -1764,7 +1764,6 @@ impl TryFrom<DesignConstructionOperandIdentityWire> for DesignConstructionOperan
 
 #[cfg(test)]
 impl From<DesignConstructionOperandIdentity> for DesignConstructionOperandIdentityWire {
-    // Output cardinalities are bounded by already-materialized input vectors.
     #[allow(clippy::disallowed_methods)]
     fn from(identity: DesignConstructionOperandIdentity) -> Self {
         let identity = identity.into_draft();

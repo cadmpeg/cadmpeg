@@ -78,7 +78,6 @@ fn at_angle(angle: f64, height: f64) -> Point3 {
 fn a_ruling_between_the_joints_stays_on_its_edge() {
     let angle = PI / 8.0;
     let source = line([[0.0, angle], [10.0, angle]]);
-    // The curve in the source coordinates misses the edge by 1.57 mm.
     assert!((on_cylinder(&source, 0.5).distance(at_angle(angle, 5.0)) - 1.57).abs() < 0.01);
     let chart = ArcChart::new(
         CoordinateArcs::default(),
@@ -109,7 +108,6 @@ fn a_rim_keeps_its_height_and_its_parameters() {
         let expected = at_angle(0.25 + 4.75 * parameter, 4.0);
         assert!(on_cylinder(&image, parameter).distance(expected) < 2.0e-6 * RADIUS);
     }
-    // Knots at the joints keep the fit small.
     assert!(image.pole_rows().count() < 150);
 }
 

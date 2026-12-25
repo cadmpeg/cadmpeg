@@ -356,8 +356,6 @@ pub(crate) fn histories(
             let stream = section.source_stream();
             let named = names_history(section.name());
             let Some(payload) = section.xml_payload() else {
-                // A wrapped member that does not inflate is given up by the
-                // container, and that give-up states the lost history.
                 let member_given_up = scan.given_up.iter().any(|part| {
                     part.kind() == crate::container::WRAPPED_MEMBER_PART
                         && part.stream() == Some(stream)
@@ -390,7 +388,6 @@ pub(crate) fn histories(
                 Ok(tree) => tree,
                 Err(error) => {
                     if named {
-                        // A refusal is a parser bound, not a defect of the text.
                         let (cause, why) = match error {
                             CodecError::Malformed(message) => (
                                 Cause::Unreadable,
@@ -672,7 +669,6 @@ pub(crate) fn histories(
                 let Some(raw) = node.attribute("id") else {
                     continue;
                 };
-                // The reserved marker and a layer index name no feature object.
                 let names_object = node.tag_name().name() != crate::records::LAYER_XML_TAG;
                 match FeatureSource::try_from(raw) {
                     Ok(FeatureSource::Id(_)) if names_object => {}
@@ -813,7 +809,6 @@ impl DesignClasses {
     /// Whether these classes leave a record of `histories` with no class and no role.
     pub(crate) fn leave_unclassed(&self, histories: &[FeatureHistory]) -> bool {
         let mut histories = histories.to_vec();
-        // A sibling's class is a fallback: a class that a `Config-N` stream declares goes before it.
         self.bind_objects(&mut histories);
         histories.iter().any(|history| {
             let roles = classify::HistoryRoles::new(&history.features);

@@ -198,7 +198,6 @@ fn a_face_that_a_consumed_body_owns_leaves_the_other_faces_of_the_operand() {
 
 #[test]
 fn a_missing_face_of_the_kept_body_keeps_the_operand_native() {
-    // The consumed body is in every state that holds the face.
     assert_eq!(picked(&[KEPT, CONSUMED], &[CONSUMED], &[KEPT]), native());
 }
 
@@ -224,7 +223,6 @@ fn a_missing_face_without_one_owner_is_assumed_to_leave_with_the_consumed_body()
 
 #[test]
 fn a_missing_face_that_passed_to_a_consumed_body_is_assumed_to_leave_with_it() {
-    // The first state holds the face without the consumed body.
     let outcome = picked(&[KEPT], &[CONSUMED], &[KEPT, CONSUMED]);
     assert_eq!(
         outcome.resolved,
@@ -236,11 +234,8 @@ fn a_missing_face_that_passed_to_a_consumed_body_is_assumed_to_leave_with_it() {
 
 #[test]
 fn a_missing_face_that_no_consumed_body_explains_keeps_the_operand_native() {
-    // No body is consumed.
     assert_eq!(picked(&[KEPT, CONSUMED], &[], &[]), native());
-    // The consumed body is still in the input state.
     assert_eq!(picked(&[KEPT, CONSUMED], &[KEPT], &[]), native());
     assert_eq!(picked(&[KEPT, CONSUMED], &[KEPT], &[KEPT]), native());
-    // A state holds the face without the consumed body.
     assert_eq!(picked(&[KEPT], &[CONSUMED], &[]), native());
 }

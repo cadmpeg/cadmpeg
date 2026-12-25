@@ -217,7 +217,6 @@ pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) ->
         let (a, b) = (index, index + 1);
         let ([rho_a, z_a], [rho_b, z_b]) = (points[a], points[b]);
         if z_a == z_b {
-            // A disc: a plane whose normal is the profile's outward normal.
             let normal = if rho_b > rho_a { [0.0, 0.0, -1.0] } else { Z };
             let mut uses = Vec::new();
             if let Some(circle) = circles.get(&a) {
@@ -254,7 +253,6 @@ pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) ->
                         profile: None,
                     }
                 } else {
-                    // The cone opens towards its larger radius.
                     let (wide, narrow) = if rho_a > rho_b { (a, b) } else { (b, a) };
                     let [rho_wide, z_wide] = points[wide];
                     let direction = if z_wide > points[narrow][1] {
@@ -305,7 +303,6 @@ pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) ->
             uses.push((*circle, false));
         }
         uses.push((seam, false));
-        // A loop through a pole starts at the use that leaves it.
         if rho_b == 0.0 {
             uses.rotate_right(1);
         }

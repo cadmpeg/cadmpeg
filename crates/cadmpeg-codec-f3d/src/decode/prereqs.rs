@@ -325,7 +325,6 @@ fn read(
             }};
         }
         let history_index = scan_on!(10, || if full_design {
-            // Scope-variant admission reads state identities and chain links only.
             decode_history_index(scan)
         } else {
             Ok(Vec::new())

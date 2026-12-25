@@ -106,7 +106,6 @@ fn first_order_walk_has_the_bits_of_the_second_order_walk() {
                     [point(jet.point.get()), bits(du), bits(dv)],
                     "{surface:?} at ({u}, {v})"
                 );
-                // Those of an offset read the third partials of its support.
                 assert_eq!(jet.second.is_ok(), *surface == support);
             }
         }

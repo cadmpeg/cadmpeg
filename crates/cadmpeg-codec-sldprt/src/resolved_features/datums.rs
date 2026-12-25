@@ -596,8 +596,6 @@ impl<'a> Nodes<'a> {
         for node in &nodes {
             references.push(node.plane.and_then(|plane| {
                 if let Some(source) = &plane.source {
-                    // An offset plane is offset from a plane, so a named record
-                    // of another class is no reference.
                     return index
                         .get(source.as_str())
                         .copied()
@@ -631,9 +629,6 @@ impl<'a> Nodes<'a> {
                 report.displayed.push(&node.label);
             }
         }
-        // A zero-distance offset from a named plane is that plane again. Only
-        // that chain is one plane: planes that coincide without it stay
-        // distinct candidates.
         let aliases = self
             .0
             .iter()
@@ -667,8 +662,6 @@ impl<'a> Nodes<'a> {
         let mut placed = (0..self.0.len())
             .filter(|index| frames.contains_key(index))
             .collect::<Vec<_>>();
-        // A plane is bound only against every plane that can be placed without
-        // it, so the binding does not depend on the listing order.
         while !placed.is_empty() {
             let mut next = 0;
             while let Some(&reference) = placed.get(next) {

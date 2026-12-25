@@ -696,8 +696,6 @@ fn path_cell(value: &serde_json::Value, path: &str) -> Option<String> {
     }
 }
 
-// --- DeserializeSeed capture ------------------------------------------------
-
 enum Level {
     Document,
     Native,

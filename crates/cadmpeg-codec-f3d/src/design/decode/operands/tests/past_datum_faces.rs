@@ -153,7 +153,6 @@ fn a_datum_keeps_the_past_face_whose_names_a_current_face_carries() {
     for (kind, bound, past) in [
         (WorkPlane, true, original(2, &[74, 75])),
         (Draft, false, original(2, &[74, 75])),
-        // Another selector, and no reference to the recipe.
         (WorkPlane, false, original(3, &[74, 75])),
         (WorkPlane, false, original(2, &[74])),
     ] {

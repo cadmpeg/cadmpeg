@@ -301,8 +301,6 @@ fn patch_asm_geometry(
                     record.index
                 )));
             }
-            // Position in chunk space, because the index feeds `chunk()` below
-            // and chunk indices skip payload identifiers.
             let Some(family) = record.chunks().position(
                 |token| matches!(token, sab::Token::Str(value) if value == "Timestamp_attrib_def"),
             ) else {
@@ -365,8 +363,6 @@ fn patch_asm_geometry(
                     record.index
                 )));
             }
-            // The record's three f64 tolerance slots: the two leading slots
-            // verbatim and the evaluated tolerance last.
             for (index, value) in [(6usize, leading[0]), (7, leading[1]), (8, *tolerance)] {
                 let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
                 AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;

@@ -50,8 +50,6 @@ fn set(values: &[u32]) -> BTreeSet<u32> {
 fn a_record_hides_the_last_occurrence_it_names() {
     let mut bytes = Vec::new();
     filler_record(&mut bytes, 10);
-    // Record 11 names component record 20, which is no occurrence, then
-    // occurrence carrier 30 twice.
     hidden_record(&mut bytes, 11, &[20, 30, 30]);
     filler_record(&mut bytes, 12);
     let decoded = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[30, 40]));
@@ -83,13 +81,10 @@ fn records_outside_the_type_or_without_an_occurrence_are_not_hidden_records() {
     let mut bytes = Vec::new();
     hidden_record(&mut bytes, 11, &[20]);
     hidden_record(&mut bytes, 12, &[30]);
-    // Record 13 stores a nonzero byte in the leading zero run.
     header(&mut bytes, 13);
     bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 7, 1, 1, 0, 0, 0]);
     reference(&mut bytes, 30);
     bytes.extend_from_slice(&[0; 9]);
-    // Record 14 names occurrence 30 with a reference that lacks its four
-    // zero bytes.
     header(&mut bytes, 14);
     bytes.extend_from_slice(&[0; 8]);
     bytes.extend_from_slice(&[1, 1, 0, 0, 0, 1, 30, 0, 0, 0, 9, 9, 9, 9]);

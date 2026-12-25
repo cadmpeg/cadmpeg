@@ -1311,8 +1311,6 @@ mod tests {
 
     #[test]
     fn a_far_face_is_held_to_its_moments_at_its_distance() {
-        // A face of size 0.2 at distance 10: each scale is area × distance^p;
-        // at distance 0, size^(p + 2).
         let (size, distance) = (0.2_f64, 10.0_f64);
         let area = size * size;
         let far = scales(size, distance);
@@ -1409,7 +1407,6 @@ mod tests {
             }
         }
 
-        // Cross-apex cone interval must fall back to adaptive quadrature.
         let cross_apex = Chart::Cone(ConeChart {
             origin: Point3::new(0.0, 0.0, 0.0),
             e1: Vector3::new(1.0, 0.0, 0.0),

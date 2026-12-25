@@ -860,8 +860,6 @@ mod tests {
             });
             entity
         };
-        // The first line runs along +u; the second at 60 degrees, so the
-        // counterclockwise sweep from the first to the second is pi/3.
         let entities = vec![
             line("first", (1.0, 0.0)),
             line("second", (0.5, 3.0_f64.sqrt() / 2.0)),
@@ -896,8 +894,6 @@ mod tests {
             sector.clone()
         };
 
-        // Flags 0 sweep counterclockwise from the first direction to the
-        // second's: pi/3.
         let direct = stated(0, std::f64::consts::PI / 3.0);
         assert_eq!(
             sector_of(&direct),
@@ -908,8 +904,6 @@ mod tests {
         );
         assert!(direct.loss.is_none());
 
-        // Flags 8 reverse the second direction and sweep clockwise, which
-        // states the supplement pi - pi/3.
         let supplement = stated(0x8, 2.0 * std::f64::consts::PI / 3.0);
         assert_eq!(
             sector_of(&supplement),
@@ -920,7 +914,6 @@ mod tests {
         );
         assert!(supplement.loss.is_none());
 
-        // Flags 0x10 sweep clockwise without reversing: 2pi - pi/3.
         let clockwise = stated(0x10, 5.0 * std::f64::consts::PI / 3.0);
         assert_eq!(
             sector_of(&clockwise),
@@ -931,7 +924,6 @@ mod tests {
         );
         assert!(clockwise.loss.is_none());
 
-        // A value the selector word does not sweep stays native with the loss.
         let mismatch = stated(0, 2.0 * std::f64::consts::PI / 3.0);
         assert_eq!(
             sector_of(&mismatch),
@@ -945,7 +937,6 @@ mod tests {
             .message
             .contains("sector selector remains native"));
 
-        // No cached parameter value verifies nothing.
         let no_value = design_constraint(
             &pending(
                 RelationDecision::Angle {

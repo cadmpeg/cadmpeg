@@ -932,7 +932,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_containment, FaceContainment, "containment");
 cadmpeg_core::named_optional_field!(deserialize_trailing, i64, "trailing");
 cadmpeg_core::named_optional_field!(deserialize_free_vertex, VertexId, "free_vertex");

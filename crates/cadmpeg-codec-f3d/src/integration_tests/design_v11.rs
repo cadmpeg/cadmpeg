@@ -415,7 +415,6 @@ fn reciprocal_hole_design(
     );
     lp_utf16(&mut bulk, "Hole");
     let tail_at = cadmpeg_core::decode::u64_from_index(bulk.len());
-    // The Thread member adds one marked reference and moves every later field by 11.
     let shift = if threaded { 11 } else { 0 };
     let mut tail = vec![0u8; 98 + shift];
     tail[..4].copy_from_slice(&1u32.to_le_bytes());
@@ -549,8 +548,6 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
                 assert!(conflicts.is_empty(), "{case}");
             }
 
-            // The design holds no scope for Thread record 100, so its stored
-            // flag has no Thread feature to reach.
             let unbound = losses
                 .iter()
                 .filter(|loss| loss.code == F3dLossCode::FeatureThreadSuppressionUnbound.kind())

@@ -201,17 +201,14 @@ fn an_unrecognised_shape_is_skipped_not_admitted() {
             .position(|window| window == header.as_slice())
             .expect("lane header")
     };
-    // A weight lane with another scalar width.
     let at = find([3, 3, 8]);
     let mut width = good.clone();
     width[at + 8..at + 12].copy_from_slice(&4u32.to_le_bytes());
     assert!(matches!(record(&width), Err(CodecError::NotImplemented(_))));
-    // A body kind other than 4 and 5.
     let at = find([4, 0, 0]);
     let mut kind = good;
     kind[at..at + 4].copy_from_slice(&6u32.to_le_bytes());
     assert!(matches!(record(&kind), Err(CodecError::NotImplemented(_))));
-    // A list gate other than 0, 0 and 1, 0.
     let mut gate = reference_fixture(4, 5, Auxiliary::None);
     let at = gate.len() - 20;
     gate[at..at + 4].copy_from_slice(&2u32.to_le_bytes());

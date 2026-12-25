@@ -167,7 +167,6 @@ impl Transform {
                 *value /= scale.get();
             }
         }
-        // The fit limits the deviation of the quotient.
         let rigid = Self::affine(rows)?.nearest_rigid(f64::INFINITY)?;
         Some((rigid, scale))
     }

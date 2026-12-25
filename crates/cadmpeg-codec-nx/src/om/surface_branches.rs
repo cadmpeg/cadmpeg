@@ -452,10 +452,7 @@ mod tests {
         payload.extend([0x40, 0x01, 0x02, 0xf0, 0x10, 0, 0, 0, 0, 0]);
         payload.extend([0xff, 0x01, 0x02, 0xf0, 0x20, 0x00]);
         for _ in 0..levels {
-            // Suffix byte, then the first group: mode, 0x01, 242 members.
             payload.extend([0x00, 0x40, 0x01, 0xf2]);
-            // Its first token `f1 40 01` also opens the second group, whose
-            // count byte 0xf0 is the first byte of the token after it.
             payload.extend([0xf1, 0x40, 0x01, 0xf0, 0xf1, 0xf0, 0x11]);
             for value in 0..238_u8 {
                 payload.extend([0xf0, value]);

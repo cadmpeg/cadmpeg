@@ -843,9 +843,6 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         &DecodePolicy::default(),
     )
     .unwrap();
-    // The geometry request excludes process, and this document leaves that
-    // class empty, so the recorded scope keeps the design records and leaves
-    // the process out.
     assert_eq!(result.ir().scope(), ContentScope::design());
     assert_eq!(result.ir().design.parameters.len(), 1);
 

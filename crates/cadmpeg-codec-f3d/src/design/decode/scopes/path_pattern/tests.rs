@@ -201,7 +201,6 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
         ..PathPatternFrame::default()
     })
     .is_some_and(|read| !read.total_extent.unwrap().value));
-    // The counted lists before and after the controls set the frame length.
     for (references, instances, elements) in [(1, 2, 3), (1, 3, 4), (1, 1, 2), (0, 6, 0)] {
         for distance_type in [0, 1] {
             let read = valid(PathPatternFrame {
@@ -226,8 +225,6 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
     assert_eq!(reordered.start_parameter.unwrap().value.get(), 0.5);
     let apart = members(vec![319, 331, 333, 341]);
     assert!(!apart.reordered_owners && apart.settings_record_index == Some(322));
-    // Records of 267 and 298 bytes keep the place of their controls when their
-    // owners or their lists do not agree with it.
     for unlinked in [vec![319, 341, 331, 333], vec![319, 333]] {
         let fixed = members(unlinked.clone());
         assert!(fixed.assumed_frame && !fixed.reordered_owners);

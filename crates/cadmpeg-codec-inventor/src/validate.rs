@@ -1731,8 +1731,6 @@ fn validate_presentation(
             .or_default()
             .push(record.ordinal);
     }
-    // The segments whose records hold presentation references, with their
-    // segment major versions.
     let referencing_segments = data
         .pm_app_default_styles
         .iter()
@@ -1756,7 +1754,6 @@ fn validate_presentation(
             stored_ordinals.get(token).into_iter().flatten().copied(),
         );
     }
-    // The record ordinal that a one-based presentation reference selects.
     let target = |token: &str, index: u32| reference_targets.resolve(token, index);
     let rendering_keys = data
         .pm_app_rendering_styles

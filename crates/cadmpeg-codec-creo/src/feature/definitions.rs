@@ -1158,9 +1158,6 @@ impl<T> SolverSubtable<T> {
         match self {
             Self::Declared { header, rows, .. } => {
                 let declared = cadmpeg_core::decode::index_from_u32(header.declared_count);
-                // The two cases the doc sentence above names: a declaration
-                // above the decoded count is the shortfall, and rows decoded
-                // past the declaration are an over-run, not a shortfall.
                 if declared > rows.len() {
                     declared - rows.len()
                 } else {
@@ -1882,8 +1879,6 @@ fn variable_table(
     if let Some(row) = named_row {
         rows.push(row);
     }
-    // Each row consumes at least one byte, so the declared count cannot admit
-    // more rows than the unread bytes in the table window.
     let window = payload.get(cursor..end).map_or(0, <[u8]>::len);
     let max_rows = bounded_len(u64::from(declared_count), 1, window).unwrap_or(window);
     let mut rows_end = cursor;
@@ -1985,8 +1980,6 @@ fn positional_variable_table(
         })
     });
     let (table, declared_count, mut cursor, reference_bytes) = candidates.next()?;
-    // A positional definition has one variable array. Do not bind the first
-    // header when another array in the same bounded definition matches it.
     if candidates.next().is_some() || payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
         return None;
     }
@@ -1996,8 +1989,6 @@ fn positional_variable_table(
     cursor = after_row_class;
 
     let row_limit = index_from_u32(declared_count);
-    // Each row consumes at least one byte before its 0xe2 separator, so the row
-    // count cannot exceed the unread bytes in the table window.
     let mut rows = Vec::new();
     let prototype_separator_len = 2 + reference_bytes.len() + 1;
     let mut rows_end = cursor;
@@ -2545,8 +2536,6 @@ fn segment_table_body(
     let Ok(row_limit) = usize::try_from(declared_body_rows) else {
         return None;
     };
-    // The reader resumes at the next byte after a row it cannot read, so the
-    // first unread row starts where the last row read before it ends.
     let mut next_row = first_row;
     let mut first_unread = None;
     while cursor < region_end && rows.len() < row_limit {
@@ -2915,8 +2904,6 @@ fn trim_buckets(
             let (Some(index), next) = segment_int(payload, offset) else {
                 return None;
             };
-            // The stored index is compared in the wider type the position is
-            // counted in.
             (index_from_u32(index) == starts.len()).then_some((offset, index, next))
         }) else {
             break;
@@ -2936,8 +2923,6 @@ fn trim_buckets(
     }
     let mut buckets = Vec::new();
     for (position, start) in starts.iter().enumerate() {
-        // Every bucket start after the first follows an 0xe2 separator, so
-        // it has a preceding byte.
         let body_end = starts
             .get(position + 1)
             .and_then(|next| next.offset.checked_sub(1))
@@ -3030,9 +3015,6 @@ fn trim_bucket_entry_count(
             let prototype = usize::from(
                 named_first && named_trim_entity_prototype_complete(payload, start, end, classes),
             );
-            // Decoded rows counted over `start..end`, not a stated count. The
-            // count is stated in the width the declared count is stored in,
-            // and a scan that passes that width states none.
             u32::try_from(rows + prototype).ok()
         }
         TrimEntryKind::Vertex => {
@@ -3056,9 +3038,6 @@ fn trim_bucket_entry_count(
             let prototype = usize::from(
                 named_first && named_trim_vertex_prototype_complete(payload, start, end, classes),
             );
-            // Decoded rows counted over `start..end`, not a stated count. The
-            // count is stated in the width the declared count is stored in,
-            // and a scan that passes that width states none.
             u32::try_from(rows.len() + prototype).ok()
         }
     }
@@ -3845,9 +3824,6 @@ fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderT
     }
     let mut rows = Vec::new();
     let mut pairs = OrderPairs::default();
-    // A decoded prototype row is one of the declared rows. A declared count of
-    // zero with the prototype row present states a body-row count the table
-    // cannot hold, and refuses the table.
     let declared_body_rows = if prototype.is_some() {
         declared_count.checked_sub(1)?
     } else {
@@ -3944,11 +3920,6 @@ fn positional_order_table(
         (class == table_class && payload.get(after_reference) == Some(&0xe2)).then_some(())?;
         Some((after_reference + 1, null_reference))
     })();
-    // The declared count of a positional order table counts its prototype row.
-    // A declared count of zero with the prototype row present states a body-row
-    // count the table cannot hold, and refuses the table. Each row consumes at
-    // least one byte before its 0xe2 separator, so the row count cannot exceed
-    // the unread bytes in the table window.
     let row_limit = match prototype.filter(|&(rows_start, _)| rows_start < end) {
         Some(_) => {
             let declared_body_rows = declared_count.checked_sub(1)?;
@@ -4837,7 +4808,6 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
         } else if payload.get(cursor) == Some(&0xe2) {
             cursor += 1;
         } else if payload.get(cursor) == Some(&0xe0) {
-            // The final row is terminated by the following named table.
         } else {
             break;
         }
@@ -6253,7 +6223,6 @@ fn saved_positional_generated_entities(
 
     let mut entities = Vec::new();
     for (index, row_start) in starts.iter().copied().enumerate() {
-        // Every row start follows an 0xe3 separator, so it has a preceding byte.
         let row_end = starts
             .get(index + 1)
             .and_then(|next| next.checked_sub(1))
@@ -8140,8 +8109,6 @@ mod tests {
         assert_eq!(repeated.external_id(2), Some(9));
 
         for rows in [
-            // One external identifier with two internal ones, the reverse,
-            // and one row stated twice.
             b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x09\x03\x04\xe2",
             b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x08\x02\x04\xe2",
             b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x09\x02\x22\xe2",
@@ -8223,15 +8190,12 @@ mod tests {
     fn a_saved_spline_admits_only_the_points_the_remaining_bytes_can_state() {
         use super::admitted_interpolation_point_count as admitted;
 
-        // A point is three lanes and a lane consumes at least one byte.
         assert_eq!(admitted(1, 0), None);
         assert_eq!(admitted(1, 2), None);
         assert_eq!(admitted(1, 3), Some(1));
         assert_eq!(admitted(2, 5), None);
         assert_eq!(admitted(2, 6), Some(2));
 
-        // A body with no bytes left states no point, and zero points need no
-        // bytes.
         assert_eq!(admitted(0, 0), Some(0));
         assert_eq!(admitted(4, 0), None);
         assert_eq!(admitted(u32::MAX, 0), None);

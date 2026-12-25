@@ -568,13 +568,11 @@ mod tests {
         bytes.extend_from_slice(&4_u16.to_be_bytes());
         bytes.push(0xff);
         write_linked_mark(&mut bytes, current);
-        // Leading section terminator + empty map section + map terminator.
         write_empty_map(&mut bytes);
         for &mark in others {
             bytes.extend_from_slice(&4_u16.to_be_bytes());
             write_linked_mark(&mut bytes, mark);
             if mark.preceding == 1 {
-                // Close final PMARK section at EOF.
                 bytes.extend_from_slice(&[0, 1, 0, 1]);
             } else {
                 write_empty_map(&mut bytes);

@@ -1209,7 +1209,6 @@ pub(crate) fn project(
             }
             FeatureOperation::Shell(shell) => {
                 let c = for_each_named_pick(&mut shell.removed, |pick, counts| {
-                    // Shell removes its selected open faces, so absence is expected.
                     if matches!(
                         resolve_face_pick(&ctx, pick, feature_pos),
                         FacePickOutcome::Unresolved

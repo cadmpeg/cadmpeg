@@ -224,7 +224,6 @@ fn item_record(states: [u32; 2], kind: &str, label: &str, linked: &[u64]) -> Vec
         local(&mut bytes, *target);
     }
     let mut tail = record([0; 3], true, [0, 0], Some(ITEM)).split_off(30);
-    // The state bytes, the results reference, and the null slot.
     let preceding = 3 + LOCAL_REFERENCE_LEN + 1;
     tail[preceding..preceding + 4].copy_from_slice(&states[1].to_le_bytes());
     bytes.extend(tail);

@@ -119,7 +119,6 @@ impl Lunes {
             let middle = bounds.aabb_center[index].get() - center;
             let half = bounds.aabb_half_extents[index].get();
             for (reach, phase) in [(middle + half, phase), (half - middle, phase + PI)] {
-                // The poles alone give a reach of `pole`, and no azimuth.
                 let reach = reach / self.radius;
                 if reach <= pole.abs() + allowance {
                     continue;

@@ -73,7 +73,6 @@ pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
         AGGREGATE_GROUP + 3,
         WRAPPER,
     ];
-    // Zero bytes up to the operation at scope offset 85.
     let mut body = vec![0; 74];
     body.extend_from_slice(&hem.position.to_le_bytes());
     body.extend_from_slice(&1_u32.to_le_bytes());
@@ -99,7 +98,6 @@ pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
         body.extend_from_slice(&2_u32.to_le_bytes());
     }
     body.extend_from_slice(&[0; 6]);
-    // One result, the separator, and the two groups.
     body.extend_from_slice(&1_u32.to_le_bytes());
     if hem.unclosed {
         push_reference_u64(&mut body, u64::from(WRAPPER));

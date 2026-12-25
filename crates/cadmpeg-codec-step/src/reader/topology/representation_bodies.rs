@@ -119,8 +119,6 @@ impl RepresentationBodies {
                 if let Some(&set) = self.finished.get(&next) {
                     walk.sets.push(set);
                 } else if let Some(&place) = walk.places.get(&next) {
-                    // Each group leads to the one after it, and the last one
-                    // leads back to `next`.
                     while walk
                         .groups
                         .last()

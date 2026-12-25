@@ -158,7 +158,6 @@ impl<'a> CompositionBound<'a> {
         let pcurve = self.pcurve_derivatives([low, high])?;
         let [u1, v1] = pcurve.first;
         let [u2, v2] = pcurve.second;
-        // The mean value theorem keeps the span inside this box.
         let half = width * 0.5;
         let parameter_box = [
             [middle.u - u1 * half, middle.u + u1 * half],
@@ -199,7 +198,6 @@ impl<'a> CompositionBound<'a> {
                 }
             }
             PcurveSource::Hyperbola([x, y]) => {
-                // `exp` bounds both `cosh` and `|sinh|`.
                 let growth = reach.portable_exp();
                 let amplitude = [
                     (x.u.abs() + y.u.abs()) * growth,
@@ -536,7 +534,6 @@ fn nurbs_partials(
         .zip([surface.u_periodic(), surface.v_periodic()])
     {
         if periodic && (range[0] < lower || range[1] > upper) {
-            // A wrapped span can reach any part of the period.
             *range = [lower, upper];
             across_seam = true;
         } else {
@@ -551,7 +548,6 @@ fn nurbs_partials(
         ..SurfacePartials::default()
     };
     let mut covered = false;
-    // Even disjoint patches debit the shared work budget in grid order.
     for patch in patches {
         if !budget.charge() {
             return None;

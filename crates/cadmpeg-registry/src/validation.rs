@@ -87,7 +87,6 @@ fn run_validation_phases<E>(
     native: impl Fn(&DecodeContext<'_>) -> Result<Vec<Finding>, E>,
     measured: impl Fn(&DecodeContext<'_>) -> Result<Vec<Finding>, E> + Sync,
 ) -> Result<(ValidationReport, Vec<Finding>, Vec<Finding>), E> {
-    // The codecs are not `Sync`: native validation runs on this thread.
     if two_phase {
         let remote = [Remote::Neutral];
         let (forked, native_fork) = ctx.fork_each_beside(

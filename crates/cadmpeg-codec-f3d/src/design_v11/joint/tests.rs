@@ -554,7 +554,6 @@ fn an_offset_places_the_second_frame_in_the_first() {
     for (sense, second, opposed) in [
         (Some(DesignJointFrameSense::Aligned), STORED, false),
         (Some(DesignJointFrameSense::Opposed), STORED, true),
-        // The placed frames give a sense that the scope does not state.
         (None, STORED, false),
         (None, OVER, true),
     ] {

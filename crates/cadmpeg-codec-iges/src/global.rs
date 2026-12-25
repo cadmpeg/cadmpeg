@@ -661,9 +661,6 @@ fn parse_bytes(bytes: &[u8]) -> Result<RawOutcome, CodecError> {
         );
         let (value, next, ended) = match framed {
             Ok(value) => value,
-            // Every field after the version declaration is descriptive. The
-            // Global cards bound their suffix independently of Directory and
-            // Parameter cards; no later field boundary needs to be guessed.
             Err(fault) if field_count > FIELD_VERSION_FLAG => {
                 let (error, open) = match fault {
                     GlobalFault::Ended(error) => (error, true),
@@ -1516,8 +1513,6 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
     resolution.charge_maximum_coordinate(global_table);
     let author = resolution.metadata_string(FIELD_AUTHOR, global_table);
     let organization = resolution.metadata_string(FIELD_ORGANIZATION, global_table);
-    // The unreadable suffix starts at field index `field_count`. A field 24
-    // inside it is malformed, and its fallback is charged as such.
     let drafting_standard =
         if unreadable_suffix_start.is_some_and(|start| start <= FIELD_DRAFTING_STANDARD) {
             resolution.charge(

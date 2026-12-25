@@ -953,7 +953,6 @@ fn measure<'ir>(
     workers: usize,
 ) -> Result<BTreeMap<String, f64>, ResourceLimit> {
     let ir = index.ir();
-    // Each vertex read from the source, with its position.
     let vertices: HashMap<&str, Point3, FastBuildHasher> =
         build_vertex_positions(ir, index, read, workers);
     let curve_ends = CurveEndComparisons::new(index, widened);

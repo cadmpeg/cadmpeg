@@ -30,7 +30,6 @@ impl WrittenParabola {
         let focal = parabola.focal_distance().get();
         let length = |axis: Point2| axis.u.portable_hypot(axis.v);
         let dot = x.u * y.u + x.v * y.v;
-        // The vertex of the shape is where the tangent is square to its axis.
         let at_vertex = if dot.abs() <= SAME_RELATIVE_TOLERANCE * length(x) * length(y) {
             0.0
         } else {

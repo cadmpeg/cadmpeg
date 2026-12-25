@@ -193,7 +193,6 @@ fn curve_point_cache_reuses_an_exact_parameter_evaluation() {
 fn a_curve_point_that_an_exhausted_budget_misses_evaluates_in_a_later_slice() {
     with_decode_context(|geometry_ctx| {
         let curve = CurveId::mint("test:model:entity#synthetic:curve").expect("identity grammar");
-        // A quintic basis charges evaluation work.
         let first = Point3::new(1.0, 2.0, 3.0);
         let poles = (0..6_u8)
             .map(|index| {
@@ -753,9 +752,6 @@ fn trim_limits_at_the_chart_points_closest_to_off_chart_vertices_bind() {
             )
             .expect("a chart evaluates")
         };
-        // A vertex on the arc lies `r (cos 20° - cos 40°)` from the chord of
-        // the 0°–80° span, and the span midpoint lies `r (1 - cos 40°)` from
-        // the cylinder.
         let gap = radius * (20.0_f64.to_radians().cos() - 40.0_f64.to_radians().cos());
         let Some((([low, high], reversed), EdgeRangeReading::OffChart(read_gap))) =
             read(stated, vertices)
@@ -1412,13 +1408,11 @@ fn curve_sense_follows_trimmed_curve_basis_chain() {
     let trim_pts = [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
     let trim_params = [0.0, std::f64::consts::TAU];
     let mut nodes = XtNodes::new();
-    // Base circles: forward (10) and reversed (11).
     nodes
         .circle(10, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
         .sense(true)
         .circle(11, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
         .sense(false)
-        // Single-hop trimmed curves over forward and reversed circles.
         .trimmed_curve(20, 11, trim_pts, trim_params)
         .sense(true)
         .trimmed_curve(21, 11, trim_pts, trim_params)
@@ -1427,21 +1421,18 @@ fn curve_sense_follows_trimmed_curve_basis_chain() {
         .sense(true)
         .trimmed_curve(23, 10, trim_pts, trim_params)
         .sense(false)
-        // Multi-hop even: (+) -> (-) -> (-) -> (+) => Forward.
         .trimmed_curve(30, 10, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(31, 30, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(32, 31, trim_pts, trim_params)
         .sense(true)
-        // Multi-hop odd: (+) -> (-) -> (-) -> (-) => Reversed.
         .trimmed_curve(40, 11, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(41, 40, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(42, 41, trim_pts, trim_params)
         .sense(true)
-        // Multi-hop odd with leading minus: (-) -> (+) -> (-) -> (-) => Reversed.
         .trimmed_curve(50, 11, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(51, 50, trim_pts, trim_params)
@@ -1494,18 +1485,14 @@ fn curve_sense_terminates_on_cyclic_and_dangling_trimmed_curves() {
     let trim_pts = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
     let mut nodes = XtNodes::new();
     nodes
-        // Self-cycle with '-' sense.
         .trimmed_curve(10, 10, trim_pts, [0.0, 1.0])
         .sense(false)
-        // Two-node cycle: 20(+) -> 21(-) -> 20.
         .trimmed_curve(20, 21, trim_pts, [0.0, 1.0])
         .sense(true)
         .trimmed_curve(21, 20, trim_pts, [0.0, 1.0])
         .sense(false)
-        // Dangling basis (999 absent).
         .trimmed_curve(30, 999, trim_pts, [0.0, 1.0])
         .sense(false)
-        // Null basis (1).
         .trimmed_curve(31, 1, trim_pts, [0.0, 1.0])
         .sense(true);
 
@@ -1565,13 +1552,11 @@ fn curve_sense_preserves_non_trimmed_curves_and_reversed_basis_fallback() {
         )
         .sp_curve(16, 1, 14)
         .sense(false)
-        // Trimmed curves over a non-graph carrier recorded in `reversed_curves`.
         .trimmed_curve(20, 50, [[0.0; 3], [1.0, 0.0, 0.0]], [0.0, 1.0])
         .sense(true)
         .trimmed_curve(21, 50, [[0.0; 3], [1.0, 0.0, 0.0]], [0.0, 1.0])
         .sense(false);
 
-    // 6-reference INTERSECTION record (type 38) with sense '-'.
     let mut reversed_intersection = [0_u8; 31];
     reversed_intersection[1] = 38;
     reversed_intersection[2..4].copy_from_slice(&13_u16.to_be_bytes());

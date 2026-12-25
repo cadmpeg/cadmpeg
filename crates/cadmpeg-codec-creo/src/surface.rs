@@ -560,9 +560,6 @@ fn associated_spline_replay_prototype<'p>(
         return Ok(None);
     }
 
-    // This route re-reads the same payload to locate a span. The prototype
-    // reader in `container` owns the refusal report for these records, so the
-    // sink here is a local buffer and states nothing twice.
     let records = match &mut replays.records {
         Some(records) => records,
         records => records.insert(named_prototype_records(
@@ -3355,36 +3352,31 @@ fn surface_array_frames(payload: &[u8]) -> impl Iterator<Item = SurfaceArrayFram
     let mut search = 0;
     let mut terminators = [b"crv_array\0".as_slice(), b"lo_array\0", b"qlt_array\0"]
         .map(|terminator| ForwardFind::new(payload, terminator));
-    std::iter::from_fn(move || {
-        loop {
-            let label = find(payload, LABEL, search)?;
-            let start = label + LABEL.len();
-            search = start;
-            if payload.get(start) != Some(&psb::token::ARRAY_OPEN) {
-                continue;
-            }
-            let (count, after_count) = compact_int(payload, start + 1);
-            if after_count == start + 1 {
-                continue;
-            }
-            // The declared count is a slot extent every reader compares against a
-            // `usize` length, so a count this target cannot address states no
-            // frame.
-            let Ok(count) = usize::try_from(count) else {
-                continue;
-            };
-            let mut end = find(payload, LABEL, start).unwrap_or(payload.len());
-            for terminator in &mut terminators {
-                if let Some(offset) = terminator.at_or_after(after_count) {
-                    end = end.min(offset);
-                }
-            }
-            return Some(SurfaceArrayFrame {
-                start: after_count,
-                end,
-                count,
-            });
+    std::iter::from_fn(move || loop {
+        let label = find(payload, LABEL, search)?;
+        let start = label + LABEL.len();
+        search = start;
+        if payload.get(start) != Some(&psb::token::ARRAY_OPEN) {
+            continue;
         }
+        let (count, after_count) = compact_int(payload, start + 1);
+        if after_count == start + 1 {
+            continue;
+        }
+        let Ok(count) = usize::try_from(count) else {
+            continue;
+        };
+        let mut end = find(payload, LABEL, start).unwrap_or(payload.len());
+        for terminator in &mut terminators {
+            if let Some(offset) = terminator.at_or_after(after_count) {
+                end = end.min(offset);
+            }
+        }
+        return Some(SurfaceArrayFrame {
+            start: after_count,
+            end,
+            count,
+        });
     })
 }
 
@@ -3749,10 +3741,6 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
             .iter()
             .any(|(start, end)| row.offset >= *start && row.offset < *end)
     });
-    // A truncated prototype field can be followed by bytes before the next
-    // named field that match a row header by accident. Retire those candidates
-    // only when the containing counted frame would otherwise be overfull (which
-    // makes framed_rows discard the whole frame); a normal frame keeps them.
     if !prototype_parameter_gap_spans.is_empty() {
         let mut retire = vec![false; result.len()];
         for frame in &frames {
@@ -3950,8 +3938,6 @@ fn parsed_named_surface_value(
                 }
             }
             if matches!(name, "u_params" | "v_params") {
-                // Each declared slot is at least a one-byte scalar token in the
-                // value bytes, so the count cannot exceed the remaining bytes.
                 let remaining = body.get(values_start..)?;
                 bounded_len(u64::from(count), 1, remaining.len())?;
                 let extent = arrays::CountedScalars::extent(count)?;
@@ -4362,9 +4348,6 @@ fn named_prototype_frames_cached<'a>(
                 if let Some(close) = prototype_block_close(&payload[value_offset..value_end]) {
                     value_end = value_offset + close;
                 } else if !bounded && named_vector_length.is_none() {
-                    // No count of slots states where this body ends, and the
-                    // bytes to the next named field can hold surface rows: it
-                    // ends at its first compound close.
                     if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
                         .find(|token| token.kind == psb::TokenKind::CompoundClose)
                     {
@@ -6178,9 +6161,6 @@ fn solve_inline_axis_endpoint(
                         inline_close(endpoint, lower) || inline_close(endpoint, upper)
                     }))
                 {
-                    // An oblique trim can extend one outline corner beyond the
-                    // stored axial interval. The other endpoint still anchors
-                    // the signed local axis to the model-space outline.
                     push_unique(&mut endpoint_anchored, candidate);
                 }
             }
@@ -6445,11 +6425,6 @@ pub(crate) fn parameter_records_for_rows_cached(
                         revolution::named_frame(row, &record, rows, &prototypes, &bounds, cache)
                     })
                     .flatten();
-                // Both productions read the same frame: the matrix reader
-                // (exact coordinate axis) and the revolution reader (complete
-                // rotation with an agreeing angular envelope). A frame either
-                // admits is admitted; a recognized frame neither admits is
-                // refused with the loss of each production that recognized it.
                 let matrix_recognized = matrix_named.is_some();
                 let matrix_frame =
                     matrix_named.and_then(cylinder_frame_readers::CylinderRotationFrame::frame);
@@ -7196,7 +7171,6 @@ fn decode_support_apex_cone_layout(
     });
     let (apex_coordinate, apex_start) = apex_candidates.next()?;
     apex_candidates.next().is_none().then_some(())?;
-    // Twelve scalar slots each consume at most nine bytes in this lane.
 
     let mut sole_slots = None;
     for start in 0..apex_start {
@@ -8223,9 +8197,6 @@ fn token_slots(
     let mut cursor = 0;
     while cursor < body.len() && slots.len() < count {
         let (value, next) = read(cursor)?;
-        // Every reader reports the bytes it reads, so
-        // `cursor < next <= body.len()`. The `get` is the bounded access, not
-        // a second test of that range.
         let token = body.get(cursor..next)?;
         slots.push((Some(value), token));
         cursor = next;
@@ -8318,9 +8289,6 @@ fn complete_plane_envelope_slots<'a>(
         .then(|| plane_envelope_angular_scalar_slots_with_tokens_and_end(body, count, cache))
         .flatten()
         .or_else(|| plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache))?;
-    // The helper states every other condition. This is the caller's own: the
-    // envelope owns the whole body, so a table that stops short of its end
-    // leaves bytes no slot accounts for.
     (slots.consumed == body.len()).then_some(slots)
 }
 
@@ -9164,8 +9132,6 @@ fn plane_frame_by_envelope(
     let Some(production) = plane_reading_chart(slots, layout) else {
         return Some((angular, rotation));
     };
-    // The same scaled tolerance as the envelope corner comparison, so charts
-    // far from the model origin are not told apart by rounding alone.
     let close = |left: [f64; 3], right: [f64; 3]| {
         left.into_iter().zip(right).all(|(left, right)| {
             (left - right).abs()
@@ -9397,8 +9363,6 @@ pub(crate) fn plane_envelopes_for_rows_cached(
         else {
             continue;
         };
-        // The helper states every other condition. This is this caller's own:
-        // the outline field owns the bytes up to `field_end`.
         let consumed = slots.consumed;
         if consumed != field_end - scalar_start {
             continue;

@@ -102,8 +102,6 @@ fn a_guide_rail_does_not_take_the_place_of_an_unclosed_path_group() {
         assert_eq!(sweep.guides.len(), 1);
         assert_eq!(names(&sweep.guides[0].path).len(), 1);
     }
-    // The group that does not close follows the path, or it can be the profile
-    // or the body group.
     for (operation, roles, place) in [
         (NewBody, &[PROFILE, PATH][..], 4),
         (NewBody, &[PATH][..], 0),

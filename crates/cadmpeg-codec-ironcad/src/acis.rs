@@ -53,8 +53,6 @@ pub(crate) fn decode(
     })?;
     let solved = frame_solved(ctx, bytes, start, header)
         .and_then(|solved| {
-            // A stream that interns its identifiers always stores the end
-            // record, so one without it is truncated.
             if solved.end == PartitionEnd::Unmarked && header.metadata.has_extended_records() {
                 return Err(StreamFailure::from(StreamError {
                     format: StreamFormat::Binary,

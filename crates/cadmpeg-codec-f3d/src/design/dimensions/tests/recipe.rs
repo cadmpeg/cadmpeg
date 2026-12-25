@@ -605,7 +605,6 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
                 && operand_ref == companion.id())
     )));
 
-    // The native kind is the kind stem; the instance name is a native property.
     for (source_kind, kind) in [
         ("Linear Dimension-2", "Linear Dimension"),
         ("Linear Dimension-3", "Linear Dimension"),

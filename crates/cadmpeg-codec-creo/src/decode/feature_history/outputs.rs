@@ -281,8 +281,6 @@ impl<'q, 'a, 's> HistoryOutputs<'q, 'a, 's> {
     fn output_bodies(&mut self, feature_id: u32) -> Result<Vec<BodyId>, CodecError> {
         let mut outputs = DistinctBodies::default();
         let mut reaches_itself = false;
-        // Each feature contributes once: a repeat visit can only repeat bodies
-        // that `outputs` already holds, or closes a cycle.
         let mut visited = BTreeSet::new();
         let mut pending = vec![feature_id];
         while let Some(id) = pending.pop() {

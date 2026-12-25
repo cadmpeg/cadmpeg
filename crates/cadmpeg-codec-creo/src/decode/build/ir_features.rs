@@ -123,8 +123,6 @@ pub(super) fn emit_model_features(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = FeatureSchemaClasses::new(scan);
-    // The IR does not change while features are admitted, so one index serves
-    // every refresh below.
     let output_index = FeatureOutputIndex::new(scan, ir);
     let listings = listings(&scan.features);
     let listed_ids = listings
@@ -179,7 +177,6 @@ pub(super) fn emit_model_features(
             .iter()
             .any(|round| round.feature_id == feature_id)
         {
-            // Only round inference reads earlier outputs during generator admission.
             if pending_outputs {
                 refresh_feature_outputs(&output_index, source_carriers)?;
             }
@@ -230,8 +227,6 @@ pub(super) fn emit_model_features(
             )?,
             Listing::Row(_) => {}
         }
-        // Duplicate IDs can invalidate earlier producer links, so rebuild then,
-        // and always resolve the complete history for downstream consumers.
         if FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), before)
             || position + 1 == listing_count
         {

@@ -287,8 +287,6 @@ fn a_hem_frame_of_a_fixed_length_reads_where_its_grammar_does_not_close() {
                 ..hem.read_bytes(&bytes).expect("hem operation")
             };
             let base = super::OPERATION + header_shift + thickness;
-            // The zero run, the result count, the result trailer, the
-            // separator, the second zero run and the group count.
             for offset in [8, 14, 29, 33, 48, 60] {
                 let mut other = bytes.clone();
                 other[base + offset] ^= 2;

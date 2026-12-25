@@ -685,8 +685,6 @@ fn decode_legacy(
         let annotation = legacy_annotation_fields(ctx, &mut reader, scale, 0, true)?;
         (reader, 0, annotation)
     } else {
-        // The class reader closes the family child and the enclosing class-data
-        // reader owns any direct suffix after that child.
         let (mut outer, _next, minor) = anonymous(data, range.start, range.end, archive)?;
         let annotation = if class == V5_ORDINATE {
             let (mut wrapper, wrapper_next, _wrapper_minor) =
@@ -983,8 +981,6 @@ fn decode_v2(
                 "invalid V2 angular radius",
             ))
         })?;
-        // The scaled radius is admitted finite, and the unit scale is finite
-        // and positive, so the stored radius is finite too.
         let angle = PositiveAngle::new(angle).filter(|value| value.get() <= V2_REALLY_BIG_NUMBER);
         let radius = PositiveReal::from_finite(radius);
         if angle.is_none()
@@ -1108,8 +1104,6 @@ pub(crate) fn decode(
     if matches!(class, V5_LINEAR | V5_ANGULAR | V5_RADIAL | V5_ORDINATE) {
         return decode_legacy(ctx, data, class, range, scale, archive);
     }
-    // The class reader closes the family child and the enclosing class-data
-    // reader owns any direct suffix after that child.
     let (mut outer, _outer_next, _outer_version) =
         anonymous(data, range.start, range.end, archive)?;
     let (mut common, common_next, common_version) =

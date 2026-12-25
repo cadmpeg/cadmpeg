@@ -99,8 +99,6 @@ fn a_pattern_of_10000_opens_its_fields_behind_no_third_list() {
 
 #[test]
 fn a_pattern_below_10000_takes_no_field_start_behind_an_object() {
-    // A list of the pattern's own bodies stands in the interval, and then a
-    // display object.
     let mut bytes = BELOW_10000_INTERVAL.to_vec();
     bytes.extend(declaration("suObList"));
     bytes.extend([0; 4]);
@@ -219,8 +217,6 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
 
 #[test]
 fn a_stopped_linear_pattern_keeps_no_reverse_flags() {
-    // A reverse-flag word that no u16 `0` follows, and one that u16 `0` and
-    // no reference follow.
     let tails: [&[u8]; 2] = [&[1, 0, 0, 0, 7, 7], &[1, 0, 0, 0, 0, 0, 0x55, 0x55]];
     for tail in tails {
         let mut bytes = pattern_head("moLPattern_c");
@@ -262,8 +258,6 @@ fn circular_patterns_keep_the_axis_tail_and_flag() {
 
 #[test]
 fn a_linear_pattern_reads_reverse_flags_that_start_behind_the_read() {
-    // The record's u32, its zero bytes and its separator stand before the read
-    // position, and a declaration of the first direction's reference follows.
     let mut bytes = vec![0_u8, 1, 0, 0];
     bytes.extend(0_u16.to_le_bytes());
     bytes.extend([0xff, 0xff, 1, 0]);
@@ -296,8 +290,6 @@ fn a_linear_pattern_reads_reverse_flags_at_the_read_position() {
 
 #[test]
 fn a_linear_pattern_takes_no_word_behind_the_read_that_is_no_flags_word() {
-    // A word behind the read position whose first two bytes are not flags, then
-    // the reverse flags and the u16 `0` of the record at the read position.
     let mut bytes = vec![2_u8, 0, 0, 0];
     bytes.extend([0, 0, 0xff, 0xff, 1, 0]);
     read_pattern(&bytes, "moLPattern_c", |reader| {
@@ -364,8 +356,6 @@ fn a_circular_pattern_takes_its_axis_from_the_temporary_axis_it_holds() {
 #[test]
 fn display_dimensions_and_the_end_block_can_follow_a_temporary_axis() {
     let (mut bytes, axis_at) = temporary_axis_pattern(TEMPORARY_AXIS);
-    // A display dimension of `swVersion` 9000: 151 bytes, one identifier, 105
-    // bytes, an empty `CString`, 132 bytes and two null pointers.
     bytes.extend([0xff, 0xff, 1, 0, 14, 0]);
     bytes.extend(b"moDisplayDim_c");
     bytes.extend([0; 151]);
@@ -375,8 +365,6 @@ fn display_dimensions_and_the_end_block_can_follow_a_temporary_axis() {
     bytes.extend([0xff, 0xfe, 0xff, 0]);
     bytes.extend([0; 132]);
     bytes.extend([0; 4]);
-    // The end block: u32 `0`, a byte `0`, `01 00 00`, no instance triples and
-    // no instances, then six f64.
     bytes.extend([0, 0, 0, 0, 0, 1, 0, 0]);
     bytes.extend(0_u32.to_le_bytes());
     bytes.extend(0_u32.to_le_bytes());

@@ -461,7 +461,6 @@ mod tests {
             Vector3::new(0.0, 1.0, 0.0),
         )
         .expect("plane");
-        // The plane meets the cone at x = 8 and x = -8/7 where y is zero.
         let ends = [Point3::new(8.0, 0.0, 6.0), Point3::new(0.0, 2.0, 0.0)];
         for (points, sense) in [(ends, 1.0), ([ends[1], ends[0]], -1.0)] {
             let Some(SolvedCurveGeometry::Ellipse(ellipse)) = section(&plane, &cone, Some(points))

@@ -113,7 +113,6 @@ pub(crate) fn pmi_semantic_payload_record_configured(
     }
     fixstr(&mut payload, "dimItems");
     if options.truncate_after_dim_items_key {
-        // Declare one element and stop so the outer map cannot finish.
         push_array_header(&mut payload, 1);
         return payload;
     }

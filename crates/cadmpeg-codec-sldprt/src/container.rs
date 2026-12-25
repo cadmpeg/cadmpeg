@@ -637,8 +637,6 @@ fn walk_native_markers_with_workers(
         }
     }
     let workers = max_workers.min(cands.len());
-    // `None` where no block is read on a fork, and from the first block whose
-    // fork is missing or refused.
     let mut forks = (workers > 1 && cands.len() >= 4).then(|| {
         ctx.fork_each(workers, &cands, |fork_ctx, &(_, off)| {
             fork_ctx
@@ -657,7 +655,6 @@ fn walk_native_markers_with_workers(
             .filter(|_| candidate)
             .and_then(Iterator::next);
         if off < cursor {
-            // The speculative fork of a mark inside an earlier block has no use.
             continue;
         }
         let fork = fork.filter(|fork| ctx.commit_fork(fork));
@@ -1218,9 +1215,6 @@ fn block_from_inflated(
         .get(off + block_hdr::LEN..payload_start)
         .unwrap_or(&[]);
     let section = nibble_swap_name(preamble);
-    // A Parasolid block is one from which a `PS\0\0` stream can be extracted (in
-    // plain, wrapped, or nested form); otherwise fall back to a byte-signature
-    // family label.
     let payload_end = payload_start + index_from_u32(frame.comp_sz);
     let mut part = Part::at(
         "sldprt",
@@ -1268,9 +1262,6 @@ fn try_block(
     let Some((frame, payload_start, payload_end)) = read_block_frame(bytes, off) else {
         return Ok(None);
     };
-    // A marker candidate that declares more than the session's per-expansion
-    // allowance is skipped here without fusing; native_layout reports a
-    // resource limit if the ZIP directory references it.
     if u64::from(frame.uncomp_sz) > ctx.per_expand_allowance() {
         return Ok(None);
     }

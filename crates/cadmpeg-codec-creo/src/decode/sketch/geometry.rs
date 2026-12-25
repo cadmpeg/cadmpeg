@@ -809,7 +809,6 @@ pub(in crate::decode) fn saved_profile_chains(
         .collect::<Vec<_>>();
     rows.sort_by_key(|(external_id, _)| *external_id);
     let ends = rows.iter().flat_map(|(_, ends)| *ends).collect::<Vec<_>>();
-    // The joint of an end is the first end at its place.
     let joint = |end: usize| {
         (0..end)
             .find(|other| saved_points_coincide(ends[*other], ends[end]))

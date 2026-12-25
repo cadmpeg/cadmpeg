@@ -233,7 +233,6 @@ fn walk(
 ) {
     let trees: Vec<TokenTree> = stream.into_iter().collect();
     let mut index = 0;
-    // Whether a `fn` keyword opened a signature whose body is the next brace.
     let mut signature = false;
     while index < trees.len() {
         let at = position(trees[index].span());

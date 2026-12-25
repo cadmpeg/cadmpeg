@@ -148,7 +148,6 @@ impl<'s, 'a> DocStreams<'s, 'a> {
                 .and_then(|stream| family::active_name(stream.window())),
             None => None,
         };
-        // Lookup ignores case; the prefix takes the spelling of the storage.
         let prefix = name
             .as_deref()
             .filter(|name| !name.contains('/'))

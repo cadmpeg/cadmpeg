@@ -64,7 +64,6 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
     assert!(losses[2]
         .message
         .starts_with("Retained 1 native Inventor surface loft"));
-    // A surface loft the wrapper guard refused is charged elsewhere.
     let refused = std::collections::HashSet::from(["surface".to_owned()]);
     assert!(retained_control_losses(nodes(&["LoftSurface"], "surface"), &refused).is_empty());
     assert_eq!(
@@ -533,7 +532,6 @@ fn point_map_dispatch_reads_member_lists_and_endpoint_selectors() {
     assert!(curve.qualified());
     assert_eq!(endpoint.get(), 1.0);
 
-    // The endpoint selector reads as a finite real and the record ends after it.
     let start = parse(&mapped_point_bytes(30, 0x8000_0009, 0.0), |ctx, source| {
         located(
             point_parser(ctx, source, 30).expect("mapped point"),
@@ -545,7 +543,6 @@ fn point_map_dispatch_reads_member_lists_and_endpoint_selectors() {
     };
     assert_eq!(endpoint.get(), 0.0);
 
-    // A truncated member or a list with trailing bytes is refused.
     let mut truncated = mapped_point_bytes(16, 0x8000_0009, 1.0);
     truncated.truncate(truncated.len() - 4);
     assert!(parse(&truncated, |ctx, source| point_parser(ctx, source, 16)).is_err());

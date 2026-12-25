@@ -376,8 +376,6 @@ fn a_history_that_shares_a_consumed_body_stops_with_the_contradicted_one() {
         entry.stream = BULK;
     }
     let names = ["BREP.x", "BREP.y"];
-    // The item of record 11, whose state lies in the second history,
-    // consumes a body of the first.
     let links =
         super::super::history_links(&[binding(100, "BREP.x", 1, &[11])], "", &names, &entries);
     assert_eq!(links, [BTreeSet::from([1]), BTreeSet::from([0])]);

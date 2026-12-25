@@ -405,7 +405,6 @@ fn topology_attribute_index_retains_linked_type_81_records() {
     use cadmpeg_ir::attributes::AttributeTarget;
     use cadmpeg_ir::ids::FaceId;
 
-    // The list head 50 links the child record 51; both name FACE 60.
     let attributes = attach_to_cube(
         class_with("CLASS", vec![AttributeField::Real]),
         vec![

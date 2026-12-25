@@ -133,9 +133,6 @@ impl StateCounterMap {
             end: usize,
         }
 
-        // Any byte can be a state, so a row can hold the shape of another row:
-        // each start has its own run. A slot keeps the run of a start until no
-        // row can end there.
         let mut runs = [None::<Run>; WIDEST_ROW + 1];
         let mut best: Option<(usize, Run)> = None;
         for at in (0..bytes.len()).rev() {
@@ -225,8 +222,6 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        // The states 05 01 and the first two bytes of the next row have the
-        // shape of a row for the object 4e.
         assert_eq!(
             rows(&[
                 0x05, 0x01, 0x4d, 0x05, 0x01, 0x4e, 0x05, 0x01, 0x4e, 0x01, 0x01, 0x4e, 0x05, 0x01,
@@ -234,7 +229,6 @@ mod tests {
             ]),
             [(0, 0x4d, 5, 1), (6, 0x4e, 1, 1), (12, 0x4f, 1, 1)]
         );
-        // The same with word tokens, and with the shape in a middle row.
         assert_eq!(
             rows(&[
                 0x05, 0x02, 0x90, 0x4e, 0x04, 0x01, 0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x05, 0x01,

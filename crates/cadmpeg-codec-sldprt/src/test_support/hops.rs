@@ -111,8 +111,6 @@ impl EdgeLane {
         own: &[u32],
     ) {
         self.declare(class);
-        // The 38-byte header: u32 `1`, u32 `0`, the hop count, the selector,
-        // the record identifier, the marker and u16 `0`.
         self.words(&[1, 0, FACE_REF_HOPS, FACE_REF_SELECTOR, 0]);
         self.0.native_payload.extend(MARKER_VALUE);
         self.0.native_payload.extend(0_u16.to_le_bytes());

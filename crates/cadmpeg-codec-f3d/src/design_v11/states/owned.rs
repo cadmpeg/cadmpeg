@@ -99,8 +99,6 @@ impl<'a> Items<'a> {
             .iter()
             .map(|scope| (stream_of(scope), u64::from(scope.record_index)))
             .collect::<HashSet<_>>();
-        // The scopes that the document links to a timeline item, which holds
-        // their states.
         let linked = scopes
             .iter()
             .filter(|scope| items.contains(&(stream_of(scope), u64::from(scope.record_index))))
@@ -114,8 +112,6 @@ impl<'a> Items<'a> {
             .collect::<HashSet<_>>();
         let mut components =
             BTreeMap::<(&str, u64), BTreeMap<Component, Vec<&DesignParameterScope>>>::new();
-        // The streams with a component that no item is known to own, and
-        // whether a component-mirror item can own it.
         let mut unread = HashSet::<(&'a str, bool)>::new();
         let mut left = HashSet::new();
         for scope in scopes {
@@ -129,8 +125,6 @@ impl<'a> Items<'a> {
             let named = named_owner(scope)
                 .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
             if scope.component_unread && named.is_none() && !is_linked {
-                // Either kind of item can own a derived base scope that names
-                // no timeline item.
                 unread.insert((stream, false));
                 if derived {
                     unread.insert((stream, true));

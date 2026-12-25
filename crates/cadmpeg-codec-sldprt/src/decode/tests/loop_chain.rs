@@ -292,8 +292,6 @@ fn a_loop_another_give_up_already_holds_cuts_the_chain_too() {
         "{stated:?} {losses:#?}"
     );
     assert!(!has_loop(&ir, "loop#40"));
-    // The FACE loses the loops after the cut LOOP although another give-up
-    // already holds that LOOP, so the cut stays charged beside it.
     assert_eq!(loss_count(&losses, SldprtLossCode::TopologyLoopChainCut), 1);
 }
 

@@ -460,7 +460,6 @@ fn sketch(
         );
         loci.extend(ends_measured(constraint, &by_id));
     }
-    // A `FreeCAD` sketch stores the points of its curves in the curves.
     let mut points = CurvePoints::new(
         entities
             .iter()
@@ -919,8 +918,6 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
         .code
         .and_then(quantity)
         .zip(stored.parameter.as_ref());
-    // A pointwise tangency or perpendicularity stores the angle at its
-    // point, which the solver keeps.
     let at_point = stored
         .value
         .and_then(Angle::new)
@@ -1640,9 +1637,6 @@ pub(super) fn anchor(
     let Some((home, at)) = targets.order.get(holder) else {
         return Some(Anchor::Input);
     };
-    // Each feature read after itself, with its ordered container (`None`
-    // for the `Group`) and its index there; and the index of the last
-    // stateless feature of the holder's Body, read at its input.
     let mut after = Vec::new();
     let mut entering = None;
     for feature in linked {
@@ -1663,10 +1657,6 @@ pub(super) fn anchor(
         return None;
     }
     let (latest, _, last) = after.iter().max_by_key(|(_, _, index)| *index)?;
-    // A member of the `Group` is its own result, which holds no other
-    // feature; the state after a feature of another Body holds no feature
-    // of the holder's Body; the state after a feature of the holder's Body
-    // holds each feature before it.
     let holds = match container {
         None => after.len() == 1 && entering.is_none(),
         Some(container) if container == home => entering.is_none_or(|index| index < *last),
@@ -1992,8 +1982,6 @@ fn support(
             selection,
         )
     };
-    // A reference with no design pick in a state the sketch reads makes the
-    // support the native pick of each reference.
     let native = |losses: &mut Vec<LossNote>| {
         let native = native_source(scope, links, &unlinked(targets, feature));
         losses.push(
@@ -2176,8 +2164,6 @@ fn offset_bindings(
             "Rotation.Angle" => axis.map(|axis| &mut bindings.rotation[axis]),
             _ => None,
         };
-        // The parameter of a component that no step states keeps the
-        // expression; the charge names the text of one with no parameter.
         match (slot, parameter(component)) {
             (Some(slot), Some(parameter)) => *slot = Some(parameter),
             (None, Some(parameter)) => unbound.push(format!("{path} (parameter {parameter})")),

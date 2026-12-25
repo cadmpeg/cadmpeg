@@ -416,8 +416,6 @@ fn transferable_bodies(
         .iter()
         .map(|solid| u64::from(solid.entity_id))
         .collect::<HashSet<_>>();
-    // A body named both as a changed solid and as a weld bead would be placed
-    // twice: on its occurrence and on the root definition.
     for bead in beads {
         if !named.insert(u64::from(*bead)) {
             return None;
@@ -629,8 +627,6 @@ pub(crate) fn emit(
             record.error(),
         )?);
     }
-    // Group the joined solids by occurrence path; each path shows its bodies
-    // in place of its prototype's bodies.
     let mut entries: Vec<(u32, Vec<BodyId>)> = Vec::new();
     let mut positions = std::collections::HashMap::new();
     let mut seen = std::collections::HashSet::new();
@@ -662,8 +658,6 @@ pub(crate) fn emit(
             bodies,
         });
     }
-    // The weld bead body belongs to the assembly itself: no occurrence places
-    // it, and it lies in the coordinates of the root definition.
     for entity in &joined.beads {
         let Some(body) = bodies.get(&u64::from(*entity)) else {
             continue;

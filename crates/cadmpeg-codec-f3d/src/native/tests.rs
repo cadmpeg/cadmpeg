@@ -60,7 +60,6 @@ fn null_locus_native_retained_limit_refuses_before_owned_wire_conversion() {
         ..super::F3dNative::default()
     };
     let name = "design_dimension_null_locus_pairs";
-    // The stored text is the record's only retained charge.
     let retained_limit = u64::try_from(record_bytes - 1).unwrap();
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
@@ -656,7 +655,7 @@ fn decode_frames_history_less_stream_whose_final_record_ends_at_eof() {
     for name in ["End", "of", "ASM"] {
         t_subident(&mut smbh, name);
     }
-    t_ident(&mut smbh, "data"); // no trailing 0x11
+    t_ident(&mut smbh, "data");
     assert!(cadmpeg_asm::asm_header::solved_record_limit(&smbh).is_none());
 
     let decoded = crate::test_support::native_fixture::decode_full_with_options(
@@ -675,8 +674,6 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
-    // Formula names exceed 255 bytes to exercise the u16 (`0x08`) length prefix
-    // the serializer selects for long law text.
     let primary_name = format!("TRANS({},TRANS1)", "VEC(X,X2,X3)*COS(X)+".repeat(20));
     let raw_name = "VEC(X,X2,X3)*COS(X)+".repeat(20);
     assert!(primary_name.len() > 255 && raw_name.len() > 255);
@@ -729,8 +726,6 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
         LawExpression::TransformVec { .. }
     ));
 
-    // Byte-exact re-emission of the subtype span. The solved cache uses
-    // integer-valued control points so the cm->mm scaling round-trip is exact.
     let solved = decoded
         .ir()
         .geometry
@@ -1066,9 +1061,6 @@ fn generated_revision_offset_surface_round_trips() {
     });
     assert_revision_surface_round_trip(smbh.clone(), "offset");
 
-    // The revision-gated layout shares byte positions with the pre-revision
-    // U/V sense enums but no grammar, so its four-boolean carrier run travels
-    // in the revision form and leaves the enum slots empty.
     let result = crate::test_support::native_fixture::decode_full_with_options(
         &f3d_with_smbh(&smbh),
         &DecodeOptions::default(),
@@ -1111,7 +1103,6 @@ fn generated_parameterized_revision_offset_surface_round_trips() {
     )
     .expect("parameterized revision offset decode");
     let procedural = &result.ir().geometry.procedural_surfaces[0];
-    // Cache form 2 stores no fit tolerance.
     assert_eq!(procedural.cache_fit_tolerance(), None);
     let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Offset(
         definition_payload,
@@ -1177,7 +1168,6 @@ fn generated_revision_orthogonal_taper_decodes_sense_true() {
         surface.extend_from_slice(&generated_pcurve_block());
         t_dbl(surface, 0.5);
         push_revision_surface_tail(surface);
-        // Trailing orthogonal-sense logical set true.
         surface.push(0x0a);
     });
     let result = crate::test_support::native_fixture::decode_full_with_options(
@@ -1270,7 +1260,6 @@ fn generated_parameterized_revision_loft_surface_round_trips() {
     )
     .expect("parameterized revision loft decode");
     let procedural = &result.ir().geometry.procedural_surfaces[0];
-    // Cache form 2 stores no fit tolerance.
     assert_eq!(procedural.cache_fit_tolerance(), None);
     let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Loft(
         definition_payload,
@@ -1341,8 +1330,6 @@ fn revision_loft_type_zero_member_stores_two_pcurve_slots() {
 
 #[test]
 fn malformed_tspline_cage_degrades_to_a_loss_note() {
-    // An edge-root index far outside the half-edge range makes the cage
-    // internally inconsistent while the entry itself stays well-formed.
     let archive = manifest_archive(&[
         (
             "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
@@ -1484,8 +1471,6 @@ fn oversized_zip_entry_declaration_is_given_up_before_allocation() {
 
 #[test]
 fn write_path_protein_bounds_remain_local_constants() {
-    // Decode nested Protein ZIPs charge through ArchiveSnapshot / begin_expand.
-    // The write-path rewriter has no DecodeContext and keeps these local caps.
     assert_eq!(crate::container::MAX_ARCHIVE_BYTES, 256 * 1024 * 1024);
     assert_eq!(
         crate::zip_write::MAX_INFLATED_ENTRY_BYTES,

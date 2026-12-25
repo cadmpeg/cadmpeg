@@ -51,10 +51,6 @@ pub(crate) enum VersionFlag {
     V5_3 = 11,
 }
 
-// `ALL` is the whole table, in table order: walking the successor chain from the
-// first entry visits every entry exactly once, so a variant missing from `ALL`
-// -- which `exact` would then answer `None` for, and `effective` would clamp --
-// runs the walk off the end of the array and fails to compile.
 const _: () = {
     let mut index = 0;
     let mut expected = VersionFlag::MIN;

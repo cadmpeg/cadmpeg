@@ -37,7 +37,6 @@ fn a_perpendicular_hint_can_name_a_curve_end() {
         assert!(solver_hint(&as_perpendicular(&hinted_relation(code), 4)));
     }
     assert!(!solver_hint(&as_perpendicular(&hinted_relation(3), 4)));
-    // The relation kinds that state no hint keep their maps native.
     assert!(!solver_hint(&as_horizontal_alignment(&hinted_relation(0))));
 }
 

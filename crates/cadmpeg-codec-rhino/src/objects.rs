@@ -559,9 +559,6 @@ fn scan_class_wrapper(
         false,
     )?;
     require_long(&data_chunk, CLASS_DATA)?;
-    // CLASS_DATA checksum coverage is defined by the concrete class grammar.
-    // The wrapper scanner cannot distinguish direct bytes from embedded chunks,
-    // so it must not report a checksum result for this mixed payload.
     let mut offset = data_chunk.next_offset();
     let mut end_seen = false;
     while offset < wrapper.body().end {
@@ -1198,18 +1195,12 @@ pub(crate) fn parse_attributes(
             return Ok(attributes);
         }
         let Some(attribute_item) = AttributeItem::from_raw(item) else {
-            // Item values have no length prefix. The source reader consumes
-            // only an unknown ID and lets the enclosing chunk boundary
-            // discard the value bytes it cannot type.
             reader.skip_remaining()?;
             return Ok(attributes);
         };
         if last_item.is_some_and(|last| attribute_item <= last)
             || version.1 < attribute_item.minimum_minor()
         {
-            // This is the source reader's ordered cascade. The ID has been
-            // consumed, but its value has no generic width, so the rest stays
-            // at the containing attributes boundary.
             reader.skip_remaining()?;
             return Ok(attributes);
         }

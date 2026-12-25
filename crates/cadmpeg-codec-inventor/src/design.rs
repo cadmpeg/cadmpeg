@@ -1744,7 +1744,6 @@ fn parse_parameter(
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let name = cursor.utf16(ctx, "parameter name")?;
-    // Segment major versions with class-offset words store no name value.
     let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
         0
     } else {
@@ -1801,7 +1800,6 @@ fn parse_value_expression(
     parse_expression(source, version, "literal expression", |cursor| {
         let value = cursor.f64("literal expression value")?;
         let value_type = cursor.u16("literal expression value type")?;
-        // Segment major versions with class-offset words store no value state.
         let state = if crate::pmdc::class_offsets::stores_class_offsets(version) {
             0
         } else {
@@ -2126,7 +2124,6 @@ pub(crate) fn value_parameter_records(
     push_u16(&mut literal, 0);
     push_u32(&mut literal, 0);
 
-    // One-based qualified references to the parameter, model root and table.
     let (parameter_reference, root_reference, table_reference) =
         (0x8000_0004, 0x8000_0005, 0x8000_0006);
     let mut parameter = Vec::new();
@@ -2393,7 +2390,6 @@ mod tests {
 
     #[test]
     fn amdc_face_placement_record_is_admitted_and_pmdc_skips_it() {
-        // The version-18 content header (22 bytes) and one transform reference.
         let mut payload = vec![0_u8; 22];
         payload.extend_from_slice(&7u32.to_le_bytes());
         let amdc = inventory_with_record_in_segment(
@@ -3465,7 +3461,6 @@ mod tests {
             .expect("closed graph");
             assert_eq!(result.0, format!("{name}(x)"));
         }
-        // An unknown function leaves the formula native.
         assert!(render_graph(
             &DecodePolicy::service(),
             vec![reference_leaf(), function_call(9, 1)],
@@ -4006,8 +4001,6 @@ mod tests {
             ],
             &[formula_node(0), formula_node(1)],
         );
-        // The second parameter's formula names the first parameter, whose
-        // record ordinal is 4 (one-based reference 5).
         inventory.parameters[1].edit(|parameter| {
             parameter.nominal_value = real(6.0);
             parameter.model_value = real(6.0);

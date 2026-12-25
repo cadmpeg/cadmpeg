@@ -83,8 +83,6 @@ fn located_surface_block(toks: &[Token], marker_pos: usize) -> Option<SurfaceBlo
     let v_start = cur.pos();
     let (v_knots, n_poles_v) = knots(&mut cur, usize::try_from(n_uniq_v).ok()?, degree_v)?;
     let controls = cur.pos();
-    // A larger cached grid is not recovered; the surface keeps its native
-    // carrier.
     let pole_count = n_poles_u.checked_mul(n_poles_v)?;
     if cadmpeg_core::decode::u64_from_index(pole_count) > MAX_RECOVERY_SURFACE_POLES {
         return None;
@@ -417,16 +415,6 @@ fn cache_from_subtype_refs<T, E>(
         if !seen.insert(index) {
             continue;
         }
-        // The doc states what the index means. `docs/formats/asm.md`: "A named
-        // `ref N` scope or compact `0x0F LONG N 0x10` scope nested inside a
-        // surface, curve, or pcurve body indexes a per-file subtype table, not
-        // a byte offset. Each subtype definition -- a `0x0F` opening followed
-        // by a `0x0d`/`0x0e` name token other than `ref` -- contributes one
-        // table entry in stream order." An index at or beyond the table's
-        // length therefore names no definition the stream states. What the
-        // decoder does about it is the decoder's decision: the search refuses
-        // the stream rather than skipping the reference and reading the one
-        // behind it.
         let target = table.span(index)?;
         match decode_scope(target) {
             Ok(CacheLookup::Found(decoded)) => return Some(Ok(decoded)),
@@ -494,9 +482,6 @@ pub(super) fn owned_surface_cache_resolving_refs(
     if let Some(cache) = owned_surface_cache(ctx, scope) {
         return Some(cache);
     }
-    // Only a reference scope aliases another construction. References inside
-    // a named construction are its supports or guides, whose caches use their
-    // own parameter charts and cannot stand in for the owner's missing cache.
     let index = match scope.interior() {
         [Token::Ident(name), Token::Long(index)] if name == "ref" => *index,
         [Token::Long(index)] => *index,
@@ -1352,8 +1337,6 @@ mod tests {
                     )
                     .is_some()
                 );
-                // An edit of the stored bytes finds the block without the
-                // blend grammar.
                 let (stored, _) = super::solved_surface_block(&owner).unwrap();
                 assert_eq!(
                     stored.poles()[0].get(),
@@ -1701,8 +1684,6 @@ mod tests {
             }]
         }
         let mut policy = DecodePolicy::service();
-        // One procedural reference, one cache admission and one blend value;
-        // the cycle adds no depth.
         policy.limits.max_recursion_depth = 3;
         for name in crate::nurbs::blend::VARIABLE_BLEND_NAMES {
             for side in [3, 9] {

@@ -1632,8 +1632,6 @@ fn sort_arena<T: crate::schema::ArenaRecord>(rows: &mut [T]) {
     }
 }
 
-// Public arenas can change between calls. Check their current order instead
-// of retaining a flag that direct mutations could leave stale.
 fn arena_is_ordered<T: crate::schema::ArenaRecord>(values: &[T]) -> bool {
     values
         .windows(2)
@@ -3572,7 +3570,6 @@ impl CadIr {
                 }
             }
         }
-        // The largest scans start first; the findings return in arena order.
         let mut jobs = jobs.into_iter().enumerate().collect::<Vec<_>>();
         jobs.sort_by_key(|(_, (len, _))| std::cmp::Reverse(*len));
         let mut found = Schedule::at_once(workers).map_owned(jobs, |(at, (_, scan))| (at, scan()));
@@ -3757,7 +3754,6 @@ impl SourceMeta {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_ir_version, serde_json::Value, "ir_version");
 cadmpeg_core::named_optional_field!(deserialize_source, SourceMeta, "source");
 cadmpeg_core::named_optional_field!(deserialize_up_axis, UpAxis, "up_axis");

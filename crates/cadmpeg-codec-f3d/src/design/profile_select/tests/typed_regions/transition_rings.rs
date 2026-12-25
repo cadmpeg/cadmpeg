@@ -611,7 +611,6 @@ fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
         assert_eq!(bound.holds(code), held, "{:?}", bound.losses);
     }
 
-    // The part has a neutral region without the short line.
     let bound = bind_with_work(
         &ProfileGeometryWork::new(),
         Form::Counted,
@@ -910,7 +909,6 @@ fn a_closed_region_that_is_not_shown_joins_an_open_one() {
         let right = |(u, v): (f64, f64)| (u + 30.0, v);
         (id, right(start), right(end))
     }));
-    // A line across the square leaves it no face of the Sketch.
     segments.push((UNLISTED, (38.0, 5.0), (42.0, 5.0)));
     let square = SQUARE.map(|(id, ..)| (id, [1, 1]));
     for form in [Form::Counted, Form::Group] {

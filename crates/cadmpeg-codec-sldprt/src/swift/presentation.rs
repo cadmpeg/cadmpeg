@@ -174,7 +174,6 @@ pub(super) fn parse(archive: &[u8]) -> Archive {
     parsed
 }
 
-// Each reader emits records in archive offset order.
 fn in_span<T>(items: &[T], start: usize, end: usize, offset: impl Fn(&T) -> usize) -> &[T] {
     let first = items.partition_point(|item| offset(item) < start);
     let last = items.partition_point(|item| offset(item) < end);

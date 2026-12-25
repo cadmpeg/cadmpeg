@@ -161,8 +161,6 @@ fn directed_sets(
     let mut pending = vec![representation];
     while let Some(representation) = pending.pop() {
         let (_, arguments) = records[&representation];
-        // The items are the representation's one list argument; the context
-        // reference follows it.
         let items = arguments
             .split_once('(')
             .and_then(|(_, tail)| tail.split_once(')'))

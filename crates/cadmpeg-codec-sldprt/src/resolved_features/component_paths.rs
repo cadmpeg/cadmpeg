@@ -372,7 +372,6 @@ pub(crate) fn sketch_block_hosts<'a>(
                     })
                     .unwrap_or(objects.len());
                 let blocks = &objects[index + 1..end];
-                // A profile that lists its block definitions owns them whatever feature follows.
                 let listed =
                     !blocks.is_empty() && profile.properties.contains_key("DissectableChildren");
                 if !listed

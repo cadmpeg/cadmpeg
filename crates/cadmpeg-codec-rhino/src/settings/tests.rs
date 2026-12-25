@@ -1079,8 +1079,6 @@ fn layer_fixture(
 /// The layer parent link rests on the stamp, so the loss follows the stamp.
 #[test]
 fn unstamped_layer_charges_the_parent_link_stamp_loss() {
-    // A single zero closes the extension-item chain, so both arms read a whole
-    // record and the difference between them is only the stamp.
     let (unstamped_metadata, unstamped) = layer_metadata(&[0], None);
     assert_eq!(unstamped_metadata.layers.len(), 1, "{unstamped:?}");
     assert_eq!(
@@ -1104,7 +1102,6 @@ fn unstamped_layer_charges_the_parent_link_stamp_loss() {
         unstamped_metadata.losses
     );
 
-    // The stamped arm must read a layer, or its silence proves nothing.
     let (stamped_metadata, stamped) = layer_metadata(&[0], Some(200_912_010));
     assert_eq!(stamped_metadata.layers.len(), 1, "{stamped:?}");
     assert_eq!(
@@ -1231,8 +1228,6 @@ fn layer_description_uses_opennurbs_trim_set() {
 
 #[test]
 fn layer_out_of_order_id_leaves_value_at_boundary() {
-    // Item 33 follows item 34. The source cascade consumes the ID and closes
-    // the class-data scan; the following byte is not a linetype payload.
     let metadata = layer_metadata_with_extension(&[34, 1, 33, 0xaa]);
     assert_eq!(metadata.layers.len(), 1);
     assert_eq!(metadata.layers[0].extension_items, vec![34]);

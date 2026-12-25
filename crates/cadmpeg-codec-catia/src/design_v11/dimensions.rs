@@ -570,7 +570,6 @@ pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
 fn unique_names(source: &[String]) -> Result<Vec<String>, CodecError> {
     let reserved = source.iter().map(String::as_str).collect::<BTreeSet<_>>();
     let mut used = BTreeSet::new();
-    // The first suffix that no earlier copy of a spelling took or passed over.
     let mut free = BTreeMap::<&str, u32>::new();
     let mut names = Vec::with_capacity(source.len());
     for source_name in source {

@@ -558,8 +558,6 @@ fn finish_plan_output<E: EncoderBackend>(
             None
         }
     };
-    // The synthesis cause states why the source was not used, so the
-    // degradation states only what the write did.
     let write_path = match write_path {
         WritePath::Synthesized {
             consumption: Consumption::Degraded { .. },
@@ -800,8 +798,6 @@ fn plan_encode_set<E: EncoderBackend>(
         let census = report.census.clone();
         let name = &output_names[position];
         if let Some(rows) = report.lowering() {
-            // Target names are local to a file. Keep them intact and identify
-            // the file by the ranges it contributes to the merged report.
             let previous = planned.as_ref().and_then(|(report, _)| report.lowering());
             let features = previous.map_or(0, |rows| rows.features.len());
             let boundaries = previous.map_or(0, |rows| rows.freeze_boundaries.len());
@@ -2175,8 +2171,6 @@ fn plan_cadir_core<'a>(
     if !std::ptr::eq(input.ir, ir) {
         declare_absent_native_records(input.ir, ir, &mut native);
     }
-    // CADIR is the neutral document itself: there is no container to
-    // replay or patch, so this encoder has one path and states it.
     let mut body = ExportBody::synthesized(
         bytes,
         ir,
@@ -2585,8 +2579,6 @@ fn drop_records_past_the_bounds(
             continue;
         };
         native.drop_records(codec, &format!("which {bound}"), [seed.id.as_str()]);
-        // The seed is charged as an omitted native record, so this names
-        // only the other records its drop drops, or else marks.
         let (what, ids) = if others.is_empty() {
             ("marks", released.marked.into_iter().collect())
         } else {

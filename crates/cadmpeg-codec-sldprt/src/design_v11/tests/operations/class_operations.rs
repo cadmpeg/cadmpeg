@@ -391,7 +391,6 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
             Some(BodyForm::Thin(wall)) => Some(&wall.thickness),
             _ => None,
         };
-        // The profile is unread, so an open profile gives the side.
         match (wall, form) {
             (
                 Some(0 | 1),

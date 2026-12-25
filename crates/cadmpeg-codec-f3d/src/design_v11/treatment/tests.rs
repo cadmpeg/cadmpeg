@@ -1008,7 +1008,6 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
     let edge = |ordinal, record| group(ordinal, record, &[record + 1], EDGES);
     let face = |ordinal, record| group(ordinal, record, &[record + 1], faces);
     let two = || vec![edge(0, 100), edge(1, 110)];
-    // The only set names the face group.
     assert_eq!(
         listed_sizes(
             &[(None, Some(110), 20)],
@@ -1017,12 +1016,10 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
         ),
         (vec![Some(1.0); 2], true)
     );
-    // The set names no owner of the scope.
     assert_eq!(
         listed_sizes(&[(Some(100), None, 99)], vec![edge(0, 100)], &[1.0]),
         (vec![Some(1.0)], true)
     );
-    // The only set names one of two edge groups and not the face group.
     assert_eq!(
         listed_sizes(
             &[(Some(100), None, 20)],
@@ -1031,7 +1028,6 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
         ),
         (vec![Some(1.0), Some(1.0), None], true)
     );
-    // The set names its one group as the face group.
     assert_eq!(
         listed_sizes(&[(None, Some(100), 20)], vec![edge(0, 100)], &[1.0]),
         (vec![Some(1.0)], true)
@@ -1040,7 +1036,6 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
         listed_sizes(&[(None, Some(110), 20)], vec![face(0, 110)], &[1.0]),
         (vec![Some(1.0)], false)
     );
-    // One set of two names no owner of the scope.
     assert_eq!(
         listed_sizes(
             &[(Some(100), None, 20), (Some(110), None, 99)],
@@ -1049,7 +1044,6 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
         ),
         (vec![Some(1.0), Some(2.0)], true)
     );
-    // The owner order gives the group the size that the other set names.
     assert_eq!(
         listed_sizes(
             &[(Some(100), None, 30), (Some(110), None, 99)],
@@ -1121,12 +1115,10 @@ fn a_distance_that_a_set_states_is_not_replaced() {
             stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed),
         )
     };
-    // The stated distances contradict the owner order.
     assert_eq!(
         firsts([two(200, 100, 30, 99), two(201, 110, 20, 98)]),
         (vec![[Some(30), None], [Some(20), None]], false)
     );
-    // The stated distances agree with the owner order.
     assert_eq!(
         firsts([two(200, 100, 20, 99), two(201, 110, 30, 98)]),
         (vec![[Some(20), Some(24)], [Some(30), Some(34)]], true)
@@ -1578,7 +1570,6 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
         vec![edge_at(7, interior(7)), edge_at(8, interior(8))],
     )];
 
-    // Complete tangent chain: Explicit rule + G1 Connected propagation + resolved chain [7, 8].
     let mut chained_group = group(0, 100, &[101], EDGES);
     chained_group.selected = Some(DesignGroupSelection {
         entity: DesignGroupEntity::Edge,
@@ -1613,7 +1604,6 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
     assert_eq!(terms[0].seeds.as_slice().len(), 1);
     assert_eq!(resolved.as_slice().len(), 2);
 
-    // Incomplete chain: seed 101 resolved to 7, seed 102 is NotFound -> propagation stays G1 on seeds, resolved is None.
     let mut partial_group = group(0, 100, &[101, 102], EDGES);
     partial_group.selected = Some(DesignGroupSelection {
         entity: DesignGroupEntity::Edge,

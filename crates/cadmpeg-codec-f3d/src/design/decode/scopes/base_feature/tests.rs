@@ -284,7 +284,6 @@ fn timeline_object_names_its_scope_after_the_counted_references() {
     assert_eq!(owners.keys().copied().collect::<Vec<_>>(), [51]);
     let (construction, losses) =
         owned_body_runs(&bytes, &scope, owners[&51][0]).expect("owned two-body scope");
-    // The object stores no removal key and no moved bodies.
     assert_eq!(
         losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
         [F3dLossCode::FeaturePasteSourcesUnresolved.kind()]
@@ -696,7 +695,6 @@ fn source_pairs_end_before_the_scope_reference_table() {
     let types = owner_types(PASTE_OBJECT);
     let owners = timeline_body_owners(&bytes, &records, types.iter());
     let pairs_end = scope.reference_count_offset();
-    // The last pair's second GUID ends at `pairs_end`.
     for (reference_table, read) in [(pairs_end, true), (pairs_end - 1, false)] {
         scope
             .try_edit(|draft| {
@@ -919,7 +917,6 @@ fn short_tail_zero_body_frame_requires_its_kind_and_previous_state_offsets() {
 
 #[test]
 fn a_zero_body_frame_length_follows_the_length_of_its_kind_name() {
-    // A kind name of seven code units shortens the 258-byte frame by ten bytes.
     let (mut bytes, mut scope) = zero_body_frame_with_kind(248, 157, 32, ("336", "260"));
     assert_eq!(zero_body_metadata(&bytes, &scope), None);
     bytes[153..157].copy_from_slice(&7u32.to_le_bytes());
@@ -945,7 +942,6 @@ fn a_zero_body_frame_length_follows_the_length_of_its_kind_name() {
 
 #[test]
 fn a_267_byte_frame_with_another_kind_name_keeps_its_own_form() {
-    // The zero-body frame with the 76-byte scope tail and 17 code units.
     let (mut bytes, mut scope) = zero_body_frame_with_kind(267, 157, 32, ("336", "260"));
     bytes[153..157].copy_from_slice(&17u32.to_le_bytes());
     scope
@@ -958,7 +954,6 @@ fn a_267_byte_frame_with_another_kind_name_keeps_its_own_form() {
         .unwrap();
     assert_eq!(zero_body_metadata(&bytes, &scope), Some((0, 77)));
 
-    // The ordinary frame with a zero body count and 11 code units.
     let (mut bytes, mut scope) = ordinary_frame(&[], &[], &[], 0);
     bytes.truncate(267);
     bytes[165..169].copy_from_slice(&11u32.to_le_bytes());
@@ -1001,7 +996,6 @@ fn property_zero_body_frame() -> (Vec<u8>, DesignParameterScope) {
     block.push(1);
     bytes[20..74].copy_from_slice(&block);
     bytes[78] = 1;
-    // The shared fixture stores the GUID count of the 258-byte form.
     bytes[108] = 0;
     for (offset, value) in [
         (112, 36u32),
@@ -1037,9 +1031,6 @@ fn a_zero_body_frame_with_a_property_block_states_an_empty_result_set() {
     assert_eq!((metadata_record, metadata_record_offset), (77, 86));
     assert_eq!(metadata_field, [0; 6]);
 
-    // Each byte that the form fixes refuses another value: the zero runs, the
-    // property name and value, the markers, the GUID count, the repeated
-    // reference, the state and the ordinal.
     for offset in [
         11, 19, 30, 73, 74, 77, 78, 79, 84, 85, 86, 100, 111, 112, 188, 191, 195, 196, 200, 206,
         238,
@@ -1161,14 +1152,11 @@ fn repeats_body_suffixes(bytes: &[u8], scope: &DesignParameterScope) -> Option<b
 fn an_ordinary_frame_with_a_zero_body_count_states_an_empty_result_set() {
     let (bytes, scope) = ordinary_frame(&[], &[], &[], 0);
     assert_eq!(zero_body_metadata(&bytes, &scope), Some((0, 206)));
-    // The body count, the repeated count, the result count, and the padding
-    // before the scope tail.
     for (offset, value) in [(20, 2), (35, 1), (55, 1), (60, 1)] {
         let mut changed = bytes.clone();
         changed[offset] = value;
         assert_eq!(zero_body_metadata(&changed, &scope), None, "byte {offset}");
     }
-    // The two-byte metadata field moves the kind payload to offset 165.
     let (mut narrow, mut narrow_scope) = ordinary_frame(&[], &[], &[], 0);
     narrow.drain(49..53);
     narrow_scope
@@ -1182,7 +1170,6 @@ fn an_ordinary_frame_with_a_zero_body_count_states_an_empty_result_set() {
         })
         .unwrap();
     assert_eq!(zero_body_metadata(&narrow, &narrow_scope), Some((0, 206)));
-    // The suffix form with a zero count is the same frame.
     let (suffix, suffix_scope) = suffix_frame(&[], &[], 0);
     assert_eq!(zero_body_metadata(&suffix, &suffix_scope), Some((0, 215)));
     let mut other_metadata = bytes;
@@ -1262,7 +1249,6 @@ fn result_run_flag(bytes: &[u8], scope: &DesignParameterScope) -> Option<bool> {
 fn an_ordinary_frame_reads_the_byte_before_its_metadata_record() {
     let (bytes, scope) = ordinary_frame(&[209], &[215], &[209], 0);
     assert_eq!(result_run_flag(&bytes, &scope), Some(false));
-    // The byte follows the one repeated entry that ends at offset 80.
     for (value, expected) in [(1, Some(true)), (2, None)] {
         let mut changed = bytes.clone();
         changed[80] = value;
@@ -1521,8 +1507,6 @@ fn a_scope_that_two_timeline_objects_name_belongs_to_the_lowest_readable_record(
 #[test]
 fn each_pair_names_its_copy_through_the_copy_guid() {
     let key = removal_key(29, NULL_KEY);
-    // Stored in the reverse of body order, the pairs still give each copy
-    // its own source.
     let reversed = source_pairs(2, &[(SOURCE_B, PARAMETER_B), (SOURCE_A, PARAMETER_A)]);
     assert_eq!(copy_sources(&key, &reversed, &source_nodes()), [41, 42]);
     let upper = source_pairs(
@@ -1533,8 +1517,6 @@ fn each_pair_names_its_copy_through_the_copy_guid() {
         ],
     );
     assert_eq!(copy_sources(&key, &upper, &source_nodes()), [41, 42]);
-    // A copy GUID that names no copy, two pairs naming one copy, and a copy
-    // GUID that two presentations store name no source.
     let unknown = source_pairs(2, &[(SOURCE_A, PARAMETER_A), (SOURCE_B, NULL_KEY)]);
     let repeated = source_pairs(2, &[(SOURCE_A, PARAMETER_A), (SOURCE_B, PARAMETER_A)]);
     let mut shared = source_nodes();
@@ -1550,8 +1532,6 @@ fn each_pair_names_its_copy_through_the_copy_guid() {
 
 #[test]
 fn a_paste_object_names_its_timeline_item() {
-    // The null removal key, three zero bytes, an empty reference table,
-    // u32 0xffffffff, the kind, and the ordinal.
     let tail = |kind: &str, sentinel: u32, ordinal: &[u8]| {
         let mut owner_tail = removal_key(29, NULL_KEY);
         owner_tail.extend_from_slice(&[0, 0, 0]);
@@ -1576,7 +1556,6 @@ fn a_paste_object_names_its_timeline_item() {
         ("CopyPasteBodies", 3)
     );
     assert_eq!(name.label, None);
-    // A custom label follows the ordinal and a zero word.
     let mut labeled = 3u32.to_le_bytes().to_vec();
     labeled.extend([0; 4]);
     crate::test_support::lp_utf16(&mut labeled, "Spare parts");
@@ -1586,15 +1565,12 @@ fn a_paste_object_names_its_timeline_item() {
         .and_then(|name| name.label.as_ref())
         .expect("a custom label");
     assert_eq!(label.value, "Spare parts");
-    // Another value in place of 0xffffffff names nothing.
     assert!(tail("CopyPasteBodies", 0, &3u32.to_le_bytes())
         .owner_timeline_name()
         .is_none());
-    // An ordinal that the paired header would supply names nothing.
     assert!(tail("CopyPasteBodies", u32::MAX, &[])
         .owner_timeline_name()
         .is_none());
-    // Without the tail after the key, the paste names nothing.
     let mut bare = removal_key(29, NULL_KEY);
     bare.extend(owner_paired_header());
     let construction =
@@ -1655,7 +1631,6 @@ fn a_paste_without_source_pairs_takes_the_sources_of_its_body_groups() {
     let mut partial = grouped_nodes();
     partial.groups.remove(&72);
     for (trailer, nodes, sources, losses) in [
-        // The pairs decide where they read.
         (two_source_pairs(), grouped_nodes(), vec![41, 42], vec![]),
         (
             Vec::new(),
@@ -1669,7 +1644,6 @@ fn a_paste_without_source_pairs_takes_the_sources_of_its_body_groups() {
             vec![43, 44],
             vec![F3dLossCode::FeatureOwnedBodyPairingAssumed.kind()],
         ),
-        // One group without a source leaves every source unread.
         (
             Vec::new(),
             partial,

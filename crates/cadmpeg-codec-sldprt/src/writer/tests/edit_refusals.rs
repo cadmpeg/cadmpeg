@@ -292,8 +292,6 @@ fn an_unedited_lane_is_written_as_stored() {
     let decoded = decode(native_envelope_fixture(&source));
     let native = sldprt_native(decoded.ir());
     let decoded_lane = native.feature_input_lanes[0].clone();
-    // The decoder's owner of the scalar differs from the one the writer
-    // derives from the lane alone.
     let mut lane = decoded_lane.clone();
     lane.scalars[0].feature_ref = Some("sldprt:test:other-owner".into());
 

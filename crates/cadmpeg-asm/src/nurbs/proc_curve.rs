@@ -640,16 +640,6 @@ fn first_through_refs<T>(
         if !seen.insert(index) {
             continue;
         }
-        // The doc states what the index means. `docs/formats/asm.md`: "A named
-        // `ref N` scope or compact `0x0F LONG N 0x10` scope nested inside a
-        // surface, curve, or pcurve body indexes a per-file subtype table, not
-        // a byte offset. Each subtype definition -- a `0x0F` opening followed
-        // by a `0x0d`/`0x0e` name token other than `ref` -- contributes one
-        // table entry in stream order." An index at or beyond the table's
-        // length therefore names no definition the stream states. What the
-        // decoder does about it is the decoder's decision: the search refuses
-        // the stream rather than skipping the reference and reading the one
-        // behind it.
         let target = table.span(index)?;
         if let Some(found) =
             first_through_refs(ctx, (target.tokens(), table), seen, operation, direct)
@@ -669,18 +659,8 @@ fn pcurve_for_selector_recursive(
     seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<(PcurveNurbs, bool), cadmpeg_core::CodecError>> {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM pcurve reference"));
-    // A record-level intcurve wrapper can carry only a compact `{ref N}`
-    // scope. Follow that one construction reference before decoding the
-    // wrapper. Typed constructions may contain support references, but their
-    // own ordered slots remain authoritative and must not be searched here.
     if let Some(index) = direct_subtype_reference(toks) {
         if seen.insert(index) {
-            // Not the search refusal the `for` loops over
-            // `subtype_refs` state. This is the single record-level
-            // delegation, and the wrapper's own routes below run whenever the
-            // delegation yields no pcurve, including when it yields one from a
-            // resolvable target. An index the table does not hold takes the
-            // same route as a target that states no pcurve.
             if let Some(target) = table.span(index) {
                 let target = target.tokens();
                 if let Some(result) = pcurve_for_selector_recursive(
@@ -721,12 +701,6 @@ fn pcurve_for_selector_recursive(
         }
         if !matches!(&decoded.construction, ProceduralCurveConstruction::Unknown(kind) if kind == "intcurve")
         {
-            // Modern exact curves can carry the same cache-first support
-            // context as the surface-related intcurve families. Their
-            // construction remains exact, but the pcurve selector still
-            // names one of that context's ordered support slots. Parse the
-            // context only from the exact-intcurve marker; do not search
-            // arbitrary BS2/BS3 blocks in the record.
             if let Some(marker) =
                 crate::nurbs::toks::find_owned_intcurve_subtype(toks, "exact_int_cur")
             {
@@ -1132,23 +1106,12 @@ fn procedural_curve_recursive(
         }));
     }
     if projection.is_some() {
-        // The curves that it refers to are its source and those of its supports.
         return None;
     }
     for index in crate::nurbs::toks::subtype_refs(toks) {
         if !seen.insert(index) {
             continue;
         }
-        // The doc states what the index means. `docs/formats/asm.md`: "A named
-        // `ref N` scope or compact `0x0F LONG N 0x10` scope nested inside a
-        // surface, curve, or pcurve body indexes a per-file subtype table, not
-        // a byte offset. Each subtype definition -- a `0x0F` opening followed
-        // by a `0x0d`/`0x0e` name token other than `ref` -- contributes one
-        // table entry in stream order." An index at or beyond the table's
-        // length therefore names no definition the stream states. What the
-        // decoder does about it is the decoder's decision: the search refuses
-        // the stream rather than skipping the reference and reading the one
-        // behind it.
         let target = table.span(index)?;
         if let Some(decoded) = procedural_curve_recursive(ctx, target.tokens(), table, seen) {
             return Some(decoded);
@@ -1302,9 +1265,6 @@ fn embedded_law_curve(
         })
         .flatten();
     if stamp.is_none() {
-        // Restore any tokens consumed by a partially-matched stamp prefix so
-        // the legacy path (and, on its failure, verbatim retention) sees the
-        // record from the cache marker rather than mid-prefix.
         cur.set_pos(stamp_start);
     }
     let (_, solved_end) = curve_block(toks, cur.pos())?;
@@ -1738,7 +1698,6 @@ pub(super) fn embedded_base_curve_resolving_refs(
                 && matches!(toks.get(reference + 2), Some(Token::Long(_)));
             if !compact_ref {
                 if matches!(toks.get(reference), Some(Token::SubtypeOpen)) {
-                    // Inline subtype scope: resolve its solved curve cache.
                     let scope = crate::nurbs::toks::subtype_span(toks, reference)?;
                     let curve = owned_curve_cache_resolving_refs(scope, table)?;
                     cur.set_pos(reference + scope.tokens().len());
@@ -2037,9 +1996,6 @@ pub(crate) fn par_int_cur_isoline(
 ) -> Option<Result<NurbsCurve, cadmpeg_core::CodecError>> {
     let ParametricCurveSupports { supports, pcurves } =
         propagate_resource!(par_int_cur_supports(ctx, scope, reference_context, false)?);
-    // The support-slot selector puts the parametric support and its parameter
-    // curve in the same slot and nulls the other; a support without its pcurve,
-    // or two occupied slots, is not this construction.
     let occupied: Vec<usize> = (0..2)
         .filter(|slot| supports[*slot].is_some() || pcurves[*slot].is_some())
         .collect();
@@ -2416,9 +2372,6 @@ fn surface_isoline_along(
         } else {
             return None;
         };
-        // The pcurve's free coordinate must be the support parameter itself, and
-        // must run the support's whole domain: anything shorter is a trim, which the
-        // support's own knot vector cannot express.
         let scale = width(free_domain);
         (agree(travel[0], domain[0], scale)
             && agree(travel[1], domain[1], scale)
@@ -3198,8 +3151,6 @@ fn embedded_surface_fields(cur: &mut Cur<'_>, preserve_ranges: bool) -> Option<E
     let ranges = if preserve_ranges {
         surface_ranges(cur)?
     } else {
-        // A plane leaves its bounds to the caller; the other carriers
-        // consume four absent bounds.
         if kind != "plane" {
             for _ in 0..4 {
                 cur.take_bool()?;
@@ -3515,9 +3466,6 @@ pub(super) fn optional_helix_revision(cur: &mut Cur<'_>) -> Option<bool> {
 /// top-level subtype scope, or `None` when the record stores no bound fields.
 /// `toks` is the record's payload tokens.
 pub fn record_trailing_surface_bounds(toks: &[Token]) -> Option<[Option<f64>; 4]> {
-    // Walk the fixed spline-record header: any leading payload identifiers,
-    // attrib ref, history int, geometry ref, sense boolean, then the subtype
-    // scope.
     let mut position = 0usize;
     while toks.get(position).is_some_and(Token::is_payload_ident) {
         position += 1;
@@ -4021,8 +3969,6 @@ mod cache_form_tests {
                 .unwrap_or_else(|| {
                     panic!("parameterized cache-first context at width {int_width}")
                 });
-            // Every field of the context is read: the walk ends on the last
-            // token of the ASM extension integer.
             assert_eq!(cur.pos(), toks.len());
             assert_eq!(context.form.revision.get(), 23_100);
             assert!(context.form.cache.parameterization().is_some());
@@ -4040,7 +3986,6 @@ mod cache_form_tests {
             assert_eq!(parameterization.closed_form, 1);
             assert_eq!(form.extension, 7);
             assert_eq!(form.solved_range, [None, None]);
-            // Absent solved-interval endpoints inherit the solved domain.
             assert_eq!(context.parameter_range, [0.0, 1.0]);
         }
     }
@@ -4088,7 +4033,6 @@ mod tests {
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
             .expect("test ctx");
 
-        // Legacy alias `exactcur` with owned `nubs` cache inside its scope + `ref 1` delegation.
         let mut exact_scope = vec![Token::SubtypeOpen, Token::Ident("exactcur".into())];
         exact_scope.extend(curve_nubs_tokens());
         exact_scope.push(Token::Double(0.01));
@@ -4111,7 +4055,6 @@ mod tests {
             ));
         }
 
-        // Unbalanced tokens return None while restoring headroom.
         let before = ctx.nesting_headroom();
         assert!(procedural_curve_resolving_refs(&ctx, &[Token::SubtypeClose], &table).is_none());
         assert_eq!(ctx.nesting_headroom(), before);

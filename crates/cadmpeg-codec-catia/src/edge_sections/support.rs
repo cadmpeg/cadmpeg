@@ -168,7 +168,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
             .map(ProceduralSurface::definition)
             .filter(|stated| matches!(stated, ProceduralSurfaceDefinition::RollingBallJet(_)))
             .map(Direct::Jet);
-        // An offset keeps the parameters of its support.
         let mut charted = surface;
         let mut offset_layers = 0usize;
         let mut first_offset_distance = 0.0_f64;
@@ -323,8 +322,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
             Carrier::Construction { evaluator, .. } => {
                 match finite_or_refusal(evaluator.point(ctx.into(), uv.u, uv.v))? {
                     Some(point) => Ok(point),
-                    // The partials form the normal that an offset takes from
-                    // its support.
                     None => evaluator
                         .partials(ctx.into(), uv.u, uv.v)
                         .map(|partials| partials.point),
@@ -510,7 +507,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
             let moved = at.du.scale(next.u - uv.u) + at.dv.scale(next.v - uv.v);
             uv = next;
             if moved.norm() <= FOOT_SETTLED_MM {
-                // The tangent plane holds the surface over so short a move.
                 let point = at.point.translated(moved, 1.0);
                 return Ok(self.foot_from(uv, SurfacePartials { point, ..at }));
             }

@@ -358,7 +358,6 @@ impl<'ir> Writer<'ir, '_> {
         target: usize,
         workers: usize,
     ) -> usize {
-        // Every body of a batch may run at once, a large one beside others.
         const IN_FLIGHT: u64 = 256 << 20;
         const FACE_WEIGHT: u64 = 64 << 10;
         let mut jobs = Vec::new();

@@ -60,7 +60,6 @@ fn assert_close(point: Point3, expected: [f64; 3]) {
 
 #[test]
 fn a_construction_use_takes_the_chart_of_its_result() {
-    // Allocation references `09` and `05` name the records two and one before.
     let mut wrapper = vec![0x05, 0x09];
     scalars(&mut wrapper, &[-2.0]);
     wrapper.push(0x05);
@@ -71,7 +70,6 @@ fn a_construction_use_takes_the_chart_of_its_result() {
         b2_frame(0x30, 0x05, &wrapper),
     ]
     .concat();
-    // A quarter turn of arc length on the radius of ten.
     assert_close(
         point_on_last_record(&stream, [10.0 * FRAC_PI_2, 3.0]),
         [0.0, 10.0, 3.0],
@@ -98,7 +96,6 @@ fn a_computed_offset_keeps_the_chart_of_its_support() {
         offset_of_previous(-1.0, [0.0, 24.0 * PI], [-5.0, 5.0]),
     ]
     .concat();
-    // A quarter turn of arc length on the support, whose radius is twelve.
     assert_close(
         point_on_last_record(&stream, [12.0 * FRAC_PI_2, 3.0]),
         [0.0, 11.0, 3.0],

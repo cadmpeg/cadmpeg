@@ -121,14 +121,12 @@ fn block_instance_host_requires_a_owned_serialized_sequence() {
         cadmpeg_core::nonblank_literal!("BlockDefinition"),
         "23".into(),
     );
-    // The profile lists its definitions, so any feature can follow the sequence.
     history.features[3].input_class = Some("moTrimRefSurface_c".into());
     let hosts = sketch_block_hosts(std::slice::from_ref(&history), std::slice::from_ref(&lane));
     assert_eq!(
         hosts.get("synthetic:feature#25"),
         Some(&"synthetic:feature#20")
     );
-    // Without the list, an extrusion ends the sequence.
     let listed = std::mem::take(&mut history.features[0].properties);
     assert!(sketch_block_hosts(&[history.clone()], std::slice::from_ref(&lane)).is_empty());
     history.features[0].properties = listed;

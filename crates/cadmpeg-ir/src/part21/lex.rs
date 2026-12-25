@@ -356,7 +356,6 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 at += 1;
             }
         }
-        // EOF is a known boundary for an incomplete record without an open literal.
         Ok(at)
     }
 
@@ -727,7 +726,6 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         }
         let rewritten;
         let raw = match self.plain(start, self.at) {
-            // The binary64 reader takes either exponent letter case.
             Some(text)
                 if (!exponent || !text.ends_with('.'))
                     && !text.bytes().any(|byte| matches!(byte, b'D' | b'd')) =>

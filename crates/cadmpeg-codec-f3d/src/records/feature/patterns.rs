@@ -1221,7 +1221,6 @@ mod tests {
         for (key, position) in [(6, [2, 0]), (10, [3, 0]), (13, [2, 2]), (15, [4, 0])] {
             assert_eq!(super::suppressed_instance_position(key), Some(position));
         }
-        // Every position of a grid has one key, and the key names it back.
         let mut keys = std::collections::BTreeSet::new();
         for u in 0..40u32 {
             for v in 0..40u32 {
@@ -1447,7 +1446,6 @@ mod tests {
         assert_eq!(wire(3, 2, 2.0, -1.0).unwrap().active_direction_count(), 2);
         assert!(wire(3, 3, 0.0, 0.0).is_err());
         assert!(wire(1, 1, 0.0, 0.0).is_err());
-        // A count-one direction can keep a distance; it places only the seed.
         assert_eq!(wire(3, 1, 2.0, 1.0).unwrap().active_direction_count(), 1);
         assert!(wire(1, 1, 2.0, 1.0).is_err());
         assert!(wire(1, 3, 2.0, 0.0).is_err());

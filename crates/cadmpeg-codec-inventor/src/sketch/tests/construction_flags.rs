@@ -94,7 +94,6 @@ fn flag_state(projected: &Projected) -> FlagState {
 
 #[test]
 fn the_line_construction_bit_marks_a_line_as_construction_geometry() {
-    // Each construction bit marks the line on its own.
     for flags in [
         0x8_0000,
         0x8_0000 | 0x40,
@@ -105,10 +104,8 @@ fn the_line_construction_bit_marks_a_line_as_construction_geometry() {
         0x20_0000 | 0x200 | 0x8000,
     ] {
         let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
-        // The three remaining sides do not close a loop.
         assert_eq!(flag_state(&projected), CONSTRUCTION, "flags {flags:#x}");
     }
-    // The same line without a construction bit bounds the square profile.
     let projected = project_with_flags(closed_square_inventory().0, is_line, 0x40);
     assert_eq!(flag_state(&projected), IN_PROFILE);
 }
@@ -209,7 +206,6 @@ fn the_construction_bit_on_a_point_does_not_mark_construction() {
 
 #[test]
 fn the_construction_bit_marks_a_circular_arc_as_construction_geometry() {
-    // The remaining line does not close a loop.
     let projected = project_with_flags(half_disc_inventory(), is_circle, 0x8_0000);
     assert_eq!(flag_state(&projected), CONSTRUCTION);
 }
@@ -254,9 +250,6 @@ fn full_circle_inventory() -> SketchInventory {
 
 #[test]
 fn a_full_circle_with_the_construction_and_profile_wire_bits_is_construction() {
-    // Bit `0x80000` marks a full circle as construction geometry when bit
-    // `0x40` is also set. The circle projects as construction geometry and
-    // bounds no profile.
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000 | 0x40);
     assert_eq!(flag_state(&projected), CONSTRUCTION);
 }
@@ -271,8 +264,6 @@ fn a_full_circle_with_profile_bits_beside_the_construction_bit_stays_constructio
 
 #[test]
 fn a_full_circle_with_the_copy_construction_bit_is_resolved_construction() {
-    // Bit `0x800` marks the full circle as construction geometry together
-    // with bits `0x80000` and `0x40`.
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000 | 0x40 | 0x800);
     assert_eq!(flag_state(&projected), CONSTRUCTION);
 }
@@ -291,8 +282,6 @@ fn the_construction_bit_alone_on_a_full_circle_is_resolved_construction() {
 
 #[test]
 fn the_contradictory_bits_on_an_arc_leave_it_resolved_construction() {
-    // The unresolved pair is a full circle; an arc with both bits is an
-    // ordinary construction curve.
     let projected = project_with_flags(half_disc_inventory(), is_circle, 0x8_0000 | 0x40);
     assert_eq!(flag_state(&projected), CONSTRUCTION);
 }

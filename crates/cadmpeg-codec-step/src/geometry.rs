@@ -126,8 +126,6 @@ pub(crate) fn elliptical_cone_net(
     let origin = cone.origin().get();
     let radius = cone.radius().get();
     let ratio = cone.ratio().get();
-    // The stored half-angle is an angle; a section radius grows by its
-    // tangent with the height.
     let slope = cone.half_angle().get().portable_tan();
     if !slope.is_finite() {
         return None;
@@ -138,8 +136,6 @@ pub(crate) fn elliptical_cone_net(
     let section_radius = |height: f64| slope.mul_add(height, radius);
     let low_radius = section_radius(low);
     let high_radius = section_radius(high);
-    // A section radius within rounding of zero states the apex and keeps no
-    // side; only two ends of strictly opposite signs cross it.
     let side = |radius: f64| {
         i32::from(radius > APEX_RADIUS_ROUNDING) - i32::from(radius < -APEX_RADIUS_ROUNDING)
     };
@@ -172,18 +168,14 @@ pub(crate) fn elliptical_cone_net(
         .collect();
     NurbsSurface::new(
         NurbsSurfaceAxis::new(2, turn.knots(), true),
-        // One degree-1 span needs both end knots twice.
         NurbsSurfaceAxis::new(1, vec![low, low, high, high], false),
         NurbsPoleGrid::Rational { rows },
-        // The band lies on the negative side when either end states it.
         low_side + high_side < 0,
     )
     .ok()
 }
 
 pub(crate) fn curve_is_supported(curve: &CurveGeometry) -> bool {
-    // A composite carrier is emitted from its child graph by the exporter, so it
-    // is supported only in the outermost position.
     matches!(
         curve,
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
@@ -542,7 +534,6 @@ pub(crate) fn is_conic_without_record(geometry: &PcurveGeometry) -> bool {
         }
         PcurveGeometry::Harmonic(_) | PcurveGeometry::Hyperbolic(_) => true,
         PcurveGeometry::Trimmed(trimmed) => match trimmed.basis() {
-            // The trims of the record state its parameters.
             PcurveGeometry::Parabola(parabola) => WrittenParabola::of(parabola).is_none(),
             basis => is_conic_without_record(basis),
         },
@@ -798,10 +789,6 @@ fn basis_surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref
             })
         }
         SolvedSurfaceGeometry::Nurbs(n) => nurbs_surface(e, n)?,
-        // These carrier families have no direct STEP representation; callers
-        // report the omitted carrier instead of fabricating a placeholder.
-        // The caller passes the carrier under every placement, so `Transformed`
-        // does not reach this function.
         SolvedSurfaceGeometry::Transformed(_)
         | SolvedSurfaceGeometry::Polygonal(_)
         | SolvedSurfaceGeometry::Unknown { .. } => return None,
@@ -872,7 +859,6 @@ fn basis_curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
             let origin = line_curve.origin().get();
             let d = line_curve.direction();
             let p = point(e, origin);
-            // A LINE's VECTOR carries the direction; unit magnitude is conventional.
             let dir = direction(e, d.into());
             let vec = e.emit_entity("VECTOR", |out| {
                 out.push_str("'',");
@@ -967,10 +953,6 @@ fn basis_curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
                 push_refs(out, &points);
             })
         }
-        // `placed_curve` ends the walk at the first carrier that is not a
-        // placement, so `Transformed` does not reach this function. A composite
-        // carrier is emitted from its child graph by the exporter, and an
-        // unknown carrier has no STEP record.
         SolvedCurveGeometry::Transformed(_)
         | SolvedCurveGeometry::Composite { .. }
         | SolvedCurveGeometry::Unknown { .. } => return None,

@@ -150,7 +150,6 @@ pub(in crate::families) fn try_decode_e5(
             let Some(current) = seat.as_ref().filter(|seat| seat.holds_a_carrier()) else {
                 break None;
             };
-            // A result that refuses too many faces has no boundary.
             if carriers.rereads.exhausted() {
                 break None;
             }
@@ -419,7 +418,6 @@ parameter_range: None,
                 topology_ir.geometry.procedural_curves.clear();
                 topology_ir.geometry.curves = original_curves;
                 topology_ir.geometry.surfaces.append(&mut unused_surfaces);
-                // A surface without a reading belongs only to a transferred face.
                 topology_ir.geometry.surfaces.retain(|surface| {
                     let read = !matches!(
                         surface.geometry,
@@ -431,7 +429,6 @@ parameter_range: None,
                     read
                 });
                 topology_ir.geometry.surfaces.sort_unstable_by_key(|left| e5_source_ordinal(left.id.as_str()));
-                // A parsed result graph that does not transfer is not a wire of its vertices.
                 for point in &topology_ir.geometry.points {
                     annotations.remove_entity(point.id.as_str());
                 }
@@ -622,8 +619,6 @@ parameter_range: None,
                     "the reference graph of the E5 records did not parse",
                 ),
             };
-            // Each face give-up states the unclosed graph; the note states it
-            // only where no face record is given up.
             if face_records.is_empty() {
                 losses.push((CatiaLossCode::TopologyE5GraphUnclosed).note("E5 carriers were decoded, but the reference graph could not be transferred with a closed surface/pcurve/vertex binding.".to_string()));
             } else {
@@ -882,7 +877,6 @@ impl E5Seat {
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let (derived, removed) = place_e5_vertices(ctx, &mut topology, carriers, refusal)?;
-        // A position that is not finite states no point.
         let points = derived
             .into_iter()
             .map(FinitePoint3::new)
@@ -1322,7 +1316,6 @@ fn derive_e5_vertices(
         }
         pending = rest;
         if !progressed {
-            // Stated points fix a component that no named bound reaches.
             let free = pending.iter().position(|end| {
                 end.stated && !assigned.contains_key(&end.start) && !assigned.contains_key(&end.end)
             });
@@ -1355,8 +1348,6 @@ fn derive_e5_vertices(
     if !unplaced.is_empty() {
         return Ok(Err(E5Unplaced::Vertices(unplaced)));
     }
-    // A refused face can have placed the vertices of its neighbours, so the
-    // next pass decides them.
     let mut unsettled = HashSet::new();
     for face in topology.faces.iter().filter(|face| face.has_carrier()) {
         let vertices = topology.face_vertices(face);
@@ -1668,7 +1659,6 @@ impl E5MemberBoundary {
     /// Whether `other` lowers a loop member again, or states another curve for
     /// an edge or a p-curve.
     fn contradicts(&self, other: &Self) -> bool {
-        // A spline can state one locus in more than one parameterization.
         let spline = |curve: &CurveGeometry| {
             matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)))
         };
@@ -2051,10 +2041,6 @@ impl E5MemberPlanner<'_, '_> {
         };
         let forward = endpoints[0].distance(start).max(endpoints[1].distance(end));
         let reverse_error = endpoints[0].distance(end).max(endpoints[1].distance(start));
-        // A degenerate native bound has no parameter sign. Endpoint positions
-        // are an independent constraint, but they only select a direction when
-        // exactly one order meets the model tolerance. Never choose the smaller
-        // of two failing errors.
         let tolerance = self.tolerances.edge(edge);
         let reversed = e5_stored_pcurve_reversed(topology, edge_ref, pcurve_ref, occurrence, range)
             .or_else(|| unique_endpoint_direction(forward, reverse_error, tolerance));
@@ -2092,8 +2078,6 @@ impl E5MemberPlanner<'_, '_> {
         ) else {
             return Ok(None);
         };
-        // A lifted spline keeps the knot domain, so its edge range must ascend.
-        // The other lifts take their range from the endpoints.
         let (lift_range, lift_endpoints, lift_reversed) = if matches!(
             pcurve,
             crate::families::e5::graph::E5Pcurve::Jet { .. }
@@ -2400,8 +2384,6 @@ fn plan_e5_boundary<'a>(
         let Some(support) = topology.curve_supports.get(&edge.support) else {
             continue;
         };
-        // A common analytic locus is a cache proof, independently of the
-        // correspondence interpolation. It does not create a second map.
         if let [left, right] = sides.as_slice() {
             if let (Some((left_curve, left_range)), Some((right_curve, right_range))) =
                 (&left.curve, &right.curve)
@@ -2420,10 +2402,6 @@ fn plan_e5_boundary<'a>(
                 }
             }
         }
-        // The first facet defines the curve's reference parameterization. A
-        // co-facet supplies the curve when only its lift is exact and the
-        // support keeps it within the model tolerance of the first facet.
-        // A first facet that is a curve in model space has no p-curve.
         let reference = topology.facet_pcurve(support.pcurves()[0]);
         let mut selected = sides
             .iter()
@@ -2439,13 +2417,11 @@ fn plan_e5_boundary<'a>(
             .zip(reference)
             .and_then(|(facets, reference)| facets.get(&reference))
         {
-            // The first facet can lie on a face outside the result body.
             edge_curves
                 .entry(edge_ref)
                 .or_insert_with(|| (facet.curve.clone(), facet.curve_range));
             continue;
         } else {
-            // Each co-facet states the same locus in its own parameter.
             match sides.first() {
                 Some(side) if !edge_curves.contains_key(&edge_ref) => {
                     cofacet_curves += 1;
@@ -3061,7 +3037,6 @@ fn emit_e5_faces_loops_coedges(
         }
         admission.charge()?;
         let loops = match loop_ids.split_first() {
-            // The source states the outer boundary first.
             Some((outer, inner)) => {
                 cadmpeg_ir::topology::FaceLoops::classified(outer.clone(), inner.to_vec())
             }
@@ -3307,7 +3282,6 @@ fn e5_occurrence_range(
             return Ok(Some(native));
         }
     }
-    // One stored end also fixes the branch of a closed pcurve at its seam.
     let mut range = [0.0; 2];
     for ((parameter, point), stored) in range.iter_mut().zip(site.ends).zip(stored) {
         let Some(value) = (match stored {
@@ -5088,8 +5062,6 @@ mod route_tests {
             CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
         ));
 
-        // Equal circular loci do not make their rational UV parameters
-        // affine in the exact analytic circle's angle parameter.
         let mut circular = topology;
         let circle = E5Pcurve::Circle {
             surface: 100,
@@ -5342,7 +5314,6 @@ mod route_tests {
             (400, Point3::new(0.0, 0.0, 0.0)),
             (401, Point3::new(1.0, 0.0, 0.0)),
         ]);
-        // Without its p-curve the first facet is a curve in model space.
         for in_chart in [true, false] {
             if !in_chart {
                 topology.pcurves.remove(&20);

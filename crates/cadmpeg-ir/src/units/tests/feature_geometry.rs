@@ -406,7 +406,6 @@ fn feature_frames_replace_the_origin_and_keep_the_admitted_axes() {
         RightHandedUnitCoordinateFrame::new(moved, x, y, z).unwrap()
     );
 
-    // The plane frames keep non-unit directions with their magnitudes.
     let normal = Vector3::new(0.0, 0.0, 2.0);
     let u_axis = Vector3::new(3.0, 0.0, 0.0);
     let datum = OrthogonalPlaneFrame::new(origin, normal, u_axis).unwrap();
@@ -487,8 +486,6 @@ fn apply_point_hands_back_an_admitted_point_bit_for_bit() {
         assert_eq!(FinitePoint3::new(raw), Some(placed));
     }
 
-    // A finite translation added to a coordinate near the finite range
-    // overflows, and the transform hands back no point.
     let overflow = Transform::affine([
         [1.0, 0.0, 0.0, f64::MAX],
         [0.0, 1.0, 0.0, 0.0],
@@ -528,7 +525,6 @@ fn apply_vector_hands_back_an_admitted_vector_bit_for_bit() {
         assert_eq!(FiniteVector3::new(raw), Some(placed));
     }
 
-    // The translation does not act on a vector; a scale overflows it.
     let stretch = Transform::affine([
         [f64::MAX, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
