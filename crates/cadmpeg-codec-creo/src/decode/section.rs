@@ -428,6 +428,7 @@ mod tests {
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, Length, PositiveReal};
+    use cadmpeg_test_support::ids::mint;
 
     const INCH: f64 = 25.4;
     const EPS: f64 = 1.0e-12;
@@ -443,7 +444,7 @@ mod tests {
     fn read(geometry: SectionGeometry) -> Result<SectionCurve, CodecError> {
         SectionCurve::read(
             SectionEntity {
-                id: SketchEntityId::mint("creo:test:sketch_entity#1").expect("identity grammar"),
+                id: mint::<SketchEntityId>("creo:test:sketch_entity#1"),
                 geometry,
                 construction: false,
                 endpoint_refs: Vec::new(),

@@ -6,6 +6,7 @@ use crate::native::features::construction_records::skin_parameter_class;
 use crate::native::features::construction_records::swp104_parameter_class;
 use crate::native::features::feature_operation_labels;
 use crate::test_support::type_definitions;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn reference_container(
     label: &'static str,
@@ -24,9 +25,7 @@ fn swp104_branch_names_its_parameter_class_by_operation() {
     for _ in 0..4 {
         payload.extend([47, 164, 122, 225, 71, 174, 20, 123]);
     }
-    payload.extend([4, 1, 2, 240, 255]);
-    payload.extend([0; 5]);
-    payload.extend([255, 1, 2, 241, 1, 0, 0]);
+    push_fields(&mut payload, "04 01 02 f0 ff 00*5 ff 01 02 f1 01 00 00");
     let container = reference_container("SWP104", payload.clone());
     let labels = feature_operation_labels(&container).expect("SWP104 labels");
     let sweep = labels

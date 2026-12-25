@@ -7,15 +7,16 @@ use crate::resolved_features::relation_loci::unique_linked_endpoint_locus;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 #[test]
 fn coordinate_less_point_handle_selects_one_shared_endpoint() {
     const EPS_ENDPOINT_QUANTIZATION: f64 = 1.0e-8;
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let first_id = SketchEntityId::mint("synthetic:test:id#first").unwrap();
-    let second_id = SketchEntityId::mint("synthetic:test:id#second").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let first_id = mint::<SketchEntityId>("synthetic:test:id#first");
+    let second_id = mint::<SketchEntityId>("synthetic:test:id#second");
     let first = SketchEntity::new(
         first_id.clone(),
         sketch.clone(),

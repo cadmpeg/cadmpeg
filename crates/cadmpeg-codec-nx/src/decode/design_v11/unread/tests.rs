@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
@@ -73,7 +74,7 @@ fn an_unread_operand_is_charged_by_the_label_of_its_operation() {
 #[test]
 fn an_operation_of_read_operands_is_charged_no_construction() {
     let mut stored = operation("a", "BREP", Definition::StoredBrep);
-    stored.outputs = vec![BodyId::mint("nx:s0:body#1").expect("id")];
+    stored.outputs = vec![mint::<BodyId>("nx:s0:body#1")];
     let delete = operation(
         "b",
         "DELETE",

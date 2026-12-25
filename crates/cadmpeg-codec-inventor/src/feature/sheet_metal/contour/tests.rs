@@ -3,6 +3,7 @@ use super::*;
 use crate::feature::{PmDcFeatureEnumFamily as EnumFamily, PmDcFeaturePropertyKind as Kind};
 use crate::test_support::sheet_metal::{feature, feature_in_version, reference, ContourFixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn context_run(test: impl FnOnce(&DecodeContext<'_>)) {
     let arena = DecodeArena::new();
@@ -156,9 +157,7 @@ fn contour_bend_without_a_control_state_reads_only_in_save_version_20() {
 
 fn flange(type_id: [u8; 16]) -> Flange {
     let mut bytes = crate::test_support::test_fixtures::content_at(13, 29, &[]);
-    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
+    push_fields(&mut bytes, "i32:-1 u16:2 u16:0x3000");
     for value in [3_u32, 3, 16, 101, 201, 301, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }

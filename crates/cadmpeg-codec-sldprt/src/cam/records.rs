@@ -244,6 +244,7 @@ pub(super) fn mill_tail(
 mod tests {
     use super::{box_bounds, Declarations};
     use crate::test_support::carchive::declaration_with;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn mill_tail_keeps_zero_and_signed_scalars_without_assigning_roles() {
@@ -256,9 +257,7 @@ mod tests {
         }
         body.extend(2_u32.to_le_bytes());
         body.extend(empty_cstring);
-        body.extend(3_u32.to_le_bytes());
-        body.extend(1_u32.to_le_bytes());
-        body.extend(0_f64.to_le_bytes());
+        push_fields(&mut body, "u32:3 u32:1 f64:0");
         body.extend(empty_cstring);
         for value in [0.008_f64, -0.03, 0.02] {
             body.extend(value.to_le_bytes());

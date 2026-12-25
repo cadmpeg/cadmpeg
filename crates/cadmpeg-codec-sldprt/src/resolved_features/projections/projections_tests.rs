@@ -11,6 +11,7 @@ use crate::test_support::history::history;
 use crate::test_support::put_class_declaration;
 use crate::test_support::records::{feature_lane, history_feature, input_class, input_name};
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 mod compact_selections;
@@ -312,8 +313,8 @@ fn resumed_reference_name_search_matches_the_linear_search() {
         (state >> 33) % bound
     };
     let owners = [
-        FeatureId::mint("synthetic:test:id#owner-a").unwrap(),
-        FeatureId::mint("synthetic:test:id#owner-b").unwrap(),
+        mint::<FeatureId>("synthetic:test:id#owner-a"),
+        mint::<FeatureId>("synthetic:test:id#owner-b"),
     ];
     let mut names = ReferenceNames::default();
     let mut taken = HashSet::new();

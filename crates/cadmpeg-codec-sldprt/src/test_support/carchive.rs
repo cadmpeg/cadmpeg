@@ -5,6 +5,7 @@ use super::container::{make_block, outer_header};
 use crate::carchive::reader::Reader;
 use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,12 +30,7 @@ fn tag(index: u16) -> [u8; 2] {
 
 pub(crate) fn parameter_prefix() -> Vec<u8> {
     let mut body = vec![0x04, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
-    body.extend_from_slice(&[0; 4]);
-    body.extend_from_slice(&[0, 0, 0, 0x40]);
-    body.extend_from_slice(&[0xff; 4]);
-    body.extend_from_slice(&[0; 4]);
-    body.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-    body.extend_from_slice(&[0, 0]);
+    push_fields(&mut body, "00*4 00 00 00 40 ff*4 00*4 ff fe ff 00 00 00");
     body
 }
 
@@ -105,15 +101,11 @@ fn mark_record_stream(mark: u32, feature: &str, opening: &[u8]) -> Vec<u8> {
     stream.extend(declaration("moBaseBody_c"));
     stream.extend_from_slice(&tag(4));
     stream.extend(cstring(feature));
-    stream.extend_from_slice(&[0; 8]);
-    stream.extend_from_slice(&42_u32.to_le_bytes());
-    stream.extend_from_slice(&[0; 4]);
+    push_fields(&mut stream, "00*8 u32:42 00*4");
     stream.extend(cstring(""));
     stream.extend_from_slice(&[0; 8 + 12 + 35]);
     stream.extend(cstring(""));
-    stream.extend_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
-    stream.extend_from_slice(&[0; 49]);
-    stream.extend_from_slice(&[0x02, 0x00]);
+    push_fields(&mut stream, "00 ff ff 00 00 00*49 02 00");
     stream.extend_from_slice(&[0; 8 + 4]);
     stream.extend_from_slice(&[0; 32]);
     stream.extend_from_slice(&[0x01, 0x00]);
@@ -272,26 +264,15 @@ pub(crate) const AFTER_NAMED_OBJECT: [u8; 4] = [0xaa; 4];
 /// [`AFTER_NAMED_OBJECT`].
 pub(crate) fn named_feature_object(header_string: bool, tail_u32_60: bool) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&[0, 0x40]);
-    bytes.extend_from_slice(&77_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    push_fields(&mut bytes, "00*4 00*2 00 40 u32:77 00*4");
     if header_string {
         bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
     }
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&[0; 12]);
-    bytes.extend_from_slice(&[0; 35]);
-    bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend_from_slice(&[0, 0xff, 0xff, 0, 0, 1]);
-    bytes.extend_from_slice(&[0xff; 8]);
-    bytes.extend_from_slice(&[0, 0, 0x80, 0xbf]);
-    bytes.extend_from_slice(&[0; 24]);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&[2, 0]);
-    bytes.extend_from_slice(&[0; 4]);
+    push_fields(
+        &mut bytes,
+        "00*8 00*12 00*35 ff fe ff 00 00 ff ff 00 00 01 ff*8 00 00 80 bf 00*24 00*4 00*8 02 \
+             00 00*4",
+    );
     if tail_u32_60 {
         bytes.extend_from_slice(&[0; 4]);
     }

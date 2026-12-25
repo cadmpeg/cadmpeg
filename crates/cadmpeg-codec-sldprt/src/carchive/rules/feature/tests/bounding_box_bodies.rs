@@ -1,6 +1,7 @@
 use crate::carchive::rules::feature::bbox;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 fn bytes(count: u16) -> Vec<u8> {
@@ -8,19 +9,12 @@ fn bytes(count: u16) -> Vec<u8> {
     for value in [0.0_f64, 0.0, 0.0, 0.01] {
         bytes.extend(value.to_le_bytes());
     }
-    bytes.extend([0; 14]);
-    bytes.extend(9_u16.to_le_bytes());
-    bytes.extend([0; 6]);
-    bytes.extend(1_u32.to_le_bytes());
+    push_fields(&mut bytes, "00*14 u16:9 00*6 u32:1");
     bytes.extend(count.to_le_bytes());
     for _ in 0..count {
         bytes.extend(declaration("moCompSolidBody_c"));
         bytes.extend(declaration("moUnitComponent_c"));
-        bytes.extend([2, 0, 0, 0]);
-        bytes.extend([0; 39]);
-        bytes.extend([0xff; 16]);
-        bytes.extend([0; 20]);
-        bytes.extend([0; 2]);
+        push_fields(&mut bytes, "02 00 00 00 00*39 ff*16 00*20 00*2");
     }
     bytes.extend(1_u32.to_le_bytes());
     bytes.extend(103_u32.to_le_bytes());

@@ -11,6 +11,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroLength, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 use crate::decode::operation::{
@@ -23,7 +24,7 @@ fn feature(key: u32) -> FeatureId {
 }
 
 fn sketch() -> SketchId {
-    SketchId::mint("creo:model:sketch#40").expect("sketch id")
+    mint::<SketchId>("creo:model:sketch#40")
 }
 
 fn unit(value: [f64; 3]) -> UnitVector3 {

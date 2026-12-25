@@ -13,6 +13,7 @@ use cadmpeg_ir::{
     topology::Color,
     CadIr,
 };
+use cadmpeg_test_support::ids::mint;
 
 fn cube() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -166,7 +167,7 @@ fn a_parameter_without_a_feature_is_dropped_with_a_loss() {
 #[test]
 fn pmi_mesh_is_not_written_to_display_lists() {
     let mut ir = cube();
-    let pmi = cadmpeg_ir::ids::PmiId::mint("test:model:pmi#note").unwrap();
+    let pmi = mint::<cadmpeg_ir::ids::PmiId>("test:model:pmi#note");
     ir.model.pmi.push(cadmpeg_ir::PmiAnnotation::new(
         pmi.clone(),
         Vec::new(),

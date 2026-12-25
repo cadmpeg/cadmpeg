@@ -1250,7 +1250,7 @@ pub(crate) fn bulk_record_part<'b>(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_test_support::bytes::push_lp;
+    use cadmpeg_test_support::bytes::{push_fields, push_lp};
     mod compression;
     mod references;
     mod storage;
@@ -1356,13 +1356,9 @@ mod tests {
             0x01, 0x7a,
         ];
         let mut plain = Vec::new();
-        plain.extend_from_slice(&1u32.to_le_bytes());
-        plain.extend_from_slice(&2u16.to_le_bytes());
-        plain.extend_from_slice(&3u32.to_le_bytes());
+        push_fields(&mut plain, "u32:1 u16:2 u32:3");
         plain.push(0);
-        plain.extend_from_slice(&0x8000_0001u32.to_le_bytes());
-        plain.extend_from_slice(&4u32.to_le_bytes());
-        plain.extend_from_slice(&24u32.to_le_bytes());
+        push_fields(&mut plain, "u32:0x80000001 u32:4 u32:24");
         let mut marked = Vec::new();
         marked.extend_from_slice(&plain[..6]);
         marked.extend_from_slice(&6u32.to_le_bytes());

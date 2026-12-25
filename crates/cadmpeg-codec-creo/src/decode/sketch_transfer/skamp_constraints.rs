@@ -567,6 +567,7 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
     use cadmpeg_ir::design::stated_relation::SketchLocus;
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_test_support::ids::mint;
     use std::collections::BTreeMap;
 
     fn make_definition(duplicate: bool) -> crate::feature::definitions::FeatureDefinition {
@@ -666,8 +667,7 @@ mod tests {
                 )],
                 offset: 0,
             });
-            let sketch =
-                cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1").expect("sketch");
+            let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#1");
             let constraints = crate::decode::with_service_context(|ctx| {
                 super::section_skamp_constraints_for_geometry(ctx, &definition, &sketch, None)
             })
@@ -682,12 +682,9 @@ mod tests {
 
     #[test]
     fn typed_entity_relations_require_every_entity_in_the_emitted_geometry() {
-        let first =
-            SketchEntityId::mint("synthetic:test:relation#first").expect("valid test fixture");
-        let second =
-            SketchEntityId::mint("synthetic:test:relation#second").expect("valid test fixture");
-        let axis =
-            SketchEntityId::mint("synthetic:test:relation#axis").expect("valid test fixture");
+        let first = mint::<SketchEntityId>("synthetic:test:relation#first");
+        let second = mint::<SketchEntityId>("synthetic:test:relation#second");
+        let axis = mint::<SketchEntityId>("synthetic:test:relation#axis");
         let geometry = BTreeMap::from([
             (
                 first.clone(),

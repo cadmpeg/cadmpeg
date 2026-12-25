@@ -8,6 +8,7 @@ use crate::test_support::test_fixtures::parse;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_test_support::ids::mint;
 
 fn style(ordinal: u32) -> Style {
     let mut bytes = vec![0; style::prefix_len(29).expect("prefix")];
@@ -191,7 +192,7 @@ fn projected_document(
             70,
         );
         reads.push(ReadParameter {
-            id: ParameterId::mint("inventor:design:parameter#kfactor").expect("id"),
+            id: mint::<ParameterId>("inventor:design:parameter#kfactor"),
             owner: None,
             name: STYLE_FACTOR_NAME.into(),
             formula: crate::test_support::formula("0.44", &[]),

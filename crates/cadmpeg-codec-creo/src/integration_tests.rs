@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end Creo decode contracts.
 
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
+
 mod general_tolerance;
 mod pmi;
 
@@ -296,9 +298,7 @@ fn plane_carrier_report_excludes_untransferred_rows() {
                 .windows(prefix.len())
                 .position(|bytes| bytes == prefix)
                 .expect("literal envelope prefix");
-            input[offset + 12] = 0x43;
-            input[offset + 13] = 0xf0;
-            input[offset + 15] = 0x0f;
+            set_fields(&mut input[offset..], "@12 43 f0 @15 0f");
         }
         let result = decode(input);
         let transferred = result
@@ -693,12 +693,11 @@ fn subunit_rotation_pipeline_uses_the_shared_frame_gate() {
         }
         payload.extend(b"\xe0\x02radius\0\x2f\x00\x00\xe1crv_array\0\xf3\xf8\0");
         let mut active = b"srf_array\0\xf8\x01".to_vec();
-        active.extend([9, 0x22, 4, 0xf6, 0, 7]);
-        active.extend([
-            0x18, 0x18, 0x2f, 0, 0, 0x2f, 0, 0, 0x18, 0x2f, 0x08, 0, 0x2f, 0x10, 0, 0x2f, 0, 0,
-            0x0f, 0x2f, 0x10, 0,
-        ]);
-        active.push(0xe3);
+        push_fields(
+            &mut active,
+            "09 22 04 f6 00 07 18 18 2f 00 00 2f 00 00 18 2f 08 00 2f 10 00 2f 00 00 0f 2f 10 \
+                 00 e3",
+        );
         active.extend(&frame);
         if trailing {
             active.push(0x18);

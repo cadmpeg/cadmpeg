@@ -10,6 +10,7 @@ use super::parasolid::nurbs_sketch_body;
 use super::parasolid::parasolid_with_body;
 use super::parasolid::triangle_body;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 use crate::records::{
@@ -155,15 +156,9 @@ pub(crate) fn resolved_feature_objects(entries: &[(&str, &str, u32, u16)]) -> Ve
         payload.extend(resolved_feature_classes_with_ids(&[(
             class, name, object_id,
         )]));
-        payload.extend_from_slice(&[0; 4]);
-        payload.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-        payload.extend_from_slice(&[0; 12]);
+        push_fields(&mut payload, "00*4 ff fe ff 00 00*12");
         payload.extend_from_slice(&flag.to_le_bytes());
-        payload.extend_from_slice(&[0; 6]);
-        payload.extend_from_slice(&[0; 35]);
-        payload.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-        payload.extend_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
-        payload.extend_from_slice(&[0; 64]);
+        push_fields(&mut payload, "00*6 00*35 ff fe ff 00 00 ff ff 00 00 00*64");
     }
     payload
 }
@@ -220,12 +215,11 @@ pub(crate) fn resolved_features_payload_with_names_relation_and_scalar(
                 0x00, 0x00, 0xff, 0xfe, 0xff, 0x00, 0x00, 0x00,
             ]);
             payload.extend_from_slice(&scalar_value.to_le_bytes());
-            payload.extend_from_slice(&[
-                0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02,
-                0x00, 0x00,
-            ]);
-            payload.extend_from_slice(&[0; 5]);
+            push_fields(
+                &mut payload,
+                "00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 \
+                     00 00 02 00 00 00*5",
+            );
             for index in [0u16, 2] {
                 payload.extend_from_slice(&[0xd6, 0x80]);
                 payload.extend_from_slice(&index.to_le_bytes());
@@ -375,10 +369,10 @@ pub(crate) fn sldprt_with_tagged_compact_relation_scalar(
 pub(crate) fn sldprt_with_compressed_nested_sketch_profile(body: &[u8]) -> Vec<u8> {
     let mut file = sldprt_with_body(body);
     let mut payload = resolved_features_payload(&[0, 1, 1, 1]);
-    payload.extend_from_slice(&[
-        0x23, 0x1d, 0xd5, 0x71, 0xda, 0x81, 0x48, 0xa2, 0xa8, 0x58, 0x98, 0xb2, 0x1b, 0x89, 0xef,
-        0x99, 0, 0, 0, 0,
-    ]);
+    push_fields(
+        &mut payload,
+        "23 1d d5 71 da 81 48 a2 a8 58 98 b2 1b 89 ef 99 00 00 00 00",
+    );
     payload.extend(zlib(&parasolid_with_body(
         "feature input compressed sketch",
         super::parasolid::BODY_SCHEMA,

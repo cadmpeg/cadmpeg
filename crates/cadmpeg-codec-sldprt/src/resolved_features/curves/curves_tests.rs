@@ -11,6 +11,7 @@ use crate::test_support::design::line_entity;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::ids::mint;
 
 const EPS_ARC_CONNECT: f64 = 1.0e-9;
 const EPS_ANGLE_E12: f64 = 1.0e-12;
@@ -46,7 +47,7 @@ fn resolve_connected_arc_test(entities: &mut [SketchEntity], tolerance: f64) {
 
 #[test]
 fn shared_endpoint_block_cycles_remain_profile_chains() {
-    let sketch = SketchId::mint("synthetic:test:id#block-sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#block-sketch");
     let line = |id, start: &str, end: &str| {
         let definition = SketchGeometryDefinition::Line {
             start: Point2::new(0.0, 0.0),
@@ -113,28 +114,28 @@ fn compact_line_endpoint_pairs_form_one_oriented_cycle() {
     let point = |u, v| Point2::new(u, v);
     let lines = vec![
         (
-            SketchEntityId::mint("synthetic:test:id#top").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#top"),
             &marker,
             &marker,
             point(0.0, 1.0),
             point(1.0, 1.0),
         ),
         (
-            SketchEntityId::mint("synthetic:test:id#bottom").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#bottom"),
             &marker,
             &marker,
             point(0.0, 0.0),
             point(1.0, 0.0),
         ),
         (
-            SketchEntityId::mint("synthetic:test:id#right").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#right"),
             &marker,
             &marker,
             point(1.0, 0.0),
             point(1.0, 1.0),
         ),
         (
-            SketchEntityId::mint("synthetic:test:id#left").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#left"),
             &marker,
             &marker,
             point(0.0, 1.0),
@@ -182,7 +183,7 @@ fn bounded_arc_normalization_uses_angular_tolerance() {
 
 #[test]
 fn connected_marker_arc_uses_one_resolved_arc_in_a_closed_cycle() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let key = |id: &'static str| id.rsplit_once('#').map_or(id, |(_, key)| key);
     let point = |id, position| {
         let definition = SketchGeometryDefinition::Point { position };
@@ -240,7 +241,7 @@ fn connected_marker_arc_uses_one_resolved_arc_in_a_closed_cycle() {
     let mut ambiguous_entities = entities.clone();
     let witness = &ambiguous_entities[6];
     let duplicate_witness = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#left-arc-duplicate").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#left-arc-duplicate"),
         witness.sketch.clone(),
         witness.geometry.clone(),
     )
@@ -311,13 +312,13 @@ fn native_reference_index_matches_the_first_feature_scan() {
 
 #[test]
 fn a_profile_arc_whose_sweep_opposes_its_endpoint_references_reverses() {
-    let sketch = SketchId::mint("synthetic:test:id#d-sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#d-sketch");
     let a = Point2::new(-1.0, 0.0);
     let b = Point2::new(1.0, 0.0);
     let chord = line_entity("synthetic:test:id#chord", &sketch, a, b)
         .with_endpoint_refs(vec!["a".into(), "b".into()]);
     let arc = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#arc"),
         sketch,
         SketchGeometry::try_from(SketchGeometryDefinition::Arc {
             center: Point2::new(0.0, 0.0),

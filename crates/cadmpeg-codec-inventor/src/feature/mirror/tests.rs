@@ -9,6 +9,7 @@ use crate::feature::WORK_PLANE_TYPE;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::mirror::{pattern, property, seed, supplied_form, Fixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
+use cadmpeg_test_support::bytes::push_fields;
 
 impl MirrorIndex<'_> {
     pub(super) fn resolve(
@@ -560,9 +561,7 @@ fn sheet_metal_parent(
     children: &[u32],
 ) -> crate::feature::sheet_metal::flange::Flange {
     let mut bytes = crate::test_support::test_fixtures::content_at(73, 19, &[]);
-    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
+    push_fields(&mut bytes, "i32:-1 u16:2 u16:0x3000");
     let count = u32::try_from(children.len()).expect("count");
     bytes.extend_from_slice(&count.to_le_bytes());
     if count != 0 {

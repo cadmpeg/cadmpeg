@@ -12,6 +12,7 @@ use crate::sketch::PmDcTransformPayload;
 use crate::test_support::reference_list::{counted_list, reference_list_bytes};
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_test_support::ids::mint;
 
 fn reference(index: u32) -> PmDcReference {
     PmDcReference::new(index, true).expect("valid synthetic motion")
@@ -431,8 +432,8 @@ fn each_body_motion_class_resolves_the_same_wrapper_join() {
         &transforms,
         &[],
     );
-    let first = cadmpeg_ir::ids::BodyId::mint("test:model:body#first").expect("body id");
-    let second = cadmpeg_ir::ids::BodyId::mint("test:model:body#second").expect("body id");
+    let first = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#first");
+    let second = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#second");
     let joins = [
         (props[2].id(), first.clone()),
         (props[3].id(), second.clone()),

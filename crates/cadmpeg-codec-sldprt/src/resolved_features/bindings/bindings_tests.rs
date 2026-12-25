@@ -14,6 +14,7 @@ use crate::records::{
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashSet};
 
 #[test]
@@ -462,9 +463,7 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
         node(
             "synthetic:test:id#detached",
             "detached",
-            Role::Sketch(Some(
-                SketchId::mint("synthetic:test:id#sketch").expect("identity grammar"),
-            )),
+            Role::Sketch(Some(mint::<SketchId>("synthetic:test:id#sketch"))),
         ),
     ];
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

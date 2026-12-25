@@ -8,12 +8,11 @@ use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::sheet_metal::{feature, list, property, reference};
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn fixture() -> (Flange, PmDcFeature, Vec<PmDcFeatureProperty>) {
     let mut bytes = content_at(13, 29, &[]);
-    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
+    push_fields(&mut bytes, "i32:-1 u16:2 u16:0x3000");
     for value in [3_u32, 3, 16, 101, 201, 301, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }

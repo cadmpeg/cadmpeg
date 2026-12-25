@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design_v11::tests::body_results::{join, result};
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -52,7 +53,7 @@ fn a_new_body_extrusion_generates_its_result_body() {
     );
     assert_eq!(
         generated(&ir, &body),
-        Some(FeatureId::mint("inventor:design:feature#first").expect("id"))
+        Some(mint::<FeatureId>("inventor:design:feature#first"))
     );
 }
 

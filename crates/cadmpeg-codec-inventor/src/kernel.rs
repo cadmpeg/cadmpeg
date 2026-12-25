@@ -541,6 +541,7 @@ fn read_i32(bytes: &[u8], offset: usize, name: &str) -> Result<i32, CodecError> 
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
         decode_kernel_carrier, parse_carrier, ActiveCarrier, DecodedKernelCarrier, KernelFamily,
@@ -730,10 +731,7 @@ mod tests {
 
     fn carrier_fixture(carrier: &[u8], version: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(&4_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u16:2 u32:3 u32:4");
         bytes.extend_from_slice(carrier);
         bytes.extend_from_slice(&5_u32.to_le_bytes());
         bytes.push(1);
@@ -752,19 +750,13 @@ mod tests {
         kernel_end_error: Option<u32>,
     ) -> Vec<u8> {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&6_u32.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(&14_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u16:2 u32:6 u32:3 u32:14");
         bytes.extend_from_slice(&schema.to_le_bytes());
         bytes.extend_from_slice(kernel);
         let kernel_end = u32::try_from(bytes.len()).expect("fixture length fits u32")
             + kernel_end_error.unwrap_or(0);
         bytes.extend_from_slice(&kernel_end.to_le_bytes());
-        bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
-        bytes.extend_from_slice(&22_i32.to_le_bytes());
-        bytes.extend_from_slice(&0x8000_000c_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:0x8000000b i32:22 u32:0x8000000c");
         bytes
     }
 

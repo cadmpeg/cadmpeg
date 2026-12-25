@@ -2,6 +2,8 @@
 
 use crate::test_support::history::bare_lane;
 use crate::test_support::sketch_records::unstated_marker;
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
@@ -55,7 +57,7 @@ fn native_kind(entity: &SketchEntity) -> Option<&str> {
 fn entity(id: &str, geometry: SketchGeometry) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#entity-{id}")).unwrap(),
-        SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        mint::<SketchId>("synthetic:test:id#sketch"),
         geometry,
     )
     .with_native_ref(Some(format!("marker-{id}")))
@@ -125,7 +127,7 @@ fn lanes_projection(
         }],
     }];
     let mut nodes = vec![Node {
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: Some("generated-profile".into()),
         suppressed: false,
         native_ref: "feature-native".into(),
@@ -215,20 +217,18 @@ fn each_placeholder_takes_its_marker_role_and_resolved_geometry_is_untouched() {
 pub(super) fn inline_arc_record(center: [f64; 2], start: [f64; 2], end: [f64; 2]) -> Vec<u8> {
     let prefix = super::super::LEGACY_EXTENDED_SKETCH_MARKER;
     let mut payload = marker_payload(prefix, 138 + prefix.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&[0x12, 0x00]);
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 05 00 01 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 12 00",
+    );
     for (offset, [u, v]) in [(58, center), (88, start), (104, end)] {
         payload[offset..offset + 8].copy_from_slice(&u.to_le_bytes());
         payload[offset + 8..offset + 16].copy_from_slice(&v.to_le_bytes());
     }
-    payload[74..76].copy_from_slice(&11u16.to_le_bytes());
-    payload[84..88].copy_from_slice(&1u32.to_le_bytes());
-    payload[124..128].copy_from_slice(&7u32.to_le_bytes());
-    payload[128..134].copy_from_slice(&[0x00, 0x00, 0x02, 0x00, 0x00, 0x00]);
-    payload[134..138].copy_from_slice(&5u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@74 u16:11 @84 u32:1 @124 u32:7 00 00 02 00 00 00 u32:5",
+    );
     payload[138..].copy_from_slice(prefix);
     payload
 }

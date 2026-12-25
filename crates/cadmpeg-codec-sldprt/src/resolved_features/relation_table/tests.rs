@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::test_support::records::feature_lane;
+use cadmpeg_test_support::bytes::push_fields;
 
 const LINE_TAG: u16 = 0x9cc8;
 const ARC_TAG: u16 = 0x9cc6;
@@ -25,10 +26,7 @@ impl Lane {
 
     fn head(&mut self) -> usize {
         let at = self.payload.len();
-        self.payload
-            .extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-        self.payload.extend_from_slice(&[0xff; 8]);
-        self.payload.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+        push_fields(&mut self.payload, "ff ff 1f 00 03 ff*8 00 00 80 bf");
         self.payload.resize(at + 48, 0);
         self.payload.extend_from_slice(&1.0f64.to_le_bytes());
         at
@@ -126,6 +124,7 @@ mod projection {
     use crate::records::SketchInputKind;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, Length};
+    use cadmpeg_test_support::ids::mint;
 
     const LANE: &str = "sldprt:feature-input:resolved-features#7";
     const FEATURE: &str = "feature";
@@ -159,7 +158,7 @@ mod projection {
         let rows = [horizontal, tangent, coincident, on_line];
         let tables = lane_tables(&lane_bytes.payload);
         let table = &tables[0];
-        let sketch = SketchId::mint("sldprt:model:sketch#test:1").expect("sketch id");
+        let sketch = mint::<SketchId>("sldprt:model:sketch#test:1");
         let mut markers = Vec::new();
         let mut entities = Vec::new();
         let marker_id = |offset: usize| format!("sldprt:feature-input:sketch-entity#7:{offset}");
@@ -299,7 +298,7 @@ mod projection {
     #[test]
     fn an_entity_of_another_sketch_leaves_the_row_native() {
         let mut fixture = fixture();
-        let other = SketchId::mint("sldprt:model:sketch#test:2").expect("sketch id");
+        let other = mint::<SketchId>("sldprt:model:sketch#test:2");
         for entity in &mut fixture.entities {
             if entity.id().as_str().ends_with(":l0") {
                 entity.sketch = other.clone();

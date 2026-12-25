@@ -17,6 +17,7 @@ use crate::records::FeatureSource;
 use crate::test_support::history::history;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -190,7 +191,7 @@ fn unqualified_aliases_are_local_to_the_expression_owner() {
             Some(&parameter.id)
         );
     }
-    let unrelated = FeatureId::mint("synthetic:test:id#unrelated").expect("identity grammar");
+    let unrelated = mint::<FeatureId>("synthetic:test:id#unrelated");
     assert_eq!(names.resolve("Width", Some(&unrelated)), None);
 }
 

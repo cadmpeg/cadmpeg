@@ -4,6 +4,7 @@ use super::detached_legacy_sketch_tests::project_compact;
 use crate::design_read::nodes::Node;
 use crate::design_read::sketches::Sketch;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use cadmpeg_test_support::ids::mint;
 
 fn region_cycle_fixture(addresses: [u16; 4]) -> (FeatureHistory, FeatureInputLane, Node) {
     let (history, mut lane, feature) =
@@ -62,10 +63,8 @@ fn crossing_note(sketch: &cadmpeg_ir::design::ids::SketchId) -> cadmpeg_ir::repo
 /// keeps the charge of the longer, which is another sketch of the document.
 #[test]
 fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
-    let shorter =
-        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:3").unwrap();
-    let longer =
-        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:30").unwrap();
+    let shorter = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:3");
+    let longer = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:30");
     let mut losses = vec![crossing_note(&shorter), crossing_note(&longer)];
     super::forget_sketch_notes(&mut losses, &shorter);
     assert_eq!(losses.len(), 1);
@@ -76,8 +75,7 @@ fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
 /// that names only a record of the sketch keeps the identity of that record.
 #[test]
 fn a_replaced_sketch_takes_a_charge_that_names_it_before_a_colon() {
-    let sketch =
-        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#markers:1:30");
     let mut losses = vec![
         crate::loss::SldprtLossCode::SketchMarkerRecordUnread.note(format!(
             "sketch {sketch}: marker sldprt:model:marker#7, which the marker layouts skip, \
@@ -142,7 +140,7 @@ fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
     );
     assert_eq!(entities.len(), 4);
 
-    let markers = SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
+    let markers = mint::<SketchId>("sldprt:model:sketch#markers:1:30");
     let mut sketches = vec![Sketch {
         id: markers.clone(),
         name: None,

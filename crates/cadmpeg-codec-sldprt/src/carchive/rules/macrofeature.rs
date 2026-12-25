@@ -393,6 +393,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
 mod tests {
     use super::macro_mesh;
     use crate::test_support::carchive::reader_over;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn macro_mesh_records_counts_and_honors_snapshot_restore() {
@@ -405,9 +406,7 @@ mod tests {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         }
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u32:1 u32:3");
         for i in [0_u32, 1, 2] {
             bytes.extend_from_slice(&i.to_le_bytes());
         }

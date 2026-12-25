@@ -12,6 +12,7 @@ use crate::test_support::history::bare_feature;
 use crate::test_support::history::history;
 use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_name;
+use cadmpeg_test_support::bytes::set_fields;
 
 #[test]
 fn compact_edge_selection_rejects_unbounded_counts_and_short_headers() {
@@ -59,11 +60,10 @@ fn chamfer_after_extrusion() -> (FeatureHistory, FeatureInputLane) {
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
     let entry = marker + 18;
-    payload[entry..entry + 2].copy_from_slice(&0x8130u16.to_le_bytes());
-    payload[entry + 4..entry + 8].copy_from_slice(&[0x2a, 0x81, 0x2c, 1]);
-    payload[entry + 8..entry + 12].copy_from_slice(&1u32.to_le_bytes());
-    payload[entry + 12..entry + 16].copy_from_slice(&[0x24, 1, 0xd3, 0x48]);
-    payload[entry + 16..entry + 20].copy_from_slice(&7u32.to_le_bytes());
+    set_fields(
+        &mut payload[entry..],
+        "u16:0x8130 @4 2a 81 2c 01 u32:1 24 01 d3 48 u32:7",
+    );
     let lane = FeatureInputLane {
         names: vec![
             FeatureInputName {

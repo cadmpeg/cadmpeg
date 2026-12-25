@@ -2,6 +2,7 @@
 
 use crate::test_support::records::feature_node;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
@@ -135,10 +136,10 @@ fn empty_subtype_requires_established_count_semantics() {
 
 #[test]
 fn explicit_keywords_dimension_precedes_pmi_value() {
-    let owner = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
+    let owner = mint::<FeatureId>("synthetic:test:id#feature");
     let feature = named_feature("synthetic:test:id#feature", "Pattern1");
     let mut parameters = vec![Parameter {
-        id: ParameterId::mint("synthetic:test:id#keywords-parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#keywords-parameter"),
         owner: Some(owner),
         ordinal: 0,
         name: "D1".into(),
@@ -180,10 +181,10 @@ fn bare_keywords_length_in(
     unit: Option<UnitSymbol>,
     places: Option<u32>,
 ) -> (Parameter, Vec<super::RefinedLength>) {
-    let owner = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
+    let owner = mint::<FeatureId>("synthetic:test:id#feature");
     let feature = named_feature("synthetic:test:id#feature", "Pattern1");
     let mut parameters = vec![Parameter {
-        id: ParameterId::mint("synthetic:test:id#keywords-parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#keywords-parameter"),
         owner: Some(owner),
         ordinal: 0,
         name: "D1".into(),
@@ -1257,10 +1258,10 @@ fn u16_precision_survives_plain_patch_round_trip() {
 
 #[test]
 fn pmi_parameter_ordinal_overflow_is_refused_not_saturated() {
-    let owner = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
+    let owner = mint::<FeatureId>("synthetic:test:id#feature");
     let feature = named_feature("synthetic:test:id#feature", "Pattern1");
     let mut parameters = vec![Parameter {
-        id: ParameterId::mint("synthetic:test:id#other-parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#other-parameter"),
         owner: Some(owner),
         ordinal: u32::MAX,
         name: "D9".into(),

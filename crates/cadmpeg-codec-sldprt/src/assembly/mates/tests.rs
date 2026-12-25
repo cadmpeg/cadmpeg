@@ -3,6 +3,7 @@
 use crate::test_support::cstring;
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_test_support::bytes::push_fields;
 
 use super::{read_list, InstanceNames, MateAlignment, MateRecord, Mates};
 
@@ -142,9 +143,7 @@ fn distance_tail(word: u16) -> Vec<u8> {
 fn angle_tail(word: u32) -> Vec<u8> {
     let mut bytes = 24_u32.to_le_bytes().to_vec();
     bytes.extend(word.to_le_bytes());
-    bytes.extend([0; 14]);
-    bytes.extend(1.0_f64.to_le_bytes());
-    bytes.extend((-1.0_f64).to_le_bytes());
+    push_fields(&mut bytes, "00*14 f64:1.0 f64:-1.0");
     bytes
 }
 

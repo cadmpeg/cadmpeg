@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -139,8 +140,8 @@ fn the_timeline_lists_the_records_in_their_order() {
 #[test]
 fn the_one_feature_that_consumes_a_section_owns_it() {
     use crate::decode::operation::{Effect, Extrude, Profile, Travel};
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
-    let unlisted = FeatureId::mint("creo:model:sketch_feature#917").expect("feature id");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
+    let unlisted = mint::<FeatureId>("creo:model:sketch_feature#917");
     let extrude = Operation::Extrude(Extrude {
         measured_from_section: false,
         profile: Profile::Sketch(sketch.clone()),

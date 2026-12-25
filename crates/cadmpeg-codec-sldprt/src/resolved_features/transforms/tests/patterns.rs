@@ -23,6 +23,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -34,7 +35,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
     let sketch = front_sketch(sketch_id.clone());
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let line = |id: &str, start: [f64; 2], end: [f64; 2]| {
@@ -133,7 +134,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         sketch_entities: markers,
     };
     let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#parameter"),
         owner: Some(feature.id.clone()),
         ordinal: 0,
         name: "D1".into(),
@@ -187,7 +188,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
     assert!(matches!(
         constraint.definition.kind(),
         SketchConstraintDefinitionInput::DistanceLoci { first, second, .. }
-            if first == &SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#resolved-point").unwrap())
+            if first == &SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#resolved-point"))
                 && second == &SketchLocus::Entity(solver_line.id().clone())
     ));
 }
@@ -201,7 +202,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let point = |id: &str, marker: Option<&str>, u: f64| {
         point_entity(id, &sketch, Point2::new(u, 0.0)).with_native_ref(marker.map(str::to_owned))

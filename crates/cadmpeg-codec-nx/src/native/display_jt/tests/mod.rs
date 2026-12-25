@@ -9,6 +9,7 @@ use crate::test_support::test_wire::assert_borrowed_matches_owned;
 use crate::test_support::test_wire::assert_borrowed_wire;
 use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn with_jt_context<T>(
     container: &crate::container::Container,
@@ -48,9 +49,7 @@ fn numerical_followup_jt_transform_accepts_extreme_finite_scales() {
     for scale in [1.0_f32, 1e20, 1e-30] {
         let mut body = 1_u16.to_le_bytes().to_vec();
         body.push(0);
-        body.extend(0_u32.to_le_bytes());
-        body.extend(1_u16.to_le_bytes());
-        body.extend(0x8420_u16.to_le_bytes());
+        push_fields(&mut body, "u32:0 u16:1 u16:0x8420");
         for _ in 0..3 {
             body.extend(scale.to_le_bytes());
         }
@@ -254,11 +253,7 @@ fn display_jt_index_requires_every_declared_header() {
         inflated.extend_from_slice(&24_u32.to_le_bytes());
         inflated.extend_from_slice(&[3; 16]);
         inflated.push(1);
-        inflated.extend_from_slice(&5_u32.to_le_bytes());
-        inflated.extend_from_slice(&[9, 8, 7]);
-        inflated.extend_from_slice(&16_u32.to_le_bytes());
-        inflated.extend_from_slice(&[0xff; 16]);
-        inflated.extend_from_slice(&[6, 5]);
+        push_fields(&mut inflated, "u32:5 09 08 07 u32:16 ff*16 06 05");
         let compressed = zlib_compress_at_level(&inflated, 1);
         let segment_byte_len =
             24 + 9 + u32::try_from(compressed.len()).expect("fixture value fits u32");
@@ -406,17 +401,12 @@ fn display_jt_shape_lod_requires_canonical_end_marker_and_tail() {
     let object_type_id = [0x5a; 16];
     let body = [9, 8, 7];
     let mut data = Vec::new();
-    data.extend_from_slice(&[1; 16]);
-    data.extend_from_slice(&7_u32.to_le_bytes());
-    data.extend_from_slice(&78_u32.to_le_bytes());
-    data.extend_from_slice(&24_u32.to_le_bytes());
+    push_fields(&mut data, "01*16 u32:7 u32:78 u32:24");
     data.extend_from_slice(&object_type_id);
     data.push(4);
     data.extend_from_slice(&42_u32.to_le_bytes());
     data.extend_from_slice(&body);
-    data.extend_from_slice(&16_u32.to_le_bytes());
-    data.extend_from_slice(&[0xff; 16]);
-    data.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+    push_fields(&mut data, "u32:16 ff*16 01 00 00 00 00 00");
     let data_len = cadmpeg_core::decode::u64_from_index(data.len());
     let container = Container {
         data: data.into(),
@@ -487,17 +477,14 @@ fn display_jt_shape_lod_binding_resolves_property_table_segment_reference() {
     inflated.extend_from_slice(&[0xff; 16]);
 
     let mut late_body = vec![1, 0];
-    late_body.extend_from_slice(&0x4000_0000_u32.to_le_bytes());
-    late_body.extend_from_slice(&1_u16.to_le_bytes());
-    late_body.extend_from_slice(&[9; 16]);
-    late_body.extend_from_slice(&7_u32.to_le_bytes());
-    late_body.extend_from_slice(&12_u32.to_le_bytes());
-    late_body.extend_from_slice(&1_u32.to_le_bytes());
-    inflated.extend_from_slice(&57_u32.to_le_bytes());
-    inflated.extend_from_slice(&[
-        0xe5, 0x5b, 0xb0, 0xe0, 0xbd, 0xfb, 0xd1, 0x11, 0xa3, 0xa7, 0x00, 0xaa, 0x00, 0xd1, 0x09,
-        0x54,
-    ]);
+    push_fields(
+        &mut late_body,
+        "u32:0x40000000 u16:1 09*16 u32:7 u32:12 u32:1",
+    );
+    push_fields(
+        &mut inflated,
+        "u32:57 e5 5b b0 e0 bd fb d1 11 a3 a7 00 aa 00 d1 09 54",
+    );
     inflated.push(8);
     inflated.extend_from_slice(&3_u32.to_le_bytes());
     inflated.extend_from_slice(&late_body);
@@ -513,21 +500,17 @@ fn display_jt_shape_lod_binding_resolves_property_table_segment_reference() {
     inflated.extend_from_slice(
         &(21_u32 + u32::try_from(string_body.len()).expect("fixture value fits u32")).to_le_bytes(),
     );
-    inflated.extend_from_slice(&[
-        0x6e, 0x10, 0xdd, 0x10, 0xc8, 0x2a, 0xd1, 0x11, 0x9b, 0x6b, 0x00, 0x80, 0xc7, 0xbb, 0x59,
-        0x97,
-    ]);
+    push_fields(
+        &mut inflated,
+        "6e 10 dd 10 c8 2a d1 11 9b 6b 00 80 c7 bb 59 97",
+    );
     inflated.push(5);
     inflated.extend_from_slice(&4_u32.to_le_bytes());
     inflated.extend_from_slice(&string_body);
-    inflated.extend_from_slice(&16_u32.to_le_bytes());
-    inflated.extend_from_slice(&[0xff; 16]);
-    inflated.extend_from_slice(&1_u16.to_le_bytes());
-    inflated.extend_from_slice(&1_u32.to_le_bytes());
-    inflated.extend_from_slice(&2_u32.to_le_bytes());
-    inflated.extend_from_slice(&4_u32.to_le_bytes());
-    inflated.extend_from_slice(&3_u32.to_le_bytes());
-    inflated.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(
+        &mut inflated,
+        "u32:16 ff*16 u16:1 u32:1 u32:2 u32:4 u32:3 u32:0",
+    );
 
     let compressed = zlib_compress(&inflated);
     let mut data = vec![0; 33];
@@ -1174,9 +1157,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
 fn jt9_topology_bounds_variable_high_degree_lane_count() {
     fn representation(high_degree_lanes: usize, topological_vertices: u32) -> Vec<u8> {
         let mut bytes = vec![0; (21 + high_degree_lanes + 2) * 4];
-        bytes.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
-        bytes.extend_from_slice(&10_u64.to_le_bytes());
-        bytes.extend_from_slice(&[24, 13, 16, 8]);
+        push_fields(&mut bytes, "u32:0x12345678 u64:10 18 0d 10 08");
         bytes.extend_from_slice(&topological_vertices.to_le_bytes());
         if topological_vertices != 0 {
             bytes.extend_from_slice(&(topological_vertices + 1).to_le_bytes());
@@ -1252,12 +1233,7 @@ fn jt9_lane_search_probes_past_the_lanes_mark_the_bound_only_on_failure() {
 #[test]
 fn display_jt_base_node_body_bounds_ordered_attribute_ids() {
     let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0x20_u32.to_le_bytes());
-    body.extend_from_slice(&2_u32.to_le_bytes());
-    body.extend_from_slice(&7_u32.to_le_bytes());
-    body.extend_from_slice(&9_u32.to_le_bytes());
-    body.extend_from_slice(&[4, 3, 2, 1]);
+    push_fields(&mut body, "u16:1 u32:0x20 u32:2 u32:7 u32:9 04 03 02 01");
     let (version, flags, attributes, family) =
         super::parse_jt_base_node_body(&body, 9).expect("required invariant");
     assert_eq!(version, 1);
@@ -1270,10 +1246,7 @@ fn display_jt_base_node_body_bounds_ordered_attribute_ids() {
     assert!(super::parse_jt_base_node_body(&body, 9).is_none());
 
     let mut modern = vec![2];
-    modern.extend_from_slice(&0x40_u32.to_le_bytes());
-    modern.extend_from_slice(&1_u32.to_le_bytes());
-    modern.extend_from_slice(&11_u32.to_le_bytes());
-    modern.push(0xaa);
+    push_fields(&mut modern, "u32:0x40 u32:1 u32:11 aa");
     let (version, flags, attributes, family) =
         super::parse_jt_base_node_body(&modern, 10).expect("required invariant");
     assert_eq!((version, flags), (2, 0x40));
@@ -1285,10 +1258,7 @@ fn display_jt_base_node_body_bounds_ordered_attribute_ids() {
 #[test]
 fn display_jt9_tri_strip_shape_node_requires_exact_shape_data() {
     let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0x20_u32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
+    push_fields(&mut body, "u16:1 u32:0x20 u32:0 u16:1");
     for value in [0.0_f32, 1.0, 2.0, 3.0, 4.0, 5.0] {
         body.extend_from_slice(&value.to_le_bytes());
     }
@@ -1299,12 +1269,10 @@ fn display_jt9_tri_strip_shape_node_requires_exact_shape_data() {
     for value in [7_i32, 8, 9, 10, 11, 12] {
         body.extend_from_slice(&value.to_le_bytes());
     }
-    body.extend_from_slice(&4096_u32.to_le_bytes());
-    body.extend_from_slice(&0.75_f32.to_le_bytes());
-    body.extend_from_slice(&2_u16.to_le_bytes());
-    body.extend_from_slice(&0x102_u64.to_le_bytes());
-    body.extend_from_slice(&[24, 13, 16, 8]);
-    body.extend_from_slice(&0x304_u64.to_le_bytes());
+    push_fields(
+        &mut body,
+        "u32:4096 f32:0.75 u16:2 u64:0x102 18 0d 10 08 u64:0x304",
+    );
 
     let node = super::parse_jt9_tri_strip_shape_node_body(&body).expect("required invariant");
     assert_eq!(
@@ -1340,10 +1308,7 @@ fn display_jt9_tri_strip_shape_node_requires_exact_shape_data() {
 #[test]
 fn display_jt9_geometric_transform_reconstructs_sparse_affine_matrix() {
     let mut body = 1_u16.to_le_bytes().to_vec();
-    body.push(0x08);
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0x000e_u16.to_le_bytes());
+    push_fields(&mut body, "08 u32:0 u16:1 u16:0x000e");
     for value in [1.25_f32, -2.5, 4.0] {
         body.extend_from_slice(&value.to_le_bytes());
     }
@@ -1360,21 +1325,14 @@ fn display_jt9_geometric_transform_reconstructs_sparse_affine_matrix() {
 
     let mut shear = 1_u16.to_le_bytes().to_vec();
     shear.push(0);
-    shear.extend_from_slice(&0_u32.to_le_bytes());
-    shear.extend_from_slice(&1_u16.to_le_bytes());
-    shear.extend_from_slice(&0x4800_u16.to_le_bytes());
-    shear.extend_from_slice(&0.5_f32.to_le_bytes());
-    shear.extend_from_slice(&0.5_f32.to_le_bytes());
+    push_fields(&mut shear, "u32:0 u16:1 u16:0x4800 f32:0.5 f32:0.5");
     assert!(super::parse_jt9_geometric_transform_body(&shear).is_none());
 }
 
 #[test]
 fn display_jt9_material_requires_complete_bounded_components() {
     let mut body = 1_u16.to_le_bytes().to_vec();
-    body.push(0x02);
-    body.extend_from_slice(&0x41_u32.to_le_bytes());
-    body.extend_from_slice(&2_u16.to_le_bytes());
-    body.extend_from_slice(&0x3990_u16.to_le_bytes());
+    push_fields(&mut body, "02 u32:0x41 u16:2 u16:0x3990");
     for color in [
         [0.1_f32, 0.2, 0.3, 1.0],
         [0.4_f32, 0.5, 0.6, 0.75],
@@ -1480,18 +1438,13 @@ fn jt9_topology_packets_retain_decoded_primal_values() {
     use super::{display_jt_topology_packet_sequences, DisplayJtShapeLodElement};
 
     let mut representation = vec![0; 24 * 4];
-    representation.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
-    representation.extend_from_slice(&10_u64.to_le_bytes());
-    representation.extend_from_slice(&[24, 13, 16, 8]);
-    representation.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(
+        &mut representation,
+        "u32:0x12345678 u64:10 18 0d 10 08 u32:0",
+    );
 
     let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&10_u64.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&7_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
+    push_fields(&mut body, "u16:1 u16:1 u64:10 u16:1 u32:7 u16:1");
     body.extend_from_slice(&representation);
     let source_offset = 64_u64;
     let mut data = vec![

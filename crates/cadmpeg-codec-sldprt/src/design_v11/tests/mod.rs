@@ -4,6 +4,7 @@
 use crate::test_support::design;
 use crate::test_support::history::with_history;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::io::Cursor;
 use std::sync::LazyLock;
 
@@ -946,8 +947,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
 
     let (ir, native, mut read) = sketch_and_extrude();
     let center = SketchEntity::new(
-        cadmpeg_ir::design::ids::SketchEntityId::mint("sldprt:model:sketch-entity#test:center")
-            .unwrap(),
+        mint::<cadmpeg_ir::design::ids::SketchEntityId>("sldprt:model:sketch-entity#test:center"),
         read.sketches[0].id.clone(),
         SketchGeometry::try_from(Geometry::Point {
             position: cadmpeg_ir::math::Point2::new(25.0, 15.0),
@@ -1001,10 +1001,9 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     assert_eq!(
         center.roles,
         vec![EntityRole {
-            of: cadmpeg_ir::design::ids::SketchEntityId::mint(
+            of: mint::<cadmpeg_ir::design::ids::SketchEntityId>(
                 "sldprt:model:sketch-entity#test:hole"
-            )
-            .unwrap(),
+            ),
             role: DefiningRole::Center,
         }]
     );
@@ -1367,8 +1366,7 @@ fn assert_sketch_stated(
     minted.name = "D9".into();
     read.parameters.push(minted);
     let mut unlisted = hole;
-    unlisted.id =
-        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#unlisted").unwrap();
+    unlisted.id = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#unlisted");
     unlisted.name = "D8".into();
     unlisted.value = Some(crate::design_read::parameters::ParameterValue::Length(
         cadmpeg_ir::scalar::Length::new(50.0).unwrap(),

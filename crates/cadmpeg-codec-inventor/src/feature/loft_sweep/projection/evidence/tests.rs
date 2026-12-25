@@ -3,6 +3,7 @@
 use super::*;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::rc::Rc;
 
 pub(in crate::feature::loft_sweep) fn model() -> CadIr {
@@ -93,7 +94,7 @@ fn a_joined_sweep_admits_faces_that_the_sweep_does_not_name() {
     let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 5.0)];
     let mut model = model();
     let mut foreign = model.geometry.faces[2].clone();
-    foreign.id = cadmpeg_ir::ids::FaceId::mint("test:model:face#foreign").expect("face id");
+    foreign.id = mint::<cadmpeg_ir::ids::FaceId>("test:model:face#foreign");
     model.geometry.faces.push(foreign);
     assert!(sweep(&model, 17, false, 2.0, 8, &[(9, None)], ends).is_none());
     assert!(sweep(&model, 17, true, 2.0, 8, &[(9, None)], ends).is_some());
@@ -247,8 +248,7 @@ fn loft_caps_and_side_members_must_name_the_ordered_section_sketches() {
     )
     .expect("grid");
     let nurbs = NurbsSurface::new(axis(), axis(), poles, false).expect("surface");
-    let id = cadmpeg_ir::ids::ProceduralSurfaceId::mint("test:model:procedural-surface#loft")
-        .expect("id");
+    let id = mint::<cadmpeg_ir::ids::ProceduralSurfaceId>("test:model:procedural-surface#loft");
     let payload = json::from_value(loft_payload()).expect("payload");
     model
         .geometry

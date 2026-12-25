@@ -8,6 +8,7 @@ use crate::design_v11::tests::section_features::{
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_test_support::ids::mint;
 
 fn selection_kind(entity: u32) -> PmDcFeaturePropertyKind {
     PmDcFeaturePropertyKind::ProfileSelection {
@@ -62,8 +63,7 @@ fn partial_projection_emits_unread_selections_and_losses() {
         let source = test_feature(20, 16, &[(0, 0), (1, 2), (2, 1), (11, 5), (15, 4)]);
         let node = family_node(&source, "Sweep");
         let mut other = node.clone();
-        other.id = cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#other")
-            .expect("feature id");
+        other.id = mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#other");
         other.record = "inventor:pmdc:feature#other".to_owned();
         other.ordinal = 1;
         other.kind = NodeKind::Feature("Loft".to_owned());
@@ -152,9 +152,8 @@ fn resolved_selections_emit_sketch_picks_and_the_open_rail_effect() {
     let source = test_feature(20, 16, &[(0, 0), (1, 2), (2, 1), (11, 6), (15, 4)]);
     let (feature, losses) =
         project_one_feature(project, "Sweep", source, properties, |inventory| {
-            let sketch = SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
-            let curve =
-                SketchEntityId::mint("inventor:design:sketch-entity#synthetic").expect("curve");
+            let sketch = mint::<SketchId>("inventor:design:sketch#synthetic");
+            let curve = mint::<SketchEntityId>("inventor:design:sketch-entity#synthetic");
             let profile_record = property_at(&inventory.properties, 3).expect("profile record");
             let path_record = property_at(&inventory.properties, 2).expect("path record");
             let rail_record = property_at(&inventory.properties, 6).expect("rail record");

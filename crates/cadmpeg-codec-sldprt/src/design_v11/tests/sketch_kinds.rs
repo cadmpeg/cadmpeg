@@ -9,6 +9,7 @@
 //! (§5.2, §6.1).
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
@@ -192,8 +193,8 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
         configuration: None,
         native_ref: None,
     });
-    let line = SpatialSketchEntityId::mint("sldprt:model:spatial-sketch-entity#path:l").unwrap();
-    let point = SpatialSketchEntityId::mint("sldprt:model:spatial-sketch-entity#path:p").unwrap();
+    let line = mint::<SpatialSketchEntityId>("sldprt:model:spatial-sketch-entity#path:l");
+    let point = mint::<SpatialSketchEntityId>("sldprt:model:spatial-sketch-entity#path:p");
     read.spatial_sketch_entities = vec![
         SpatialSketchEntity::new(
             line.clone(),
@@ -216,7 +217,7 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
         .with_construction(true)
         .with_native_ref(Some("point".into())),
         SpatialSketchEntity::new(
-            SpatialSketchEntityId::mint("sldprt:model:spatial-sketch-entity#path:unread").unwrap(),
+            mint::<SpatialSketchEntityId>("sldprt:model:spatial-sketch-entity#path:unread"),
             spatial.clone(),
             SpatialSketchGeometry::try_from(Geometry::Line {
                 start: Point3::new(0.0, 0.0, 0.0),
@@ -628,10 +629,9 @@ fn a_circle_that_names_its_center_record_gives_the_center_to_that_point() {
     assert_eq!(
         roles(":center1"),
         vec![cadmpeg_ir::design::ops::sketch::EntityRole {
-            of: cadmpeg_ir::design::ids::SketchEntityId::mint(
+            of: mint::<cadmpeg_ir::design::ids::SketchEntityId>(
                 "sldprt:model:sketch-entity#test:hole"
-            )
-            .unwrap(),
+            ),
             role: cadmpeg_ir::design::ops::sketch::DefiningRole::Center,
         }]
     );
@@ -711,10 +711,9 @@ fn a_native_relation_states_each_operand_of_its_record() {
     };
     assert_eq!(
         a,
-        &Operand::Entity(
-            cadmpeg_ir::design::ids::SketchEntityId::mint("sldprt:model:sketch-entity#test:a")
-                .unwrap()
-        )
+        &Operand::Entity(mint::<cadmpeg_ir::design::ids::SketchEntityId>(
+            "sldprt:model:sketch-entity#test:a"
+        ))
     );
     assert_eq!(
         picked(gone),

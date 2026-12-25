@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::test_support::origin_plane_sketch;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn dimension(bytes: &[u8]) -> Result<DimensionPayload, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -16,14 +17,9 @@ fn dimension(bytes: &[u8]) -> Result<DimensionPayload, CodecError> {
 #[test]
 fn dimension_item_counts_are_bounded_before_allocation() {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&37u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_0002u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0 u16:37 u32:0x30000002");
     let count_position = bytes.len();
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_000bu32.to_le_bytes());
+    push_fields(&mut bytes, "u32:1 u32:1 u32:0 u32:0x8000000b");
     bytes.push(0);
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0x8000_0043u32.to_le_bytes());
@@ -47,12 +43,13 @@ mod axis_side {
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_test_support::ids::mint;
 
     fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
         ReadSketch {
             profiles,
             ..origin_plane_sketch(
-                SketchId::mint("inventor:test:sketch#1").expect("sketch"),
+                mint::<SketchId>("inventor:test:sketch#1"),
                 "inventor:test:feature#sketch",
                 Vector3::new(0.0, 1.0, 0.0),
                 Vector3::new(-1.0, 0.0, 0.0),
@@ -63,7 +60,7 @@ mod axis_side {
     fn entity(index: usize, geometry: PlanarCurve) -> ReadEntity {
         read_entity(
             format!("inventor:test:entity#{index}"),
-            SketchId::mint("inventor:test:sketch#1").expect("sketch"),
+            mint::<SketchId>("inventor:test:sketch#1"),
             ReadCurve::geometric(geometry),
         )
     }
@@ -109,8 +106,7 @@ mod axis_side {
 
     fn profile(entities: &[ReadEntity]) -> ProfileRead {
         ProfileRead::Regions {
-            sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1")
-                .expect("sketch id"),
+            sketch: mint::<cadmpeg_ir::design::ids::SketchId>("inventor:test:sketch#1"),
             regions: vec![RegionRead::Loops {
                 outer: entities.iter().map(|entity| entity.id.clone()).collect(),
                 holes: Vec::new(),

@@ -12,6 +12,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::topology::Body;
+use cadmpeg_test_support::ids::mint;
 
 fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNote> {
     output_losses_keyed(kind, role, delta_body, None, &[], true, None)
@@ -62,12 +63,12 @@ fn output_losses_keyed(
         "id": "inventor:brep:entity#7", "kind": "solid"
     }))
     .expect("body");
-    let base = EvaluationId::mint("inventor:test:evaluation#later").expect("evaluation");
+    let base = mint::<EvaluationId>("inventor:test:evaluation#later");
     for (feature, id, state_base, holds_body) in [
         (&nodes[2].id, base.clone(), StateBase::Empty, true),
         (
             &nodes[1].id,
-            EvaluationId::mint("inventor:test:evaluation#tested").expect("evaluation"),
+            mint::<EvaluationId>("inventor:test:evaluation#tested"),
             StateBase::Evaluation(base),
             delta_body,
         ),

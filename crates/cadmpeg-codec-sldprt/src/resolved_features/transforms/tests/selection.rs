@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashSet};
 
 #[test]
@@ -93,7 +94,7 @@ fn symmetric_frames_require_the_same_dimensioned_circle_set() {
 #[test]
 fn cylinder_centers_resolve_dimensioned_circle_frame() {
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: crate::design_read::sketches::SketchPlacement::try_resolved(
@@ -145,8 +146,8 @@ fn cylinder_centers_resolve_dimensioned_circle_frame() {
 
 #[test]
 fn circular_profile_binds_by_unique_diameter_signature() {
-    let sketch_id = SketchId::mint("synthetic:test:id#circle-profile").unwrap();
-    let entity_id = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#circle-profile");
+    let entity_id = mint::<SketchEntityId>("synthetic:test:id#circle");
     let feature = |id: &str, name: &str, sketch| Node {
         id: FeatureId::mint(id).expect("identity grammar"),
         name: Some(name.into()),
@@ -236,7 +237,7 @@ fn dimensioned_circle_matching_keeps_large_radius_identity() {
     use crate::resolved_features::grid::GridCoordinate;
 
     let sketch = crate::design_read::sketches::Sketch {
-        id: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#large-radius").unwrap(),
+        id: mint::<cadmpeg_ir::design::ids::SketchId>("test:model:sketch#large-radius"),
         name: None,
         configuration: None,
         native_ref: None,
@@ -249,7 +250,7 @@ fn dimensioned_circle_matching_keeps_large_radius_identity() {
         profiles: crate::design_read::sketches::SketchProfiles::default(),
     };
     let surface = Surface {
-        id: SurfaceId::mint("test:model:surface#large-cylinder").unwrap(),
+        id: mint::<SurfaceId>("test:model:surface#large-cylinder"),
         source_object: None,
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(

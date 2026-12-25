@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
+
 mod face_senses;
 
 use super::sketch_profiles_cover_generated_extrusion_sides;
@@ -86,7 +88,7 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
     ir.geometry
         .surfaces
         .extend([plane(31, 0.0), plane(32, 2.0)]);
-    let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let sketch_id = mint::<SketchId>("creo:model:sketch#7");
     let mut entities = Vec::new();
     let mut uses = Vec::new();
     for (index, (start, end)) in [
@@ -174,7 +176,7 @@ fn concentric_saved_circles_extrude_as_a_ring() {
     for row in &mut scan.surfaces.rows[2..] {
         row.kind = crate::surface::SurfaceKind::Cylinder;
     }
-    let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let sketch_id = mint::<SketchId>("creo:model:sketch#7");
     let circle = |radius| {
         SectionGeometry::circle(
             Point2::new(1.0, 2.0),

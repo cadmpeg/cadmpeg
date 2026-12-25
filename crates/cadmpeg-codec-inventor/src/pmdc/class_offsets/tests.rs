@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{layout_type_ids, retained_ranges, type_id};
+use cadmpeg_test_support::bytes::push_fields;
 
 const EXTENT: &str = "297d6392d1113cb9000831bd0663dc09";
 const FEATURE: &str = "914d8790d011f8d10008cabc0663dc09";
@@ -15,14 +16,10 @@ fn strip(payload: &[u8], ranges: &[(usize, usize)]) -> Vec<u8> {
 /// and `value:u16`.
 fn enumeration_v15() -> Vec<u8> {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x0123_u16.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x0002_0200_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0003_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x55_u32.to_le_bytes());
-    bytes.extend_from_slice(&11_i16.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    push_fields(
+        &mut bytes,
+        "u32:0 u16:0x0123 u32:0 u32:0x00020200 u32:0x80000003 u32:0x55 i16:11 u16:1",
+    );
     bytes
 }
 
@@ -89,12 +86,7 @@ fn mark(plain: &[u8], positions: &[usize]) -> Vec<u8> {
 #[test]
 fn a_segment_major_10_sketch_without_its_words_stores_a_u16_count_value() {
     let mut plain = enumeration_v15()[..22].to_vec();
-    plain.extend_from_slice(&0_i32.to_le_bytes());
-    plain.extend_from_slice(&12_u16.to_le_bytes());
-    plain.extend_from_slice(&8_u16.to_le_bytes());
-    plain.extend_from_slice(&0x3000_u16.to_le_bytes());
-    plain.extend_from_slice(&2_u32.to_le_bytes());
-    plain.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(&mut plain, "i32:0 u16:12 u16:8 u16:0x3000 u32:2 u32:0");
     for value in [0x8000_0042_u32, 0x8000_0043, 0x8000_0015, 0x8000_0017, 0, 7] {
         plain.extend_from_slice(&value.to_le_bytes());
     }

@@ -23,6 +23,7 @@ use crate::SldprtCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::Codec;
+use cadmpeg_test_support::bytes::push_fields;
 use std::io::Cursor;
 
 fn push_display_face(payload: &mut Vec<u8>, counts: [u32; 2]) {
@@ -107,9 +108,7 @@ fn body_property_class_does_not_end_face_table_sequence() {
     push_display_face(&mut payload, [1, 1]);
 
     class_with_sources(&mut payload, "uoBodyPropInfo_c", &[]);
-    payload.extend([0x37, 0x80]);
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(1_u32.to_le_bytes());
+    push_fields(&mut payload, "37 80 u32:1 u32:1");
     payload.extend(face_table(UNIT_TRIANGLE));
 
     let source = sldprt_with_body_and_display_payload(&triangle_body(), &payload);

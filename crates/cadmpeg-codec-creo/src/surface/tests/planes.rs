@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
+
 mod scalar_slots;
 
 use crate::surface::admitted_counted_parameter_body;
@@ -129,10 +131,7 @@ fn a_counted_parameter_body_whose_values_start_past_the_body_is_refused() {
 #[test]
 fn plane_local_system_withholds_symmetric_ambiguous_rotation() {
     let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
-    payload.extend_from_slice(&[
-        0x10, 0x10, 0x0f, 0x0f, 0x10, 0x10, 0x18, 0x0f, 0x0f, 0x18, 0xe3,
-    ]);
-    payload.extend_from_slice(&[0x41]);
+    push_fields(&mut payload, "10 10 0f 0f 10 10 18 0f 0f 18 e3 41");
     payload.extend_from_slice(&1.0_f64.to_be_bytes()[1..]);
     payload.extend_from_slice(&[0x18, 0x18, 0x18, 0x41]);
     payload.extend_from_slice(&1.0_f64.to_be_bytes()[1..]);

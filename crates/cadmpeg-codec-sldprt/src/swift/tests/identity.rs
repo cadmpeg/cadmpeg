@@ -12,6 +12,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn id_prefix_positions_match_the_prefix_filter() {
@@ -346,7 +347,7 @@ fn cad_identifier_binds_unique_primary_topology_and_preserves_fallback() {
     index.sequence_targets.insert(
         42,
         Some(PmiTarget::Face {
-            face: FaceId::mint("sldprt:brep:face#42").expect("identity grammar"),
+            face: mint::<FaceId>("sldprt:brep:face#42"),
         }),
     );
     let projected = project_with_topology(&ctx, &root, Some(&index), &[])
@@ -401,7 +402,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     use cadmpeg_ir::topology::{Body, BodyKind, Edge, Face, Sense, Vertex};
 
     let body = Body {
-        id: BodyId::mint("sldprt:brep:body#11").expect("identity grammar"),
+        id: mint::<BodyId>("sldprt:brep:body#11"),
         kind: BodyKind::default(),
         transform: None,
         name: None,
@@ -410,9 +411,9 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
         unstated: None,
     };
     let face = Face {
-        id: FaceId::mint("sldprt:brep:face#22").expect("identity grammar"),
-        shell: ShellId::mint("sldprt:brep:shell#1").expect("identity grammar"),
-        surface: SurfaceId::mint("sldprt:brep:surf#22").expect("identity grammar"),
+        id: mint::<FaceId>("sldprt:brep:face#22"),
+        shell: mint::<ShellId>("sldprt:brep:shell#1"),
+        surface: mint::<SurfaceId>("sldprt:brep:surf#22"),
         sense: Sense::Forward,
         loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
         name: None,
@@ -420,17 +421,17 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
         tolerance: None,
     };
     let edge = Edge {
-        id: EdgeId::mint("sldprt:brep:edge#33").expect("identity grammar"),
+        id: mint::<EdgeId>("sldprt:brep:edge#33"),
         carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            VertexId::mint("sldprt:brep:vertex#1").expect("identity grammar"),
-            VertexId::mint("sldprt:brep:vertex#2").expect("identity grammar"),
+            mint::<VertexId>("sldprt:brep:vertex#1"),
+            mint::<VertexId>("sldprt:brep:vertex#2"),
         )),
         tolerance: None,
     };
     let vertex = Vertex {
-        id: VertexId::mint("sldprt:brep:vertex#44").expect("identity grammar"),
-        point: PointId::mint("sldprt:brep:point#44").expect("identity grammar"),
+        id: mint::<VertexId>("sldprt:brep:vertex#44"),
+        point: mint::<PointId>("sldprt:brep:point#44"),
         tolerance: None,
     };
     let index = TopologyIdentityIndex::from_model(
@@ -484,7 +485,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     );
 
     let qualified_alternate = Face {
-        id: FaceId::mint("sldprt:brep:face#22@alternate").expect("identity grammar"),
+        id: mint::<FaceId>("sldprt:brep:face#22@alternate"),
         ..face.clone()
     };
     let active_with_alternate = TopologyIdentityIndex::from_model(
@@ -508,7 +509,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     assert!(index.resolve("11").is_none());
 
     let collision = Face {
-        id: FaceId::mint("sldprt:brep:face#11").expect("identity grammar"),
+        id: mint::<FaceId>("sldprt:brep:face#11"),
         ..face.clone()
     };
     let index = TopologyIdentityIndex::from_model(
@@ -566,7 +567,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             faces: &[
                 face.clone(),
                 Face {
-                    id: FaceId::mint("sldprt:brep:face#23").expect("identity grammar"),
+                    id: mint::<FaceId>("sldprt:brep:face#23"),
                     ..face.clone()
                 },
             ],
@@ -804,7 +805,7 @@ fn position_compound_hole_rejects_non_face_topology_targets() {
     topology.entries.insert(
         505,
         vec![PmiTarget::Body {
-            body: BodyId::mint("sldprt:brep:body#505").expect("body identity grammar"),
+            body: mint::<BodyId>("sldprt:brep:body#505"),
         }],
     );
 

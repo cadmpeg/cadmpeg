@@ -3,11 +3,12 @@ use crate::design_read::sketches::{Sketch, SketchPlacement};
 use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::ids::mint;
 
 fn sketch() -> Sketch {
     let (origin, normal, u_axis) = principal_sketch_frame(PrincipalPlane::Top);
     Sketch {
-        id: SketchId::mint("synthetic:test:id#top-component").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#top-component"),
         name: None,
         configuration: None,
         placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
@@ -38,7 +39,7 @@ fn top_plane_binding_names_only_sketches_the_plane_reference_placed() {
 
     let referenced = named("sldprt:model:sketch#markers:1:9", "Sketch5");
     let moved = Sketch {
-        id: SketchId::mint("sldprt:model:sketch#markers:1:11").unwrap(),
+        id: mint::<SketchId>("sldprt:model:sketch#markers:1:11"),
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 4.0, 0.0),
             Vector3::new(0.0, 1.0, 0.0),

@@ -1,5 +1,7 @@
 use crate::test_support::history::bare_lane;
 use crate::test_support::records::input_class;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -275,9 +277,10 @@ fn an_end_class_without_its_inline_identity_takes_the_one_unbound_cell_as_assume
 }
 
 fn push_head(buf: &mut Vec<u8>, current: bool, locus: [u8; 4], state: u16, selector: u16) {
-    buf.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03, 0, 0, 0, 0, 0, 0, 0, 0]);
-    buf.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    buf.extend_from_slice(&[0; 6]);
+    push_fields(
+        buf,
+        "ff ff 1f 00 03 00 00 00 00 00 00 00 00 00 00 80 bf 00*6",
+    );
     buf.extend_from_slice(&locus);
     buf.extend_from_slice(&1u16.to_le_bytes());
     buf.extend_from_slice(&state.to_le_bytes());
@@ -319,9 +322,7 @@ fn push_line_record(
     push_head(buf, current, locus, sketch_state, 4);
     buf.extend_from_slice(&endpoints[0].to_le_bytes());
     buf.extend_from_slice(&endpoints[1].to_le_bytes());
-    buf.extend_from_slice(&1u32.to_le_bytes());
-    buf.extend_from_slice(&(-1.0f64).to_le_bytes());
-    buf.extend_from_slice(&0u32.to_le_bytes());
+    push_fields(buf, "u32:1 f64:-1.0 u32:0");
     match tail {
         Some((next_side, identity)) => {
             buf.extend_from_slice(&next_side.to_le_bytes());
@@ -367,7 +368,7 @@ fn duplicate_side_claim_in_sketch_list_emits_no_ambiguous_generator() {
         Some((0, 0)),
     );
     lane.native_payload = payload.into();
-    let sketch = SketchId::mint("synthetic:test:sketch#dup").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:sketch#dup");
     let items = [first, second]
         .into_iter()
         .enumerate()

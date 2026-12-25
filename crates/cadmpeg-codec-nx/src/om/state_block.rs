@@ -304,15 +304,14 @@ pub(super) fn operation_state_block_before_boundary(
 #[cfg(test)]
 mod tests {
     use super::operation_state_block_before_boundary;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn operation_state_block_keeps_a_large_opaque_prefix_sparse() {
         const OPAQUE_PREFIX_BYTES: usize = 128 * 1024;
         let mut bytes = vec![0xf0; OPAQUE_PREFIX_BYTES];
         let status_start = bytes.len();
-        bytes.extend([
-            0x41, 0x83, 0x20, 0x3f, 0x44, 0x83, 0x21, 0x4b, 0xff, 0x83, 0x22, 0xff,
-        ]);
+        push_fields(&mut bytes, "41 83 20 3f 44 83 21 4b ff 83 22 ff");
         let boundary = bytes.len();
 
         let block = operation_state_block_before_boundary(&bytes, 0, boundary, 500)

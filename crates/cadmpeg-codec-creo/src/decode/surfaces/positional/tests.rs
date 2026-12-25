@@ -5,6 +5,7 @@ use crate::test_support::resolved_surface_parameters;
 use crate::test_support::run_transfer;
 use crate::test_support::surface_row;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::wire;
 use std::io::Cursor;
 
@@ -299,7 +300,7 @@ fn positional_0x2a_ruled_srf_arc_z_decodes_and_evaluates_as_ruled_surface() {
             )
         }));
 
-    let surface_id = SurfaceId::mint("creo:visibgeom:surface#7").expect("valid surface id");
+    let surface_id = mint::<SurfaceId>("creo:visibgeom:surface#7");
     let surface = decoded
         .ir()
         .geometry

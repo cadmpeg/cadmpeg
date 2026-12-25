@@ -8,6 +8,7 @@ use cadmpeg_ir::ids::{LoopId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;
 
 const EPS_COORD: f64 = 1.0e-9;
@@ -57,9 +58,9 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
                 sum.z + corner.z / count,
             )
         });
-    let point = PointId::mint("other:model:point#pole").unwrap();
-    let vertex = VertexId::mint("other:model:vertex#pole").unwrap();
-    let pole_loop = LoopId::mint("other:model:loop#pole").unwrap();
+    let point = mint::<PointId>("other:model:point#pole");
+    let vertex = mint::<VertexId>("other:model:vertex#pole");
+    let pole_loop = mint::<LoopId>("other:model:loop#pole");
     ir.geometry.points.push(Point::new(
         point.clone(),
         FinitePoint3::new(centre).unwrap(),
@@ -140,7 +141,7 @@ fn every_shell_of_a_region_is_written_in_its_shell_chain() {
     use cadmpeg_ir::topology::Shell;
     let mut ir = source_less_cube();
     let region = ir.geometry.regions[0].id.clone();
-    let second = ShellId::mint("other:model:shell#second").unwrap();
+    let second = mint::<ShellId>("other:model:shell#second");
     ir.geometry.shells.push(Shell::new(second.clone(), region));
     ir.geometry.regions[0].push_shell(second.clone());
     for face in ir.geometry.faces.iter_mut().skip(3) {

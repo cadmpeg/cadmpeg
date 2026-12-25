@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use cadmpeg_core::decode::{
@@ -178,11 +179,7 @@ fn a_document_without_a_root_product_holds_its_named_properties() {
 #[test]
 fn inventor_clipboard_preview_requires_matching_png_dimensions() {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&8_u16.to_le_bytes());
-    bytes.extend_from_slice(&4_u16.to_le_bytes());
-    bytes.extend_from_slice(&5_u16.to_le_bytes());
-    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    push_fields(&mut bytes, "u32:3 u16:8 u16:4 u16:5 u16:0");
     bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
     bytes.extend_from_slice(&4_u32.to_be_bytes());
     bytes.extend_from_slice(&5_u32.to_be_bytes());

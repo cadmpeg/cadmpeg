@@ -2,6 +2,7 @@
 use crate::feature::operation::{Operation, SplitFaceTool};
 use crate::feature::split::tests::property_by_index;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::ids::mint;
 
 use crate::test_support::split::{face_fixture as fixture, face_item, set_kind, set_slot};
 
@@ -366,7 +367,7 @@ fn sketch_face_fixture() -> (
     .expect("sketch id");
     let neutral_sketch = ReadSketch {
         id: sketch_id.clone(),
-        owner: FeatureId::mint("test:design:feature#sketch").expect("owner"),
+        owner: mint::<FeatureId>("test:design:feature#sketch"),
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
@@ -602,10 +603,9 @@ fn admit_sketch(
         },
         |_| None,
         |_| {
-            Some(vec![cadmpeg_ir::design::ids::SketchEntityId::mint(
+            Some(vec![mint::<cadmpeg_ir::design::ids::SketchEntityId>(
                 "test:design:sketch-entity#c",
-            )
-            .expect("curve")])
+            )])
         },
     )
 }

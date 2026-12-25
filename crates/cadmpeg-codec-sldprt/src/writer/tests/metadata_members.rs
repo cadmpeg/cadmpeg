@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
 
@@ -292,7 +293,7 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
         })
         .unwrap();
     let duplicate = crate::SourceRecord {
-        id: cadmpeg_ir::ids::UnknownId::mint("sldprt:file:block#999_999").unwrap(),
+        id: mint::<cadmpeg_ir::ids::UnknownId>("sldprt:file:block#999_999"),
         data: record.data,
     };
     crate::annotations::note(

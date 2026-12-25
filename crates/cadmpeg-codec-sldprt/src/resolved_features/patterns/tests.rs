@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::history::bare_feature;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -185,11 +186,7 @@ fn head(first: u8, second: u8) -> Vec<u8> {
     bytes.extend([0xff, 0xff, 0x01, 0x00]);
     bytes.extend(u16::try_from(entity.len()).unwrap().to_le_bytes());
     bytes.extend(entity);
-    bytes.extend([0x05, 0x80]);
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend([0x40, 0, 0]);
-    bytes.extend(7_u32.to_le_bytes());
-    bytes.extend(7_u32.to_le_bytes());
+    push_fields(&mut bytes, "05 80 u32:2 40 00 00 u32:7 u32:7");
     bytes
 }
 

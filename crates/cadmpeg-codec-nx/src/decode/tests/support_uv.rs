@@ -4,6 +4,7 @@
 use crate::test_support::decode_prt;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::test_support::test_streams::prt_with_ext11_intersection;
@@ -30,8 +31,7 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
         let mut result = EditableDecodeResult::from(result);
         let validated_id = result.ir().geometry.procedural_curves[0].id.clone();
         let unvalidated_id =
-            ProceduralCurveId::mint("test:model:entity#synthetic:unvalidated-support-uv")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:unvalidated-support-uv");
         let mut unvalidated = result.ir().geometry.procedural_curves[0].clone();
         unvalidated.id = unvalidated_id.clone();
         {
@@ -45,7 +45,7 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
                 .unwrap()
                 .clone();
             carrier.id =
-                cadmpeg_ir::ids::CurveId::mint("test:model:curve#unvalidated-support-uv").unwrap();
+                mint::<cadmpeg_ir::ids::CurveId>("test:model:curve#unvalidated-support-uv");
             let cadmpeg_ir::geometry::CurveGeometry::Procedural { construction, .. } =
                 &mut carrier.geometry
             else {
@@ -338,20 +338,14 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
     const GEOMETRY_WORK: usize = 2_048;
 
     crate::test_support::with_decode_context(|geometry_ctx| {
-        let support = SurfaceId::mint("test:model:entity#synthetic:seeded-offset-support")
-            .expect("identity grammar");
-        let offset =
-            SurfaceId::mint("test:model:entity#synthetic:seeded-offset").expect("identity grammar");
+        let support = mint::<SurfaceId>("test:model:entity#synthetic:seeded-offset-support");
+        let offset = mint::<SurfaceId>("test:model:entity#synthetic:seeded-offset");
         let offset_construction =
-            ProceduralSurfaceId::mint("test:model:entity#synthetic:seeded-offset-construction")
-                .expect("identity grammar");
-        let plane = SurfaceId::mint("test:model:entity#synthetic:seeded-intersection-plane")
-            .expect("identity grammar");
-        let curve = CurveId::mint("test:model:entity#synthetic:seeded-intersection-curve")
-            .expect("identity grammar");
+            mint::<ProceduralSurfaceId>("test:model:entity#synthetic:seeded-offset-construction");
+        let plane = mint::<SurfaceId>("test:model:entity#synthetic:seeded-intersection-plane");
+        let curve = mint::<CurveId>("test:model:entity#synthetic:seeded-intersection-curve");
         let procedural_id =
-            ProceduralCurveId::mint("test:model:entity#synthetic:seeded-intersection")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:seeded-intersection");
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.geometry.surfaces.extend([
             Surface {

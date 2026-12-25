@@ -183,13 +183,14 @@ mod tests {
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_test_support::ids::mint;
 
     use super::*;
 
     fn stored(size: SketchTextSize, anchor: Option<Point2>) -> Stored {
         Stored {
-            id: SketchEntityId::mint("synthetic:test:sketch-entity#text").unwrap(),
-            sketch: SketchId::mint("synthetic:test:sketch#one").unwrap(),
+            id: mint::<SketchEntityId>("synthetic:test:sketch-entity#text"),
+            sketch: mint::<SketchId>("synthetic:test:sketch#one"),
             content: "Label A".to_owned(),
             format: Some(("Font A".to_owned(), size)),
             anchor,

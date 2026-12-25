@@ -14,6 +14,7 @@ use crate::test_support::name_record;
 use crate::test_support::put_f64_fields;
 use crate::test_support::records::history_feature;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::bytes::set_fields;
 
 const REFERENCE_POINT_NAME_END: usize = NAME_MARKER.len() + 1 + 12;
 
@@ -75,10 +76,10 @@ fn sketch_block_identity_normalization_is_inverted_for_placement() {
     payload.extend_from_slice(b"sgBlock");
     let body = payload.len();
     payload.resize(body + 192, 0);
-    payload[body + 4..body + 8].copy_from_slice(&28_u32.to_le_bytes());
-    payload[body + 8..body + 10].copy_from_slice(&[0xff, 0xff]);
-    payload[body + 13..body + 17].copy_from_slice(&[0xff; 4]);
-    payload[body + 21..body + 25].copy_from_slice(&[0, 0, 0x80, 0xbf]);
+    set_fields(
+        &mut payload[body..],
+        "@4 u32:28 ff ff @13 ff*4 @21 00 00 80 bf",
+    );
     for (index, value) in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
         .into_iter()
         .enumerate()

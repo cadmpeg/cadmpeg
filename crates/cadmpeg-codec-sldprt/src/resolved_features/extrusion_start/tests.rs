@@ -5,6 +5,7 @@ use super::{
     common_condition, object_condition, object_starts, start_tokens, StartCondition, DECLARATION,
     SHORT_BLOCK_LEN, WORD_BLOCK_LEN,
 };
+use cadmpeg_test_support::bytes::push_fields;
 
 /// Where the extrusion's block starts.
 const BLOCK_AT: usize = 100;
@@ -12,11 +13,7 @@ const START_TOKEN: [u8; 2] = [0xb0, 0x83];
 
 fn dimension_child() -> Vec<u8> {
     let mut child = vec![0x4f, 0x82];
-    child.extend_from_slice(&[0; 16]);
-    child.extend_from_slice(&[0xff, 0xff, 0, 0, 1]);
-    child.extend_from_slice(&[0xff; 4]);
-    child.extend_from_slice(&[0; 4]);
-    child.extend_from_slice(&(-1.0f32).to_le_bytes());
+    push_fields(&mut child, "00*16 ff ff 00 00 01 ff*4 00*4 f32:-1.0");
     child
 }
 

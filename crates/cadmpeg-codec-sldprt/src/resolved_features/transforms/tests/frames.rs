@@ -30,6 +30,7 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 const EPS_MARKER_FRAME: f64 = 1.0e-8;
@@ -38,7 +39,7 @@ const EPS_MARKER_FRAME: f64 = 1.0e-8;
 fn sketch_frame_translation_requires_representable_grid_cells() {
     const QUANTUM: f64 = 1.0e-8;
     let sketch = |origin_x, u_axis| Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").expect("valid sketch identity"),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: SketchPlacement::try_resolved(
@@ -84,7 +85,7 @@ fn sketch_frame_translation_requires_representable_grid_cells() {
 fn rotated_sketch_frame_projects_native_plane_coordinates() {
     let diagonal = std::f64::consts::FRAC_1_SQRT_2;
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: crate::design_read::sketches::SketchPlacement::try_resolved(
@@ -184,7 +185,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
     };
     let history = history(vec![native_feature]);
     let mut features = vec![Node {
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: None,
         suppressed: false,
         native_ref: "feature-native".into(),
@@ -193,7 +194,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         repeats: None,
     }];
     let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#diameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#diameter"),
         owner: Some(features[0].id.clone()),
         ordinal: 0,
         name: "diameter".into(),
@@ -255,9 +256,9 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         sketch_entities: vec![center, radial],
         ..bare_lane("lane")
     };
-    let sketch_id = SketchId::mint("synthetic:test:id#support-sketch").unwrap();
-    let entity_id = SketchEntityId::mint("synthetic:test:id#support-entity").unwrap();
-    let constraint_id = SketchConstraintId::mint("synthetic:test:id#support-constraint").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#support-sketch");
+    let entity_id = mint::<SketchEntityId>("synthetic:test:id#support-entity");
+    let constraint_id = mint::<SketchConstraintId>("synthetic:test:id#support-constraint");
     let mut sketches = vec![Sketch {
         native_ref: Some("lane".into()),
         ..front_sketch(sketch_id.clone())
@@ -353,7 +354,7 @@ fn out_of_range_grid_points_cannot_be_transformed_as_saturated_cells() {
 fn numerical_ranges_sketch_matrix_refuses_unrepresentable_axes() {
     for (scale, accepted) in [(1.0, true), (1e8, false)] {
         let sketch = Sketch {
-            id: SketchId::mint("synthetic:test:sketch#scaled-frame").unwrap(),
+            id: mint::<SketchId>("synthetic:test:sketch#scaled-frame"),
             name: None,
             configuration: None,
             placement: SketchPlacement::try_resolved(
@@ -378,7 +379,7 @@ fn direct_marker_votes_do_not_build_unused_fallback_matches() {
         mut lane, feature, ..
     } = dimensioned_circle_fixture();
     lane.sketch_entities.truncate(2);
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let mut entities = Vec::new();
     for (i, marker) in lane.sketch_entities.iter_mut().enumerate() {
         marker.reclassify(SketchInputKind::Point);

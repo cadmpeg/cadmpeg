@@ -1339,6 +1339,7 @@ mod tests {
     use crate::test_support::test_fixtures::push_utf16;
     use cadmpeg_container::compound::CompoundStreamId;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
         parse_occurrences, parse_stream, Cursor, UfrxLevelOfDetail, UfrxLevelOfDetailMember,
@@ -1442,9 +1443,7 @@ mod tests {
         push_u32(&mut bytes, 2);
         bytes.push(2);
         push_utf16(&mut bytes, "Reduced");
-        push_u16(&mut bytes, 2);
-        push_u16(&mut bytes, 1);
-        push_u32(&mut bytes, 2);
+        push_fields(&mut bytes, "u16:2 u16:1 u32:2");
         push_utf16(&mut bytes, "20");
         bytes.push(first_kind);
         if framed {
@@ -1461,9 +1460,7 @@ mod tests {
         }
         bytes.push(2);
         push_utf16(&mut bytes, "Empty");
-        push_u16(&mut bytes, 3);
-        push_u16(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
+        push_fields(&mut bytes, "u16:3 u16:1 u32:0");
         if framed {
             bytes.push(0);
         }
@@ -1571,10 +1568,7 @@ mod tests {
             }
             bytes.extend_from_slice(&[0; 32]);
             push_utf16(&mut bytes, "comment");
-            bytes.extend_from_slice(&[0; 32]);
-            bytes.extend_from_slice(&[0x10; 16]);
-            push_u32(&mut bytes, 0);
-            bytes.extend_from_slice(&[0x20; 16]);
+            push_fields(&mut bytes, "00*32 10*16 u32:0 20*16");
             push_utf16(&mut bytes, "synthetic.iam");
             push_u16(&mut bytes, file_state);
             push_u32(&mut bytes, 2);
@@ -1592,26 +1586,16 @@ mod tests {
             push_utf16(&mut bytes, "DesignView");
             bytes.extend_from_slice(&[0; 4]);
             push_utf16(&mut bytes, "Default");
-            bytes.extend_from_slice(&[0; 4]);
-            push_u32(&mut bytes, 3);
-            push_u16(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
-            push_u16(&mut bytes, 1);
-            push_u32(&mut bytes, 1);
-            push_u32(&mut bytes, 0);
-            bytes.extend_from_slice(&[0; 32]);
-            push_u32(&mut bytes, 2);
+            push_fields(
+                &mut bytes,
+                "00*4 u32:3 u16:0 u32:0 u16:1 u32:1 u32:0 00*32 u32:2",
+            );
             bytes.push(0);
             push_utf16(&mut bytes, "[Primary]");
-            push_u16(&mut bytes, 2);
-            push_u16(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 1);
+            push_fields(&mut bytes, "u16:2 u16:0 u32:0 u32:1");
             push_utf16(&mut bytes, "4");
             bytes.push(1);
-            push_u16(&mut bytes, 0);
-            push_u16(&mut bytes, 0);
-            push_u16(&mut bytes, 1);
+            push_fields(&mut bytes, "u16:0 u16:0 u16:1");
             bytes.extend(std::iter::repeat_n(0x5a, suffix_len));
             push_u32(&mut bytes, 0);
             push_utf16(&mut bytes, "References");
@@ -1679,11 +1663,7 @@ mod tests {
         push_occurrence(&mut bytes, 18, 2009, 9, 17, "kept");
         bytes[0..4].copy_from_slice(&2_u32.to_le_bytes());
         let second_start = bytes.len();
-        push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 10);
-        push_u32(&mut bytes, 18);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 3_100_000);
+        push_fields(&mut bytes, "u32:3 u32:10 u32:18 u32:0 u32:3100000");
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
@@ -1751,15 +1731,9 @@ mod tests {
         }
         bytes.extend_from_slice(&[0; 32]);
         push_utf16(&mut bytes, "comment");
-        bytes.extend_from_slice(&[0; 32]);
-        bytes.extend_from_slice(&[0x10; 16]);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&[0x20; 16]);
+        push_fields(&mut bytes, "00*32 10*16 u32:0 20*16");
         push_utf16(&mut bytes, "synthetic.ipt");
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0);
+        push_fields(&mut bytes, "u16:0 u32:0 u32:0 u16:0");
         let design_view_count = match (schema, assembly) {
             (15, true) => 1,
             (15, false) => 2,
@@ -1788,9 +1762,7 @@ mod tests {
             push_u32(&mut bytes, 0);
         }
         let invariant_offset = bytes.len();
-        push_u16(&mut bytes, 1);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
+        push_fields(&mut bytes, "u16:1 u32:1 u32:0");
         if header_section_version >= 13 {
             bytes.extend_from_slice(&[0; 32]);
         }
@@ -1798,10 +1770,7 @@ mod tests {
             push_u32(&mut bytes, 1);
             bytes.push(0);
             push_utf16(&mut bytes, "Master");
-            push_u16(&mut bytes, 2);
-            push_u16(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 1);
+            push_fields(&mut bytes, "u16:2 u16:0 u32:0 u32:1");
             push_utf16(&mut bytes, "width");
             bytes.push(2);
             push_u16(&mut bytes, 0x48);
@@ -1820,18 +1789,10 @@ mod tests {
         push_utf16(&mut bytes, "library");
         push_u16(&mut bytes, 0);
         push_utf16(&mut bytes, "component");
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 1);
-        push_u16(&mut bytes, 2);
-        bytes.extend_from_slice(&[0x31; 16]);
-        bytes.extend_from_slice(&[0x32; 16]);
-        push_u32(&mut bytes, 7);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 12);
-        push_u32(&mut bytes, 4);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
+        push_fields(
+            &mut bytes,
+            "u32:0 u16:1 u16:2 31*16 32*16 u32:7 u32:1 u32:12 u32:4 u32:0 u32:1 u32:0",
+        );
         push_occurrence(&mut bytes, 18, 0, 7, 42, "placed");
         bytes.extend_from_slice(b"tail");
         (bytes, invariant_offset)
@@ -2078,12 +2039,7 @@ mod tests {
     fn trailer_record(count: u32, state: u32, text: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, count);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 4);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
+        push_fields(&mut bytes, "u32:0 u32:4 u32:9 u32:3 u32:1 u32:0");
         push_extended_header(&mut bytes, 3, [0, 0, 0]);
         push_u32(&mut bytes, state);
         push_u16(&mut bytes, 0);

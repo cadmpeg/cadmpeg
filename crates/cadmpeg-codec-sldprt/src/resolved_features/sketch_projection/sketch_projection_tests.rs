@@ -5,6 +5,7 @@ use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::ids::mint;
 
 fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::site::Brep {
     use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
@@ -257,7 +258,7 @@ fn an_unprojectable_edge_used_twice_in_a_face_is_charged_once() {
     let mut brep = face_with_an_unprojectable_loop(&[0, 1]);
     let refused = brep.coedges[1].clone();
     let second = Coedge {
-        id: CoedgeId::mint("sldprt:brep:coedge#3").unwrap(),
+        id: mint::<CoedgeId>("sldprt:brep:coedge#3"),
         sense: Sense::Reversed,
         ..refused.clone()
     };
@@ -281,7 +282,7 @@ fn an_unprojectable_edge_used_twice_in_a_face_is_charged_once() {
 /// The sketch on the plane through `origin` with direction `normal`.
 fn sketch_on(origin: [f64; 3], normal: [f64; 3]) -> Sketch {
     Sketch {
-        id: SketchId::mint("synthetic:test:id#plane-sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#plane-sketch"),
         name: None,
         configuration: None,
         placement: SketchPlacement::try_resolved(

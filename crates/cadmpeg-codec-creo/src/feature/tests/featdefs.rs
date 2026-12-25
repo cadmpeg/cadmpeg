@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::wire;
 
 use crate::test_support::build_prt;
@@ -13,13 +14,12 @@ use crate::container::{self};
 fn scan_decodes_featdefs_segtab_line_and_arc_rows() {
     let mut payload =
         b"feat_defs_40\0segtab_ptr\0\xf8\x05\xf7\x01\xfb\xe2schema\xf2\xf7\x01\xe2".to_vec();
-    payload.extend_from_slice(&[2, 0, 0, 0, 7, 8, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2, 0xe3]);
-    payload.extend_from_slice(&[3, 0, 0, 0, 8, 9, 10, 1, 0, 11, 12, 43, 0xe2, 0xe3]);
-    payload.extend_from_slice(&[2, 0, 0, 0, 9, 10, 0xf6, 0, 0, 0xf6, 0xf6, 0x80, 0xe3, 0xe2]);
-    payload.extend_from_slice(&[0xe3, 0xe2, 0, 0xf6, 0xe2, 0xc0, 0x80]);
-    payload.extend_from_slice(&[2, 0, 0, 0, 11, 12, 0xf6, 0, 0, 0xf6, 0xf6, 0, 0xe2]);
-    payload.extend_from_slice(&[0xe3, 0xe2, 0, 0xf6, 0xe2]);
-    payload.extend_from_slice(&[5, 1, 0, 0xe4, 13, 0xe4, 0xf6, 0, 2, 0xf6, 0xf6, 4, 0xe2]);
+    push_fields(
+        &mut payload,
+        "02 00 00 00 07 08 f6 00 00 f6 f6 2a e2 e3 03 00 00 00 08 09 0a 01 00 0b 0c 2b e2 e3 \
+             02 00 00 00 09 0a f6 00 00 f6 f6 80 e3 e2 e3 e2 00 f6 e2 c0 80 02 00 00 00 0b 0c f6 \
+             00 00 f6 f6 00 e2 e3 e2 00 f6 e2 05 01 00 e4 0d e4 f6 00 02 f6 f6 04 e2",
+    );
     payload.extend_from_slice(b"dimtab_ptr\0");
     payload.extend_from_slice(&[2, 0, 0, 0, 11, 12, 0xf6, 0, 0, 0xf6, 0xf6, 44, 0xe2]);
     let data = build_prt("c", &[("FeatDefs", payload)]);

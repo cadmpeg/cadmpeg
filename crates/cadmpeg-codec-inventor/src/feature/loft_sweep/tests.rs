@@ -3,6 +3,7 @@
 use super::*;
 use crate::record_identity::Located;
 use crate::test_support::test_fixtures::{parse, stamped_content};
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn retained_features_report_unresolved_construction_controls_by_family() {
@@ -14,8 +15,7 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
             kinds
                 .iter()
                 .map(|kind| Node {
-                    id: cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#native")
-                        .expect("feature"),
+                    id: mint::<cadmpeg_ir::design::ids::FeatureId>("test:model:feature#native"),
                     record: record.to_owned(),
                     ordinal: 0,
                     name: None,
@@ -92,7 +92,7 @@ fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
         sweep(PathRead::Native("test:pmdc:path#first".to_owned())),
         sweep(PathRead::Native("test:pmdc:path#second".to_owned())),
         sweep(PathRead::Curves {
-            curves: vec![SketchEntityId::mint("test:design:entity#curve").expect("entity")],
+            curves: vec![mint::<SketchEntityId>("test:design:entity#curve")],
         }),
     ];
     let losses = native_path_losses(&operations);

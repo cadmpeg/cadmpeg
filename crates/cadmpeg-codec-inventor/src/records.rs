@@ -869,6 +869,7 @@ fn skip_counted_bytes(
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
         frame_bulk_records, parse_extended_record_trailer, parse_meta_tables,
@@ -932,12 +933,7 @@ mod tests {
             let tables =
                 parse_meta_tables(meta_view, None).expect("synthetic metadata tables parse");
             let mut bulk = Vec::new();
-            push_u32(&mut bulk, 0x100);
-            bulk.extend_from_slice(&[0x41; 3]);
-            push_u32(&mut bulk, 3);
-            push_u32(&mut bulk, 0x100);
-            bulk.extend_from_slice(&[0x42; 5]);
-            push_u32(&mut bulk, 5);
+            push_fields(&mut bulk, "u32:0x100 41*3 u32:3 u32:0x100 42*5 u32:5");
             push_u32(&mut bulk, u32::MAX);
             bulk.extend_from_slice(&[7, 8]);
             with_view(&bulk, |bulk_view| {

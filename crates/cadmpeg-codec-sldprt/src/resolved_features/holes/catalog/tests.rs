@@ -2,6 +2,7 @@
 
 use super::{read, EndCondition, Family, Field, HoleData, TypeEnd};
 use crate::test_support::put_cstring;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn header(bytes: &mut Vec<u8>, end: u32, depth: f64) {
     bytes.extend(end.to_le_bytes());
@@ -91,8 +92,6 @@ fn second_form(words: [u32; 2], end: u16, prefix: bool) -> Vec<u8> {
     }
     bytes.extend(0u32.to_le_bytes());
     bytes.extend((u32::from(end) << 16).to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
-    bytes.extend(0.0f64.to_le_bytes());
-    bytes.extend(1u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0 f64:0.0 u32:1");
     body(bytes, ["Label A", "Label B"], words, ["ISO", "Drill", "6"])
 }

@@ -1051,10 +1051,7 @@ mod tests {
     use super::*;
     use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-
-    fn push_f64(bytes: &mut Vec<u8>, value: f64) {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
+    use cadmpeg_test_support::bytes::push_fields;
 
     fn reference(position: u32) -> u32 {
         0x8000_0000 | (position + 1)
@@ -1102,9 +1099,7 @@ mod tests {
             push_utf16(&mut bytes, "V");
             push_u32(&mut bytes, 0);
             push_u32(&mut bytes, reference(6));
-            push_u32(&mut bytes, 0);
-            push_f64(&mut bytes, 0.0);
-            push_f64(&mut bytes, 0.5);
+            push_fields(&mut bytes, "u32:0 f64:0.0 f64:0.5");
             bytes
         }));
         records.push((PARAMETER_HOLDER_TYPE, {
@@ -1158,27 +1153,16 @@ mod tests {
         ));
         records.push((CONSTRAINT_NODE_TYPE, {
             let mut bytes = Vec::new();
-            push_u32(&mut bytes, 0);
-            push_u16(&mut bytes, 9);
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
+            push_fields(&mut bytes, "u32:0 u16:9 u32:0 u32:0");
             push_u32(&mut bytes, reference(0));
             push_u32(&mut bytes, 0);
             push_u32(&mut bytes, 0xFFFF_FFFF);
             push_u32(&mut bytes, reference(1));
             bytes.push(KIND_MATE);
-            push_u16(&mut bytes, 2);
-            push_u16(&mut bytes, 0x3000);
-            push_u32(&mut bytes, 2);
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
+            push_fields(&mut bytes, "u16:2 u16:0x3000 u32:2 u32:0 u32:0");
             push_u32(&mut bytes, reference(9));
             push_u32(&mut bytes, reference(10));
-            push_u16(&mut bytes, 2);
-            push_u16(&mut bytes, 0x3000);
-            push_u32(&mut bytes, 1);
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
+            push_fields(&mut bytes, "u16:2 u16:0x3000 u32:1 u32:0 u32:0");
             push_u32(&mut bytes, reference(8));
             bytes.push(0);
             push_u32(&mut bytes, 1);

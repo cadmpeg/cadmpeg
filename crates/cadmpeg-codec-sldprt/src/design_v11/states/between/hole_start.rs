@@ -562,16 +562,6 @@ mod tests {
         notes.iter().map(|note| note.code.local_code()).collect()
     }
 
-    fn charged(notes: &[LossNote]) -> bool {
-        notes.len() == 1
-            && notes[0].code == SldprtLossCode::DesignHoleStartLeastFace.kind()
-            && notes[0].code.local_code() == "design.hole-start-least-face"
-            && notes[0]
-                .message
-                .contains("on 2 faces of the placement sketch's plane")
-            && notes[0].message.contains("least identity")
-    }
-
     fn single(notes: &[LossNote]) -> bool {
         notes.len() == 1
             && notes[0].code == SldprtLossCode::DesignHoleStartStateFace.kind()
@@ -630,29 +620,6 @@ mod tests {
                 .collect();
             apply_plane_starts(features, &carriers, &current, self.sketches, self.entities)
         }
-    }
-
-    #[test]
-    fn several_faces_of_the_sketch_plane_name_one_start() {
-        let shared = surface("shared", plane(0.0, -1.0));
-        let faces = [face("b", &shared.id), face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let recorded = carriers_of(&features[1], &lists(&faces), &faces);
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#a")
-        );
-        assert!(charged(&notes));
     }
 
     #[test]

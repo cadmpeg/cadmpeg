@@ -12,6 +12,7 @@ use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 #[test]
@@ -140,8 +141,8 @@ fn a_layered_marker_link_graph_resolves_each_marker_once() {
             markers.push(node);
         }
     }
-    let first = SketchEntityId::mint("synthetic:test:id#first").unwrap();
-    let second = SketchEntityId::mint("synthetic:test:id#second").unwrap();
+    let first = mint::<SketchEntityId>("synthetic:test:id#first");
+    let second = mint::<SketchEntityId>("synthetic:test:id#second");
     let loci_by_marker = (0..WIDTH)
         .map(|column| {
             (

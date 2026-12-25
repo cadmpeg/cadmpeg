@@ -9,6 +9,7 @@ use crate::sketch::{PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLA
 use crate::test_support::sketch_relations::as_distance;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn a_projected_distance_to_an_axis_line_is_doubled() {
@@ -44,8 +45,7 @@ fn a_projected_distance_to_an_axis_line_is_doubled() {
             2,
         );
         let parameter = crate::design::ReadParameter {
-            id: cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#4")
-                .expect("parameter id"),
+            id: mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:test:parameter#4"),
             owner: None,
             name: "d0".into(),
             formula: crate::test_support::formula("1", &[]),

@@ -1,5 +1,7 @@
 //! Tests for the `terminations` module.
 
+use cadmpeg_test_support::bytes::set_fields;
+
 mod body_path_boundary;
 mod vertex_positions;
 
@@ -28,11 +30,10 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
     let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut payload = vec![0; 520];
     let anchor = 100;
-    payload[anchor..anchor + 2].copy_from_slice(&[0x20, 0x86]);
-    payload[anchor + 4..anchor + 8].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 12..anchor + 16].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 18..anchor + 22].copy_from_slice(&4u32.to_le_bytes());
-    payload[anchor + 30..anchor + 33].copy_from_slice(&[1, 1, 0]);
+    set_fields(
+        &mut payload[anchor..],
+        "20 86 @4 u32:1 @12 u32:1 @18 u32:4 @30 01 01 00",
+    );
     let face_ref = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
     let child = anchor + 33;
     payload[child..child + face_ref.len()].copy_from_slice(face_ref);
@@ -267,9 +268,7 @@ fn enrich_combine_uses_outermost_body_paths() {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
         payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-        payload[marker + 16..marker + 18].copy_from_slice(&[0, 0]);
-        payload[marker + 18..marker + 20].copy_from_slice(&0x8032u16.to_le_bytes());
-        payload[marker + 22..marker + 34].copy_from_slice(&[1; 12]);
+        set_fields(&mut payload[marker..], "@16 00 00 u16:0x8032 @22 01*12");
         payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
     }
     let mut histories = vec![history(vec![Feature {

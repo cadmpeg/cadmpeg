@@ -25,6 +25,9 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 const EPS_FIT: f64 = 1.0e-8;
@@ -85,17 +88,11 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     ];
     let mut payload = vec![0; 100];
     payload.extend_from_slice(b"moCompRefPlane_c");
-    payload.extend([0; 12]);
-    payload.extend(2u32.to_le_bytes());
-    payload.extend(0x6554_f1b8_u32.to_le_bytes());
-    payload.extend([0, 0, 3, 0]);
-    payload.extend([0; 27]);
-    payload.extend(1.0f64.to_le_bytes());
-    payload.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x65,
-    ]);
-    payload.extend([0; 32]);
+    push_fields(
+        &mut payload,
+        "00*12 u32:2 u32:0x6554f1b8 00 00 03 00 00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff \
+             ff 00 00 00 00 65 00*32",
+    );
     let mut point = marker("point", Some([0.001, 0.002]));
     point.feature_ref = Some("sketch-native".into());
     point.links = crate::records::SketchInputLinks::new(
@@ -187,17 +184,11 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     let axis = 200;
     payload[axis..axis + 5].copy_from_slice(LEGACY_SKETCH_MARKER);
     payload[axis + 5..axis + 13].fill(0xff);
-    payload[axis + 13..axis + 17].copy_from_slice(&(-1.0f32).to_le_bytes());
-    payload[axis + 17..axis + 21].copy_from_slice(&2u32.to_le_bytes());
-    payload[axis + 23..axis + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[axis + 27..axis + 29].copy_from_slice(&2u16.to_le_bytes());
-    payload[axis + 31..axis + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    payload[axis + 48..axis + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[axis + 56..axis + 58].copy_from_slice(&2u16.to_le_bytes());
-    payload[axis + 58..axis + 60].copy_from_slice(&3u16.to_le_bytes());
-    payload[axis + 64..axis + 72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[axis + 74..axis + 76].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(
+        &mut payload[axis..],
+        "@13 f32:-1.0 u32:2 @23 04 00 02 00 u16:2 @31 00 00 80 bf 00 00 0c 00 @48 f64:1.0 \
+             u16:2 u16:3 @64 f64:-1.0 @74 u16:2",
+    );
     payload[axis + 84..axis + 89].copy_from_slice(LEGACY_SKETCH_MARKER);
     let lane = FeatureInputLane {
         native_payload: payload.into(),
@@ -311,13 +302,13 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         Role::Sketch(Some(sketch)) if sketch == &expected_sketch
     ));
 
-    let compact_id = SketchId::mint("sldprt:model:sketch#compact:lane:7").unwrap();
+    let compact_id = mint::<SketchId>("sldprt:model:sketch#compact:lane:7");
     let mut compact_sketch = sketches[0].clone();
     compact_sketch.id = compact_id.clone();
     compact_sketch.profiles = crate::design_read::sketches::SketchProfiles::default();
     let source_entity = &entities[0];
     let compact_entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#compact-entity").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#compact-entity"),
         compact_id.clone(),
         source_entity.geometry.clone(),
     )
@@ -353,14 +344,14 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         .iter()
         .all(|entity| entity.sketch == expected_sketch));
 
-    let compact_id = SketchId::mint("sldprt:model:sketch#compact:lane:7").unwrap();
+    let compact_id = mint::<SketchId>("sldprt:model:sketch#compact:lane:7");
     let mut compact_sketch = sketches[0].clone();
     compact_sketch.id = compact_id.clone();
     compact_sketch.profiles = crate::design_read::sketches::SketchProfiles::default();
     let mut text_features = features.clone();
     text_features[1].role = Role::Sketch(Some(compact_id.clone()));
     let mut text_sketches = vec![compact_sketch];
-    let text_id = SketchEntityId::mint("sldprt:model:sketch-entity#markers:lane:text:101").unwrap();
+    let text_id = mint::<SketchEntityId>("sldprt:model:sketch-entity#markers:lane:text:101");
     let mut texts = vec![crate::design_read::sketches::SketchText {
         id: text_id.clone(),
         sketch: compact_id,
@@ -465,7 +456,7 @@ fn marker_circle_fit_reads_a_small_circle_far_from_the_origin() {
 
 #[test]
 fn connected_marker_arcs_use_their_shared_endpoint_circle() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, position| {
         point_entity(format!("synthetic:test:id#entity-{id}"), &sketch, position)
             .with_native_ref(Some(id.into()))
@@ -517,7 +508,7 @@ fn connected_marker_arcs_use_their_shared_endpoint_circle() {
     assert_eq!(entities[4].endpoint_refs, ["p1", "p2"]);
     entities.push(
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#entity-line").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#entity-line"),
             sketch,
             SketchGeometry::try_from(SketchGeometryDefinition::Line {
                 start: Point2::new(0.0, 2.0),
@@ -536,7 +527,7 @@ fn connected_marker_arcs_use_their_shared_endpoint_circle() {
     assert!(closed_marker_profiles(&entities).is_empty());
     entities.push(
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#entity-circle").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#entity-circle"),
             entities[0].sketch.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Circle {
                 center: Point2::new(0.0, 0.0),
@@ -549,7 +540,7 @@ fn connected_marker_arcs_use_their_shared_endpoint_circle() {
     assert_eq!(
         closed_marker_profiles(&entities),
         vec![vec![SketchEntityUse {
-            entity: SketchEntityId::mint("synthetic:test:id#entity-circle").unwrap(),
+            entity: mint::<SketchEntityId>("synthetic:test:id#entity-circle"),
             reversed: false,
         }]]
     );
@@ -594,7 +585,7 @@ fn dissected_child_classification_does_not_imply_profile_alias() {
             native_feature("multi-child-native", "Sketch<5>", Some("Sketch<5>")),
         ],
     };
-    let owner = FeatureId::mint("synthetic:test:id#owner").unwrap();
+    let owner = mint::<FeatureId>("synthetic:test:id#owner");
     let node = |id: &str, native_ref: &str, references: Vec<FeatureId>, role| Node {
         id: FeatureId::mint(id).unwrap(),
         name: None,
@@ -609,7 +600,7 @@ fn dissected_child_classification_does_not_imply_profile_alias() {
             "synthetic:test:id#owner",
             "owner-native",
             vec![],
-            Role::Sketch(Some(SketchId::mint("synthetic:test:id#single").unwrap())),
+            Role::Sketch(Some(mint::<SketchId>("synthetic:test:id#single"))),
         ),
         node(
             "synthetic:test:id#child",

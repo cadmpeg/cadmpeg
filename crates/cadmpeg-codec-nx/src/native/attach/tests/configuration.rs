@@ -17,6 +17,7 @@ use crate::native::attach::SketchSources;
 use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{ChamferSize, Definition, SketchEntityKind};
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -160,7 +161,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
         simple_hole_construction_group: group.id.clone(),
         source_offset: 0,
     };
-    let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
+    let body = mint::<BodyId>("test:model:entity#body");
     let outputs = operations
         .iter()
         .map(|operation| (operation.clone(), vec![body.clone()]))
@@ -245,7 +246,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
         let mut mismatched_outputs = outputs;
         mismatched_outputs.insert(
             "simple-b".into(),
-            vec![BodyId::mint("test:model:entity#other-body").expect("identity grammar")],
+            vec![mint::<BodyId>("test:model:entity#other-body")],
         );
         let projection = hole_package_projection(
             &HoleGeometry::new(&cadmpeg_ir::document::CadIr::empty()),
@@ -454,7 +455,7 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
         ));
         assert!(!extrude_makes_new_body(&history, Some(7), None, &[]));
 
-        let prior = cadmpeg_ir::design::ids::FeatureId::mint("nx:test:feature#prior").unwrap();
+        let prior = mint::<cadmpeg_ir::design::ids::FeatureId>("nx:test:feature#prior");
         let offset_body = "store:block#7";
         let mut offset_history = BodyWriterHistory::default();
         offset_history.record_writer(None, Some(offset_body), &[], &prior);

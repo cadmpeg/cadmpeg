@@ -6,6 +6,7 @@ use crate::test_support::history::history;
 use crate::test_support::records::history_feature;
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn feature_head(name: &str) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80];
@@ -93,9 +94,7 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
         let mut bytes = base_body_stream_with_parts(true, &[], true);
         if limit == 2 {
             bytes = base_body_stream_with_parts(false, &[], false);
-            bytes.extend_from_slice(&[2, 0x80]);
-            bytes.extend_from_slice(&31_u32.to_le_bytes());
-            bytes.extend_from_slice(&0_u32.to_le_bytes());
+            push_fields(&mut bytes, "02 80 u32:31 u32:0");
             bytes.extend_from_slice(&[0; 12 + 16 + 8]);
             bytes.extend_from_slice(&[1, 0x80]);
             bytes.extend(cstring("Tail"));

@@ -6,6 +6,7 @@ use super::{
 use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -39,9 +40,7 @@ fn sheet(properties: u32) -> Vec<u8> {
 fn view(type_id: [u8; 16], operands: u32) -> Vec<u8> {
     let mut bytes = vec![0; 30];
     list(&mut bytes, operands);
-    push_u16(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 3);
+    push_fields(&mut bytes, "u16:0 u32:0 u32:3");
     if type_id == ALTERNATE_VIEW {
         push_u32(&mut bytes, 0);
     }

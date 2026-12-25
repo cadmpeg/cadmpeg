@@ -6,6 +6,7 @@ use crate::records::{
 };
 use crate::test_support::history::bare_feature;
 use crate::test_support::records::input_name;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use std::collections::BTreeMap;
 
 use crate::test_support::history::bare_lane;
@@ -121,9 +122,7 @@ fn section(payload: &mut Vec<u8>, source: u32, tail: Tail) {
     record[48..52].copy_from_slice(&13_000u32.to_le_bytes());
     payload.extend(record);
     if tail == Tail::Sweep {
-        payload.extend([0; 12]);
-        payload.extend([0xff; 4]);
-        payload.extend([0; 8]);
+        push_fields(payload, "00*12 ff*4 00*8");
     } else if tail == Tail::ShortAtExtended {
         payload.extend([0; 8]);
     } else {
@@ -155,9 +154,7 @@ fn header_word_section(payload: &mut Vec<u8>, source: u32, tail: Tail) {
     if tail == Tail::HeaderWordLong {
         payload.extend([0; 20]);
     } else {
-        payload.extend([0; 12]);
-        payload.extend([0xff; 4]);
-        payload.extend([0; 8]);
+        push_fields(payload, "00*12 ff*4 00*8");
     }
     payload.extend(1.0f64.to_le_bytes());
     payload.push(0);
@@ -196,9 +193,7 @@ fn guide(payload: &mut Vec<u8>, form: Guide, source: u32) {
     payload.extend(WIRE_CONTACT.to_le_bytes());
     let body = payload.len();
     payload.resize(body + 62, 0);
-    payload[body + 28..body + 32].copy_from_slice(&1u32.to_le_bytes());
-    payload[body + 32..body + 36].copy_from_slice(&(-1i32).to_le_bytes());
-    payload[body + 36..body + 38].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(&mut payload[body..], "@28 u32:1 i32:-1 u16:2");
     let profile = match form {
         Guide::ShortTail => Some(Tail::ShortAtExtended),
         Guide::ShortSource => Some(Tail::LongAtShort),
@@ -211,10 +206,7 @@ fn guide(payload: &mut Vec<u8>, form: Guide, source: u32) {
     }
     payload.extend(GENERAL_CURVE_REF.to_le_bytes());
     payload.extend(ENTITY_GROUP.to_le_bytes());
-    payload.extend([0x2d, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
-    payload.extend([0; 20]);
-    payload.extend([0xff; 8]);
-    payload.extend([0; 6]);
+    push_fields(payload, "2d 80 02 00 00 00 00 00 00 00 00*20 ff*8 00*6");
 }
 
 fn name(id: &str, source: u32, offset: u64) -> FeatureInputName {

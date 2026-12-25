@@ -19,16 +19,17 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 #[test]
 fn point_operand_canonicalizes_shared_endpoint_loci() {
     let resource_ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
     let sketch = front_sketch(sketch_id.clone());
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
-    let first_id = SketchEntityId::mint("synthetic:test:id#a-first").unwrap();
-    let second_id = SketchEntityId::mint("synthetic:test:id#z-second").unwrap();
+    let first_id = mint::<SketchEntityId>("synthetic:test:id#a-first");
+    let second_id = mint::<SketchEntityId>("synthetic:test:id#z-second");
     let first = SketchEntity::new(
         first_id.clone(),
         sketch_id.clone(),
@@ -101,9 +102,9 @@ fn point_operand_canonicalizes_shared_endpoint_loci() {
 
 #[test]
 fn line_operand_rejects_a_circular_geometry_alias() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let line_id = SketchEntityId::mint("synthetic:test:id#line").unwrap();
-    let circle_id = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let line_id = mint::<SketchEntityId>("synthetic:test:id#line");
+    let circle_id = mint::<SketchEntityId>("synthetic:test:id#circle");
     let entities = vec![
         SketchEntity::new(
             line_id.clone(),
@@ -117,7 +118,7 @@ fn line_operand_rejects_a_circular_geometry_alias() {
         .with_native_ref(Some("line-marker".into())),
         SketchEntity::new(
             circle_id.clone(),
-            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#sketch"),
             SketchGeometry::try_from(SketchGeometryDefinition::Circle {
                 center: Point2::new(0.0, 0.0),
                 radius: Length::new(1.0).unwrap(),
@@ -163,7 +164,7 @@ fn line_operand_rejects_a_circular_geometry_alias() {
 
 #[test]
 fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let entities = [
         point_entity("synthetic:test:id#first", &sketch, Point2::new(0.0, 0.0))
             .with_construction(true),

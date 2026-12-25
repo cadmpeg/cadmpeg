@@ -1098,6 +1098,7 @@ mod tests {
     use cadmpeg_ir::hash::digest::Sha256Digest;
     use cadmpeg_ir::native::NativeNamespace;
     use cadmpeg_test_support::native_serialization::assert_native_limit;
+    use cadmpeg_test_support::native_serialization::assert_native_limit_of;
 
     #[test]
     fn ufrx_representation_streams_once_with_retained_limit() {
@@ -1126,57 +1127,45 @@ mod tests {
 
     #[test]
     fn ufrx_model_state_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<UfrxModelStateRecord>(cadmpeg_core::json!({
             "id": "inventor:ufrx:model-state#0", "ordinal": 0, "prefix": 0,
             "name": "Primary", "state": [0, 0], "prefix_count": 0,
             "parameters": [], "suffix_len": 77, "suffix_sha256": "a".repeat(64)
-        });
-        let record: UfrxModelStateRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn ufrx_external_reference_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<ExternalReferenceRecord>(cadmpeg_core::json!({
             "id": "inventor:ufrx:external-reference#0", "ordinal": 0,
             "path": "part.ipt", "library_id": 0, "library_name": "",
             "display_name": "", "state_groups": [], "state": [0, 0],
             "database_id": "0".repeat(32), "reference_id": 1, "occurrence_count": 0,
             "version": 0, "flags": 0
-        });
-        let record: ExternalReferenceRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn ufrx_embedded_reference_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<EmbeddedReferenceRecord>(cadmpeg_core::json!({
             "id": "inventor:ufrx:embedded-reference#0", "ordinal": 0,
             "value_0": 0, "filetime": 0, "value_1": 0, "extended_value": null,
             "value_2": 0, "path": "", "library_id": 0,
             "library_name": "", "state": 0, "display_name": "",
             "state_values": "0000000000000000", "record_len": 1,
             "record_sha256": "a".repeat(64)
-        });
-        let record: EmbeddedReferenceRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn ufrx_occurrence_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<UfrxOccurrenceRecord>(cadmpeg_core::json!({
             "id": "inventor:ufrx:occurrence#0", "ordinal": 0,
             "reference_id": 0, "occurrence_id": 1,
             "occurrence_key": 1, "header_value": 0, "title": null,
             "header_padding_words": 8, "record_len": 1,
             "record_sha256": "a".repeat(64)
-        });
-        let record: UfrxOccurrenceRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     fn reference(reference_id: u32, document: u8) -> ExternalReferenceRecord {

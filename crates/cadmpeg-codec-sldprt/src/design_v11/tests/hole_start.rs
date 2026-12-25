@@ -4,6 +4,8 @@ use crate::test_support::history::with_history;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 use super::dressup::unread;
 use super::{noted, timeline_feature, witnessed};
@@ -276,7 +278,7 @@ fn project_hole<'a>(
                 ));
             }
         } else if let Some((placement, points)) = planar {
-            let sketch_id = SketchId::mint("sldprt:model:sketch#test:Sketch1").unwrap();
+            let sketch_id = mint::<SketchId>("sldprt:model:sketch#test:Sketch1");
             node.role = crate::design_read::nodes::Role::Sketch(Some(sketch_id.clone()));
             stated.sketches.push(Sketch {
                 id: sketch_id.clone(),
@@ -578,13 +580,10 @@ fn padded_plane_record(before: u32, selector: u16) -> Vec<u8> {
     bytes.extend(0x4f96_6817_u32.to_le_bytes());
     bytes.extend([0; 6]);
     bytes.extend(selector.to_le_bytes());
-    bytes.extend([0; 27]);
-    bytes.extend(1.0f64.to_le_bytes());
-    bytes.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x68,
-    ]);
-    bytes.extend([0; 4]);
+    push_fields(
+        &mut bytes,
+        "00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 00 00 00 68 00*4",
+    );
     bytes
 }
 
@@ -917,8 +916,7 @@ fn spatial_position_sketch(
         marker.feature_ref = Some(position.id.clone());
         lane.sketch_entities.push(marker);
     }
-    cadmpeg_ir::design::ids::SpatialSketchId::mint("sldprt:model:spatial-sketch#test:Sketch1")
-        .unwrap()
+    mint::<cadmpeg_ir::design::ids::SpatialSketchId>("sldprt:model:spatial-sketch#test:Sketch1")
 }
 
 fn spatial_position_entity(

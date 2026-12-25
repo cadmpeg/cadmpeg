@@ -5,6 +5,8 @@
 
 use crate::test_support::sketch_records::coded_point_record;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::losses::charged_kind;
 use std::collections::BTreeMap;
 
@@ -58,9 +60,7 @@ fn sketch_with_line(
     identity: u32,
 ) -> (Vec<u8>, usize) {
     let mut payload = vec![0; 7];
-    payload.extend_from_slice(&2u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
+    push_fields(&mut payload, "u32:2 00*6 u32:1");
     point(&mut payload, 0.0, 0.0);
     point(&mut payload, 0.01, 0.0);
     payload.extend_from_slice(&0u32.to_le_bytes());
@@ -118,7 +118,7 @@ fn projection(
         }],
     }];
     let mut nodes = vec![Node {
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: Some("generated-profile".into()),
         suppressed: false,
         native_ref: "feature-native".into(),

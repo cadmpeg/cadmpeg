@@ -3,6 +3,7 @@
 use super::typed_marker_relation_definition;
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 #[test]
@@ -15,8 +16,8 @@ fn ellipse_membership_rejects_nonfinite_intermediates() {
     };
     let ellipse = |center| {
         SketchEntity::new(
-            SketchEntityId::mint("sldprt:model:sketch-entity#ellipse-regression").unwrap(),
-            SketchId::mint("sldprt:model:sketch#ellipse-regression").unwrap(),
+            mint::<SketchEntityId>("sldprt:model:sketch-entity#ellipse-regression"),
+            mint::<SketchId>("sldprt:model:sketch#ellipse-regression"),
             SketchGeometryDefinition::Ellipse {
                 center,
                 major_angle: Angle::new(0.).unwrap(),
@@ -51,8 +52,8 @@ fn numerical_followup_membership_preserves_large_finite_geometry() {
     use cadmpeg_ir::math::Point2;
     let entity = |geometry: SketchGeometryDefinition| {
         SketchEntity::new(
-            SketchEntityId::mint("sldprt:test:entity#numeric").unwrap(),
-            SketchId::mint("sldprt:test:sketch#numeric").unwrap(),
+            mint::<SketchEntityId>("sldprt:test:entity#numeric"),
+            mint::<SketchId>("sldprt:test:sketch#numeric"),
             geometry.try_into().unwrap(),
         )
     };
@@ -80,8 +81,8 @@ fn both_ends_of_a_bounded_conic_lie_on_it() {
     use cadmpeg_ir::scalar::{Angle, Length};
     let entity = |geometry: SketchGeometryDefinition| {
         SketchEntity::new(
-            SketchEntityId::mint("sldprt:test:entity#ends").unwrap(),
-            SketchId::mint("sldprt:test:sketch#ends").unwrap(),
+            mint::<SketchEntityId>("sldprt:test:entity#ends"),
+            mint::<SketchId>("sldprt:test:sketch#ends"),
             geometry.try_into().unwrap(),
         )
     };
@@ -142,8 +143,8 @@ fn binary_curve_relation_does_not_replace_point_handles_by_incident_curves() {
             },
         ],
     );
-    let first_curve = SketchEntityId::mint("synthetic:test:curve#first").unwrap();
-    let second_curve = SketchEntityId::mint("synthetic:test:curve#second").unwrap();
+    let first_curve = mint::<SketchEntityId>("synthetic:test:curve#first");
+    let second_curve = mint::<SketchEntityId>("synthetic:test:curve#second");
     let loci = HashMap::from([
         (
             "first".into(),

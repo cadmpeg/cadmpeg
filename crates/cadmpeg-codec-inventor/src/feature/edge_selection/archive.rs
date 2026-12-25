@@ -170,6 +170,7 @@ fn branch_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::bytes::push_fields;
 
     fn empty_state() -> Vec<u8> {
         let mut bytes = b"\x0d\x0bdelta_state".to_vec();
@@ -212,9 +213,7 @@ mod tests {
         bytes.push(u8::try_from(name.len()).expect("name length"));
         bytes.extend_from_slice(name.as_bytes());
         bytes.extend_from_slice(b"\x0e\x07History\x0d\x04Data");
-        bytes.push(0x04);
-        bytes.extend_from_slice(&3_i32.to_le_bytes());
-        bytes.push(0x11);
+        push_fields(&mut bytes, "04 i32:3 11");
         bytes.extend_from_slice(&empty_state());
         bytes.extend_from_slice(section.wrapper);
         bytes.extend_from_slice(b"\x0d\x04edge");

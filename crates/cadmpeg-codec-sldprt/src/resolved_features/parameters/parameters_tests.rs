@@ -11,6 +11,7 @@ use crate::records::{
     FeatureInputScalar, FeatureInputScalarRole,
 };
 use crate::test_support::records::history_feature;
+use cadmpeg_test_support::bytes::set_fields;
 use std::collections::BTreeMap;
 
 #[test]
@@ -76,9 +77,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
     payload[35] = 2;
     payload[36..40].copy_from_slice(&[b'D', 0, b'7', 0]);
     payload[40..54].copy_from_slice(super::super::VALUE_ONLY_SCALAR_HEADER);
-    payload[54..62].copy_from_slice(&0.4_f64.to_le_bytes());
-    payload[65..69].copy_from_slice(&9_u32.to_le_bytes());
-    payload[98..100].copy_from_slice(&0x8042_u16.to_le_bytes());
+    set_fields(&mut payload, "@54 f64:0.4 @65 u32:9 @98 u16:0x8042");
     payload[100..105].copy_from_slice(super::super::NAME_MARKER);
     payload[105] = 2;
     payload[106..110].copy_from_slice(&[b'D', 0, b'2', 0]);

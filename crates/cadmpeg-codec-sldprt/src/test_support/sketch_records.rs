@@ -3,6 +3,7 @@
 //! objects").
 
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks};
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn lane_marker(
     id: &str,
@@ -38,9 +39,7 @@ pub(crate) fn coded_point_record(out: &mut Vec<u8>, code: u32, u: f64, v: f64) -
     out.extend_from_slice(&0x1eu16.to_le_bytes());
     out.extend_from_slice(&u.to_le_bytes());
     out.extend_from_slice(&v.to_le_bytes());
-    out.extend_from_slice(&[0; 10]);
-    out.extend_from_slice(&(-2i32).to_le_bytes());
-    out.extend_from_slice(&[0; 46]);
+    push_fields(out, "00*10 i32:-2 00*46");
     at
 }
 
@@ -72,19 +71,11 @@ pub(crate) fn marker_payload(marker: &[u8], len: usize) -> Vec<u8> {
 /// The 64-byte head of an `sgSketch` record (`docs/formats/sldprt.md`,
 /// "Sketch objects") with the u32 `code` at +17 and `selector` at +37.
 pub(crate) fn coded_record_head(out: &mut Vec<u8>, code: u32, selector: u16) {
-    out.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-    out.extend_from_slice(&[0xff; 8]);
-    out.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    push_fields(out, "ff ff 1f 00 03 ff*8 00 00 80 bf");
     out.extend_from_slice(&code.to_le_bytes());
-    out.extend_from_slice(&[0, 0, 0x04, 0x00, 0x02, 0x00]);
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    out.extend_from_slice(&[0, 0]);
+    push_fields(out, "00 00 04 00 02 00 u16:1 u16:0 00 00 80 bf 00 00");
     out.extend_from_slice(&selector.to_le_bytes());
-    out.extend_from_slice(&[0; 9]);
-    out.extend_from_slice(&1.0f64.to_le_bytes());
-    out.extend_from_slice(&[0; 8]);
+    push_fields(out, "00*9 f64:1.0 00*8");
 }
 
 pub(crate) fn sketch_record_head(out: &mut Vec<u8>) {
@@ -109,10 +100,7 @@ pub(crate) fn spline_record(
     out[at + 29..at + 31].copy_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&fit[0].to_le_bytes());
     out.extend_from_slice(&fit[fit.len() - 1].to_le_bytes());
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&(-1.0f64).to_le_bytes());
-    out.extend_from_slice(&2i32.to_le_bytes());
-    out.extend_from_slice(&4u16.to_le_bytes());
+    push_fields(out, "u32:1 f64:-1.0 i32:2 u16:4");
     let name = b"cptsSplineList_c";
     out.extend_from_slice(&[0xff, 0xff]);
     out.extend_from_slice(&1u16.to_le_bytes());
@@ -125,12 +113,7 @@ pub(crate) fn spline_record(
         out.extend_from_slice(&(-1i32).to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
     }
-    out.extend_from_slice(&[0; 8]);
-    out.extend_from_slice(&(-1000.0f64).to_le_bytes());
-    out.extend_from_slice(&(-1000.0f64).to_le_bytes());
-    out.extend_from_slice(&[0; 8]);
-    out.extend_from_slice(&9u32.to_le_bytes());
-    out.extend_from_slice(&[0; 50]);
+    push_fields(out, "00*8 f64:-1000.0 f64:-1000.0 00*8 u32:9 00*50");
     out.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_le_bytes());
     for knot in knots {
         out.extend_from_slice(&knot.to_le_bytes());
@@ -181,9 +164,7 @@ pub(crate) fn framed_line_sketch_with_states(
         payload.extend_from_slice(&0x1eu16.to_le_bytes());
         payload.extend_from_slice(&u.to_le_bytes());
         payload.extend_from_slice(&v.to_le_bytes());
-        payload.extend_from_slice(&[0; 10]);
-        payload.extend_from_slice(&(-2i32).to_le_bytes());
-        payload.extend_from_slice(&[0; 46]);
+        push_fields(&mut payload, "00*10 i32:-2 00*46");
     }
     payload.extend_from_slice(&0u32.to_le_bytes());
     let mut line_offsets = Vec::new();
@@ -196,9 +177,7 @@ pub(crate) fn framed_line_sketch_with_states(
         payload.extend_from_slice(&start.to_le_bytes());
         payload.extend_from_slice(&end.to_le_bytes());
         payload.extend_from_slice(&u32::from(state).to_le_bytes());
-        payload.extend_from_slice(&(-1.0f64).to_le_bytes());
-        payload.extend_from_slice(&0i32.to_le_bytes());
-        payload.extend_from_slice(&[0; 12]);
+        push_fields(&mut payload, "f64:-1.0 i32:0 00*12");
     }
     (payload, point_offsets, line_offsets)
 }

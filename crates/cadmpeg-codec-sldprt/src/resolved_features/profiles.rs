@@ -5424,6 +5424,8 @@ mod detached_legacy_sketch_tests {
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::scalar::Length;
     use cadmpeg_ir::transform::Transform;
+    use cadmpeg_test_support::bytes::push_fields;
+    use cadmpeg_test_support::ids::mint;
     use std::collections::BTreeMap;
     use std::collections::HashMap;
 
@@ -5449,7 +5451,7 @@ mod detached_legacy_sketch_tests {
 
     fn sketch() -> Sketch {
         Sketch {
-            id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            id: mint::<SketchId>("synthetic:test:id#sketch"),
             name: Some("profile".into()),
             configuration: None,
             placement: crate::design_read::sketches::SketchPlacement::try_resolved(
@@ -5528,15 +5530,10 @@ mod detached_legacy_sketch_tests {
         for address in [3u32, 2, 1, 4] {
             payload.extend(address.to_le_bytes());
         }
-        payload.extend(1u32.to_le_bytes());
-        payload.extend(0u16.to_le_bytes());
-        payload.extend(6u32.to_le_bytes());
-        payload.extend([0xff; 4]);
-        payload.extend([0; 8]);
-        payload.extend(5u32.to_le_bytes());
-        payload.extend(5u32.to_le_bytes());
-        payload.extend([0xff, 0xfe, 0xff, 0, 0, 0]);
-        payload.extend([0xff; 4]);
+        push_fields(
+            &mut payload,
+            "u32:1 u16:0 u32:6 ff*4 00*8 u32:5 u32:5 ff fe ff 00 00 00 ff*4",
+        );
         let lane = FeatureInputLane {
             native_payload: payload.into(),
             names: vec![crate::records::FeatureInputName {
@@ -5562,8 +5559,7 @@ mod detached_legacy_sketch_tests {
             ..bare_lane("lane#1")
         };
         let feature = crate::design_read::nodes::Node {
-            id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#profile-feature")
-                .unwrap(),
+            id: mint::<cadmpeg_ir::design::ids::FeatureId>("synthetic:test:id#profile-feature"),
             name: None,
             suppressed: false,
             native_ref: "feature".into(),
@@ -5831,7 +5827,7 @@ mod detached_legacy_sketch_tests {
         )
         .expect("marker profile projection fits service policy");
 
-        let sketch = SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
+        let sketch = mint::<SketchId>("sldprt:model:sketch#markers:1:30");
         assert_eq!(sketches.len(), 1);
         assert_eq!(sketches[0].id, sketch);
         let id = |at: usize| format!("sldprt:model:sketch-entity#markers:1:text:{at}");
@@ -5981,8 +5977,8 @@ mod detached_legacy_sketch_tests {
 
     #[test]
     fn sketch_block_profile_assembly_preserves_nurbs_weights() {
-        let source_id = SketchId::mint("synthetic:test:id#source-sketch").unwrap();
-        let curve_id = SketchEntityId::mint("synthetic:test:id#source-curve").unwrap();
+        let source_id = mint::<SketchId>("synthetic:test:id#source-sketch");
+        let curve_id = mint::<SketchEntityId>("synthetic:test:id#source-curve");
         let mut source = sketch();
         source.id = source_id.clone();
         source.profiles = vec![vec![SketchEntityUse {
@@ -6022,7 +6018,7 @@ mod detached_legacy_sketch_tests {
             },
         ];
         let sources = HashMap::from([(23, source_id)]);
-        let assembled_id = SketchId::mint("synthetic:test:id#assembled-sketch").unwrap();
+        let assembled_id = mint::<SketchId>("synthetic:test:id#assembled-sketch");
         let native = feature();
         let sketches = [source];
         let assembled = assemble_sketch_block_profile(
@@ -6058,7 +6054,7 @@ mod detached_legacy_sketch_tests {
     /// where the instance mirrors the definition, and its profile use keeps the direction.
     #[test]
     fn copies_of_arcs_end_at_the_images_of_their_ends() {
-        let block = SketchId::mint("synthetic:test:id#block-sketch").unwrap();
+        let block = mint::<SketchId>("synthetic:test:id#block-sketch");
         let angle = |value| cadmpeg_ir::scalar::Angle::new(value).unwrap();
         let center = Point2::new(1.0, 2.0);
         let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
@@ -6121,7 +6117,7 @@ mod detached_legacy_sketch_tests {
             ),
         ] {
             for geometry in [arc.clone().unwrap(), ellipse.clone().unwrap()] {
-                let curve = SketchEntityId::mint("synthetic:test:id#curve").unwrap();
+                let curve = mint::<SketchEntityId>("synthetic:test:id#curve");
                 let source = Sketch {
                     id: block.clone(),
                     profiles: vec![vec![SketchEntityUse {

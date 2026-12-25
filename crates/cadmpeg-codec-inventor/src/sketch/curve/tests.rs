@@ -7,6 +7,7 @@ use crate::test_support::reference_list::packed_list;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_test_support::ids::mint;
 
 fn ellipse(ends: &[u32], state: u8) -> PmDcSketchEntityKind {
     PmDcSketchEntityKind::Ellipse {
@@ -153,8 +154,7 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             source,
         )
     }));
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#generated-2")
-        .expect("sketch");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#generated-2");
     let reads = sources
         .iter()
         .map(|source| crate::sketch::read::ReadEntity {

@@ -9,15 +9,12 @@ use crate::sketch::text::TextMember;
 use crate::test_support::reference_list::push_list;
 use crate::test_support::test_fixtures::{content, content_at};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_test_support::bytes::push_fields;
 
 const GROUP: [u8; 16] = [
     0x9d, 0x85, 0x8c, 0x5d, 0x53, 0x46, 0x66, 0xea, 0x4b, 0xf6, 0xda, 0xa1, 0x82, 0xa8, 0x38, 0xf2,
 ];
 const GROUP_ORDINAL: u32 = 30;
-
-fn push_u16(bytes: &mut Vec<u8>, value: u16) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
 
 fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
@@ -32,9 +29,7 @@ fn qualified(index: u32) -> u32 {
 }
 
 fn empty_map(bytes: &mut Vec<u8>) {
-    push_u16(bytes, 6);
-    push_u16(bytes, 0x3000);
-    push_u32(bytes, 0);
+    push_fields(bytes, "u16:6 u16:0x3000 u32:0");
 }
 
 fn member_list(bytes: &mut Vec<u8>, indexes: &[u32], metadata: u32) {

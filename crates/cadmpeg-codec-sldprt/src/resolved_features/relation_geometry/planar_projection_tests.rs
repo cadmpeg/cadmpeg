@@ -19,11 +19,12 @@ use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 fn planar_fixture() -> (Sketch, Node, FeatureInputLane) {
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: SketchPlacement::Unresolved {},
@@ -31,7 +32,7 @@ fn planar_fixture() -> (Sketch, Node, FeatureInputLane) {
         native_ref: Some("lane".into()),
     };
     let feature = Node {
-        id: FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: None,
         suppressed: false,
         native_ref: "feature".into(),

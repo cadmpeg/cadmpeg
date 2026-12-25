@@ -988,10 +988,10 @@ fn short_digest_key(bytes: &[u8]) -> cadmpeg_ir::ids::IdentityKey {
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::bytes::{push_fields, push_lp_utf16};
+    use cadmpeg_test_support::ids::mint;
     use std::collections::BTreeMap;
     use std::num::NonZeroUsize;
-
-    use cadmpeg_test_support::bytes::push_lp_utf16;
 
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
@@ -1108,7 +1108,7 @@ mod tests {
             reference_targets: crate::rse::RecordReferenceTargets::default(),
         };
         let appearance = Appearance {
-            id: AppearanceId::mint("inventor:test:appearance#1").expect("appearance id"),
+            id: mint::<AppearanceId>("inventor:test:appearance#1"),
             name: None,
             asset_guid: Some("d3c6130d-6c0f-4525-b268-53517ab46a78".into()),
             library_id: Some("afefc330-5e61-4e24-814f-ae810148b79d".into()),
@@ -1120,7 +1120,7 @@ mod tests {
             properties: BTreeMap::new(),
             textures: Vec::new(),
         };
-        let body = BodyId::mint("inventor:test:body#1").expect("body id");
+        let body = mint::<BodyId>("inventor:test:body#1");
         (inventory, appearance, body)
     }
 
@@ -1191,7 +1191,7 @@ mod tests {
             reference_targets: crate::rse::RecordReferenceTargets::default(),
         };
         let appearance = Appearance {
-            id: AppearanceId::mint("inventor:test:appearance#1").expect("identity grammar"),
+            id: mint::<AppearanceId>("inventor:test:appearance#1"),
             name: None,
             asset_guid: Some("d3c6130d-6c0f-4525-b268-53517ab46a78".into()),
             library_id: Some("afefc330-5e61-4e24-814f-ae810148b79d".into()),
@@ -1211,7 +1211,7 @@ mod tests {
             &ctx,
             &inventory,
             &[appearance],
-            &[BodyId::mint("inventor:test:body#1").expect("identity grammar")],
+            &[mint::<BodyId>("inventor:test:body#1")],
         )
         .expect("default binding projection");
 
@@ -1221,12 +1221,11 @@ mod tests {
         };
         assert_eq!(
             binding.appearance,
-            AppearanceId::mint("inventor:test:appearance#1").expect("identity grammar")
+            mint::<AppearanceId>("inventor:test:appearance#1")
         );
         assert_eq!(
             binding.target,
-            AppearanceTarget::Body(BodyId::mint("inventor:test:body#1").expect("identity grammar"))
-                .into()
+            AppearanceTarget::Body(mint::<BodyId>("inventor:test:body#1")).into()
         );
         assert_eq!(binding.source_entity_id, None);
         assert_eq!(
@@ -1288,7 +1287,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("projection context");
-        let body = BodyId::mint("inventor:test:body#1").expect("identity grammar");
+        let body = mint::<BodyId>("inventor:test:body#1");
 
         let projection =
             project_default_bindings(&ctx, &inventory, &[], std::slice::from_ref(&body))
@@ -1327,7 +1326,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("projection context");
-        let body = BodyId::mint("inventor:test:body#1").expect("identity grammar");
+        let body = mint::<BodyId>("inventor:test:body#1");
 
         let projection = project_default_bindings(&ctx, &inventory, &[], &[body])
             .expect("default binding projection");
@@ -1366,7 +1365,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("projection context");
-        let body = BodyId::mint("inventor:test:body#1").expect("identity grammar");
+        let body = mint::<BodyId>("inventor:test:body#1");
 
         let projection = project_default_bindings(&ctx, &inventory, &appearances, &[body])
             .expect("default binding projection");
@@ -1391,27 +1390,19 @@ mod tests {
 
     fn graphics_face_fixture(bounds: [f64; 6]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        bytes.extend(4_u32.to_le_bytes());
-        bytes.extend(5_u16.to_le_bytes());
-        bytes.extend(6_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:4 u16:5 u32:6");
         for reference in 7_u32..=9 {
             bytes.extend((reference | 0x8000_0000).to_le_bytes());
         }
-        bytes.extend(10_u32.to_le_bytes());
-        bytes.extend(2_u16.to_le_bytes());
-        bytes.extend(0x3000_u16.to_le_bytes());
-        bytes.extend(2_u32.to_le_bytes());
-        bytes.extend(11_u32.to_le_bytes());
-        bytes.extend(12_u32.to_le_bytes());
-        bytes.extend(0x8000_000d_u32.to_le_bytes());
-        bytes.extend(0x8000_000e_u32.to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "u32:10 u16:2 u16:0x3000 u32:2 u32:11 u32:12 u32:0x8000000d u32:0x8000000e",
+        );
         bytes.push(1);
         for value in bounds {
             bytes.extend(value.to_le_bytes());
         }
-        bytes.extend(15_u32.to_le_bytes());
-        bytes.extend(16_u32.to_le_bytes());
-        bytes.extend(17_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:15 u32:16 u32:17");
         bytes
     }
 
@@ -1518,7 +1509,7 @@ mod tests {
     }
 
     fn project_face(inventory: &super::PresentationInventory<'_>) -> super::PresentationProjection {
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_id = mint::<FaceId>("inventor:test:face#1");
         let face_keys = std::collections::HashMap::from([(face_id, 42)]);
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
@@ -1529,7 +1520,7 @@ mod tests {
     #[test]
     fn projects_face_override_through_native_key_and_style_graph() {
         let inventory = face_override_inventory(42, true);
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_id = mint::<FaceId>("inventor:test:face#1");
         let face_keys = std::collections::HashMap::from([(face_id.clone(), 42)]);
 
         let arena = DecodeArena::new();
@@ -1612,7 +1603,7 @@ mod tests {
     #[test]
     fn face_binding_projection_refuses_entity_limits_before_creations() {
         let inventory = face_override_inventory(42, true);
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_id = mint::<FaceId>("inventor:test:face#1");
         let face_keys = std::collections::HashMap::from([(face_id, 42)]);
         let arena = DecodeArena::new();
         for (max_entities, operation) in [
@@ -1654,10 +1645,8 @@ mod tests {
                     .expect("synthetic graphics face");
                 inventory.graphics_faces.push(face);
             }
-            let face_keys = std::collections::HashMap::from([(
-                FaceId::mint("inventor:test:face#1").expect("identity grammar"),
-                42,
-            )]);
+            let face_keys =
+                std::collections::HashMap::from([(mint::<FaceId>("inventor:test:face#1"), 42)]);
             let arena = DecodeArena::new();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
                 .expect("projection context");
@@ -1681,21 +1670,14 @@ mod tests {
 
     fn legacy_graphics_face_fixture(trailing: &[u32]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        bytes.extend(4_u32.to_le_bytes());
-        bytes.extend(5_u16.to_le_bytes());
-        bytes.extend(6_u32.to_le_bytes());
-        bytes.extend(7_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:4 u16:5 u32:6 u32:7");
         for reference in [3_u32, 8, 9] {
             bytes.extend((reference | 0x8000_0000).to_le_bytes());
         }
-        bytes.extend(10_u32.to_le_bytes());
-        bytes.extend(30_u32.to_le_bytes());
-        bytes.extend(2_u16.to_le_bytes());
-        bytes.extend(0x3000_u16.to_le_bytes());
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.extend(11_u32.to_le_bytes());
-        bytes.extend(12_u32.to_le_bytes());
-        bytes.extend(0x8000_000d_u32.to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "u32:10 u32:30 u16:2 u16:0x3000 u32:1 u32:11 u32:12 u32:0x8000000d",
+        );
         bytes.push(1);
         bytes.extend(31_u32.to_le_bytes());
         bytes.extend(32_u32.to_le_bytes());
@@ -1742,7 +1724,7 @@ mod tests {
     #[test]
     fn compact_face_override_resolves_through_stored_record_positions() {
         let mut inventory = face_override_inventory_with(42, 2, 3);
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_id = mint::<FaceId>("inventor:test:face#1");
         let face_keys = std::collections::HashMap::from([(face_id, 42)]);
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
@@ -1768,13 +1750,10 @@ mod tests {
         bytes.extend(0_u32.to_le_bytes());
         bytes.extend(7_u16.to_le_bytes());
         bytes.push(0);
-        bytes.extend(3_u16.to_le_bytes());
-        bytes.extend([0; 2]);
-        bytes.extend(0_u16.to_le_bytes());
-        bytes.extend(0_u16.to_le_bytes());
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.extend(0_u32.to_le_bytes());
-        bytes.extend(0x8000_0016_u32.to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "u16:3 00*2 u16:0 u16:0 u32:1 u32:0 u32:0x80000016",
+        );
         push_lp_utf16(&mut bytes, "Steel");
         push_lp_utf16(&mut bytes, "Generic material");
         bytes.extend(0_u16.to_le_bytes());
@@ -1782,12 +1761,10 @@ mod tests {
         push_lp_utf16(&mut bytes, asset_guid);
         push_lp_utf16(&mut bytes, "InvGen-066");
         push_lp_utf16(&mut bytes, "afefc330-5e61-4e24-814f-ae810148b79d");
-        bytes.extend(0_u16.to_le_bytes());
-        bytes.extend(2_u16.to_le_bytes());
-        bytes.extend([
-            0xf0, 0x23, 0x1c, 0x26, 0xcd, 0x46, 0x2d, 0x79, 0x3e, 0x2d, 0x3d, 0x21, 0x13, 0xbd,
-            0x6b, 0xac,
-        ]);
+        push_fields(
+            &mut bytes,
+            "u16:0 u16:2 f0 23 1c 26 cd 46 2d 79 3e 2d 3d 21 13 bd 6b ac",
+        );
         bytes.extend(suffix);
         bytes
     }

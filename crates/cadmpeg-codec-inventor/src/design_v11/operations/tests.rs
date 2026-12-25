@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
+
 mod sheet_metal;
 mod variable_fillet;
 
@@ -198,8 +200,7 @@ fn project_sketched(
 
 fn sketch_read() -> crate::sketch::read::ReadSketch {
     crate::sketch::read::ReadSketch {
-        id: cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#synthetic")
-            .expect("sketch"),
+        id: mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#synthetic"),
         owner: feature_id("inventor:design:feature#sketch"),
         name: None,
         frame: None,
@@ -765,8 +766,7 @@ fn body_move_applies_rotation_before_translation() {
 
 #[test]
 fn whole_profile_regions_keep_outer_and_hole_members() {
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#synthetic")
-        .expect("sketch");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#synthetic");
     let ids = ["outer", "hole"].map(|key| {
         cadmpeg_ir::design::ids::SketchEntityId::mint(format!("inventor:design:entity#{key}"))
             .expect("entity")
@@ -820,11 +820,9 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
 
 #[test]
 fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#synthetic")
-        .expect("sketch");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#synthetic");
     let boundary = maps::BoundaryPiece {
-        entity: cadmpeg_ir::design::ids::SketchEntityId::mint("inventor:design:entity#synthetic")
-            .expect("entity"),
+        entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic"),
         parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
             0.25, 0.75,
         ])
@@ -912,8 +910,8 @@ fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
 }
 
 fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read::ReadSketch) {
-    let entity = cadmpeg_ir::design::ids::SketchEntityId::mint("inventor:design:entity#synthetic")
-        .expect("entity");
+    let entity =
+        mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic");
     let source = crate::sketch::read::ReadSketch {
         frame: {
             let axes = crate::sketch::read::SketchAxes::new(

@@ -7,6 +7,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
+use cadmpeg_test_support::ids::mint;
 
 fn id(index: u32) -> ParameterId {
     ParameterId::mint(format!("inventor:design:parameter#{index}")).expect("parameter")
@@ -19,8 +20,7 @@ fn bend() -> FeatureOperation {
         |value| NativeOption::Length(Dimension::Literal(Length::new(value).expect("length")));
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind: SheetMetalKind::AttachedBend {
-            plate: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#plate")
-                .expect("feature"),
+            plate: mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#plate"),
             attachment: Selection {
                 at: Anchor::Input,
                 picks: Picks::Unread,

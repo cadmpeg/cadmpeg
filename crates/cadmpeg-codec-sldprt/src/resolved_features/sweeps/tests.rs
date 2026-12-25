@@ -12,6 +12,8 @@ use crate::test_support::sketch_records::sketch_record_head;
 use crate::test_support::sweeps::sweep_operand;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 pub(super) fn lane(payload: Vec<u8>) -> FeatureInputLane {
     FeatureInputLane {
@@ -54,9 +56,7 @@ pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
         for value in &point[..if spatial { 3 } else { 2 }] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&(-2i32).to_le_bytes());
-        bytes.extend_from_slice(&[0; 46]);
+        push_fields(&mut bytes, "00*10 i32:-2 00*46");
     }
     bytes.extend_from_slice(&[0; 4]);
     let definitions: &[(u16, u16, Option<u16>)] = if spatial {
@@ -169,11 +169,11 @@ fn input_along(mut lane: FeatureInputLane, spatial: bool, circular: bool) -> Inp
     ]);
     let mut sketches = Vec::new();
     let source_role = if spatial {
-        Role::SpatialSketch(Some(
-            SpatialSketchId::mint("test:model:spatial-sketch#source").unwrap(),
-        ))
+        Role::SpatialSketch(Some(mint::<SpatialSketchId>(
+            "test:model:spatial-sketch#source",
+        )))
     } else {
-        let id = SketchId::mint("test:model:sketch#source").unwrap();
+        let id = mint::<SketchId>("test:model:sketch#source");
         sketches.push(front_sketch(id.clone()));
         Role::Sketch(Some(id))
     };

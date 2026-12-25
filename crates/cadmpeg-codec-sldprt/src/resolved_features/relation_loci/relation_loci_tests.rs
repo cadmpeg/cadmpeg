@@ -16,6 +16,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap};
 mod relation_geometry;
 
@@ -64,7 +65,7 @@ fn dynamic_relation(
 /// A parameter of the dimension `D1` with no owner, display or native record.
 fn dimension_parameter(expression: impl Into<String>, value: ParameterValue) -> Parameter {
     Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#parameter"),
         owner: None,
         ordinal: 0,
         name: "D1".into(),
@@ -131,7 +132,7 @@ fn circle_entity(id: &str, sketch: &SketchId, center: Point2, radius: f64) -> Sk
 
 #[test]
 fn dynamic_point_distance_with_ambiguous_complete_roster_stays_native() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, position| point_entity(id, &sketch, position);
     let entities = vec![
         point("synthetic:test:id#origin", Point2::new(0.0, 0.0)),
@@ -148,7 +149,7 @@ fn dynamic_point_distance_with_ambiguous_complete_roster_stays_native() {
 
 #[test]
 fn dynamic_line_distance_does_not_bypass_explicit_operands() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let first = line_entity(
         "synthetic:test:id#first-line",
         &sketch,
@@ -183,7 +184,7 @@ fn dynamic_line_distance_does_not_bypass_explicit_operands() {
     assert!(matches!(
         marked_definition(&relation, &length_parameter(2.0), &sketch, &[first, second], std::slice::from_ref(&known_marker), &loci_by_marker),
         Some(SketchConstraintDefinitionInput::Distance { entities, .. })
-            if entities == vec![SketchEntityId::mint("synthetic:test:id#first-line").unwrap(), SketchEntityId::mint("synthetic:test:id#second-line").unwrap()]
+            if entities == vec![mint::<SketchEntityId>("synthetic:test:id#first-line"), mint::<SketchEntityId>("synthetic:test:id#second-line")]
     ));
 }
 
@@ -193,7 +194,7 @@ mod repeated_circle_dimensions;
 
 #[test]
 fn authoritative_line_distance_requires_defined_parallel_supports() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let markers = [
         marker("first-marker", 0, 0, SketchInputKind::LineOrCircle, None),
         marker("second-marker", 1, 1, SketchInputKind::LineOrCircle, None),
@@ -251,7 +252,7 @@ fn authoritative_line_distance_requires_defined_parallel_supports() {
 
 #[test]
 fn an_angle_between_two_lines_holds_for_either_supplement() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let vertical = line_entity(
         "synthetic:test:id#vertical",
         &sketch,

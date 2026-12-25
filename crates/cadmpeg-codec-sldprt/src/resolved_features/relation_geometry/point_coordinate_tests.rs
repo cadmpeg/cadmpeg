@@ -26,6 +26,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{Point as BrepPoint, Vertex};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 const EPS_COORD: f64 = 1.0e-9;
@@ -34,9 +35,9 @@ const EPS_COORD: f64 = 1.0e-9;
 /// fix the marker transform `(u, v) -> (1000 v, 1000 u)` and whose marker
 /// carries a dimension circle, and the marker's id.
 fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLane, String) {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = Node {
-        id: FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: None,
         suppressed: false,
         native_ref: "feature-native".into(),
@@ -72,7 +73,7 @@ fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLan
     markers.push(point_marker);
     entities.push(
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#dimension-carrier").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#dimension-carrier"),
             sketch.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Circle {
                 center: Point2::new(5.0, 6.0),

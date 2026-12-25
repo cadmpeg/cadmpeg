@@ -4,13 +4,14 @@ use super::fixtures::base_definition;
 use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::with_service_context;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn unequal_axis_distances_reject_contradicting_parameter_bindings() {
     use crate::decode::sketch_transfer::constraints::section_dimension_constraints_with_losses;
     use crate::feature::definitions::{DimensionValue, FeatureSectionPoint};
 
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
     for (horizontal, expected) in [(true, 7.0), (false, 11.0)] {
         for contradicts in [false, true] {
             let mut definition = super::fixtures::distance_definition(&base_definition());

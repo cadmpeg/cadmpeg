@@ -10,6 +10,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
 use cadmpeg_ir::design::options::BooleanOp as Stated;
+use cadmpeg_test_support::bytes::set_fields;
 use std::collections::BTreeMap;
 
 #[test]
@@ -204,10 +205,7 @@ fn form_code_padding_follows_the_solidworks_schema_version() {
 #[test]
 fn ambiguous_thin_join_carrier_does_not_resolve_an_operation() {
     let mut payload = vec![0; 40];
-    payload[22..24].copy_from_slice(&0x0140u16.to_le_bytes());
-    payload[25] = 0xc0;
-    payload[26..30].copy_from_slice(&7u32.to_le_bytes());
-    payload[34..37].copy_from_slice(&[0xff, 0xfe, 0xff]);
+    set_fields(&mut payload, "@22 u16:0x0140 @25 c0 u32:7 @34 ff fe ff");
     let lane = FeatureInputLane {
         id: "lane".into(),
         configuration: None,

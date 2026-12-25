@@ -1656,6 +1656,7 @@ mod tests {
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn a_frame_whose_normal_opposes_a_principal_plane_is_not_on_that_plane() {
@@ -1698,10 +1699,9 @@ mod tests {
             &std::collections::HashSet::new(),
         );
         let host = ir.design.sketches[0].id.clone();
-        let definition = SketchId::mint("sldprt:model:sketch#definition").unwrap();
+        let definition = mint::<SketchId>("sldprt:model:sketch#definition");
         let owner = Node {
-            id: cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#definition")
-                .unwrap(),
+            id: mint::<cadmpeg_ir::design::ids::FeatureId>("sldprt:model:feature#definition"),
             name: None,
             suppressed: false,
             native_ref: String::new(),
@@ -1992,7 +1992,7 @@ mod tests {
     }
     #[test]
     fn coincident_block_instances_keep_separate_endpoint_points() {
-        let sketch = SketchId::mint("synthetic:test:sketch#one").unwrap();
+        let sketch = mint::<SketchId>("synthetic:test:sketch#one");
         let line = |instance: &str| {
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:entity#{instance}")).unwrap(),

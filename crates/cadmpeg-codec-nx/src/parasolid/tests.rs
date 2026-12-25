@@ -8,6 +8,7 @@ use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
 use cadmpeg_parasolid::xt::attribute::attribute_facts;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::container;
 use crate::parasolid::{self, StreamKind};
@@ -220,9 +221,7 @@ fn entity_51_record_at_start(
 fn parasolid_entity_51_definition_uses_extended_xmt_framing() {
     crate::test_support::with_decode_context(|_ctx| {
         let mut bytes = vec![0, 0x51];
-        bytes.extend_from_slice(&1u32.to_be_bytes());
-        bytes.extend_from_slice(&10u16.to_be_bytes());
-        bytes.extend_from_slice(&2u32.to_be_bytes());
+        push_fields(&mut bytes, "u32be:1 u16be:10 u32be:2");
         bytes.extend_from_slice(&(-7_233i16).to_be_bytes());
         bytes.extend_from_slice(&1u16.to_be_bytes());
         for reference in 3..=8u16 {
@@ -245,9 +244,7 @@ fn parasolid_entity_51_reference_count_is_five_plus_flags() {
         for flags in 1..=0x20u32 {
             let mut direct = vec![0, 0x51];
             direct.extend_from_slice(&flags.to_be_bytes());
-            direct.extend_from_slice(&10u16.to_be_bytes());
-            direct.extend_from_slice(&2u32.to_be_bytes());
-            direct.extend_from_slice(&0x21u16.to_be_bytes());
+            push_fields(&mut direct, "u16be:10 u32be:2 u16be:0x21");
             for reference in 0..flags + 5 {
                 direct.extend_from_slice(&reference_xmt(reference));
             }
@@ -264,9 +261,7 @@ fn parasolid_entity_51_reference_count_is_five_plus_flags() {
 
             let mut prefixed = vec![0, 0x51];
             prefixed.extend_from_slice(&flags.to_be_bytes());
-            prefixed.extend_from_slice(&10u16.to_be_bytes());
-            prefixed.extend_from_slice(&2u32.to_be_bytes());
-            prefixed.extend_from_slice(&0x21u16.to_be_bytes());
+            push_fields(&mut prefixed, "u16be:10 u32be:2 u16be:0x21");
             for reference in 0..flags + 5 {
                 prefixed.push(u8::from(reference % 2 == 0));
                 prefixed.extend_from_slice(&reference_xmt(reference));
@@ -290,10 +285,7 @@ fn parasolid_entity_51_reference_count_is_five_plus_flags() {
 fn parasolid_entity_51_rejects_nonzero_upper_flag_bytes() {
     crate::test_support::with_decode_context(|_ctx| {
         let mut bytes = vec![0, 0x51];
-        bytes.extend_from_slice(&0x0100_0001u32.to_be_bytes());
-        bytes.extend_from_slice(&10u16.to_be_bytes());
-        bytes.extend_from_slice(&2u32.to_be_bytes());
-        bytes.extend_from_slice(&0x21u16.to_be_bytes());
+        push_fields(&mut bytes, "u32be:0x01000001 u16be:10 u32be:2 u16be:0x21");
         for reference in 3..=8u16 {
             bytes.extend_from_slice(&reference.to_be_bytes());
         }
@@ -305,11 +297,10 @@ fn parasolid_entity_51_rejects_nonzero_upper_flag_bytes() {
 #[test]
 fn parasolid_field_name_scan_does_not_admit_nested_counted_candidates() {
     let mut bytes = vec![0x00, 0x63];
-    bytes.extend_from_slice(&6u32.to_be_bytes());
-    bytes.extend_from_slice(&10u16.to_be_bytes());
-    bytes.extend_from_slice(&[
-        0x00, 0x63, 0xff, 0x00, 0x00, 0x01, 0x01, 0x00, 0x20, 0x00, 0x30, 0x00, 0x00, 0x40,
-    ]);
+    push_fields(
+        &mut bytes,
+        "u32be:6 u16be:10 00 63 ff 00 00 01 01 00 20 00 30 00 00 40",
+    );
 
     let records = cadmpeg_parasolid::xt::attribute::field_names_records(&bytes);
     assert_eq!(records.len(), 1);
@@ -341,9 +332,7 @@ fn partition_values_require_a_unique_entity_reference() {
             "leading references cannot establish value ownership"
         );
 
-        bytes.extend_from_slice(&[0, 98]);
-        bytes.extend_from_slice(&2u32.to_be_bytes());
-        bytes.extend_from_slice(&200u16.to_be_bytes());
+        push_fields(&mut bytes, "00 62 u32be:2 u16be:200");
         bytes.extend_from_slice(&[0, b'N', 0, b'X']);
 
         assert_eq!(
@@ -359,14 +348,9 @@ fn partition_character_values_can_be_owned_by_a_field_name_list() {
         let mut bytes = parasolid_entity_records_stream();
         let definition_offset = attribute_facts(&bytes).unwrap().classes[0].offset;
         bytes[definition_offset + 24..definition_offset + 26].copy_from_slice(&34u16.to_be_bytes());
-        bytes.extend_from_slice(&[0, 0x63]);
-        bytes.extend_from_slice(&1u32.to_be_bytes());
-        bytes.extend_from_slice(&34u16.to_be_bytes());
-        bytes.extend_from_slice(&37u16.to_be_bytes());
+        push_fields(&mut bytes, "00 63 u32be:1 u16be:34 u16be:37");
         let unicode_offset = bytes.len();
-        bytes.extend_from_slice(&[0, 98]);
-        bytes.extend_from_slice(&2u32.to_be_bytes());
-        bytes.extend_from_slice(&37u16.to_be_bytes());
+        push_fields(&mut bytes, "00 62 u32be:2 u16be:37");
         bytes.extend_from_slice(&[0, b'N', 0, b'X']);
 
         assert!(
@@ -924,18 +908,13 @@ fn unindexed_primary_candidates_require_schema_owned_records() {
 #[test]
 fn structural_entity_references_do_not_own_value_records() {
     let mut bytes = vec![0, 0x51];
-    bytes.extend_from_slice(&1_u32.to_be_bytes());
-    bytes.extend_from_slice(&10_u16.to_be_bytes());
-    bytes.extend_from_slice(&2_u32.to_be_bytes());
-    bytes.extend_from_slice(&0x21_u16.to_be_bytes());
+    push_fields(&mut bytes, "u32be:1 u16be:10 u32be:2 u16be:0x21");
     for reference in 3..=8_u16 {
         bytes.extend_from_slice(&reference.to_be_bytes());
     }
     bytes.extend_from_slice(&[0xaa, 0xbb]);
     let value_offset = bytes.len();
-    bytes.extend_from_slice(&[0, 98]);
-    bytes.extend_from_slice(&2_u32.to_be_bytes());
-    bytes.extend_from_slice(&3_u16.to_be_bytes());
+    push_fields(&mut bytes, "00 62 u32be:2 u16be:3");
     bytes.extend_from_slice(&[0, b'N', 0, b'X']);
     let owned = cadmpeg_parasolid::xt::attribute::referenced_value_record_offsets(&bytes);
     assert!(!owned.contains(&value_offset));
@@ -975,21 +954,13 @@ fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
         stream[offset + 2..offset + 6].copy_from_slice(&name_len.to_be_bytes());
         stream[offset + 6..offset + 8].copy_from_slice(&2_u16.to_be_bytes());
     }
-    stream.extend_from_slice(&[0, 0x4f]);
-    stream.extend_from_slice(&5u32.to_be_bytes());
-    stream.extend_from_slice(&10u16.to_be_bytes());
+    push_fields(&mut stream, "00 4f u32be:5 u16be:10");
     stream.extend_from_slice(b"CLASS");
-    stream.extend_from_slice(&[0, 0x50]);
-    stream.extend_from_slice(&2u32.to_be_bytes());
-    stream.extend_from_slice(&20u16.to_be_bytes());
-    stream.extend_from_slice(&1u16.to_be_bytes());
-    stream.extend_from_slice(&10u16.to_be_bytes());
-    stream.extend_from_slice(&8000u32.to_be_bytes());
-    stream.extend_from_slice(&[0; 8]);
-    stream.extend_from_slice(&1u16.to_be_bytes());
-    stream.extend_from_slice(&[0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
-    stream.extend_from_slice(&[2, 3]);
-    stream.extend_from_slice(&[0, 0x4f]);
+    push_fields(
+        &mut stream,
+        "00 50 u32be:2 u16be:20 u16be:1 u16be:10 u32be:8000 00*8 u16be:1 00 01 00 00 01 00 00 \
+             00 00 00 00 00 01 00 02 03 00 4f",
+    );
     let definitions = attribute_facts(&stream).unwrap().classes;
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].name.as_str(), "CLASS");

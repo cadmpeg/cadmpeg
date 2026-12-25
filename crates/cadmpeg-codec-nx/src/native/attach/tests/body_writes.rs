@@ -10,6 +10,7 @@ use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
@@ -59,27 +60,18 @@ fn disagreeing_identity_uses_do_not_assign_an_output() {
 #[test]
 fn conflicting_body_output_witnesses_remain_unresolved() {
     ({
-        let mut outputs = BTreeMap::from([(
-            "write",
-            BodyId::mint("test:model:entity#body-a").expect("identity grammar"),
-        )]);
+        let mut outputs = BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-a"))]);
         let mut conflicts = BTreeSet::new();
 
         merge_operation_body_outputs(
             &mut outputs,
             &mut conflicts,
-            BTreeMap::from([(
-                "write",
-                BodyId::mint("test:model:entity#body-b").expect("identity grammar"),
-            )]),
+            BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-b"))]),
         );
         merge_operation_body_outputs(
             &mut outputs,
             &mut conflicts,
-            BTreeMap::from([(
-                "write",
-                BodyId::mint("test:model:entity#body-a").expect("identity grammar"),
-            )]),
+            BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-a"))]),
         );
 
         assert!(!outputs.contains_key("write"));

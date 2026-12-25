@@ -8,6 +8,7 @@ use crate::test_support::design_node;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::ids::mint;
 
 pub(crate) fn body(value: &str) -> BodyId {
     BodyId::mint(format!("test:model:body#{value}")).expect("synthetic body id")
@@ -65,7 +66,7 @@ fn result_read(feature: FeatureId, wrappers: &[&str], native: &str) -> FeatureRe
 
 #[test]
 fn unresolved_result_wrappers_emit_the_pinned_loss() {
-    let feature = FeatureId::mint("test:model:feature#feature").expect("feature");
+    let feature = mint::<FeatureId>("test:model:feature#feature");
     let result = result_read(feature, &["target"], "selection");
     let operations = std::collections::BTreeMap::new();
     let losses = native_losses(std::slice::from_ref(&result), &operations, &HashMap::new());
@@ -652,7 +653,7 @@ fn split_record(wrapper: &str) -> crate::feature::operation::Operation {
     crate::feature::operation::Operation::SplitBody {
         targets: crate::feature::maps::BodyOperand::one(wrapper.to_owned()),
         tool: crate::feature::operation::SplitTool::Plane {
-            plane: FeatureId::mint("test:model:feature#plane").expect("plane"),
+            plane: mint::<FeatureId>("test:model:feature#plane"),
         },
         extend: None,
     }

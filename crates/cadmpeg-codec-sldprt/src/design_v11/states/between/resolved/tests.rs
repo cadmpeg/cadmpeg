@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_test_support::design::bare_feature;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -555,7 +556,7 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<
         ctx: &ctx,
         workers: 1,
         names: &names,
-        definition: &ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
+        definition: &mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         features,
         solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
         caps: None,
@@ -586,7 +587,7 @@ fn the_feature_after_a_state_of_the_active_configuration_resolves_in_it() {
     assert_eq!(found.at, after(&features[0]));
     assert!(read(&features[..1], StateBase::Empty, current).is_empty());
     assert!(read(&features, StateBase::Empty, EvaluationStatus::Stale).is_empty());
-    let other = EvaluationId::mint("sldprt:model:evaluation#other").unwrap();
+    let other = mint::<EvaluationId>("sldprt:model:evaluation#other");
     assert!(read(&features, StateBase::Evaluation(other), current).is_empty());
 }
 
@@ -637,8 +638,8 @@ fn a_suppressed_feature_and_the_feature_after_it_resolve_in_the_same_state() {
 fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     let a = feature("a", dome(&[1]));
     let stored = |configuration: Option<&ConfigurationId>, content| Evaluation {
-        id: EvaluationId::mint("sldprt:model:evaluation#stored").unwrap(),
-        scope: ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
+        id: mint::<EvaluationId>("sldprt:model:evaluation#stored"),
+        scope: mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         configuration: configuration.cloned(),
         of: after(&a),
         status: EvaluationStatus::Current,
@@ -654,7 +655,7 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     let kept = |stored: Evaluation| {
         let mut between = Between {
             resolved: vec![Resolved {
-                feature: FeatureId::mint("sldprt:model:feature#b").unwrap(),
+                feature: mint::<FeatureId>("sldprt:model:feature#b"),
                 operation: dome(&[2]),
                 at: after(&a),
                 derived: vec![cadmpeg_ir::field_name!("definition")],
@@ -667,7 +668,7 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
             between.annotations.exactness().len(),
         )
     };
-    let other = ConfigurationId::mint("sldprt:model:configuration#other").unwrap();
+    let other = mint::<ConfigurationId>("sldprt:model:configuration#other");
     assert_eq!(kept(stored(None, content())), (1, 1));
     assert_eq!(kept(stored(Some(&other), None)), (1, 1));
     assert_eq!(kept(stored(Some(&other), content())), (0, 0));
@@ -821,7 +822,7 @@ fn settled_from(
         ctx: &ctx,
         workers: 1,
         names: &names,
-        definition: &ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
+        definition: &mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         features: &features,
         solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
         caps: None,

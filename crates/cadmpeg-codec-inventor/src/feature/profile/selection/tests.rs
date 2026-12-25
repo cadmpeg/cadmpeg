@@ -9,6 +9,7 @@ use crate::test_support::origin_plane_sketch;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_test_support::ids::mint;
 
 fn plane_sketch(id: &SketchId) -> ReadSketch {
     origin_plane_sketch(
@@ -116,7 +117,7 @@ fn straight_wire_edges_refuse_an_edge_that_is_not_proved_straight() {
 #[test]
 fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
     use crate::feature::maps::{ProfileRead, RegionRead};
-    let id = SketchId::mint("test:design:sketch#wall").expect("id");
+    let id = mint::<SketchId>("test:design:sketch#wall");
     let corners = [
         Point2::new(0.0, 0.0),
         Point2::new(6.0, 0.0),
@@ -167,6 +168,7 @@ fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
 
 mod whole_curve {
     use super::*;
+    use cadmpeg_test_support::ids::mint;
     fn line(sketch: &SketchId, name: &str, start: (f64, f64), end: (f64, f64)) -> ReadEntity {
         line_entity(
             sketch,
@@ -177,7 +179,7 @@ mod whole_curve {
     }
 
     fn run(entities: &[ReadEntity], edge: &ProfileEdge) -> Option<SketchEntityId> {
-        let id = SketchId::mint("test:design:sketch#path").expect("id");
+        let id = mint::<SketchId>("test:design:sketch#path");
         let sketch = plane_sketch(&id);
         let frame = SketchFrame::new(&sketch);
         ProfileIndex::new(&[], &[], &[], &[], entities)
@@ -197,7 +199,7 @@ mod whole_curve {
 
     #[test]
     fn partial_ambiguous_construction_and_off_plane_edges_select_nothing() {
-        let id = SketchId::mint("test:design:sketch#path").expect("id");
+        let id = mint::<SketchId>("test:design:sketch#path");
         let long = line(&id, "long", (0.0, 0.0), (30.0, 0.0));
         let edge = path_edge((0.0, 0.0, 0.0), (30.0, 0.0, 0.0));
         assert!(run(std::slice::from_ref(&long), &edge).is_some());
@@ -216,7 +218,7 @@ mod whole_curve {
             &path_edge((0.0, 0.0, 5.0), (30.0, 0.0, 5.0))
         )
         .is_none());
-        let other = SketchId::mint("test:design:sketch#other").expect("id");
+        let other = mint::<SketchId>("test:design:sketch#other");
         assert!(run(&[line(&other, "far", (0.0, 0.0), (30.0, 0.0))], &edge).is_none());
     }
 }
@@ -224,6 +226,7 @@ mod whole_curve {
 mod selected_path {
     use super::*;
     use crate::feature::profile::{EdgeName, ProfileBody, ProfileWire};
+    use cadmpeg_test_support::ids::mint;
     const NAMING_TYPE: u32 = 38;
     const BODY_ORDINAL: u32 = 30;
     const LINK_ORDINAL: u32 = 31;
@@ -244,7 +247,7 @@ mod selected_path {
         twin: bool,
         tail: Option<ProfileEdge>,
     ) -> Option<SelectedPath> {
-        let id = SketchId::mint("test:design:sketch#path").expect("id");
+        let id = mint::<SketchId>("test:design:sketch#path");
         let sketch = plane_sketch(&id);
         let mut entities = vec![line(&id, "named")];
         if twin {
@@ -300,7 +303,7 @@ mod selected_path {
     #[test]
     fn a_named_wire_joins_by_name_beside_a_coincident_unnamed_curve() {
         let path = resolve(true, true).expect("path");
-        let named = SketchEntityId::mint("test:design:sketch-entity#named").expect("id");
+        let named = mint::<SketchEntityId>("test:design:sketch-entity#named");
         assert_eq!(selected(&path), Some([named].as_slice()));
         assert_eq!(path.names, [5]);
         assert_eq!(
@@ -343,7 +346,7 @@ mod selected_path {
     #[test]
     fn a_wire_without_curve_names_joins_by_geometry() {
         let path = resolve(false, false).expect("path");
-        let named = SketchEntityId::mint("test:design:sketch-entity#named").expect("id");
+        let named = mint::<SketchEntityId>("test:design:sketch-entity#named");
         assert_eq!(selected(&path), Some([named].as_slice()));
         let ambiguous = resolve(false, true).expect("path");
         assert!(selected(&ambiguous).is_none());
@@ -375,7 +378,7 @@ mod selected_path {
     }
 
     fn open_path(edges: Vec<ProfileEdge>, curves: &[Segment<'_>]) -> Option<Vec<SketchEntityId>> {
-        let id = SketchId::mint("test:design:sketch#open").expect("id");
+        let id = mint::<SketchId>("test:design:sketch#open");
         let sketch = plane_sketch(&id);
         let entities: Vec<_> = curves
             .iter()
@@ -443,7 +446,7 @@ mod selected_path {
 
     #[test]
     fn named_wire_curves_resolve_whole_curves_and_deduplicate_full_circles() {
-        let id = SketchId::mint("test:design:sketch#split").expect("id");
+        let id = mint::<SketchId>("test:design:sketch#split");
         let sketch = plane_sketch(&id);
         let top = line_entity(&id, "top", Point2::new(0.0, 0.0), Point2::new(20.0, 0.0));
         let side = line_entity(&id, "side", Point2::new(20.0, 0.0), Point2::new(20.0, 10.0));
@@ -454,7 +457,7 @@ mod selected_path {
             Point2::new(0.0, 10.0),
         );
         let circle = ReadEntity {
-            id: SketchEntityId::mint("test:design:sketch-entity#circle").expect("id"),
+            id: mint::<SketchEntityId>("test:design:sketch-entity#circle"),
             sketch: id.clone(),
             curve: ReadCurve::geometric(PlanarCurve::Circle {
                 center: FinitePoint2::new(Point2::new(10.0, 5.0)).expect("center"),

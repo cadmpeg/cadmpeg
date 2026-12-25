@@ -603,6 +603,7 @@ pub(crate) fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::ids::mint;
 
     fn names<'a>(feature: &FeatureId, faces: Vec<(&'a str, &'a [u32])>) -> Names<'a> {
         Names {
@@ -625,8 +626,8 @@ mod tests {
     /// the face it offsets.
     #[test]
     fn a_wrapped_list_names_a_copy_by_the_face_it_copies() {
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-        let copier = FeatureId::mint("synthetic:test:feature#copier").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
+        let copier = mint::<FeatureId>("synthetic:test:feature#copier");
         let of = [74, 45, 3, 0, 5];
         let wrapped = |code: u32, words: &[u32]| [&[code, 46, 7, 0], words, &of].concat();
         let two = Copies::Linear { second: true };
@@ -685,8 +686,8 @@ mod tests {
     /// of the face it copies.
     #[test]
     fn the_copies_of_a_mirror_about_two_planes_have_names() {
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-        let mirror = FeatureId::mint("synthetic:test:feature#mirror").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
+        let mirror = mint::<FeatureId>("synthetic:test:feature#mirror");
         let mut names = names(&feature, Vec::new());
         names
             .producers
@@ -721,8 +722,8 @@ mod tests {
     /// the code of its hop and the name of the other face.
     #[test]
     fn a_derived_face_is_named_by_the_face_that_it_derives() {
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-        let deriver = FeatureId::mint("synthetic:test:feature#deriver").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
+        let deriver = mint::<FeatureId>("synthetic:test:feature#deriver");
         let of = [74, 45, 3, 0, 5];
         let mut names = names(&feature, Vec::new());
         names
@@ -748,7 +749,7 @@ mod tests {
 
     #[test]
     fn three_integer_sides_with_equal_local_ids_share_one_stored_name() {
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
         let a = [83, 45, 0, 0, 5, 0, 1];
         let b = [83, 45, 0, 0, 5, 1, 1];
         let c = [83, 45, 0, 0, 5, 1, 2];
@@ -776,7 +777,7 @@ mod tests {
         const B: [u32; 5] = [74, 45, 0, 0, 6];
         const FOREIGN: [u32; 5] = [74, 99, 0, 0, 6];
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
         let face = |lists: Vec<&'static [u32]>| {
             let names = Names {
                 identities: &[],
@@ -819,8 +820,8 @@ mod tests {
     #[test]
     fn one_body_keeps_resolved_and_unresolved_side_names() {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-        let entity = SketchEntityId::mint("synthetic:test:entity#line").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
+        let entity = mint::<SketchEntityId>("synthetic:test:entity#line");
         let a = [74, 45, 0, 0, 5];
         let b = [74, 45, 0, 0, 6];
         let names = Names {
@@ -852,7 +853,7 @@ mod tests {
 
     #[test]
     fn a_linked_body_joins_no_feature_that_its_source_list_names() {
-        let feature = FeatureId::mint("synthetic:test:feature#stock").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#stock");
         let list = [55, 45, 1, 0, 83, 45, 2, 0, 4, 0, 1];
         let mut names = names(&feature, Vec::new());
         names.linked = HashSet::from([45]);

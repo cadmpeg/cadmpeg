@@ -84,6 +84,7 @@ mod boundaries {
     use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
+    use cadmpeg_test_support::ids::mint;
 
     use crate::decode::source_carriers::SourceUnitCarriers;
     use crate::surface::SurfaceKind;
@@ -111,7 +112,7 @@ mod boundaries {
         });
         ir.geometry.faces.push(Face {
             id: FaceId::mint(format!("creo:visibgeom:face#{id}")).expect("identity grammar"),
-            shell: ShellId::mint("creo:visibgeom:shell#1").expect("identity grammar"),
+            shell: mint::<ShellId>("creo:visibgeom:shell#1"),
             surface: SurfaceId::mint(format!("creo:visibgeom:surface#{id}"))
                 .expect("identity grammar"),
             sense: Sense::Forward,

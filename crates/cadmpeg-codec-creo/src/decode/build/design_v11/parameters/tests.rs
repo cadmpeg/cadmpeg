@@ -3,6 +3,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::expr::ExpressionToken;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 use crate::decode::parameter::test_support::{assignment, dimension};
@@ -45,7 +46,7 @@ fn declared(mut parameter: Parameter, unit: &str) -> Parameter {
 }
 
 fn scope() -> ProductDefinitionId {
-    ProductDefinitionId::mint("creo:model:product_definition#root").expect("scope id")
+    mint::<ProductDefinitionId>("creo:model:product_definition#root")
 }
 
 fn project_all(
@@ -143,9 +144,9 @@ fn a_section_dimension_is_the_literal_of_its_stored_number() {
     assert_eq!(projected.scope, scope());
     assert_eq!(
         projected.owner,
-        Some(ParameterOwner::Feature(
-            FeatureId::mint("creo:model:feature#40").expect("owner")
-        ))
+        Some(ParameterOwner::Feature(mint::<FeatureId>(
+            "creo:model:feature#40"
+        )))
     );
     assert_eq!(
         neutral_text(&project_one(&read(2, 1, length(25.4)))),

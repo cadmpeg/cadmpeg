@@ -282,6 +282,7 @@ mod tests {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_test_support::ids::mint;
 
     const EPS_UNIT_SCALE: f64 = f64::EPSILON * 4096.0;
 
@@ -291,8 +292,7 @@ mod tests {
 
     #[test]
     fn rejects_nurbs_unit_overflow_without_committing_nonfinite_poles() {
-        let curve_id = cadmpeg_ir::ids::CurveId::mint("test:model:entity#overflow-curve")
-            .expect("identity grammar");
+        let curve_id = mint::<cadmpeg_ir::ids::CurveId>("test:model:entity#overflow-curve");
         let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
@@ -325,8 +325,7 @@ mod tests {
         let mut ir = CadIr::empty();
         let mut source_carriers =
             crate::decode::source_carriers::SourceUnitCarriers::new(Some(positive(25.4)));
-        let surface_id = cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#surface")
-            .expect("identity grammar");
+        let surface_id = mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#surface");
         crate::decode::with_service_context(|ctx| {
             source_carriers.admit_surface(
                 ctx,
@@ -344,8 +343,7 @@ mod tests {
         let mut surface_definition =
             cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
                 cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
-                    cadmpeg_ir::ids::CurveId::mint("test:model:entity#directrix")
-                        .expect("identity grammar"),
+                    mint::<cadmpeg_ir::ids::CurveId>("test:model:entity#directrix"),
                     Some([1.0, 2.0]),
                     Vector3::new(1.0, 2.0, 3.0),
                     Some(Point3::new(4.0, 5.0, 6.0)),
@@ -359,8 +357,7 @@ mod tests {
             ))
             .unwrap();
         let surface = cadmpeg_ir::geometry::ProceduralSurface::new(
-            cadmpeg_ir::ids::ProceduralSurfaceId::mint("test:model:entity#surface-construction")
-                .expect("identity grammar"),
+            mint::<cadmpeg_ir::ids::ProceduralSurfaceId>("test:model:entity#surface-construction"),
             surface_definition,
             Some(
                 cadmpeg_ir::geometry::RecordBounds::try_new([Some(8.0), None, Some(9.0), None])
@@ -370,8 +367,7 @@ mod tests {
         source_carriers
             .admit_procedural_surface(&mut ir, &surface_id, surface)
             .expect("surface construction admission");
-        let curve_id =
-            cadmpeg_ir::ids::CurveId::mint("test:model:entity#curve").expect("identity grammar");
+        let curve_id = mint::<cadmpeg_ir::ids::CurveId>("test:model:entity#curve");
         crate::decode::with_service_context(|ctx| {
             source_carriers.admit_curve(
                 ctx,
@@ -409,8 +405,7 @@ mod tests {
             )
             .unwrap();
         let curve = cadmpeg_ir::geometry::ProceduralCurve::new(
-            cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:entity#curve-construction")
-                .expect("identity grammar"),
+            mint::<cadmpeg_ir::ids::ProceduralCurveId>("test:model:entity#curve-construction"),
             curve_definition,
         );
         source_carriers

@@ -3,6 +3,7 @@ use crate::decode::section::relation::SameCoordinate;
 use crate::decode::section::test_support;
 use crate::decode::section::SectionEntity;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 use crate::decode::sketch::axis::SectionAxis;
@@ -42,7 +43,7 @@ fn section_of(curves: Vec<SectionEntity>) -> Section {
     Section {
         native_ref: Some(RECORD.to_owned()),
         ..test_support::section(
-            &SketchId::mint("creo:model:sketch#917").expect("sketch id"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             curves,
             Vec::new(),
         )
@@ -207,7 +208,7 @@ fn a_relation_on_the_start_of_a_line_without_endpoint_records_names_a_point_ther
         &kinds(),
     )
     .expect("relation");
-    let start = SketchEntityId::mint("creo:model:sketch_end#917:saved:start").expect("point id");
+    let start = mint::<SketchEntityId>("creo:model:sketch_end#917:saved:start");
     assert!(!row.unplaced);
     assert_eq!(
         row.statement,

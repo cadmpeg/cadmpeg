@@ -554,6 +554,7 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::unknown::part::Cause;
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
         parse_database, parse_registry, parse_revisions, DatabaseHeader, RegistryKeys,
@@ -711,11 +712,7 @@ mod tests {
         push_version(&mut extension, 1);
         extension.extend_from_slice(&0_u64.to_le_bytes());
         push_version(&mut extension, 10);
-        extension.extend_from_slice(&19_u64.to_le_bytes());
-        extension.extend_from_slice(&[0x33; 16]);
-        extension.extend_from_slice(&0_u16.to_le_bytes());
-        push_u32(&mut extension, 1);
-        push_u32(&mut extension, 2);
+        push_fields(&mut extension, "u64:19 33*16 u16:0 u32:1 u32:2");
         push_utf16(&mut extension, "12");
         extension.extend_from_slice(&0_u64.to_le_bytes());
         push_utf16(&mut extension, "synthetic path");
@@ -758,10 +755,7 @@ mod tests {
     fn revision_selector_framing_preserves_short_and_long_payload_bytes() {
         for selector in [0, 1, 2, u8::MAX] {
             let mut bytes = Vec::new();
-            push_u32(&mut bytes, 3);
-            push_u32(&mut bytes, 2);
-            bytes.extend_from_slice(&[0x11; 16]);
-            push_u32(&mut bytes, 7);
+            push_fields(&mut bytes, "u32:3 u32:2 11*16 u32:7");
             bytes.extend_from_slice(&u16::MAX.to_le_bytes());
             bytes.push(selector);
             if selector == 0 {
@@ -769,9 +763,7 @@ mod tests {
             } else {
                 bytes.extend_from_slice(&[0x5a; 8]);
             }
-            bytes.extend_from_slice(&[0x22; 16]);
-            push_u32(&mut bytes, 8);
-            bytes.extend_from_slice(&2u16.to_le_bytes());
+            push_fields(&mut bytes, "22*16 u32:8 u16:2");
             with_context(&bytes, |_| {
                 let table = parse_revisions(&bytes)
                     .expect("revision fixture follows current selector framing");
@@ -814,9 +806,7 @@ mod tests {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 1);
         push_utf16(&mut bytes, "PmBRepSegment");
-        bytes.extend_from_slice(&[0x10; 16]);
-        bytes.extend_from_slice(&[0x20; 16]);
-        push_u32(&mut bytes, 3);
+        push_fields(&mut bytes, "10*16 20*16 u32:3");
         push_u32(&mut bytes, object_count);
         for value in 4..9 {
             push_u32(&mut bytes, value);
@@ -831,23 +821,17 @@ mod tests {
     }
 
     fn push_registry_object(bytes: &mut Vec<u8>, node_count: u32) {
-        bytes.extend_from_slice(&[0x20; 16]);
-        bytes.extend_from_slice(&[0x30; 9]);
-        bytes.extend_from_slice(&[0x10; 16]);
+        push_fields(bytes, "20*16 30*9 10*16");
         push_u32(bytes, 13);
         push_u32(bytes, node_count);
     }
 
     fn push_registry_node(bytes: &mut Vec<u8>, node_values: u16) {
-        push_u32(bytes, 14);
-        bytes.extend_from_slice(&(-1_i16).to_le_bytes());
-        bytes.extend_from_slice(&2_i16.to_le_bytes());
+        push_fields(bytes, "u32:14 i16:-1 i16:2");
         for value in 15..15 + node_values {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        bytes.extend_from_slice(&21_u16.to_le_bytes());
-        bytes.extend_from_slice(&22_u16.to_le_bytes());
-        bytes.extend_from_slice(&23_u16.to_le_bytes());
+        push_fields(bytes, "u16:21 u16:22 u16:23");
     }
 
     /// One registry entry with one node of `node_values` values and two key
@@ -871,10 +855,7 @@ mod tests {
             push_registry_object(&mut bytes, *node_count);
         }
         push_registry_node(&mut bytes, 6);
-        push_u32(&mut bytes, 1);
-        bytes.extend_from_slice(&[0x61; 16]);
-        push_u32(&mut bytes, 1);
-        bytes.extend_from_slice(&[0x62; 16]);
+        push_fields(&mut bytes, "u32:1 61*16 u32:1 62*16");
         bytes
     }
 }

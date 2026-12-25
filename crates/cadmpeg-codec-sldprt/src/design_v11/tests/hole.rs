@@ -13,6 +13,8 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 use super::dressup::{dressed, named_natively, unread};
 use super::hole_start::{
@@ -1319,7 +1321,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
             .unwrap(),
             ..Default::default()
         };
-        let spatial = SpatialSketchId::mint("synthetic:test:spatial-sketch#position").unwrap();
+        let spatial = mint::<SpatialSketchId>("synthetic:test:spatial-sketch#position");
         read.nodes
             .iter_mut()
             .find(|node| node.name.as_deref() == Some("Position"))
@@ -1338,7 +1340,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         if !missing {
             read.spatial_sketch_entities.push(
                 SpatialSketchEntity::new(
-                    SpatialSketchEntityId::mint("synthetic:test:spatial-entity#point").unwrap(),
+                    mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#point"),
                     spatial.clone(),
                     geometry.clone(),
                 )
@@ -1347,7 +1349,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         if helper.is_some() {
             let mut entity = SpatialSketchEntity::new(
-                SpatialSketchEntityId::mint("synthetic:test:spatial-entity#helper").unwrap(),
+                mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#helper"),
                 spatial.clone(),
                 geometry.clone(),
             )
@@ -1358,7 +1360,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         if duplicate {
             read.spatial_sketch_entities.push(
                 SpatialSketchEntity::new(
-                    SpatialSketchEntityId::mint("synthetic:test:spatial-entity#duplicate").unwrap(),
+                    mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#duplicate"),
                     spatial.clone(),
                     geometry.clone(),
                 )
@@ -1367,7 +1369,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         read.spatial_sketch_entities.push(
             SpatialSketchEntity::new(
-                SpatialSketchEntityId::mint("synthetic:test:spatial-entity#anchor").unwrap(),
+                mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#anchor"),
                 spatial,
                 geometry,
             )
@@ -1473,7 +1475,7 @@ fn marked_position_picks(
         .unwrap(),
         ..Default::default()
     };
-    let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
+    let id = mint::<SketchId>("synthetic:test:sketch#position");
     read.nodes
         .iter_mut()
         .find(|node| node.native_ref == position_id)
@@ -1680,9 +1682,7 @@ fn hole_record(before_names: &[u8], hole_type: u32, family: u32) -> Vec<u8> {
 
 fn data_header(end: u32) -> Vec<u8> {
     let mut bytes = end.to_le_bytes().to_vec();
-    bytes.extend(0u16.to_le_bytes());
-    bytes.extend(0.0f64.to_le_bytes());
-    bytes.extend(1u32.to_le_bytes());
+    push_fields(&mut bytes, "u16:0 f64:0.0 u32:1");
     bytes
 }
 

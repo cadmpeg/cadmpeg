@@ -27,6 +27,7 @@ use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn classify_layers(scan: &crate::container::ContainerScan<'_>) -> super::LayerClassification {
     super::classify_layers(scan).expect("admitted Parasolid schemas are schema tokens")
@@ -116,9 +117,7 @@ fn format_13006_is_admitted_for_a_versioned_solidworks_host() {
             .to_be_bytes(),
     );
     stream.extend_from_slice(schema);
-    stream.extend([0xff, 0xff, 0xff, 0xff, 0x00, 0x22]);
-    stream.extend(6u32.to_be_bytes());
-    stream.extend([0x00, 0x22]);
+    push_fields(&mut stream, "ff ff ff ff 00 22 u32be:6 00 22");
     for value in [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
         stream.extend(value.to_be_bytes());
     }

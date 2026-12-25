@@ -7,6 +7,7 @@ use cadmpeg_ir::design::ops::dressup::Offset;
 use cadmpeg_ir::design::ops::dressup::OffsetResult;
 use cadmpeg_ir::design::ops::dressup::OffsetSet;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn first_result_is_the_producer_even_when_a_later_cut_reuses_it() {
@@ -117,7 +118,7 @@ fn split_surface_tool_uses_only_an_unambiguous_active_earlier_sheet() {
         match case {
             "ambiguous" => {
                 let mut other = ir.design.features[0].clone();
-                other.id = FeatureId::mint("inventor:design:feature#other").expect("id");
+                other.id = mint::<FeatureId>("inventor:design:feature#other");
                 for container in &mut ir.design.containers {
                     if let Container::Ordered { members, .. } = container {
                         members.insert(1, Member::Feature(other.id.clone()));
