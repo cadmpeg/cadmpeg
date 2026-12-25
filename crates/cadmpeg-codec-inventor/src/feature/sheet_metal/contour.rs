@@ -243,22 +243,24 @@ pub(crate) fn operands<'a>(
             PlateRefusal::PartOperation,
         )?;
     }
-    let mut last_byte = None;
     let Controls { attachment, .. } = operands::controls(
         slots,
         style,
         |record| match record {
-            SheetMetalProperty::ContourAttachment { attachment, value } => {
-                last_byte = Some(*value);
-                Some(attachment)
-            }
+            SheetMetalProperty::ContourAttachment { attachment, .. } => Some(attachment),
             _ => None,
         },
         4,
         &property,
         &length,
     )?;
-    require(last_byte == Some(0), PlateRefusal::AttachmentStates)?;
+    require(
+        matches!(
+            property(slots[4]).and_then(operands::sheet),
+            Some(SheetMetalProperty::ContourAttachment { value: 0, .. })
+        ),
+        PlateRefusal::AttachmentStates,
+    )?;
     require(
         same(attachment.directions[0], slots[1]) && stored(attachment.directions[1]),
         PlateRefusal::AttachmentDirection,

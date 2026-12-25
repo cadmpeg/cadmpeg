@@ -121,6 +121,49 @@ fn source_expression_retains_text_references_and_cache() {
 }
 
 #[test]
+fn a_formula_past_the_depth_of_an_expression_keeps_its_source_text() {
+    use cadmpeg_ir::design::expr::{Node, UnaryOp};
+
+    let width = parameter("width", "10[mm]", Some(10.0));
+    let mut deep = parameter("deep", "", Some(-10.0));
+    deep.formula = formula(
+        &format!("{}$0", "-".repeat(MAX_EXPRESSION_DEPTH - 1)),
+        &[&width.id],
+    );
+    let definition = |deep: &ReadParameter| {
+        let ir = project_parameters(&[width.clone(), deep.clone()]);
+        ir.design.parameters[0].definition.clone()
+    };
+    assert!(matches!(
+        definition(&deep),
+        ParameterDefinition::Expression(Expression::Neutral(_))
+    ));
+    let dashes = format!("-{}", "-".repeat(MAX_EXPRESSION_DEPTH - 1));
+    deep.formula.tree = deep.formula.tree.map(|tree| Node::Unary {
+        op: UnaryOp::Negate,
+        operand: Box::new(tree),
+    });
+    deep.formula.text.insert(0, '-');
+    for (range, _) in &mut deep.formula.references {
+        *range = range.start + 1..range.end + 1;
+    }
+    assert_eq!(
+        definition(&deep),
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Inventor,
+            tokens: vec![
+                ExpressionToken::Text(dashes),
+                ExpressionToken::Reference(ParameterRef {
+                    target: RefTarget::Parameter(width.id.clone()),
+                    through: None
+                }),
+            ],
+            unplaced: Vec::new(),
+        })
+    );
+}
+
+#[test]
 fn parameters_of_a_cycle_and_their_readers_keep_their_expressions() {
     let id =
         |name: &str| ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("id");

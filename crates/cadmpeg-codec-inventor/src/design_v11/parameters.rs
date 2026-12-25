@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::bounds::MAX_EXPRESSION_DEPTH;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
@@ -219,8 +220,9 @@ fn positions<'a, T: RecordPayload>(
         .collect()
 }
 
-/// The neutral tree of a formula whose parameters are all in `kinds` and whose
-/// result is of `kind`, or else its source text.
+/// The neutral tree of a formula whose parameters are all in `kinds`, whose
+/// result is of `kind` and which nests within the bound of an expression, or
+/// else its source text.
 fn expression(
     formula: &Formula,
     kinds: &BTreeMap<ParameterId, ValueKind>,
@@ -230,10 +232,9 @@ fn expression(
         RefTarget::Parameter(id) => kinds.get(id),
         RefTarget::External { .. } => None,
     };
-    let tree = formula
-        .tree
-        .as_ref()
-        .filter(|tree| parameter_expression_matches(tree, kind, &kind_of));
+    let tree = formula.tree.as_ref().filter(|tree| {
+        tree.depth() <= MAX_EXPRESSION_DEPTH && parameter_expression_matches(tree, kind, &kind_of)
+    });
     if let Some(tree) = tree {
         return Expression::Neutral(Neutral(tree.clone()));
     }

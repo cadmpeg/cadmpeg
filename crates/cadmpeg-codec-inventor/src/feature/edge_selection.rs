@@ -729,7 +729,7 @@ pub(super) fn inventory(
         schema: carrier.schema,
     });
     let state_selectors = stored_selectors.clone();
-    let historical: HashMap<_, _> = if archive_complete {
+    let historical: HashMap<_, _> = if archive_complete && !stored_selectors.is_empty() {
         let subtypes = SubtypeTable::from_records(&records);
         historical::selected(ctx, &records, &subtypes, &stored_selectors, carrier.schema)?
             .into_iter()

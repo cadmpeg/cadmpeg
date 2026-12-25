@@ -799,7 +799,7 @@ fn number_by_reference(table: &mut RseRecordTable<'_>, version: u8) -> Result<()
     }
     for (position, record) in table.records.iter_mut().enumerate() {
         record.ordinal = u32::try_from(position)
-            .map_err(|_| CodecError::malformed("PmDc stored-record position exceeds u32"))?;
+            .map_err(|_| CodecError::malformed("Inventor stored-record position exceeds u32"))?;
     }
     Ok(())
 }
@@ -1352,6 +1352,7 @@ mod tests {
         parse_bulk_stream, parse_meta_stream, segment_stream_child, Cursor, MetaStreamDeclaration,
         RseInventory, SegmentKind, SegmentMeta, SegmentMetaState, SegmentToken,
     };
+    use crate::test_support::test_fixtures::primary_envelope_fixture_after_unstored_blocks;
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
 
@@ -1397,35 +1398,38 @@ mod tests {
 
     #[test]
     fn a_design_record_after_an_unstored_block_takes_the_ordinal_its_references_select() {
-        let bytes =
-            crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version(
-                &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
-                &[([0x38; 16], vec![0x26; 24]), ([0x39; 16], vec![0x27; 24])],
-                15,
-            );
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("fixture context");
-        let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound fixture");
-        let mut inventory = RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
-            .expect("RSe fixture");
-        let table = inventory
-            .segments
-            .iter_mut()
-            .filter(|segment| segment.kind == SegmentKind::PmDc)
-            .find_map(|segment| match &mut segment.bulk {
-                super::SegmentBulkState::Framed(super::SegmentBulk {
-                    records: super::RecordFrameState::Framed(table),
-                    ..
-                }) => Some(table),
-                _ => None,
-            })
-            .expect("design records");
-        for (version, second) in [(16, 2), (15, 1)] {
-            // Block 1 is not stored.
-            table.records[1].ordinal = 2;
-            super::number_by_reference(table, version).expect("few records");
-            assert_eq!(table.records[1].ordinal, second);
+        let design = [([0x38; 16], vec![0x26; 24]), ([0x39; 16], vec![0x27; 24])];
+        for (version, first) in [(16, 1), (15, 0)] {
+            for assembly in [false, true] {
+                let bytes =
+                    primary_envelope_fixture_after_unstored_blocks(&design, version, assembly);
+                let arena = DecodeArena::new();
+                let (ctx, root) =
+                    DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                        .expect("fixture context");
+                let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound fixture");
+                let inventory = RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
+                    .expect("RSe fixture");
+                let ordinals = |kind: &SegmentKind| {
+                    let segment = inventory
+                        .segments
+                        .iter()
+                        .find(|segment| segment.kind == *kind);
+                    let table = segment.and_then(|segment| segment.record_table());
+                    table
+                        .expect("framed segment")
+                        .records
+                        .iter()
+                        .map(|record| record.ordinal)
+                        .collect::<Vec<_>>()
+                };
+                if assembly {
+                    assert_eq!(ordinals(&SegmentKind::AmDc), [first, first + 1]);
+                } else {
+                    assert_eq!(ordinals(&SegmentKind::PmDc), [first, first + 1]);
+                    assert_eq!(ordinals(&SegmentKind::PmBRep), [first]);
+                }
+            }
         }
     }
 

@@ -196,7 +196,6 @@ fn parse_attachment_state(
     ))
 }
 
-/// The attachment fields from `control` through `second_option`.
 /// The attachment control of a plate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Attachment {
