@@ -159,6 +159,19 @@ pub(super) fn sweep(
     if names_rail && rail.is_none() {
         source.unstated("the guide rail");
     }
+    let path_extent = extent(along, against, source);
+    if path_extent.along.is_none() || path_extent.against.is_none() {
+        source.unstated("a fraction of the path");
+    }
+    let rail_extent = turn
+        .filter(|_| rail.is_some())
+        .map(|[along, against, ..]| extent(along, against, source));
+    if rail_extent
+        .as_ref()
+        .is_some_and(|extent| extent.along.is_none() || extent.against.is_none())
+    {
+        source.unstated("a fraction of the guide rail");
+    }
     let angle = |(value, record): Lane, source: &Source<'_>| {
         let value = value.get();
         (value != 0.0).then_some(())?;
@@ -199,10 +212,10 @@ pub(super) fn sweep(
             .into_iter()
             .map(|path| SweepGuide {
                 path,
-                extent: turn.map(|[along, against, ..]| extent(along, against, source)),
+                extent: rail_extent.clone(),
             })
             .collect(),
-        extent: Some(extent(along, against, source)),
+        extent: Some(path_extent),
         placement: None,
         limits: SpineLimits {
             start: None,
