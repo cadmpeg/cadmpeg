@@ -13,6 +13,7 @@ use crate::design::sketches::{
     Sketch, SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity, SpatialSketchGeometry,
 };
+use crate::design::solved_relation::{spatial_points_close, spatial_relation};
 use crate::ids::native_stream;
 use crate::records::{
     sketch_geometry::{
@@ -28,10 +29,17 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use std::collections::{HashMap, HashSet};
 
-const EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9: f64 = 1.0e-9;
-const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9: f64 = 1.0e-9;
+/// Component along the sketch normal below which an axis of an ellipse lies in
+/// the sketch plane.
+const EPS_IN_PLANE_AXIS: f64 = 1.0e-9;
+/// Angle in radians below a whole turn at which an arc is a closed curve.
+const EPS_FULL_TURN: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E12: f64 = 1.0e-12;
+
+fn is_full_turn(start: f64, end: f64) -> bool {
+    (end - start).abs() >= std::f64::consts::TAU - EPS_FULL_TURN
+}
 
 /// The neutral ellipse of an elliptical arc that lies in the sketch plane. The
 /// neutral minor axis is the major axis turned a quarter counterclockwise, so a
@@ -45,15 +53,13 @@ fn planar_ellipse(
 ) -> Option<SketchGeometry> {
     if !center.is_finite()
         || center.z.abs() > linear_tolerance
-        || major.z.abs() > EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
-        || minor.z.abs() > EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
+        || major.z.abs() > EPS_IN_PLANE_AXIS
+        || minor.z.abs() > EPS_IN_PLANE_AXIS
     {
         return None;
     }
     let orientation = sketch_normal_sign(&major.cross(minor))?;
-    let range = if (end - start).abs()
-        >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
-    {
+    let range = if is_full_turn(start, end) {
         None
     } else if orientation > 0.0 {
         Some([Angle::new(start)?, Angle::new(end)?])
@@ -223,6 +229,23 @@ fn text_frame_curve_records<'a>(
     frame_curves
 }
 
+/// Each point that a Sketch owns, with the stream and the entity suffix of the
+/// Sketch, and with the persistent number that names the point there. The center
+/// of a fillet arc repeats the number of an earlier point of the Sketch; the
+/// number names the earlier point alone.
+fn owned_points(
+    points: &[SketchPoint],
+) -> impl Iterator<Item = (&SketchPoint, (&str, u32), Option<u64>)> {
+    let mut seen = HashSet::new();
+    points.iter().filter_map(move |point| {
+        let owner = (native_stream(&point.id)?, point.owner_reference?);
+        let tag = point
+            .persistent_id()
+            .filter(|tag| seen.insert((owner, *tag)));
+        Some((point, owner, tag))
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct SketchProjectInputs<'a> {
     pub(crate) placements: &'a [DesignSketchPlacement],
@@ -314,9 +337,7 @@ pub(crate) fn planar_curve(
             let end_angle = phase + orientation * end_angle.get();
             let center = Point2::new(center.get().x, center.get().y);
             let radius = Length::from(*radius);
-            let geometry = if (end_angle - start_angle).abs()
-                >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
-            {
+            let geometry = if is_full_turn(start_angle, end_angle) {
                 SketchGeometry::circle(center, radius)
             } else {
                 let (Some(start_angle), Some(end_angle)) =
@@ -409,23 +430,17 @@ pub(crate) fn project_planar_sketches(
     let foot_origin = inputs.foot_origin;
 
     let text_frame_curves = text_frame_curve_records(relations, curves, texts);
-    let mut placements_by_suffix = HashMap::new();
-    for placement in placements {
-        let (Some(scope), Ok(owner)) = (
-            native_stream(&placement.id),
-            u32::try_from(placement.entity_id.suffix()),
-        ) else {
-            continue;
-        };
-        placements_by_suffix.insert((scope, owner), placement);
-    }
+    let placements_by_owner = placements
+        .iter()
+        .filter_map(|placement| Some((placement.owner_key()?, placement)))
+        .collect::<HashMap<_, _>>();
     let spatial_owners = spatial_geometry_owners(points, curves, linear_tolerance);
     let mut sketches = Vec::new();
     for placement in placements {
-        if u32::try_from(placement.entity_id.suffix()).is_ok_and(|owner| {
-            native_stream(&placement.id)
-                .is_some_and(|scope| spatial_owners.contains(&(scope, owner)))
-        }) {
+        if placement
+            .owner_key()
+            .is_some_and(|owner| spatial_owners.contains(&owner))
+        {
             continue;
         }
         let Some(resolved) = placement_frame(
@@ -459,24 +474,11 @@ pub(crate) fn project_planar_sketches(
 
     let sketch_curves = SketchCurveIndex::new(curves);
     let mut entities = Vec::new();
-    // A point id repeats only the `pt_tag` of an earlier point of the same
-    // owner when the point is the center of a fillet arc; the later point
-    // takes the record-index key.
-    let mut seen_point_tags = HashSet::new();
-    for point in points {
-        let Some(owner) = point.owner_reference else {
-            continue;
-        };
-        let Some(scope) = native_stream(&point.id) else {
-            continue;
-        };
-        let repeated_tag = point
-            .persistent_id()
-            .is_some_and(|tag| !seen_point_tags.insert((scope, owner, tag)));
+    for (point, (scope, owner), tag) in owned_points(points) {
         if spatial_owners.contains(&(scope, owner)) {
             continue;
         }
-        let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
+        let Some(placement) = placements_by_owner.get(&(scope, owner)) else {
             continue;
         };
         let sketch = crate::record_ids::neutral_sketch_id(placement);
@@ -486,7 +488,7 @@ pub(crate) fn project_planar_sketches(
         let native_ref = point.id.clone();
         entities.push(
             SketchEntity::new(
-                point.persistent_id().filter(|_| !repeated_tag).map_or_else(
+                tag.map_or_else(
                     || crate::ids::neutral_sketch_record_id(&sketch, point.record_index),
                     |persistent_id| crate::ids::neutral_sketch_point_id(&sketch, persistent_id),
                 ),
@@ -506,7 +508,7 @@ pub(crate) fn project_planar_sketches(
         if spatial_owners.contains(&(scope, owner)) {
             continue;
         }
-        let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
+        let Some(placement) = placements_by_owner.get(&(scope, owner)) else {
             continue;
         };
         let Some(geometry) = planar_curve(curve, linear_tolerance)? else {
@@ -533,7 +535,7 @@ pub(crate) fn project_planar_sketches(
         if spatial_owners.contains(&(scope, text.owner_reference)) {
             continue;
         }
-        let Some(placement) = placements_by_suffix.get(&(scope, text.owner_reference)) else {
+        let Some(placement) = placements_by_owner.get(&(scope, text.owner_reference)) else {
             continue;
         };
         let sketch = crate::record_ids::neutral_sketch_id(placement);
@@ -611,16 +613,10 @@ pub(crate) fn project_spatial_sketch_design(
 ) -> Result<SpatialSketchDesign, cadmpeg_core::CodecError> {
     use cadmpeg_ir::scalar::Length;
 
-    let mut placements_by_suffix = HashMap::new();
-    for placement in placements {
-        let (Some(scope), Ok(owner)) = (
-            native_stream(&placement.id),
-            u32::try_from(placement.entity_id.suffix()),
-        ) else {
-            continue;
-        };
-        placements_by_suffix.insert((scope, owner), placement);
-    }
+    let placements_by_owner = placements
+        .iter()
+        .filter_map(|placement| Some((placement.owner_key()?, placement)))
+        .collect::<HashMap<_, _>>();
     let mut spatial_owners = spatial_geometry_owners(points, curves, search.linear_tolerance);
     for surface in surfaces {
         let (Some(scope), Some(owner)) = (native_stream(&surface.id), surface.owner_reference)
@@ -720,7 +716,7 @@ pub(crate) fn project_spatial_sketch_design(
         if !spatial_owners.contains(&(scope, owner)) {
             continue;
         }
-        let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
+        let Some(placement) = placements_by_owner.get(&(scope, owner)) else {
             continue;
         };
         let segment = spline_segments
@@ -756,9 +752,7 @@ pub(crate) fn project_spatial_sketch_design(
                 let normal = transform_vector(placement, normal.as_raw());
                 let reference_direction = transform_vector(placement, reference_direction.as_raw());
                 let radius = Length::from(*radius);
-                if (end_angle.get() - start_angle.get()).abs()
-                    >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9
-                {
+                if is_full_turn(start_angle.get(), end_angle.get()) {
                     SpatialSketchGeometry::circle(center, normal, reference_direction, radius)
                         .ok_or("circle")
                 } else {
@@ -784,8 +778,7 @@ pub(crate) fn project_spatial_sketch_design(
                     end_parameter,
                 }),
             ) => {
-                let full = (end_parameter.get() - start_parameter.get()).abs()
-                    >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9;
+                let full = is_full_turn(start_parameter.get(), end_parameter.get());
                 SpatialSketchGeometry::ellipse(
                     transform_point(placement, &center.get()),
                     [
@@ -840,17 +833,11 @@ pub(crate) fn project_spatial_sketch_design(
             SpatialSketchEntity::new(entity_id, sketch, geometry).with_native_ref(Some(native_ref)),
         );
     }
-    for point in points {
-        let Some(scope) = native_stream(&point.id) else {
-            continue;
-        };
-        let Some(owner) = point.owner_reference else {
-            continue;
-        };
+    for (point, (scope, owner), tag) in owned_points(points) {
         if !spatial_owners.contains(&(scope, owner)) {
             continue;
         }
-        let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
+        let Some(placement) = placements_by_owner.get(&(scope, owner)) else {
             continue;
         };
         let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
@@ -864,7 +851,7 @@ pub(crate) fn project_spatial_sketch_design(
         let native_ref = point.id.clone();
         entities.push(
             SpatialSketchEntity::new(
-                point.persistent_id().map_or_else(
+                tag.map_or_else(
                     || crate::ids::neutral_spatial_sketch_record_id(&sketch, point.record_index),
                     |persistent_id| {
                         crate::ids::neutral_spatial_sketch_point_id(&sketch, persistent_id)
@@ -884,7 +871,7 @@ pub(crate) fn project_spatial_sketch_design(
         let Some(owner) = surface.owner_reference else {
             continue;
         };
-        let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
+        let Some(placement) = placements_by_owner.get(&(scope, owner)) else {
             continue;
         };
         let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
@@ -1024,18 +1011,9 @@ pub(crate) fn project_spatial_sketch_constraints(
         if !spatial_ids.contains(&id) {
             continue;
         }
-        let Some((key, value)) = (|| {
-            Some((
-                (
-                    native_stream(&placement.id)?,
-                    u32::try_from(placement.entity_id.suffix()).ok()?,
-                ),
-                (id, placement),
-            ))
-        })() else {
-            continue;
-        };
-        sketches.insert(key, value);
+        if let Some(owner) = placement.owner_key() {
+            sketches.insert(owner, (id, placement));
+        }
     }
     let mut record_indices = HashMap::new();
     for (native_ref, record_index) in curves
@@ -1116,40 +1094,14 @@ pub(crate) fn project_spatial_sketch_constraints(
                             surface: surface.id().clone(),
                         }
                     } else {
-                        let (
-                            SpatialSketchGeometry::Point {
-                                position: first_position,
-                            },
-                            SpatialSketchGeometry::Point {
-                                position: second_position,
-                            },
-                        ) = (&first.geometry, &second.geometry)
-                        else {
-                            return None;
-                        };
-                        let scale = 1.0
-                            + first_position
-                                .x
-                                .abs()
-                                .max(first_position.y.abs())
-                                .max(first_position.z.abs())
-                                .max(second_position.x.abs())
-                                .max(second_position.y.abs())
-                                .max(second_position.z.abs());
-                        if (first_position.x - second_position.x).abs()
-                            > scale * EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9
-                            || (first_position.y - second_position.y).abs()
-                                > scale * EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9
-                            || (first_position.z - second_position.z).abs()
-                                > scale * EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9
-                        {
-                            return None;
-                        }
-                        Definition::Coincident {
-                            first: first.id().clone(),
-                            second: second.id().clone(),
-                        }
+                        spatial_relation(sole_kind, first, second, 0.0)?
                     }
+                }
+                SketchConstraintKind::Concentric => {
+                    let [first, second] = semantic_entities.as_slice() else {
+                        return None;
+                    };
+                    spatial_relation(sole_kind, first, second, 0.0)?
                 }
                 SketchConstraintKind::SplineGroup if members.len() >= 2 => {
                     Definition::SplineGroup { entities: members }
@@ -1187,14 +1139,7 @@ pub(crate) fn project_spatial_sketch_constraints(
                         (start.y + end.y) * 0.5,
                         (start.z + end.z) * 0.5,
                     );
-                    let scale = 1.0 + midpoint.x.abs().max(midpoint.y.abs()).max(midpoint.z.abs());
-                    if (position.x - midpoint.x).abs()
-                        > scale * EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9
-                        || (position.y - midpoint.y).abs()
-                            > scale * EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9
-                        || (position.z - midpoint.z).abs()
-                            > scale * EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9
-                    {
+                    if !spatial_points_close(position.get(), midpoint, 0.0) {
                         return None;
                     }
                     Definition::Midpoint {
