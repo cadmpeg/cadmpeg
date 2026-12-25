@@ -54,7 +54,7 @@ pub(crate) fn attach_annotations(
 ) -> Result<
     (
         operation::History,
-        Option<cadmpeg_ir::unknown::part::GivenUpPart>,
+        Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     ),
     CodecError,
 > {

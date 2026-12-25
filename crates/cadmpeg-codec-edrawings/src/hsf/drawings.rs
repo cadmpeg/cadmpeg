@@ -16,7 +16,7 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
@@ -400,6 +400,7 @@ struct Collector<'a, 't, 'c, 'd> {
     non_uniform_transforms: usize,
     baked_view_transforms: usize,
     extra_view_matrices: usize,
+    parallel_view_axes: usize,
     unclassified_viewlinks: usize,
     derivations_assumed: usize,
     assumed_encoding: usize,
@@ -437,6 +438,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
             non_uniform_transforms: 0,
             baked_view_transforms: 0,
             extra_view_matrices: 0,
+            parallel_view_axes: 0,
             unclassified_viewlinks: 0,
             derivations_assumed: 0,
             assumed_encoding: 0,
@@ -597,21 +599,8 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                         continue;
                     };
                     let f = m.map(f64::from);
-                    let x = [f[0], f[3], f[6]];
-                    let z = [f[2], f[5], f[8]];
-                    if let (Some(xv), Some(zv)) = (NonzeroVector::new(x), NonzeroVector::new(z)) {
-                        // Guard against parallel vectors.
-                        let cross = [
-                            x[1] * z[2] - x[2] * z[1],
-                            x[2] * z[0] - x[0] * z[2],
-                            x[0] * z[1] - x[1] * z[0],
-                        ];
-                        if cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2] > 1.0e-18
-                        {
-                            x_direction = Some(xv);
-                            direction = Some(zv);
-                        }
-                    }
+                    x_direction = NonzeroVector::new([f[0], f[3], f[6]]);
+                    direction = NonzeroVector::new([f[2], f[5], f[8]]);
                 }
                 RecordKind::ClipRegion(span) => {
                     // Clip region points are already in sheet coordinates.
@@ -957,21 +946,16 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         if image.data.is_empty() {
             return Ok(None);
         }
-        self.ctx
-            .retain_bytes(u64_from_index(image.data.len()), RETAIN_DRAWING)?;
-        let Some(data) = AssetData::new(image.data.to_vec()) else {
-            return Ok(None);
-        };
         let id = self.alloc_asset();
-        let name = NonBlankString::new(latin1(image.name));
-        let media_type = NonBlankString::new(media);
-        self.assets.push(Asset {
-            id: id.clone(),
-            name,
-            media_type,
-            content: AssetContent::Embedded { data },
-            native_ref: None,
-        });
+        let name = latin1(image.name);
+        self.assets.extend(Asset::embed(
+            self.ctx,
+            RETAIN_DRAWING,
+            id.clone(),
+            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+            Some(media),
+            image.data,
+        )?);
         Ok(Some(id))
     }
 
@@ -1456,7 +1440,7 @@ pub(super) fn emit<'a>(
                 view_names.insert((sheet_idx, view_idx), n.clone());
             }
             let shows = shows_index.for_span(span_3d);
-            let view = View {
+            let mut view = View {
                 derivation: None,
                 shows,
                 scale: scale_opt.and_then(PositiveReal::new),
@@ -1471,6 +1455,10 @@ pub(super) fn emit<'a>(
                 caption: None,
                 curves,
             };
+            if view.has_parallel_axes() {
+                view.x_direction = None;
+                collector.parallel_view_axes += 1;
+            }
             let mut v_drawing = Drawing::new(vid.clone(), DrawingDefinition::View(Box::new(view)));
             v_drawing.name = vname;
             v_drawing.assets = v_out.assets;
@@ -1667,6 +1655,13 @@ pub(super) fn emit<'a>(
             "{} drawing bitmap(s), grid placeholder(s), or per-view texture placeholder(s) have \
              no embedded image data in a supported format",
             collector.missing_bitmaps
+        )));
+    }
+    if collector.parallel_view_axes > 0 {
+        losses.push(EdrawingsLossCode::DrawingsItemDropped.note(format!(
+            "{} drawing view(s) state an x direction parallel to the view direction; the x \
+             direction is absent",
+            collector.parallel_view_axes
         )));
     }
     if collector.dropped_items > 0

@@ -33,7 +33,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
 use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
 use crate::history::literals::{
-    parse_angle_rad, parse_dimension_length_mm, parse_vector3, valid_direction,
+    parse_angle_rad, parse_dimension_display_length, parse_vector3, valid_direction,
 };
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
@@ -519,6 +519,14 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the body form of an extrude");
         output.body = None;
     }
+    if reader.thin() {
+        // The radius of the corners of the wall.
+        if let Some(radius) = reader.named_size("D7", &LENGTH, Length::new) {
+            let name = cadmpeg_ir::codec_name!("sldprt:thin_fillet_radius");
+            native_options.insert(name, NativeOption::Length(radius));
+            reader.out.thin_corners.push(reader.feature.id.clone());
+        }
+    }
     let travel = sketch
         .as_ref()
         .zip(direction.as_ref())
@@ -634,7 +642,7 @@ impl Reader<'_> {
         // An offset of zero starts on the profile plane on either side.
         let zero = self.record.parameters.get(offset.dimension.as_str());
         let zero = zero
-            .and_then(|text| parse_dimension_length_mm(text))
+            .and_then(|text| parse_dimension_display_length(text))
             .is_some_and(|size| size.get() == 0.0);
         let Some(along) = along.or(zero.then_some(true)) else {
             self.unread("the side of the profile plane where an extrude starts");

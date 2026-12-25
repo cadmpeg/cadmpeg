@@ -2440,25 +2440,38 @@ impl<'a> Read<'a> {
         record: u32,
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
-        let stream = native_stream(&scope.id)?;
         let selection = self
             .entity(scope, record)
             .filter(|selection| selection.secondary().is_none())?;
-        let identity = selection.primary_identity;
+        let (entity @ OriginEntity::Plane(_), context) =
+            self.origin_elsewhere(scope, selection.primary_identity, component)?
+        else {
+            return None;
+        };
+        Some(Picked {
+            context: Some(context),
+            ..origin_pick(record, entity)
+        })
+    }
+
+    /// The entity `identity` of the origin of another component in the stream of
+    /// `scope`, with the context of its pick by a feature of `component` or of
+    /// the definition of the scope.
+    pub(super) fn origin_elsewhere(
+        &self,
+        scope: &DesignParameterScope,
+        identity: u64,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<(OriginEntity, PickContext)> {
+        let stream = native_stream(&scope.id)?;
         let (uuid, entity) = self
             .index
             .component_origins
             .get(stream)?
             .iter()
             .find_map(|(uuid, entities)| Some((uuid, *entities.get(&identity)?)))?;
-        let OriginEntity::Plane(_) = entity else {
-            return None;
-        };
         let home = self.component_definition(stream, uuid)?;
-        Some(Picked {
-            context: Some(self.component_context(home, component)?),
-            ..origin_pick(record, entity)
-        })
+        Some((entity, self.component_context(home, component)?))
     }
 
     /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
@@ -3107,38 +3120,23 @@ impl<'a> Read<'a> {
         Some((placement_origin(placement, false), normal))
     }
 
-    /// Discs that hold the curves of the sketch that holds the profile of
-    /// `scope`, each as its centre in model space and its radius. Construction
-    /// curves bound no profile. `None` where the sketch has no curve, or one of
-    /// another kind than a line, a circle, or an ellipse.
-    pub(super) fn profile_sketch_discs(
+    /// The frame of the sketch that holds the profile of `scope`, and its
+    /// curves that are not construction curves, which bound no profile. `None`
+    /// where a curve has no solved form.
+    pub(super) fn profile_curves(
         &self,
         scope: &'a DesignParameterScope,
-    ) -> Option<Vec<(Point3, f64)>> {
+    ) -> Option<(&FrameValue, Vec<&'a PlanarCurve>)> {
         let sketch = crate::record_ids::neutral_sketch_id(self.profile_placement(scope)?);
         let frame = self.sketch_planes.get(&sketch)?.as_ref()?;
-        let mut discs = Vec::new();
-        for entity in self
+        let curves = self
             .planar_entities
             .iter()
             .filter(|entity| entity.sketch == sketch && entity.construction != Some(true))
-        {
-            match entity.definition.solved_curve()? {
-                PlanarCurve::Point(_) => {}
-                PlanarCurve::Line { start, end } => {
-                    discs.extend([start, end].map(|end| (frame.model_point(end.get()), 0.0)));
-                }
-                PlanarCurve::Circle { center, radius }
-                | PlanarCurve::Arc { center, radius, .. }
-                | PlanarCurve::Ellipse {
-                    center,
-                    radii: [radius, _],
-                    ..
-                } => discs.push((frame.model_point(center.get()), radius.get())),
-                _ => return None,
-            }
-        }
-        (!discs.is_empty()).then_some(discs)
+            .map(|entity| entity.definition.solved_curve())
+            .filter(|curve| !matches!(curve, Some(PlanarCurve::Point(_))))
+            .collect::<Option<_>>()?;
+        Some((frame, curves))
     }
 
     /// Whether the component of the profile sketch, or of `scope` where no sketch
@@ -3157,6 +3155,20 @@ impl<'a> Read<'a> {
                 .or_else(|| self.has_one_component(scope).then_some(scope)),
         };
         holder.is_some_and(|holder| holder.product_owner == plane.product_owner)
+    }
+
+    /// Whether the sketch that holds the profile of `scope` is known to belong
+    /// to the component of `scope`: both name the same owner, or an owner is
+    /// not stated in a document of one component.
+    pub(super) fn profile_in_own_component(&self, scope: &'a DesignParameterScope) -> bool {
+        let sketch = self
+            .profile_placement(scope)
+            .and_then(|placement| self.scope(scope, placement.scope_record_index?));
+        let owner = sketch.and_then(|sketch| sketch.product_owner.as_ref());
+        match (owner, scope.product_owner.as_ref()) {
+            (Some(sketch), Some(extrude)) => sketch == extrude,
+            _ => self.has_one_component(scope),
+        }
     }
 
     /// Whether the document of `scope` has one component.

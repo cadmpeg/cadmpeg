@@ -5,12 +5,11 @@
 //! face. The Tip's face index applies to the Body only where both stored shapes
 //! list the same faces in the same order, so the two shapes are compared.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -18,7 +17,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::lists::GuiMaterial;
 use super::plan::{binding_id, provider_identity_key, tip_material_appearance_id, AppearancePlan};
 use super::shape_appearance::material_appearance;
-use super::shape_index::{displayed_shape_topology, GuiLookups};
+use super::shape_index::GuiLookups;
+use super::subelements::{Spread, Subelement, Subelements};
 use super::{property_record_provenance, push_gui_appearance_loss, Graph, GuiSources};
 use crate::brep::location_identity::{LocationIdentity, LocationIdentityError};
 use crate::brep::{Tables, TextShapeKind, TextTShapeGeometry};
@@ -144,8 +144,8 @@ pub(super) fn bind(
         else {
             continue;
         };
-        let faces = displayed_shape_topology(body, &request.lookups.shapes, "Face")?;
-        if faces.is_empty() {
+        let faces = Subelements::of(body, Subelement::Face, request.lookups)?;
+        if faces.len() == 0 {
             continue;
         }
         let mode = provider.value("DisplayModeBody", "App::PropertyEnumeration");
@@ -199,8 +199,8 @@ pub(super) fn bind(
         }
 
         let body_key = provider_identity_key(provider.name);
-        let mut binding_index = 0;
-        for (index, (material, topology_ids)) in materials.iter().zip(&faces).enumerate() {
+        let start = plan.bindings.len();
+        for (index, material) in materials.iter().enumerate() {
             // The Body has its own appearances: its physical material can be
             // another one than that of the Tip.
             let appearance = tip_material_appearance_id(&body_key, index)?;
@@ -210,24 +210,21 @@ pub(super) fn bind(
                 index,
                 material,
             )?);
-            for topology_id in topology_ids.iter().collect::<BTreeSet<_>>() {
-                let Some(position) = request.lookups.topology.faces.position(topology_id) else {
-                    continue;
-                };
-                plan.bindings.push(AppearanceBinding {
-                    source_entity_id: Some(tip.to_owned()),
-                    ..AppearanceBinding::new(
-                        binding_id(format_args!(
-                            "fcstd:appearance:binding#tip-material:{body_key}:{binding_index}"
-                        ))?,
-                        AppearanceTarget::Face(ir.geometry.faces[position].id.clone()),
-                        appearance.clone(),
-                    )
-                });
-                binding_index += 1;
-            }
+            faces.bind(
+                ir,
+                plan,
+                faces.at(Spread::Each, index),
+                &appearance,
+                tip,
+                |plan, _| {
+                    binding_id(format_args!(
+                        "fcstd:appearance:binding#tip-material:{body_key}:{}",
+                        plan.bindings.len() - start
+                    ))
+                },
+            )?;
         }
-        if binding_index > 0 {
+        if plan.bindings.len() > start {
             push_gui_appearance_loss(
                 losses,
                 FreecadLossCode::AppearanceTipFaceColorsAssumed,

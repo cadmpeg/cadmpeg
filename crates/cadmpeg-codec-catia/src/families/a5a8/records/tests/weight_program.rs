@@ -38,7 +38,7 @@ fn rational_rows_combine_partial_mirrors_leading_repeats_and_row_copies() {
             1.2, 0.6, 0.95, 1.05, 1.4, 1.2, 0.8,
         ]
     );
-    assert!(!inferred);
+    assert!(inferred);
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn surface_with_six_weight_columns(program: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn exact_weight_programs_emit_without_inferred_assumption() {
+fn only_a_row_control_without_a_stated_meaning_charges_the_assumption() {
     let mut literal = vec![0x00];
     literal.extend([1.0, 0.8, 0.6, 0.9, 1.2, 1.0].into_iter().flat_map(le_f64));
     literal.push(0x02);
@@ -155,7 +155,7 @@ fn exact_weight_programs_emit_without_inferred_assumption() {
     let mut repeated = vec![0x05, 0x00, 0x00, 0x05, 0x00];
     repeated.extend(le_f64(1.0));
     repeated.push(0x02);
-    for program in [literal, partial, repeated] {
+    for (program, assumed) in [(literal, false), (partial, true), (repeated, true)] {
         let bytes = surface_with_six_weight_columns(&program);
         let mut refusal = crate::nurbs::LaneRefusals::new();
         let surfaces = super::super::a5_surfaces(&bytes, &mut refusal).expect("surface decode");
@@ -167,7 +167,19 @@ fn exact_weight_programs_emit_without_inferred_assumption() {
             ),
             (2, 6)
         );
-        assert!(refusal.take_notes().is_empty());
+        let codes = refusal
+            .take_notes()
+            .into_iter()
+            .map(|note| note.code)
+            .collect::<Vec<_>>();
+        let assumption = crate::loss::CatiaLossCode::GeometrySurfaceWeightsInferred.kind();
+        assert_eq!(
+            codes,
+            assumed
+                .then_some(assumption)
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
     }
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Offset curve entity projection.
 
-use super::curve_conversion::arc_range;
+use super::curve_conversion::{angularly_equal, arc_range};
 use super::geometry::{
     admit, declared_unit_vector, entry_transform, source_object, WireProjectionOutcome,
 };
@@ -173,7 +173,10 @@ fn source_parameter_map(
             let center = [record.number(2)?, record.number(3)?];
             let start = [record.number(4)?, record.number(5)?];
             let end = [record.number(6)?, record.number(7)?];
-            arc_range([start, end].map(|point| (point[1] - center[1]).atan2(point[0] - center[0])))?
+            let [start, end] =
+                [start, end].map(|point| (point[1] - center[1]).atan2(point[0] - center[0]));
+            let complete = angularly_equal(neutral[1] - neutral[0], std::f64::consts::TAU);
+            arc_range([start, if complete { start } else { end }])?
         }
         (110, 0) => [0.0, 1.0],
         (130, 0) => [record.number(13)?, record.number(14)?],
@@ -439,27 +442,21 @@ pub(super) fn project(
         let mut offset_source_id = source_id.clone();
         let mut offset_source_geometry = Cow::Borrowed(source_geometry);
         if entry.transform != 0 {
-            let transform = match entry_transform(
-                entry,
-                &entries,
-                &records,
-                factor,
-                global.real_precision(),
-                ctx,
-            ) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+            let transform =
+                match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                    Ok(transform) => transform,
+                    Err(error) => {
+                        let message = error.non_resource()?;
+                        super::push_geometry_loss_needing(
+                            &mut losses,
+                            entry,
+                            message.needs(),
+                            message.cause(),
+                            format_args!("{message}"),
+                        );
+                        continue;
+                    }
+                };
             let Some(placed_source_geometry) = placed_offset_source(source_geometry, transform)
             else {
                 super::push_geometry_loss(

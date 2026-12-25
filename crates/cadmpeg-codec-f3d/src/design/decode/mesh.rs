@@ -64,7 +64,7 @@ use cadmpeg_ir::tessellation::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(super) const PARAMESH_MODULE: &str = "ParaMesh";
 const COMMON_DATA_MODULE: &str = "CommonData";
@@ -640,10 +640,9 @@ fn nested_record_identity(
     let class_tag = indexed_class_tag(record, at)?;
     (View::u32_le_at(record, at.checked_add(indexed_header::RECORD_INDEX)?) == Some(record_index))
         .then_some(())?;
-    let tag = class_tag.as_str().parse::<u32>().ok()?;
-    let ordinal = usize::try_from(tag.checked_sub(256)?).ok()?;
+    let (_, design_type) = meta.tagged_type(class_tag.as_str())?;
     validate_design_type(
-        meta.types.get(ordinal)?,
+        design_type,
         expected_type_guid,
         expected_base_type_guid,
         expected_version,
@@ -1742,6 +1741,21 @@ fn parse_mesh_texture_filename_record(
     Ok((identity, filename))
 }
 
+/// The name and the asset of the texture file `stored_name` that the archive
+/// does not hold. The folders of a stored path can name a person, so the name
+/// is the file name alone, and the asset tells two paths apart by a digest.
+fn external_texture(
+    source_entry_name: &str,
+    stored_name: &str,
+) -> (String, cadmpeg_ir::assets::AssetId) {
+    let name = crate::xref::file_name(stored_name)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("unnamed texture");
+    let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(stored_name.as_bytes());
+    let asset = crate::ids::neutral_asset_id(&format!("{source_entry_name}/{}", digest.as_str()));
+    (name.to_owned(), asset)
+}
+
 fn unique_record_map<T>(
     records: Vec<T>,
     record_index: impl Fn(&T) -> u32,
@@ -2378,10 +2392,10 @@ fn parse_mesh_design_records<F>(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
     source_entry_name: &str,
-    asset_for_filename: &mut F,
+    entry_for_filename: &mut F,
 ) -> Result<Vec<DesignMeshFeature>, CodecError>
 where
-    F: FnMut(&str) -> Result<(String, cadmpeg_ir::assets::AssetId), CodecError>,
+    F: FnMut(&str) -> Result<Option<String>, CodecError>,
 {
     let records = IndexedRecordOffsets::build(bytes);
     let primary_frames = design_primary_frames(bytes, meta)?;
@@ -2392,7 +2406,7 @@ where
         source_entry_name,
         &records,
         &primary_frames,
-        asset_for_filename,
+        entry_for_filename,
     )
     .map(|graph| graph.features)
 }
@@ -2404,10 +2418,10 @@ fn parse_mesh_design_records_with_frames<F>(
     source_entry_name: &str,
     records: &IndexedRecordOffsets,
     primary_frames: &[DesignPrimaryFrame<'_>],
-    asset_for_filename: &mut F,
+    entry_for_filename: &mut F,
 ) -> Result<MeshGraph, CodecError>
 where
-    F: FnMut(&str) -> Result<(String, cadmpeg_ir::assets::AssetId), CodecError>,
+    F: FnMut(&str) -> Result<Option<String>, CodecError>,
 {
     let stream = crate::ids::native_scope(source_entry_name);
     let collection_frames = typed_primary_frames_from(
@@ -2624,6 +2638,7 @@ where
     let mut features = Vec::new();
     let mut failures = Vec::new();
     let mut losses = Vec::new();
+    let mut unresolved_textures = BTreeSet::new();
     for collection in collections {
         let collection_index = collection.collection.record().record_index();
         let joined = (|| {
@@ -2710,6 +2725,7 @@ where
 
             let mut filename_entries = mesh_filename_entries(&texture_table.filenames);
             let mut textures = Vec::new();
+            let mut external_files = Vec::new();
             for flag in &texture_table.flags {
                 let filename_entry = filename_entries
                     .remove(&flag.resource_guid.as_str().to_ascii_uppercase())
@@ -2722,9 +2738,16 @@ where
                     .ok_or_else(|| {
                         stream_error("each texture filename reference targets a filename record")
                     })?;
-                let (filename_record, filename) =
+                let (filename_record, stored_name) =
                     parse_mesh_texture_filename_record(bytes, filename_frame)?;
-                let (archive_entry_name, asset) = asset_for_filename(&filename)?;
+                let archive_entry_name = entry_for_filename(&stored_name)?;
+                let (filename, asset) = if let Some(entry) = &archive_entry_name {
+                    (stored_name, crate::ids::neutral_asset_id(entry))
+                } else {
+                    let external = external_texture(source_entry_name, &stored_name);
+                    external_files.push(stored_name);
+                    external
+                };
                 textures.push(DesignMeshTextureResource {
                     ordinal: flag.ordinal,
                     resource_guid: flag.resource_guid.clone(),
@@ -2732,7 +2755,7 @@ where
                     filename_ordinal: filename_entry.ordinal,
                     file: crate::records::mesh::DesignMeshTextureFile::new(
                         filename_record,
-                        &filename,
+                        filename,
                         archive_entry_name,
                     )
                     .map_err(|message| malformed_mesh_graph(&stream, &message))?,
@@ -2864,10 +2887,13 @@ where
             )
             .map_err(|message| malformed_mesh_graph(&stream, &message))?;
             feature.operation_bodies = operation_bodies;
-            Ok(feature)
+            Ok((feature, external_files))
         })();
         match joined {
-            Ok(feature) => features.push(feature),
+            Ok((feature, external_files)) => {
+                features.push(feature);
+                unresolved_textures.extend(external_files);
+            }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => failures.push((collection_index, error)),
         }
@@ -2880,6 +2906,16 @@ where
             .unwrap_or_else(|| {
                 malformed_mesh_graph(&stream, "a mesh collection joins its bodies")
             }));
+    }
+    if !unresolved_textures.is_empty() {
+        let known = || unresolved_textures.iter().map(String::as_str);
+        let names = known()
+            .map(|path| crate::xref::message_name(path, known()))
+            .collect::<Vec<_>>();
+        losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
+            "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
+            names.join(", ")
+        )));
     }
     let collections_joined = !unread_collection && failures.is_empty();
     for (collection_index, error) in failures {
@@ -2921,7 +2957,10 @@ fn decode_mesh_design_records(
             complete = false;
             continue;
         };
-        let mut asset_for_filename = |filename: &str| mesh_image_asset(scan, filename);
+        let mut entry_for_filename = |filename: &str| {
+            Ok(crate::design::decode::image::image_entry(scan, filename)?
+                .map(|(entry, _)| entry.to_owned()))
+        };
         let records = scan.design_record_offsets(&entry.name)?;
         let primary_frames = scan_design_primary_frames(scan, &entry.name, &meta)?;
         let graph = parse_mesh_design_records_with_frames(
@@ -2931,30 +2970,11 @@ fn decode_mesh_design_records(
             &entry.name,
             &records,
             &primary_frames,
-            &mut asset_for_filename,
+            &mut entry_for_filename,
         )?;
         out.push(graph);
     }
     Ok((out, complete && saw_stream))
-}
-
-fn mesh_image_asset(
-    scan: &ContainerScan,
-    filename: &str,
-) -> Result<(String, cadmpeg_ir::assets::AssetId), CodecError> {
-    let mut matches = scan.entries.iter().filter(|candidate| {
-        scan.is_design_asset_entry(candidate, ContainerRole::Image)
-            && candidate.name.rsplit('/').next() == Some(filename)
-    });
-    let (Some(asset), None) = (matches.next(), matches.next()) else {
-        return Err(crate::design::text::malformed_design(format_args!(
-            "F3D Design mesh texture `{filename}` does not resolve to one embedded image"
-        )));
-    };
-    Ok((
-        asset.name.clone(),
-        crate::ids::neutral_asset_id(&asset.name),
-    ))
 }
 
 pub(crate) fn mesh_wrapper_tail_losses(
@@ -3056,7 +3076,7 @@ pub(crate) fn mesh_component_flag_losses(
             .filter(|stream| stream.component_flag)
             .map(|stream| {
                 crate::loss::F3dLossCode::MeshComponentFlagUninterpreted.note(format!(
-                    "mesh body {} stream {} reads the payload of a component flagged Z: true as unflagged f32 components; the native record retains the flag",
+                    "mesh body {} stream {} reads a payload flagged Z: true as unflagged f32 components; the native record retains the flag",
                     body.placement.record().record_index(), stream.name
                 ))
             })
@@ -3294,7 +3314,6 @@ pub(crate) fn decode_mesh_bodies(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::zip_fixture::manifest_archive;
     use cadmpeg_core::decode::u64_from_index;
     use cadmpeg_core::serde_erase::json;
 
@@ -3373,10 +3392,10 @@ mod tests {
         bytes: &[u8],
         meta: &crate::metastream::MetaStream,
         source_entry_name: &str,
-        asset_for_filename: &mut F,
+        entry_for_filename: &mut F,
     ) -> Result<Vec<crate::records::mesh::DesignMeshFeature>, CodecError>
     where
-        F: FnMut(&str) -> Result<(String, cadmpeg_ir::assets::AssetId), CodecError>,
+        F: FnMut(&str) -> Result<Option<String>, CodecError>,
     {
         crate::test_support::with_decode_context(|ctx| {
             super::parse_mesh_design_records(
@@ -3384,7 +3403,7 @@ mod tests {
                 bytes,
                 meta,
                 source_entry_name,
-                asset_for_filename,
+                entry_for_filename,
             )
         })
     }
@@ -3767,9 +3786,7 @@ mod tests {
         }
     }
 
-    fn no_texture_asset(
-        _filename: &str,
-    ) -> Result<(String, cadmpeg_ir::assets::AssetId), CodecError> {
+    fn no_texture_asset(_filename: &str) -> Result<Option<String>, CodecError> {
         panic!("empty texture table must not resolve an asset")
     }
 
@@ -4505,7 +4522,30 @@ mod tests {
         assert_eq!(body_wire["body_words"]["flagged_word"], 0x1122_3344_u32);
         assert_eq!(body_wire["body_words"]["body_word"], 0x5566_7788_u32);
         assert_eq!(body_wire["body_words_offset"], start + 21);
-        assert_eq!(super::mesh_word_losses(&features).count(), 2);
+        let collection = feature.collection().record().record_index();
+        let losses = super::mesh_word_losses(&features).collect::<Vec<_>>();
+        let [body_loss, collection_loss] = losses.as_slice() else {
+            panic!("one loss per record: {losses:?}")
+        };
+        for (loss, code, record) in [
+            (
+                body_loss,
+                crate::loss::F3dLossCode::MeshBodyWordsNative,
+                104,
+            ),
+            (
+                collection_loss,
+                crate::loss::F3dLossCode::MeshCollectionWordsNative,
+                collection,
+            ),
+        ] {
+            assert_eq!(loss.code, code.kind());
+            assert!(
+                loss.message.contains(&format!(" {record} ")),
+                "{}",
+                loss.message
+            );
+        }
         assert_eq!(
             body_wire["transform_offsets"],
             cadmpeg_core::json!([start + 46, start + 175])
@@ -4731,10 +4771,7 @@ mod tests {
     #[test]
     fn mesh_texture_maps_join_by_guid_independently_of_map_order() {
         let graph = synthetic_mesh_graph(true);
-        let mut asset = |filename: &str| {
-            let entry = format!("Synthetic/Textures/{filename}");
-            Ok((entry.clone(), crate::ids::neutral_asset_id(&entry)))
-        };
+        let mut asset = |filename: &str| Ok(Some(format!("Synthetic/Textures/{filename}")));
         let design = parse_mesh_design_records(
             &graph.bytes,
             &graph.meta,
@@ -4750,18 +4787,6 @@ mod tests {
         assert_eq!(textures[1].flags, 258);
         assert_eq!(textures[1].file.filename(), "mesh-b.jpg");
         assert_eq!(textures[1].filename_ordinal, 0);
-    }
-
-    #[test]
-    fn mesh_image_asset_resolves_entry_and_identifier() {
-        const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/mark.png";
-        let archive = manifest_archive(&[(ENTRY, b"PNG")]);
-        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-            let expected = crate::ids::neutral_asset_id(ENTRY);
-            let admitted = super::mesh_image_asset(scan, "mark.png").unwrap();
-            assert_eq!(admitted.0, ENTRY);
-            assert_eq!(admitted.1, expected);
-        });
     }
 
     #[test]
@@ -4796,10 +4821,7 @@ mod tests {
             second_reference,
             first.filename_record_index,
         );
-        let mut asset = |filename: &str| {
-            let entry = format!("Synthetic/Textures/{filename}");
-            Ok((entry.clone(), crate::ids::neutral_asset_id(&entry)))
-        };
+        let mut asset = |filename: &str| Ok(Some(format!("Synthetic/Textures/{filename}")));
 
         let design = parse_mesh_design_records(
             &graph.bytes,

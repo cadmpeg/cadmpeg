@@ -9,7 +9,7 @@ use cadmpeg_ir::topology::Sense;
 use cadmpeg_core::decode::WorkBudget;
 
 use super::leading_references;
-use crate::families::object_frames::ObjectFrame;
+use crate::families::object_frames::{insert_frame, ObjectFrame};
 
 /// References that the body groups of a stream of any size can read.
 const GROUP_READS_FLOOR: usize = 1 << 12;
@@ -74,21 +74,9 @@ pub(super) fn body_groups(
             excluded: 0,
         };
     }
-    let mut by_id = HashMap::<u32, Option<&ObjectFrame>>::new();
+    let mut by_id = HashMap::new();
     for frame in frames {
-        match by_id.get_mut(&frame.object_id) {
-            Some(slot) => {
-                if slot
-                    .as_ref()
-                    .is_some_and(|existing| !super::same_object_frame(stream, existing, frame))
-                {
-                    *slot = None;
-                }
-            }
-            None => {
-                by_id.insert(frame.object_id, Some(frame));
-            }
-        }
+        insert_frame(&mut by_id, stream, *frame);
     }
     let mut named = HashSet::new();
     let (shown_groups, other_groups): (Vec<_>, Vec<_>) = groups(frames)
@@ -145,7 +133,7 @@ pub(super) fn body_groups(
 
 fn members<'a>(
     stream: &[u8],
-    by_id: &HashMap<u32, Option<&'a ObjectFrame>>,
+    by_id: &'a HashMap<u32, Option<ObjectFrame>>,
     datum_faces: &HashSet<u32>,
     group: &'a ObjectFrame,
     reads: &WorkBudget,
@@ -191,7 +179,7 @@ fn members<'a>(
                     if matches!(member.family, 0xb5 | 0xa8)
                         && matches!(member.class, 0x60 | 0x61 | 0x65) =>
                 {
-                    open.push(*member);
+                    open.push(member);
                 }
                 Some(Some(_)) => {}
                 Some(None) | None => members.complete = false,
