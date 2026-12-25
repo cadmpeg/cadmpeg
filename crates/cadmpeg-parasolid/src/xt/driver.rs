@@ -782,13 +782,14 @@ fn decode_parsed<'a>(
                 .as_ref()
                 .is_some_and(|selected| !selected.streams.contains(&si))
             {
-                retain_unselected_stream(
+                retain_stream(
                     &mut state,
                     host,
                     projection,
                     &container_scope,
                     (si, ordinal),
                     stream,
+                    Vec::new(),
                 )?;
                 continue;
             }
@@ -936,14 +937,16 @@ fn plan_budgets<'c>(
     }
 }
 
-/// Retain a stream the host selection leaves out as one unknown record.
-fn retain_unselected_stream(
+/// Retain a whole stream verbatim as one unknown record that links the
+/// entities it emitted.
+fn retain_stream(
     state: &mut DecodeState,
     host: &XtHost<'_>,
     projection: &dyn EmittedProjectionHost,
     container_scope: &XtIdScope,
     (si, ordinal): (usize, usize),
     stream: &XtStream<'_>,
+    links: Vec<String>,
 ) -> Result<(), CodecError> {
     let DecodeState {
         annotations,
@@ -953,7 +956,7 @@ fn retain_unselected_stream(
         ..
     } = state;
     let unknown_index = unknowns.len();
-    let unknown = unknown_stream_record(
+    let mut unknown = unknown_stream_record(
         container_scope,
         host.profiles.identity.kind(XtIdentityKind::RetainedStream),
         ordinal,
@@ -961,6 +964,7 @@ fn retain_unselected_stream(
         stream.bytes,
         None,
     )?;
+    *unknown.links_mut() = links;
     let record_provenance = state.record_provenance;
     if record_provenance {
         annotations.note(
@@ -1143,7 +1147,25 @@ fn decode_stream(
     if let Some(primary) = parsed.primary(pass.si) {
         collect_blend_boundaries(state, pass, &carriers, primary)?;
     }
-    retain_stream_record(state, pass, first_surface, first_curve)?;
+    let geometry = &state.ir.geometry;
+    let links = geometry.surfaces[first_surface..]
+        .iter()
+        .map(|surface| surface.id.as_str().to_owned())
+        .chain(
+            geometry.curves[first_curve..]
+                .iter()
+                .map(|curve| curve.id.as_str().to_owned()),
+        )
+        .collect();
+    retain_stream(
+        state,
+        pass.host,
+        pass.projection,
+        pass.container_scope,
+        (pass.si, pass.ordinal),
+        pass.stream,
+        links,
+    )?;
     // A lane the stream's later passes completed copies to a
     // parameterization-equivalent side.
     complete_parameterization_equivalent_support_uv(&mut state.ir)?;
@@ -3358,72 +3380,6 @@ fn complete_stream_lanes(
     Ok(())
 }
 
-/// Retain the whole stream verbatim as one unknown record that links the
-/// surfaces and curves the stream emitted.
-fn retain_stream_record(
-    state: &mut DecodeState,
-    pass: &StreamPass<'_, '_>,
-    first_surface: usize,
-    first_curve: usize,
-) -> Result<(), CodecError> {
-    let DecodeState {
-        ir,
-        annotations,
-        unknowns,
-        stream_unknowns,
-        untyped,
-        ..
-    } = state;
-    let si = pass.si;
-    let ordinal = pass.ordinal;
-    let host = pass.host;
-    let projection = pass.projection;
-    let container_scope = pass.container_scope;
-    let stream = pass.stream;
-    // Preserve the whole inflated stream verbatim so nothing is dropped.
-    let unknown_index = unknowns.len();
-    let mut unknown = unknown_stream_record(
-        container_scope,
-        host.profiles.identity.kind(XtIdentityKind::RetainedStream),
-        ordinal,
-        stream.origin.offset,
-        stream.bytes,
-        None,
-    )?;
-    for surface in &ir.geometry.surfaces[first_surface..] {
-        unknown.links_mut().push(surface.id.as_str().to_owned());
-    }
-    for curve in &ir.geometry.curves[first_curve..] {
-        unknown.links_mut().push(curve.id.as_str().to_owned());
-    }
-    let record_provenance = state.record_provenance;
-    if record_provenance {
-        annotations.note(
-            unknown.id(),
-            &host.container_stream,
-            cadmpeg_core::decode::u64_from_index(stream.origin.offset),
-            Some(stream.kind.label()),
-        );
-    }
-    write_exactness(
-        annotations,
-        projection,
-        XtProjectionSite::RetainedStream,
-        unknown.id(),
-    );
-    untyped.push((
-        unknown.id().clone(),
-        host.hooks
-            .retained_stream_classes()
-            .iter()
-            .copied()
-            .collect(),
-    ));
-    unknowns.push(unknown);
-    stream_unknowns.push((si, unknown_index));
-    Ok(())
-}
-
 /// Complete the intersection lanes across the accumulated model, each source
 /// under the tolerances of its own stream.
 fn complete_model_lanes(
@@ -3597,12 +3553,12 @@ fn finish_decode(
         .map_err(CodecError::from)?;
     }
     let transfer_facts = transfer_stream_extras(
+        ctx,
         &mut ir,
         &mut annotations,
         parsed,
         &completion_streams,
-        host.profiles,
-        host.profile,
+        host,
     )?;
 
     ir.source = Some(host.hooks.source_meta(parsed)?);
@@ -3847,13 +3803,19 @@ pub(crate) fn part_streams(
 /// Returns [`CodecError`] when an identity cannot be minted or a wire shell is
 /// refused.
 fn transfer_stream_extras(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     parsed: &ParsedStreams<'_>,
     streams: &[(usize, usize, StreamHandle)],
-    profiles: XtProfiles<'_>,
-    layout: &dyn FixedLayout,
+    host: &XtHost<'_>,
 ) -> Result<Vec<XtLoss>, CodecError> {
+    let (profiles, layout) = (host.profiles, host.profile);
+    let fallback_projection = ParasolidProjectionPolicy::new(profiles);
+    let projection: &dyn EmittedProjectionHost = match host.hooks.projection() {
+        Some(projection) => projection,
+        None => &fallback_projection,
+    };
     let mut wires = Vec::new();
     let mut local_curves = Vec::new();
     for (si, ordinal, source_stream) in streams {
@@ -3862,7 +3824,7 @@ fn transfer_stream_extras(
             .map(extras_from_records)
             .unwrap_or_default();
         attach_faceless_solid_regions(ir, profiles, *ordinal, &extras.faceless_solid_regions)?;
-        if let Some(wire) = stream_wire(parsed, *si, *ordinal, &extras, profiles, layout)? {
+        if let Some(wire) = stream_wire(ctx, parsed, *si, *ordinal, &extras, profiles, layout)? {
             wires.push((source_stream.clone(), wire));
         }
         if !extras.coedge_curves.is_empty() {
@@ -3871,7 +3833,7 @@ fn transfer_stream_extras(
             )?);
         }
     }
-    let mut facts = attach_wire_topology(ir, annotations, profiles, &wires)?;
+    let mut facts = attach_wire_topology(ir, annotations, (profiles, projection), &wires)?;
     facts.extend(attach_coedge_curves(ir, profiles, local_curves)?);
     Ok(facts)
 }

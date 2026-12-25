@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression, ParameterTable};
 use cadmpeg_ir::codec::write::{
     dependency_cycle_broken, edit_dropped, fit_dropped, parameter_flattened, parameter_renamed,
@@ -63,7 +64,7 @@ const NATIVE_PARAMETER_COLLECTION: u32 = 19;
 const OWNED_STEM: &str = "d";
 
 /// The parameters written as Fusion user parameters, and the losses taken.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(in crate::writer::generate) struct ParameterPlan {
     written: Vec<PlannedParameter>,
     /// The parameters taken out of the user parameters by the feature that
@@ -71,6 +72,8 @@ pub(in crate::writer::generate) struct ParameterPlan {
     claimed: Vec<PlannedParameter>,
     /// The names of the new parameters written features own.
     owned: Vec<String>,
+    /// The names of all of these parameters.
+    names: TakenNames,
     /// The driven parameters, which only the dimension that binds them can
     /// write.
     driven: Vec<DrivenParameter>,
@@ -287,7 +290,7 @@ impl NativeParameters {
 struct Held {
     names: BTreeMap<ParameterId, String>,
     values: BTreeMap<ParameterId, Value>,
-    taken: BTreeSet<String>,
+    taken: TakenNames,
 }
 
 /// The quantity a Fusion user parameter holds.
@@ -685,13 +688,18 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
             integers.join(", ")
         )));
     }
-    ParameterPlan {
+    let mut plan = ParameterPlan {
         written,
-        claimed: Vec::new(),
-        owned: Vec::new(),
         driven,
         losses,
+        ..ParameterPlan::default()
+    };
+    let mut taken = TakenNames::default();
+    for name in plan.names() {
+        taken.take(name);
     }
+    plan.names = taken;
+    plan
 }
 
 /// The native parameter records with what their design parameters state, and
@@ -710,16 +718,9 @@ pub(in crate::writer::generate) fn native_or_neutral(
 ) -> Result<ParameterSource, Failure> {
     let root = target.root_scope();
     let planned = |held: &Held| {
-        root.map_or_else(
-            || ParameterPlan {
-                written: Vec::new(),
-                claimed: Vec::new(),
-                owned: Vec::new(),
-                driven: Vec::new(),
-                losses: Vec::new(),
-            },
-            |scope| plan_beside(target, &scope.definition, held),
-        )
+        root.map_or_else(ParameterPlan::default, |scope| {
+            plan_beside(target, &scope.definition, held)
+        })
     };
     let parameters = target
         .design
@@ -779,7 +780,7 @@ pub(in crate::writer::generate) fn native_or_neutral(
             .get(record.id.as_str())
             .and_then(|parameter| parameter.name.as_ref());
         if stated.is_none_or(|name| name.as_str() == record.name()) {
-            held.taken.insert(record.name().to_owned());
+            held.taken.take(record.name());
         }
     }
     let mut renamed = Vec::new();
@@ -789,7 +790,7 @@ pub(in crate::writer::generate) fn native_or_neutral(
         };
         let name = match &parameter.name {
             Some(name) if name.as_str() != record.name() => {
-                let name = unique_name(legal_name(name.as_str()), &mut held.taken);
+                let name = held.taken.unique(&legal_name(name.as_str()), "_", 2);
                 edits.names.insert(record.id.clone(), name.clone());
                 name
             }
@@ -1391,11 +1392,7 @@ impl ParameterPlan {
         names_parameter: bool,
     ) -> OwnedParameter {
         let base = format!("{OWNED_STEM}{ordinal}");
-        let taken = self.names().map(str::to_owned).collect::<BTreeSet<_>>();
-        let name = std::iter::once(base.clone())
-            .chain((2..=taken.len() + 2).map(|suffix| format!("{base}_{suffix}")))
-            .find(|name| !taken.contains(name))
-            .unwrap_or(base);
+        let name = self.names.unique(&base, "_", 2);
         self.owned.push(name.clone());
         OwnedParameter {
             source: None,
@@ -1522,35 +1519,31 @@ fn owner_key(parameter: &DesignParameter) -> Option<&str> {
 struct Names(Vec<String>);
 
 impl Names {
-    fn new(candidates: &[(&DesignParameter, Form)], mut taken: BTreeSet<String>) -> Self {
-        let names = candidates
+    fn new(candidates: &[(&DesignParameter, Form)], mut taken: TakenNames) -> Self {
+        let bases = candidates
             .iter()
             .enumerate()
             .map(|(position, (parameter, _))| {
-                let base = parameter.name.as_ref().map_or_else(
+                parameter.name.as_ref().map_or_else(
                     || format!("p{}", position + 1),
                     |name| legal_name(name.as_str()),
-                );
-                unique_name(base, &mut taken)
+                )
             })
-            .collect();
-        Self(names)
+            .collect::<Vec<_>>();
+        for base in &bases {
+            taken.keep(base);
+        }
+        Self(
+            bases
+                .iter()
+                .map(|base| taken.unique(base, "_", 2))
+                .collect(),
+        )
     }
 
     fn of(&self, position: usize) -> &str {
         &self.0[position]
     }
-}
-
-/// `base`, or `base` with the first numeric suffix that `taken` does not
-/// hold, which it then holds.
-fn unique_name(base: String, taken: &mut BTreeSet<String>) -> String {
-    let name = std::iter::once(base.clone())
-        .chain((2..=taken.len() + 2).map(|suffix| format!("{base}_{suffix}")))
-        .find(|name| !taken.contains(name))
-        .unwrap_or(base);
-    taken.insert(name.clone());
-    name
 }
 
 /// `name` as a Fusion identifier: ASCII letters, digits and `_`, not

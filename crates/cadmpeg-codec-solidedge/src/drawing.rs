@@ -438,29 +438,6 @@ fn table_orientation(body: &[u8]) -> Option<(NonzeroVector<3>, NonzeroVector<3>)
     Some((NonzeroVector::new(direction)?, NonzeroVector::new(x)?))
 }
 
-fn table_orientation_matches(body: &[u8], view: &DrawingView) -> bool {
-    use crate::layout::drawing_curve_table as ct;
-    [
-        (
-            &view.direction,
-            [ct::DIRECTION_X, ct::DIRECTION_Y, ct::DIRECTION_Z],
-        ),
-        (
-            &view.x_direction,
-            [ct::X_DIRECTION_X, ct::X_DIRECTION_Y, ct::X_DIRECTION_Z],
-        ),
-    ]
-    .into_iter()
-    .all(|(vector, offsets)| {
-        vector.as_ref().is_none_or(|vector| {
-            offsets
-                .into_iter()
-                .zip(vector.as_raw())
-                .all(|(at, expected)| View::f64_le_at(body, at) == Some(*expected))
-        })
-    })
-}
-
 fn views(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -534,26 +511,19 @@ fn views(
                     view.direction = Some(direction);
                     view.x_direction = Some(x_direction);
                 }
-                if table_orientation_matches(body, &view) {
-                    let table = curve_table(body, losses);
-                    view.curves = table.curves;
-                    if stated.is_some() {
-                        for (edge, indices) in table.edges {
-                            curve_indices.insert((object.id, edge), indices);
-                        }
+                let table = curve_table(body, losses);
+                view.curves = table.curves;
+                if stated.is_some() {
+                    for (edge, indices) in table.edges {
+                        curve_indices.insert((object.id, edge), indices);
                     }
-                    if stated.is_none() {
-                        losses.push(Loss::DrawingCurveOwnerAssumed.note("equal document counts pair the i-th ViewTable with the i-th drawing view in object-index order"));
-                    } else if related.is_none() {
-                        losses
-                            .push(Loss::DrawingCurveAssumed.note(
-                                "class-qualified direct reference selects curve table owner",
-                            ));
-                    }
-                } else {
+                }
+                if stated.is_none() {
+                    losses.push(Loss::DrawingCurveOwnerAssumed.note("equal document counts pair the i-th ViewTable with the i-th drawing view in object-index order"));
+                } else if related.is_none() {
                     losses.push(
-                        Loss::DrawingCurveOwnerUnread
-                            .note("curve table orientation differs from view orientation"),
+                        Loss::DrawingCurveAssumed
+                            .note("class-qualified direct reference selects curve table owner"),
                     );
                 }
             }

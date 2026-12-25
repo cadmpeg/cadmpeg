@@ -16,6 +16,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::presentation::carriers::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
@@ -27,6 +28,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
@@ -650,38 +652,32 @@ pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) 
     distance == 0.0 || distance < minimum_resolution
 }
 
+/// The plane that holds the control points within `tolerance`. The first turn
+/// of the control points about the first one runs counterclockwise around its
+/// normal. The area of the polygon does not serve: that of an S-shaped polygon
+/// can be zero.
 pub(crate) fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPointPlane {
-    let Some(origin) = points.first().copied() else {
+    let Some(plane) = PointPlane::through(points)
+        .filter(|plane| plane.reach > tolerance && plane.width > tolerance)
+    else {
         return ControlPointPlane::NoUniquePlane;
     };
-    let Some((first_direction, first_length)) = points.iter().skip(1).find_map(|point| {
-        let direction = point.vector_from(origin);
-        let length = direction.norm();
-        (length.is_finite() && length > tolerance).then_some((direction, length))
-    }) else {
-        return ControlPointPlane::NoUniquePlane;
-    };
-    let Some(normal) = points.iter().skip(1).find_map(|point| {
-        let candidate = first_direction.cross(point.vector_from(origin));
-        let length = candidate.norm();
-        (length.is_finite() && length > tolerance * first_length).then_some(candidate)
-    }) else {
-        return ControlPointPlane::NoUniquePlane;
-    };
-    let normal_length = normal.norm();
-    if !normal_length.is_finite() || normal_length <= 0.0 {
+    if plane.gap > tolerance {
         return ControlPointPlane::NonPlanar;
     }
-    let normal = normal.scale(1.0 / normal_length);
-    if points
-        .iter()
-        .skip(1)
-        .any(|point| normal.dot(point.vector_from(origin)).abs() > tolerance)
-    {
-        ControlPointPlane::NonPlanar
+    let offsets = || points.iter().map(|point| point.vector_from(points[0]));
+    let turn = offsets()
+        .find(|offset| offset.norm() > tolerance)
+        .and_then(|along| {
+            offsets()
+                .map(|offset| along.cross(offset).dot(plane.normal))
+                .find(|turn| turn.abs() > tolerance * along.norm())
+        });
+    ControlPointPlane::Unique(if turn.is_some_and(|turn| turn < 0.0) {
+        plane.normal.scale(-1.0)
     } else {
-        ControlPointPlane::Unique(normal)
-    }
+        plane.normal
+    })
 }
 
 fn control_points_fit_plane(points: &[Point3], normal: Vector3, tolerance: f64) -> bool {
@@ -2199,7 +2195,6 @@ fn stage_type126_entry(
                         normal.scale(1.0 / length),
                         tolerance,
                     )
-                    && !matches!(plane, ControlPointPlane::NonPlanar)
             })
     } else {
         !matches!(plane, ControlPointPlane::Unique(_))
@@ -2411,6 +2406,7 @@ pub(crate) fn project_geometry(
             );
         }
     }
+    let owners = LazyCell::new(|| super::ownership::ArcOwners::new(directory, &records));
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 100 && entry.form == 0)
@@ -2596,7 +2592,12 @@ pub(crate) fn project_geometry(
             .dot(ref_raw.cross(end_raw))
             .atan2(ref_raw.dot(end_raw))
             .rem_euclid(std::f64::consts::TAU);
-        if angularly_equal(angle, 0.0) {
+        if angularly_equal(angle, 0.0)
+            || (spline_endpoints_coincide(
+                start.distance(end.get()),
+                global.minimum_resolution_mm(),
+            ) && owners.closes(entry.sequence, angle))
+        {
             angle = std::f64::consts::TAU;
         }
         let circle = cadmpeg_ir::geometry::analytic::CircleCurve::new(

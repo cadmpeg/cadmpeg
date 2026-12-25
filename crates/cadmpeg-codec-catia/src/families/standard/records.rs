@@ -28,6 +28,7 @@ use crate::layout::analytic_surface_torus as analytic_torus;
 use crate::layout::freeform_surface_core as freeform_core;
 use crate::layout::vertex_roster_row as vertex_roster;
 use crate::math::unit_vector;
+use crate::surface_distance::binary32_spacing;
 
 /// Binary32 multiplication and addition can leave a unit XY direction just
 /// below the unit circle.  Treat that deficit as roundoff instead of creating
@@ -179,7 +180,7 @@ fn face_bounds_at(brep: &[u8], position: usize) -> Option<StandardFaceBounds> {
         let rounding_slack = MAX_F32_CONTAINMENT_ULPS
             * [values[axis], values[6 + axis], values[3 + axis], values[9]]
                 .into_iter()
-                .map(f32_ulp)
+                .map(|value| binary32_spacing(f64::from(value)))
                 .fold(0.0, f64::max);
         containment_error > rounding_slack
     }) {
@@ -197,17 +198,6 @@ fn face_bounds_at(brep: &[u8], position: usize) -> Option<StandardFaceBounds> {
 /// binary32 bounds before the bounds are considered malformed.
 // resource-cap: MAX_F32_CONTAINMENT_ULPS = N
 const MAX_F32_CONTAINMENT_ULPS: f64 = 5.0;
-
-/// Return the spacing between adjacent finite binary32 values at `value`.
-fn f32_ulp(value: f32) -> f64 {
-    let [_, _, low, high] = value.abs().to_bits().to_le_bytes();
-    let exponent = i32::from(high & 0x7f) * 2 + i32::from(low >> 7);
-    if exponent == 0 {
-        f64::from(f32::from_bits(1))
-    } else {
-        2.0_f64.powi(exponent - 127 - 23)
-    }
-}
 
 /// Read the spatial bounds of one complete face-local surface record.
 #[must_use]

@@ -12,6 +12,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::parameters::{LengthValue, Parameters};
 use super::{expressions, local_settings, unsupported};
@@ -79,6 +80,7 @@ impl Bodies {
         id: &FeatureId,
         owner: Option<&ContainerId>,
         extrude: &Extrude,
+        normal: Option<UnitVector3>,
         parameters: &Parameters,
     ) -> Result<(usize, Sweep), CodecError> {
         if !matches!(extrude.output.body, Some(BodyForm::Solid)) {
@@ -103,7 +105,7 @@ impl Bodies {
             }) => (self.cut_target(targets.as_ref(), owner)?, true),
             _ => return Err(unsupported("Extrude requires NewBody or Cut")),
         };
-        let Some(Dimension::Literal(reversed)) = extrude.normal_reversal() else {
+        let Some(Dimension::Literal(reversed)) = extrude.normal_reversal(normal) else {
             return Err(unsupported(
                 "Extrude requires a fixed profile-normal direction",
             ));
@@ -268,6 +270,7 @@ impl Sweep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_ir::design::construction::Construction;
     use cadmpeg_ir::design::ops::shared::Limit;
     use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
     use cadmpeg_test_support::design;
@@ -292,7 +295,7 @@ mod tests {
         for (stated, span, reversed) in [
             (None, along.clone(), false),
             (None, turned.clone(), true),
-            (Some(true), along, true),
+            (Some(true), along.clone(), true),
             (Some(true), turned, false),
         ] {
             pad.direction = stated.map(|reversed| ExtrudeDirection::ProfileNormal {
@@ -300,10 +303,23 @@ mod tests {
             });
             pad.span = Some(span);
             let (_, sweep) = Bodies::default()
-                .lower(&design::feature_id("Pad"), None, &pad, &parameters)
+                .lower(&design::feature_id("Pad"), None, &pad, None, &parameters)
                 .unwrap();
             assert_eq!(sweep.reversed, reversed);
         }
+        pad.direction = Some(ExtrudeDirection::Along {
+            direction: Box::new(Construction::new(
+                Vec::new(),
+                Some(UnitVector3::Z_AXIS.negated()),
+            )),
+            lengths_along_normal: None,
+        });
+        pad.span = Some(along);
+        let lower = |normal| {
+            Bodies::default().lower(&design::feature_id("Pad"), None, &pad, normal, &parameters)
+        };
+        assert!(lower(Some(UnitVector3::Z_AXIS)).unwrap().1.reversed);
+        assert!(lower(Some(UnitVector3::X_AXIS)).is_err());
     }
 
     #[test]
@@ -315,7 +331,7 @@ mod tests {
         let pad = design::extrusion(design::sketch_id("Profile"), Boolean::NewBody, 10.0);
         for (index, name) in ["First", "Second"].iter().enumerate() {
             let (body, sweep) = bodies
-                .lower(&design::feature_id(name), None, &pad, &parameters)
+                .lower(&design::feature_id(name), None, &pad, None, &parameters)
                 .unwrap();
             assert_eq!(body, index);
             assert!(!sweep.reversed);
@@ -339,6 +355,7 @@ mod tests {
                     &design::feature_id(if reversed { "Top" } else { "Bottom" }),
                     None,
                     &pocket,
+                    None,
                     &parameters,
                 )
                 .unwrap();

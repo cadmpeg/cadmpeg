@@ -32,6 +32,7 @@ use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
+use cadmpeg_parasolid::xt::project::ends_along_curve;
 
 use crate::geometry::{self, Nodes};
 use crate::loss::SolidEdgeLossCode;
@@ -572,11 +573,7 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
                     ));
                 }
             }
-            Some(if sense == Sense::Forward {
-                [start, end]
-            } else {
-                [end, start]
-            })
+            Some(ends_along_curve(sense, None, end, start))
         }
         (None, None) => None,
         _ => return Err(broken("edge states one endpoint vertex")),
