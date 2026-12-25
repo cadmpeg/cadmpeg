@@ -1121,6 +1121,7 @@ impl ProfileGeometryWork {
     }
 
     /// One loss that names `owner` for each assumption on coincident curves
+    /// that a selection closed after the counts `before` made.
     pub(crate) fn coincident_losses(&self, before: [usize; 2], owner: &str) -> Vec<LossNote> {
         let [direction, circle_piece] = self.coincident_selections();
         let mut losses = Vec::new();

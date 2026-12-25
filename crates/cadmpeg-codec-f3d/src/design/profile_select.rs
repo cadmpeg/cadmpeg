@@ -7847,7 +7847,9 @@ impl<'a> PlanarSelectionOperand<'a> {
     }
 }
 
+/// Resolve the region selection of one planar sketch-profile operand and insert
 /// it into `bound`, recording a loss note under its description when the
+/// region selection matches no unique sketch region.
 fn bind_planar_selection_operand(
     item: &PlanarSelectionOperand<'_>,
     resolution: &SketchProfileResolution<'_>,
@@ -7978,6 +7980,8 @@ fn bind_planar_selection_operands(
 
 /// Resolve the region selection of each sketch-profile operand that the
 /// source pairs of a sheet-metal Face carrier hold. The map holds the
+/// regions of each resolved operand by stream and record index; a loss names
+/// each operand that stays a native pick and why.
 pub(crate) fn bind_face_source_profiles(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,

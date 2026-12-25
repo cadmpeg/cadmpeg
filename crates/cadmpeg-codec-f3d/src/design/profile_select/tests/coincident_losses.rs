@@ -241,13 +241,21 @@ fn rectangle_with_a_twin_side() -> Vec<SketchGeometry> {
     ]
 }
 
-/// The one loss of `bound` names the direction assumption of `scope`, and no
-/// flag of `work` stays open.
-fn assert_one_direction_loss(
-    bound: &BoundSketchSelections,
-    work: &ProfileGeometryWork,
+/// The losses that `bind` reports. The curves of its profile name one ring, so
+/// that ring assumes nothing at its coincident edge and has no loss. An
+/// assumption that the selection closes has one loss with the id of `scope`.
+fn assert_direction_losses(
     scope: &DesignParameterScope,
+    bind: impl Fn(&ProfileGeometryWork) -> BoundSketchSelections,
 ) {
+    let work = ProfileGeometryWork::new();
+    let bound = bind(&work);
+    assert!(bound.losses.is_empty(), "{:?}", bound.losses);
+    assert!(!work.assumed_flags().contains(&true));
+
+    let work = ProfileGeometryWork::new();
+    work.note_coincident_direction_assumed();
+    let bound = bind(&work);
     let [loss] = bound.losses.as_slice() else {
         panic!("expected one loss, got {:?}", bound.losses);
     };
@@ -267,22 +275,17 @@ fn assert_one_direction_loss(
 
 /// Bind the profile group 9 of the Revolve scope 8, whose Sketch has
 /// `shapes`, from the member ring `ring` or, where `curves_of` gives one, the
-/// curve selection of the group.
-fn bind_revolve(
+/// curve selection of the group. Check that it states a region and its losses.
+fn assert_revolve_losses(
     shapes: Vec<SketchGeometry>,
     ring: &[u64],
     curves_of: Option<fn(&DesignConstructionOperandGroup) -> DesignProfileCurveSelection>,
-) -> (
-    BoundSketchSelections,
-    ProfileGeometryWork,
-    DesignParameterScope,
-    Option<PlanarProfileRef>,
 ) {
     let (placements, sketches, sketch_entities, curves) = sketch_of(shapes);
     let (archive, _, headers, entities) = fixture_with_member_ring(ring, [0, 1, 1]);
-    let mut groups = [profile_group(8, 9, 100)];
+    let group = profile_group(8, 9, 100);
     let selections = curves_of
-        .map(|selection| selection(&groups[0]))
+        .map(|selection| selection(&group))
         .into_iter()
         .collect::<Vec<_>>();
     let scope = DesignParameterScope::empty(
@@ -295,70 +298,63 @@ fn bind_revolve(
         "angle": 1.2, "angle_record_index": 20, "angle_offset": 2
     }))
     .unwrap();
-    let mut revolutions = [Revolution {
-        scope: &scope,
-        stored: &stored,
-        group: groups[0].id.clone(),
-        profile: None,
-        inferred: false,
-        axis: None,
-        axis_sense: None,
-        face_against: None,
-    }];
     let resolution = SketchProfileResolution {
         entities: &entities,
         profile_curves: &selections,
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
     };
-    let work = ProfileGeometryWork::new();
-    let bound = with_scan(&archive, |scan| {
-        bind_loft_and_revolve_sketch_selections(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &work,
-            scan,
-            &mut groups,
-            &headers,
-            &resolution,
-            (std::slice::from_ref(&scope), &mut revolutions),
-        )
-        .unwrap()
+    assert_direction_losses(&scope, |work| {
+        let mut revolutions = [Revolution {
+            scope: &scope,
+            stored: &stored,
+            group: group.id.clone(),
+            profile: None,
+            inferred: false,
+            axis: None,
+            axis_sense: None,
+            face_against: None,
+        }];
+        let mut groups = [group.clone()];
+        let bound = with_scan(&archive, |scan| {
+            bind_loft_and_revolve_sketch_selections(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                work,
+                scan,
+                &mut groups,
+                &headers,
+                &resolution,
+                (std::slice::from_ref(&scope), &mut revolutions),
+            )
+            .unwrap()
+        });
+        assert!(matches!(
+            revolutions[0].profile,
+            Some(PlanarProfileRef::SketchRegions { .. })
+        ));
+        bound
     });
-    let profile = revolutions[0].profile.take();
-    (bound, work, scope, profile)
 }
 
 /// The ring closes without an assumed boundary.
 #[test]
-fn a_revolve_of_a_closed_ring_with_a_coincident_edge_has_a_loss_with_its_id() {
-    let (bound, work, scope, profile) =
-        bind_revolve(rectangle_with_a_twin_side(), &[1, 2, 3, 4, 5], None);
-    assert!(matches!(
-        profile,
-        Some(PlanarProfileRef::SketchRegions { .. })
-    ));
-    assert_one_direction_loss(&bound, &work, &scope);
+fn a_revolve_of_a_closed_ring_reports_the_coincident_direction_that_it_assumes() {
+    assert_revolve_losses(rectangle_with_a_twin_side(), &[1, 2, 3, 4, 5], None);
 }
 
 #[test]
-fn a_revolve_of_selected_curves_with_a_coincident_edge_has_a_loss_with_its_id() {
+fn a_revolve_of_selected_curves_reports_the_coincident_direction_that_it_assumes() {
     let shapes = vec![
         SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(5.0).unwrap()).unwrap(),
         line((0.0, -6.0), (0.0, 6.0)),
         line((0.0, -6.0), (0.0, 6.0)),
     ];
-    let (bound, work, scope, profile) = bind_revolve(shapes, &[1], Some(half_disc));
-    assert!(matches!(
-        profile,
-        Some(PlanarProfileRef::SketchRegions { .. })
-    ));
-    assert_one_direction_loss(&bound, &work, &scope);
+    assert_revolve_losses(shapes, &[1], Some(half_disc));
 }
 
 #[test]
-fn a_loft_section_of_a_ring_with_a_coincident_edge_has_a_loss_with_its_id() {
+fn a_loft_section_of_a_ring_reports_the_coincident_direction_that_it_assumes() {
     let (placements, sketches, sketch_entities, curves) = sketch_of(rectangle_with_a_twin_side());
     let (archive, _, headers, entities) = fixture_with_member_ring(&[1, 2, 3, 4, 5], [0, 1, 1]);
-    let mut groups = [profile_group(7, 9, 100)];
     let scope = DesignParameterScope::empty(
         &format!("{STREAM}:scope#7"),
         DesignScopePayload::Loft(None),
@@ -368,25 +364,27 @@ fn a_loft_section_of_a_ring_with_a_coincident_edge_has_a_loss_with_its_id() {
         entities: &entities,
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
     };
-    let work = ProfileGeometryWork::new();
-    let bound = with_scan(&archive, |scan| {
-        bind_loft_and_revolve_sketch_selections(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &work,
-            scan,
-            &mut groups,
-            &headers,
-            &resolution,
-            (std::slice::from_ref(&scope), &mut []),
-        )
-        .unwrap()
+    assert_direction_losses(&scope, |work| {
+        let mut groups = [profile_group(7, 9, 100)];
+        let bound = with_scan(&archive, |scan| {
+            bind_loft_and_revolve_sketch_selections(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                work,
+                scan,
+                &mut groups,
+                &headers,
+                &resolution,
+                (std::slice::from_ref(&scope), &mut []),
+            )
+            .unwrap()
+        });
+        assert_eq!(bound.loft_sections.len(), 1);
+        bound
     });
-    assert_eq!(bound.loft_sections.len(), 1);
-    assert_one_direction_loss(&bound, &work, &scope);
 }
 
 #[test]
-fn a_sweep_of_a_ring_with_a_coincident_edge_has_a_loss_with_its_id() {
+fn a_sweep_of_a_ring_reports_the_coincident_direction_that_it_assumes() {
     let (placements, sketches, sketch_entities, curves) = sketch_of(rectangle_with_a_twin_side());
     let (archive, _, headers, entities) = fixture_with_member_ring(&[1, 2, 3, 4, 5], [0, 1, 1]);
     let mut groups = [profile_group(8, 9, 100)];
@@ -411,15 +409,16 @@ fn a_sweep_of_a_ring_with_a_coincident_edge_has_a_loss_with_its_id() {
         entities: &entities,
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
     };
-    let work = ProfileGeometryWork::new();
-    let bound = bind_sweep_sketch_profiles(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &work,
-        std::slice::from_ref(&scope),
-        &groups,
-        &resolution,
-    )
-    .unwrap();
-    assert_eq!(bound.profiles.len(), 1);
-    assert_one_direction_loss(&bound, &work, &scope);
+    assert_direction_losses(&scope, |work| {
+        let bound = bind_sweep_sketch_profiles(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            work,
+            std::slice::from_ref(&scope),
+            &groups,
+            &resolution,
+        )
+        .unwrap();
+        assert_eq!(bound.profiles.len(), 1);
+        bound
+    });
 }
