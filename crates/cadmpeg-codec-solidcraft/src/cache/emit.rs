@@ -84,6 +84,14 @@ impl Tally {
                         "{count} cached sweep faces keep their net as their carrier; the sweep \
                          definitions stay in the retained cache"
                     ),
+                    SolidcraftLossCode::BallPatchReduced => format!(
+                        "{count} cached ball patch faces keep their net as their carrier; the \
+                         spheres stay in the retained cache"
+                    ),
+                    SolidcraftLossCode::RevolutionReduced => format!(
+                        "{count} cached placed revolution faces keep their net as their carrier; \
+                         the revolution definitions stay in the retained cache"
+                    ),
                     SolidcraftLossCode::FaceShared => format!(
                         "{count} cached faces are used by two shells and are written in the \
                          first one only"
