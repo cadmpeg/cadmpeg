@@ -2222,6 +2222,7 @@ pub(crate) fn degree_parameter_records(number: f64) -> [([u8; 16], Vec<u8>); 6] 
 #[cfg(test)]
 mod tests {
     use super::ParameterValue;
+    use super::Tolerances;
     use super::{
         base_unit, bounded_expression_loss, inventory, metre_unit, parse_binary_expression,
         parse_function_expression, parse_parameter, parse_unary_expression, parse_unit_definition,
