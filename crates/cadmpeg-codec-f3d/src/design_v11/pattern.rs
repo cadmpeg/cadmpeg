@@ -284,7 +284,13 @@ pub(super) fn rectangular(
         {
             source.unstated("a suppressed instance");
         }
-        return Some(super::place::pattern(layout, index, native_options, source));
+        let instances = super::place::instances(index, source);
+        return Some(super::place::pattern(
+            layout,
+            instances,
+            native_options,
+            source,
+        ));
     }
     let mut seeds = seeds(source);
     let mut instances = Vec::new();

@@ -978,6 +978,54 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
     assert!(stated.lost("a suppressed instance"));
 }
 
+/// The pattern tells its copies apart, so the assumed sense of travel decides
+/// where each one stands, except at half a turn from the seed.
+#[test]
+fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
+    use super::super::body::tests::{circular_with, noted_with};
+    use crate::records::feature::patterns::DesignCircularPatternAxis;
+    let code = F3dLossCode::FeatureCircularPatternControlsAssumed;
+    let names = ["seed", "a", "b", "c"];
+    let stated = |count, degrees: f64, symmetric, keys: &[u32], placed: bool| {
+        let payload = Some((symmetric, Vec::new()));
+        let mut listed = circular_with(count, degrees.to_radians(), payload, false);
+        let construction = listed.circular_pattern_construction_mut().unwrap();
+        let DesignCircularPatternAxis::Inline { record_length, .. } = &mut construction.axis else {
+            panic!("expected a stored line")
+        };
+        *record_length = Some(241);
+        let held = &names[..=keys.len()];
+        list_components(&mut listed, 1, keys, held);
+        let document = Document::new([listed]);
+        if placed {
+            document.occurrences(held).stated()
+        } else {
+            document.stated()
+        }
+    };
+    for (count, degrees, symmetric, keys, charged) in [
+        (4, 360.0, false, vec![2, 3, 4], true),
+        (3, 360.0, false, vec![2, 3], true),
+        (3, 240.0, false, vec![2, 3], true),
+        (3, 90.0, true, vec![2, 3], true),
+        (2, 90.0, false, vec![2], true),
+        (2, 360.0, false, vec![2], false),
+        (2, 180.0, false, vec![2], false),
+        (4, 360.0, false, vec![3], false),
+        // The keys of a symmetric full turn give no place.
+        (4, 360.0, true, vec![2, 3, 4], false),
+    ] {
+        let label = format!("{count} over {degrees}, {symmetric}, {keys:?}");
+        let pattern = stated(count, degrees, symmetric, &keys, true);
+        let text = "counterclockwise about the direction of the axis";
+        assert_eq!(noted_with(&pattern, code, text), charged, "{label}");
+        let alternate = noted_with(&pattern, code, "alternate between the two sides");
+        assert_eq!(alternate, symmetric && charged, "{label}");
+    }
+    // Copies that no occurrence of the design holds have no place.
+    assert!(!stated(4, 360.0, false, &[2, 3, 4], false).noted(code));
+}
+
 #[test]
 fn bodies_b_face_operands_emit_face_seeds() {
     use crate::design_v11::body::tests::face_operand;

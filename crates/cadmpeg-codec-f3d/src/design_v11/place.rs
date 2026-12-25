@@ -552,26 +552,25 @@ fn seed_count(scope: &DesignParameterScope) -> usize {
     }
 }
 
-/// A pattern whose seeds and instances are component occurrences.
-pub(super) fn pattern(
-    layout: PatternLayout,
-    index: impl Fn(u32) -> Option<InstanceIndex>,
-    native_options: NativeOptions,
-    source: &mut Source<'_>,
-) -> FeatureOperation {
-    const SEED: &str = "the seed component";
-    let placed = source.scope.placed_occurrences.as_ref();
-    let seed_count = seed_count(source.scope).max(1);
-    let (seeds, copies) = placed
+/// The seeds and the copies of a component pattern, and the number of its seeds.
+fn seeds_and_copies(scope: &DesignParameterScope) -> (&[OccurrenceId], &[OccurrenceId], usize) {
+    let seed_count = seed_count(scope).max(1);
+    let (seeds, copies) = scope
+        .placed_occurrences
+        .as_ref()
         .and_then(|placed| placed.occurrences.split_at_checked(seed_count))
         .unwrap_or((&[], &[]));
-    let seeds = seeds
-        .iter()
-        .map(|seed| source.read.component(seed, source.component))
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default();
-    let seeds = source.selection(seeds, SEED);
-    let instances = (1..)
+    (seeds, copies, seed_count)
+}
+
+/// The instances of a component pattern whose occurrences are placed and whose
+/// place in the layout `index` gives by the one-based position of the instance.
+pub(super) fn instances(
+    index: impl Fn(u32) -> Option<InstanceIndex>,
+    source: &Source<'_>,
+) -> Vec<ComponentInstance> {
+    let (_, copies, seed_count) = seeds_and_copies(source.scope);
+    (1..)
         .zip(copies.chunks_exact(seed_count))
         .filter(|(_, copies)| {
             copies
@@ -584,7 +583,25 @@ pub(super) fn pattern(
                 occurrences: copies.to_vec(),
             })
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// A pattern whose seeds and instances are component occurrences.
+pub(super) fn pattern(
+    layout: PatternLayout,
+    instances: Vec<ComponentInstance>,
+    native_options: NativeOptions,
+    source: &mut Source<'_>,
+) -> FeatureOperation {
+    const SEED: &str = "the seed component";
+    let placed = source.scope.placed_occurrences.as_ref();
+    let (seeds, _, seed_count) = seeds_and_copies(source.scope);
+    let seeds = seeds
+        .iter()
+        .map(|seed| source.read.component(seed, source.component))
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
+    let seeds = source.selection(seeds, SEED);
     let stored = placed.map_or(0, |placed| placed.occurrences.len() + placed.unjoined.len());
     if (instances.len() + 1) * seed_count < stored.max(2 * seed_count) {
         source.unstated("an instance of the pattern");
