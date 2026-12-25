@@ -38,6 +38,8 @@ pub(crate) struct SketchCurve {
     pub(crate) curve: PlanarCurve,
     pub(crate) construction: Option<bool>,
     pub(crate) centerline: Option<bool>,
+    /// Defining roles that curve fields state for this point.
+    pub(crate) roles: Vec<EntityRole<Planar>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,35 +59,24 @@ pub(crate) struct SketchProjection {
     pub(crate) mode: DerivationMode,
     pub(crate) source: Option<u32>,
     pub(crate) piece: Option<u32>,
-}
-
-/// What a sketch stores of its elements that is not read.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Unread {
-    #[default]
-    Nothing,
-    /// The source or the offset of an element. Each curve is read.
-    Source,
-    /// An element that can have a curve.
-    Curve,
+    /// Defining roles that curve fields state for this point.
+    pub(crate) roles: Vec<EntityRole<Planar>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
     pub(crate) feature: FeatureId,
+    pub(crate) name: Option<String>,
     pub(crate) native_ref: String,
     pub(crate) compact: bool,
     pub(crate) frame: Option<SketchFrame>,
     pub(crate) curves: Vec<SketchCurve>,
     pub(crate) splines: Vec<SketchSpline>,
     pub(crate) projections: Vec<SketchProjection>,
-    pub(crate) line_ends: Vec<SketchEntity<Planar>>,
-    /// The points that stand at the ends and the centers of curves, each with
-    /// one such role.
-    pub(crate) roles: Vec<(SketchEntityId, EntityRole<Planar>)>,
+    pub(crate) minted_points: Vec<SketchEntity<Planar>>,
     pub(crate) unstated_constraints: bool,
-    pub(crate) unread: Unread,
+    pub(crate) unread_entities: bool,
 }
 
 impl SketchRecord {
@@ -110,4 +101,8 @@ pub(crate) struct ConstraintRecord {
     pub(crate) sketch: SketchId,
     pub(crate) relation: SketchRelation<Planar>,
     pub(crate) native_ref: Option<String>,
+    /// The entity record identity of `values[0]` for a dimensional constraint.
+    pub(crate) value_ref: Option<String>,
+    /// Whether `mode_integer` on the constraint is `2` (driven / reference).
+    pub(crate) driven: bool,
 }

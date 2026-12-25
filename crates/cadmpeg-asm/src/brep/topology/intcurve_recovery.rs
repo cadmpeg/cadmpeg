@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface,
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::section::{
-    plane_cone, plane_cylinder, plane_sphere, CylinderSection, CylinderSectionLimits,
+    plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection, CylinderSectionLimits,
 };
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -354,7 +354,7 @@ fn exact_analytic_ssi(
     };
     match (g0, g1) {
         (SolvedSurfaceGeometry::Plane(a), SolvedSurfaceGeometry::Plane(b)) => {
-            plane_plane_line(a, b, span.p_lo, span.p_hi, span.domain, span.tol)
+            plane_plane_intersection(a, b, span)
         }
         (SolvedSurfaceGeometry::Plane(p), SolvedSurfaceGeometry::Cylinder(c))
         | (SolvedSurfaceGeometry::Cylinder(c), SolvedSurfaceGeometry::Plane(p)) => {
@@ -372,47 +372,37 @@ fn exact_analytic_ssi(
     }
 }
 
-fn plane_plane_line(
+fn plane_plane_intersection(
     a: &PlaneSurface,
     b: &PlaneSurface,
-    p_lo: Point3,
-    p_hi: Point3,
-    domain: [f64; 2],
-    tol: f64,
+    span: CurveSpan,
 ) -> Option<NurbsCurve> {
-    let n1 = *a.frame().axis().as_raw();
-    let n2 = *b.frame().axis().as_raw();
-    let dir = n1.cross(n2);
-    let len = dir.norm();
-    if !len.is_finite() || len <= EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let dir_unit = dir.scale(1.0 / len);
-    let o1 = a.origin().get();
-    let o2 = b.origin().get();
-    let project = |p: Point3| {
-        let d1 = Vector3::new(p.x - o1.x, p.y - o1.y, p.z - o1.z).dot(n1);
-        let d2 = Vector3::new(p.x - o2.x, p.y - o2.y, p.z - o2.z).dot(n2);
-        let dot12 = n1.dot(n2);
-        let denom = 1.0 - dot12 * dot12;
-        if denom.abs() <= EPS_ANALYTIC_PARALLEL {
-            return None;
-        }
-        let alpha = (-d1 + dot12 * d2) / denom;
-        let beta = (dot12 * d1 - d2) / denom;
-        let q = Point3::new(
-            p.x + alpha * n1.x + beta * n2.x,
-            p.y + alpha * n1.y + beta * n2.y,
-            p.z + alpha * n1.z + beta * n2.z,
-        );
-        (q.distance(p) <= tol).then_some(q)
+    // From the start of the span, where the line of two almost parallel planes
+    // is best known.
+    let from_start = |plane: &PlaneSurface| {
+        let origin = plane.origin().get().vector_from(span.p_lo);
+        (
+            Point3::new(origin.x, origin.y, origin.z),
+            *plane.frame().axis(),
+        )
     };
-    let q_lo = project(p_lo)?;
-    let q_hi = project(p_hi)?;
-    if dir_unit.norm() <= 0.0 {
-        return None;
-    }
-    exact_line_nurbs(q_lo, q_hi, domain)
+    let line = plane_plane(from_start(a), from_start(b), EPS_ANALYTIC_PARALLEL)?;
+    let origin = line.origin().get();
+    line_over_span(
+        span.p_lo + Vector3::new(origin.x, origin.y, origin.z),
+        *line.direction().as_raw(),
+        span,
+    )
+}
+
+/// The segment of the line through `base` along the unit `direction` between
+/// the feet of the ends of `span`; `None` where an end is off the line.
+fn line_over_span(base: Point3, direction: Vector3, span: CurveSpan) -> Option<NurbsCurve> {
+    let [start, end] = [span.p_lo, span.p_hi]
+        .map(|point| base.translated(direction, point.vector_from(base).dot(direction)));
+    (start.distance(span.p_lo) <= span.tol && end.distance(span.p_hi) <= span.tol)
+        .then(|| exact_line_nurbs(start, end, span.domain))
+        .flatten()
 }
 
 fn plane_cylinder_intersection(
@@ -437,13 +427,7 @@ fn plane_cylinder_intersection(
     )? {
         CylinderSection::Rulings { middle, across } => {
             return [1.0, -1.0].into_iter().find_map(|side| {
-                let base = middle.translated(across, side);
-                let [start, end] = [span.p_lo, span.p_hi].map(|point| {
-                    base.translated(*axis.as_raw(), point.vector_from(base).dot(*axis.as_raw()))
-                });
-                (start.distance(span.p_lo) <= span.tol && end.distance(span.p_hi) <= span.tol)
-                    .then(|| exact_line_nurbs(start, end, span.domain))
-                    .flatten()
+                line_over_span(middle.translated(across, side), *axis.as_raw(), span)
             });
         }
         CylinderSection::Circle { center } => (center, *cyl.frame().reference(), radius),
@@ -1051,4 +1035,33 @@ fn point_surface_distance(
     let foot =
         cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, None)?;
     Ok(foot.map(|(_, foot)| foot.get().distance(point)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{plane_plane_intersection, CurveSpan};
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    /// Planes a few arc seconds apart still have an exact line, here far from
+    /// the origin of the coordinates.
+    #[test]
+    fn two_planes_that_are_almost_parallel_give_their_line() {
+        let at = |y| Point3::new(400.0, y, 7.0);
+        let plane = |tilt: f64| {
+            let normal = Vector3::new(tilt.sin(), 0.0, tilt.cos());
+            PlaneSurface::try_new(at(-50.0), normal, Vector3::new(0.0, 1.0, 0.0)).unwrap()
+        };
+        let span = CurveSpan {
+            domain: [0.0, 1.0],
+            p_lo: at(2.0),
+            p_hi: at(9.0),
+            tol: 1.0e-3,
+        };
+        let line = plane_plane_intersection(&plane(0.0), &plane(5.0e-6), span).unwrap();
+        for (pole, y) in line.control_points().into_iter().zip([2.0, 9.0]) {
+            assert!(pole.get().distance(at(y)) < 1.0e-6);
+        }
+        assert!(plane_plane_intersection(&plane(0.0), &plane(0.0), span).is_none());
+    }
 }
