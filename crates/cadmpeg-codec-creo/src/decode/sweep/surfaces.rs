@@ -578,7 +578,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 geometry,
                 SurfaceRecord {
                     section: "FeatDefs",
-                    offset: offset,
+                    offset,
                     tag: "protextrude_saved_section_carrier",
                     object: format_args!("VisibGeom:{native_surface_id}"),
                 },

@@ -316,7 +316,7 @@ fn admit_cap_outline_cylinder(
         SurfaceRecord {
             section: "AllFeatur",
             offset: row.offset,
-            tag: tag,
+            tag,
             object: format_args!("VisibGeom:{cylinder_id}"),
         },
     )?;

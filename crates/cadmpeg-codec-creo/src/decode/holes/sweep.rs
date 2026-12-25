@@ -25,7 +25,7 @@ const EPS_OFFSET_NONZERO: f64 = 1.0e-12;
 const EPS_EXTENT_AGREEMENT: f64 = 1.0e-9;
 
 /// The drilling direction and the depth between the entry and the end plane.
-pub(in crate::decode) fn hole_travel(
+fn hole_travel(
     (_, entry_origin, entry_normal): FeatureOutlinePlane,
     (_, end_origin, end_normal): FeatureOutlinePlane,
 ) -> Option<([f64; 3], NonZeroLength)> {
@@ -40,6 +40,18 @@ pub(in crate::decode) fn hole_travel(
         },
         HOLE_PARALLEL_SINE,
     )
+}
+
+/// The entry plane, the drilling direction and the depth of a hole. A feature
+/// with more or fewer than two planes does not state which ones bound the hole.
+pub(in crate::decode) fn hole_placement(
+    scan: &ContainerScan<'_>,
+    feature_id: u32,
+) -> Option<(u32, [f64; 3], NonZeroLength)> {
+    let planes = feature_outline_planes(scan, feature_id)?;
+    let [entry, end] = <[_; 2]>::try_from(planes).ok()?;
+    let (direction, extent) = hole_travel(entry, end)?;
+    Some((entry.0, direction, extent))
 }
 
 pub(in crate::decode) fn simple_hole_geometry<'a>(

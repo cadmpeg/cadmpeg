@@ -11,12 +11,11 @@ use super::super::holes::drilled::{
 };
 use super::super::holes::sweep::{
     circular_sweep_geometry, circular_sweep_operation, compact_simple_hole_cylinder_id,
-    compact_simple_hole_geometry, extrusion_extent, hole_travel, simple_hole_geometry,
+    compact_simple_hole_geometry, extrusion_extent, hole_placement, simple_hole_geometry,
 };
 use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::sketch_ids::{feature_sketch_record_id_in_scan, model_sketch_id};
 use super::super::sweep::extent::{generated_extrusion_travel, GeneratedTravel, SectionPlacement};
-use super::super::sweep::planes::feature_outline_planes;
 use super::super::uniqueness::{
     exactly_one, unique_feature_datum_plane, unique_feature_definition_for_transform,
     unique_feature_section_transform, unique_owned_feature_definition,
@@ -370,11 +369,7 @@ pub(in super::super) fn schema_operation(
                 simple_drilled_hole_placement(scan, recipe.table, diameter, depth)
             },
         );
-        let placement = feature_outline_planes(scan, feature_id).and_then(|planes| {
-            let [entry, end] = <[_; 2]>::try_from(planes).ok()?;
-            let (direction, extent) = hole_travel(entry, end)?;
-            Some((entry.0, direction, extent))
-        });
+        let placement = hole_placement(scan, feature_id);
         let compact_cylinder_id = compact_simple_hole_cylinder_id(
             feature_id,
             &scan.features.entity_tables,

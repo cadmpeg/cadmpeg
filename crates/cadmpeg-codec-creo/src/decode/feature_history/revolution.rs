@@ -348,7 +348,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     surface,
                     SurfaceRecord {
                         section: "FeatDefs",
-                        offset: offset,
+                        offset,
                         tag: "evaluated_saved_analytic_revolution_surface",
                         object: format_args!("VisibGeom:{native_surface}"),
                     },

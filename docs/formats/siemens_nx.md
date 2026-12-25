@@ -476,8 +476,8 @@ Each `metadata` and `prototype` is `04 record_len:u8`, followed by
 `record_len - 2` non-control UTF-8 bytes and a zero terminator; `record_len`
 counts its own length byte, the string bytes, and the terminator. The first
 metadata value is nonempty. Its text does not identify a component.
-`lane_state_count` is at least 2. The `occurrence_lane_form` and each
-`occurrence_lane_flag` are `00` or `01`; the base lane state is one flag `00`.
+`lane_state_count` is at least 2. No minimum for `reference_count` is known.
+The `occurrence_lane_form` and each `occurrence_lane_flag` are `00` or `01`; the base lane state is one flag `00`.
 Each `occurrence_marker` is `31`, `39`, or `3a`; the marker and its source
 offset are retained with the corresponding occurrence. The form, flag, and
 marker bytes delimit the occurrence lane but do not assign hierarchy,

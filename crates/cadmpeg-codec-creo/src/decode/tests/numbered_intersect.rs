@@ -23,7 +23,7 @@ use crate::decode::feature_history::knit::{
 use crate::decode::feature_history::link::profile_segment_ids;
 use crate::decode::feature_history::selections::{feature_edge_selection, generated_entity_refs};
 use crate::decode::holes::placement::cylinder_from_complementary_outline_bounds;
-use crate::decode::holes::sweep::extrusion_extent_and_direction;
+use crate::decode::holes::sweep::{extrusion_extent_and_direction, hole_placement};
 use crate::decode::section::{SectionGeometry, SectionUse};
 use crate::decode::sketch::coordinates::section_linear_distance_coordinate;
 use crate::decode::sketch::equations_coordinate::{
@@ -301,6 +301,7 @@ fn hole_outline_placement_requires_complete_feature_plane_evidence() {
         crate::decode::sweep::planes::feature_outline_planes(&scan, 911).map(|planes| planes.len()),
         Some(3)
     );
+    assert_eq!(hole_placement(&scan, 911), None);
 
     scan.planes.outlines.push(plane(33, 10.0));
     assert!(crate::decode::sweep::planes::feature_outline_planes(&scan, 911).is_none());
@@ -335,6 +336,14 @@ fn feature_outline_planes_keep_the_stored_order() {
             (902, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
             (701, [0.0, 0.0, 6.5], [0.0, 0.0, 1.0]),
         ])
+    );
+    assert_eq!(
+        hole_placement(&scan, 911),
+        Some((
+            902,
+            [0.0, 0.0, 1.0],
+            NonZeroLength::new(6.5).expect("nonzero length fixture"),
+        ))
     );
 }
 

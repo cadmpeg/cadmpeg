@@ -596,8 +596,8 @@ fn transfer_placed_planes(
             )),
             SurfaceRecord {
                 section: section_name,
-                offset: offset,
-                tag: tag,
+                offset,
+                tag,
                 object: format_args!("{section_name}:{surface_id}"),
             },
         )?;
