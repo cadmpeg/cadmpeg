@@ -2,8 +2,8 @@
 
 use super::super::body::tests::{noted_with, occurrence, scope, Document};
 use super::*;
-use crate::records::feature::assembly_features::DesignPlacedOccurrences;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::design::container::Rollback;
 use cadmpeg_ir::ids::OccurrenceId;
 
@@ -36,15 +36,15 @@ fn set(operation: FeatureOperation) -> (Vec<OccurrenceId>, NativeOptions) {
 
 #[test]
 fn a_transfer_joins_its_carrier_independently_of_creation_order() {
-    use crate::records::feature::assembly_features::{
+    use crate::tree::operand_keys::OperandKeys;
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
-    use crate::records::feature::new_component::DesignNewComponent;
-    use crate::records::feature::occurrence_transfer::{
+    use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
+    use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
     };
-    use crate::tree::operand_keys::OperandKeys;
     use cadmpeg_ir::design::container::OrderedKind;
     use cadmpeg_ir::design::feature::FeatureDefinition;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -86,7 +86,8 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         30,
     );
     cut.try_edit(|draft| {
-        draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![40]);
+        draft.reference_members =
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![40]);
         draft.layout_fixture_references();
     })
     .unwrap();
@@ -366,7 +367,9 @@ fn cut_paste_frames_project_the_joined_target_and_only_lose_the_earlier_placemen
         (false, 4, true),
     ] {
         let scope = crate::test_support::cut_paste::scope_with_references(identity, shift, typed);
-        let stream = crate::ids::native_stream(&scope.id).unwrap().to_owned();
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+            .unwrap()
+            .to_owned();
         let mut document = Document::new([scope]).occurrences(&["a"]);
         let reference = "f3d:xref:reference#0";
         document.records.xref_references.push(
@@ -433,7 +436,9 @@ fn an_unjoined_cut_paste_with_a_wide_locator_charges_only_the_occurrence_loss() 
 fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
     for active_x in [30.0, 50.0] {
         let scope = crate::test_support::cut_paste::scope_with_source_world();
-        let stream = crate::ids::native_stream(&scope.id).unwrap().to_owned();
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+            .unwrap()
+            .to_owned();
         let expected = [
             [1.0, 0.0, 0.0, 5.0],
             [0.0, 0.0, -1.0, -1.0],
@@ -499,12 +504,12 @@ fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
 /// with the axis signs `turn` moved to x = `at` cm, across the plane x = 5 cm
 /// that record 41 selects.
 fn mirror_step(seed: Option<&str>, result: &str, turn: [f64; 3], at: f64) -> DesignParameterScope {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentMirrorPlane, DesignComponentMirrorStep, DesignDerivedInstanceConstruction,
         DesignDerivedInstancePlacement, DesignDerivedInstanceReference,
         DesignDerivedInstanceSourcePlacement,
     };
-    use crate::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
     let mut scope = placing(DesignFeatureKind::DerivedInstance, &[result], &[]);
     scope.placed_occurrences.as_mut().unwrap().mirror_seed = seed.map(occurrence);
     let moved = |[i, j, k]: [f64; 3], x: f64| {
@@ -633,7 +638,7 @@ fn a_mirror_step_without_a_path_to_its_seed_charges_the_seed() {
 
 #[test]
 fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
-    use crate::records::xref::{XrefPlacementSource, XrefReference};
+    use cadmpeg_f3d_native::records::xref::{XrefPlacementSource, XrefReference};
     use cadmpeg_ir::products::ExternalDocument;
 
     const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";

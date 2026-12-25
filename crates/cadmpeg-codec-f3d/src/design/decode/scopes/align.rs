@@ -3,12 +3,12 @@
 
 pub(crate) mod construction;
 
-use crate::bytes::lp_utf16_bounded;
 use crate::layout::{align_scope_extended_prefix as extended, align_scope_prefix as compact};
-use crate::records::feature::align::{DesignAlignEnvelope, DesignAlignForm};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::feature::align::{DesignAlignEnvelope, DesignAlignForm};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 pub(crate) fn align_envelope_links_hold(
     scope: &DesignParameterScope,
@@ -27,7 +27,7 @@ pub(crate) fn align_envelope_links_hold(
         && scope.reference_members().values().nth(2) == Some(&envelope.first_reference.value)
         && scope.reference_members().values().next() == Some(&envelope.second_reference.value)
         && envelope.motion.as_ref().is_none_or(|motion| {
-            motion.form == crate::records::feature::direct_face::DesignMoveForm::Form4
+            motion.form == cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm::Form4
                 && motion.transform_record_index == envelope.first_reference.value
                 && motion.transform_reference_offset
                     == envelope.first_reference.offset.checked_sub(1)

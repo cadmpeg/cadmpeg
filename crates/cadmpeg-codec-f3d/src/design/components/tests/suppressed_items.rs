@@ -15,26 +15,26 @@ use crate::design::components::ComponentInserts;
 use crate::design::decode::new_component::GROUP_TYPE;
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::{
+use cadmpeg_f3d_native::records::entity_header::{
     BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, DesignTimelineItemTail, SegmentType,
     SegmentTypeData,
 };
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentInsertPlacement, DesignCopyPasteComponentOperation,
 };
-use crate::records::feature::new_component::DesignNewComponent;
-use crate::records::feature::occurrence_transfer::{
+use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
 };
-use crate::records::feature::patterns::{
+use cadmpeg_f3d_native::records::feature::patterns::{
     DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
     DesignRectangularPatternInstances,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignScopePayloadMut, DesignScopeTailFlags,
 };
-use crate::records::identity::{Located, ReferenceRun};
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 const CREATED: &str = "00000000-0000-4000-8000-000000000345";
 const GROUP: u32 = 500;
@@ -56,7 +56,7 @@ fn flags(suppressed: bool, rolled_back: bool) -> DesignScopeTailFlags {
 fn timeline(items: &[(u32, DesignScopeTailFlags)]) -> DesignFeatureTimeline {
     let one = std::num::NonZeroU64::new(1).unwrap();
     DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream(STREAM, 0),
+        cadmpeg_f3d_native::ids::native_design_feature_timeline_id_in_stream(STREAM, 0),
         DesignTimelineFrame::test_items(
             0,
             items

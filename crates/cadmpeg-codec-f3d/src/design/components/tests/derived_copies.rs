@@ -12,12 +12,13 @@ fn derived_scope(
 ) -> DesignParameterScope {
     let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
-        crate::records::feature::scope::DesignFeatureKind::DerivedInstance,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DerivedInstance,
         record,
     )
     .unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::DerivedInstance(
+        slot,
+    ) = scope.payload_mut()
     {
         *slot = Some(construction);
     }
@@ -74,7 +75,7 @@ fn an_empty_source_placement_run_suppresses_the_nested_copy() {
 
 #[test]
 fn a_mirror_step_names_its_seed_unless_another_step_copies_its_container() {
-    use crate::records::feature::assembly_features::DesignComponentMirrorStep;
+    use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentMirrorStep;
     const UNRESOLVED: crate::loss::F3dLossCode =
         crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved;
     let (carriers, _) = nested_fixture();
@@ -82,7 +83,7 @@ fn a_mirror_step_names_its_seed_unless_another_step_copies_its_container() {
         panic!("carriers")
     };
     let key = |digit: &str| {
-        crate::records::mesh::DesignOccurrenceKey::try_from(format!(
+        cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::try_from(format!(
             "{}-1111-4111-8111-{}",
             digit.repeat(8),
             digit.repeat(12)
@@ -99,7 +100,7 @@ fn a_mirror_step_names_its_seed_unless_another_step_copies_its_container() {
         });
         derived_scope(record, construction)
     };
-    let id = |key: &crate::records::mesh::DesignOccurrenceKey| {
+    let id = |key: &cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey| {
         crate::record_ids::neutral_component_occurrence_id(key)
     };
     let occurrences = [
@@ -134,8 +135,9 @@ fn a_mirror_step_names_its_seed_unless_another_step_copies_its_container() {
         assert!(unresolved(&losses));
     }
     let mut unplaced = [step(600, result, &[])];
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(Some(stored)) =
-        unplaced[0].payload_mut()
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::DerivedInstance(
+        Some(stored),
+    ) = unplaced[0].payload_mut()
     {
         stored.placements.clear();
     }

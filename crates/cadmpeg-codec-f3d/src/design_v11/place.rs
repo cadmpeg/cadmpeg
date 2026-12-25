@@ -29,13 +29,13 @@ use super::read::named;
 use super::records::Records;
 use crate::design::datum::Frame;
 use crate::design::features::{composed_name_loss, stored_name};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
 };
-use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_ir::design::construction::{
     kinds, Construction, PlaneValue, PostStep, Relation, Subject,
 };
@@ -446,8 +446,8 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             })));
         }
         let mode = match intent.mode {
-            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy => "copy",
-            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Reparent => "reparent",
+            cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy => "copy",
+            cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Reparent => "reparent",
         };
         options.insert(
             cadmpeg_ir::codec_name!("f3d:mode"),

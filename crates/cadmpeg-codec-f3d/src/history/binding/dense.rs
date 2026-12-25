@@ -2,7 +2,7 @@
 //! Dense slot/part identifiers, reusable generation-stamped mark sets, and
 //! compact inline lists for incremental history planning.
 
-use crate::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use std::collections::hash_map::Entry;
 
 pub(super) trait DenseId: Copy + Eq {

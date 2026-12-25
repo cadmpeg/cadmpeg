@@ -7,7 +7,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::Color;
 
 use super::{EntryOwner, FaceAppearanceAssignment};
-use crate::records::references::DesignVisualToken;
+use cadmpeg_f3d_native::records::references::DesignVisualToken;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChoiceOrigin {

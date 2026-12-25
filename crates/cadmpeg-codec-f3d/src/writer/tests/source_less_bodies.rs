@@ -96,7 +96,7 @@ fn generated_source_less_writes_translucent_direct_color_opaque() {
 }
 
 fn written_tags<const N: usize>(tags: [(&str, u32, &str); N]) -> Vec<(String, u32)> {
-    use crate::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag};
+    use cadmpeg_f3d_native::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag};
     use cadmpeg_ir::attributes::AttributeTarget;
 
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
@@ -150,7 +150,7 @@ fn tag_groups_with_a_gap_in_their_numbers_are_the_only_records_that_the_write_om
 
 #[test]
 fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes() {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         recipes::CreationTimestamp,
         sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
     };
@@ -223,7 +223,9 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
         target: AttributeTarget::Coedge(coedge_id.clone()),
         sketch_curve_id: 113,
         ref_b: 0,
-        sense: Some(crate::records::sketch_links::SketchLinkSense::try_from(1).unwrap()),
+        sense: Some(
+            cadmpeg_f3d_native::records::sketch_links::SketchLinkSense::try_from(1).unwrap(),
+        ),
         role: 2,
         closure: 3,
     }];
@@ -340,7 +342,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
     assert_eq!(native.persistent_design_links[1].design_id.as_str(), "322");
     assert_eq!(native.persistent_design_links[1].design_reference, 8);
     assert_eq!(
-        crate::records::sketch_links::current_persistent_design_links(
+        cadmpeg_f3d_native::records::sketch_links::current_persistent_design_links(
             &native.persistent_design_links
         )
         .values()

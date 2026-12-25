@@ -2,12 +2,12 @@
 //! Planar cuts between two states, and outlines of surfaces.
 
 use super::{is_planar_cut, outline, Outline};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalFaceSample,
     AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalRelation,
     AsmHistoricalTopology, HistoricalFaceSurface,
 };
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };

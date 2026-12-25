@@ -2,7 +2,7 @@
 use super::dense::{DenseId, SlotId, SlotInterner};
 use super::Slots;
 use crate::history::rows::Rows;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
     AsmHistoricalEdgeSample, AsmHistoricalEnvelope, AsmHistoricalFaceSample,
@@ -194,7 +194,10 @@ fn group<T>(
     map
 }
 
-fn ordered_rows<T>(rows: &crate::history_records::SharedVec<T>, key: impl Fn(&T) -> i64) -> bool {
+fn ordered_rows<T>(
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    key: impl Fn(&T) -> i64,
+) -> bool {
     rows.is_sorted_by_key(key)
 }
 
@@ -206,7 +209,7 @@ fn write_family<T: Clone>(
     current: &mut FamilyMap<T>,
     slots: &mut SlotTable,
     gen: u32,
-    rows: &crate::history_records::SharedVec<T>,
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
     key: impl Fn(&T) -> i64,
     family: Families,
 ) {
@@ -232,7 +235,7 @@ fn write_family<T: Clone>(
 /// Compare `existing` against `rows[start..end]` without cloning or allocating.
 fn eq_shared_range<T: PartialEq>(
     existing: &[T],
-    rows: &crate::history_records::SharedVec<T>,
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
     start: usize,
     end: usize,
 ) -> bool {
@@ -265,8 +268,8 @@ fn eq_shared_range<T: PartialEq>(
 
 /// Extend `dst` with clones of `rows[start..end]` without an intermediate `Vec`.
 fn extend_shared_range<T: Clone>(
-    dst: &mut crate::history_records::SharedVec<T>,
-    rows: &crate::history_records::SharedVec<T>,
+    dst: &mut cadmpeg_f3d_native::history_records::SharedVec<T>,
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
     start: usize,
     end: usize,
 ) {
@@ -292,7 +295,7 @@ fn extend_shared_range<T: Clone>(
 
 /// Collect clones of `rows[start..end]` into a `Vec` only when mutating a slot.
 fn collect_shared_range<T: Clone>(
-    rows: &crate::history_records::SharedVec<T>,
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
     start: usize,
     end: usize,
 ) -> Vec<T> {
@@ -901,8 +904,8 @@ indexed_topology! {
 mod tests {
     use super::super::Slots;
     use super::*;
-    use crate::history_records::{AsmHistoricalTransition, AsmStateSnapshot};
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalTransition, AsmStateSnapshot};
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use std::collections::BTreeMap;
 
     #[test]
@@ -952,9 +955,9 @@ mod tests {
                 topology: &newer,
                 versions: &newer_versions,
             };
-            let older_fast: crate::history_records::fast_map::FastMap<i64, i64> =
+            let older_fast: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
                 older_versions.iter().map(|(&k, &v)| (k, v)).collect();
-            let newer_fast: crate::history_records::fast_map::FastMap<i64, i64> =
+            let newer_fast: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
                 newer_versions.iter().map(|(&k, &v)| (k, v)).collect();
             assert_eq!(
                 super::super::transition_for_changes(
@@ -1254,7 +1257,8 @@ mod tests {
         assert_eq!(diff_transition, ref_transition);
 
         // Verify helpers directly across SharedVec page boundaries.
-        let sv: crate::history_records::SharedVec<i64> = (0..500_i64).collect::<Vec<_>>().into();
+        let sv: cadmpeg_f3d_native::history_records::SharedVec<i64> =
+            (0..500_i64).collect::<Vec<_>>().into();
         let flat = sv.iter().copied().collect::<Vec<_>>();
         for (start, end) in [(0, 0), (0, 63), (0, 65), (63, 66), (120, 260), (499, 500)] {
             assert!(super::eq_shared_range(&flat[start..end], &sv, start, end));
@@ -1262,7 +1266,7 @@ mod tests {
                 super::collect_shared_range(&sv, start, end),
                 flat[start..end].to_vec()
             );
-            let mut dst = crate::history_records::SharedVec::default();
+            let mut dst = cadmpeg_f3d_native::history_records::SharedVec::default();
             super::extend_shared_range(&mut dst, &sv, start, end);
             assert_eq!(dst.iter().copied().collect::<Vec<_>>(), flat[start..end]);
         }

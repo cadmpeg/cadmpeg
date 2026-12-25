@@ -10,18 +10,18 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::paths::LocalOccurrencePaths;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignCopyPasteComponentOperation,
     DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
 };
-use crate::records::feature::patterns::{
+use cadmpeg_f3d_native::records::feature::patterns::{
     DesignComponentPatternRun, DesignRectangularPatternConstruction,
     DesignRectangularPatternInstances,
 };
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::mesh::DesignOccurrenceKey;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::xref::{XrefPlacementTransform, XrefReference};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::xref::{XrefPlacementTransform, XrefReference};
 
 pub(crate) struct Sources<'a> {
     pub(crate) references: &'a [XrefReference],
@@ -120,7 +120,7 @@ fn derived(
     sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
 ) -> DesignPlacedOccurrences {
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or_default();
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).unwrap_or_default();
     let mut placed = DesignPlacedOccurrences::default();
     if stored.is_none() {
         placed.unjoined.extend(
@@ -178,7 +178,7 @@ fn mirrored_paths(scopes: &[DesignParameterScope]) -> HashSet<MirroredPath> {
             let stored = scope.derived_instance_construction()?;
             let step = stored.component_mirror.as_ref()?;
             Some((
-                crate::ids::native_stream(&scope.id)?.to_owned(),
+                cadmpeg_f3d_native::ids::native_stream(&scope.id)?.to_owned(),
                 stored.reference.target,
                 step.seed_path.clone(),
             ))
@@ -201,7 +201,7 @@ fn mirror_seed(
     if stored.places_no_source() {
         return None;
     }
-    let stream = crate::ids::native_stream(&scope.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
     let nested = (1..step.seed_path.len()).any(|count| {
         mirrored.contains(&(
             stream.to_owned(),
@@ -231,7 +231,8 @@ fn copied(
     sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<DesignPlacedOccurrences> {
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
     let named =
         crate::record_ids::neutral_component_occurrence_id(&operation.copied_occurrence_guid);
     let occurrence = sources.paths.expanded(stream, &named);
@@ -250,10 +251,11 @@ fn pasted(
     losses: &mut Vec<LossNote>,
 ) -> Option<DesignPlacedOccurrences> {
     let intent = scope.occurrence_transfer_intent.as_ref()?;
-    let stream = crate::ids::native_stream(&scope.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
     let record = intent.occurrence_record_index?;
     let mut carriers = sources.carriers.iter().filter(|carrier| {
-        crate::ids::native_stream(&carrier.id) == Some(stream) && carrier.record_index == record
+        cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream)
+            && carrier.record_index == record
     });
     let local = carriers.next();
     if carriers.next().is_some() {
@@ -323,7 +325,8 @@ fn repeated(
     run: &DesignComponentPatternRun,
     sources: &Sources<'_>,
 ) -> Option<DesignPlacedOccurrences> {
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
     let joined = |key: &DesignOccurrenceKey| {
         let named = crate::record_ids::neutral_component_occurrence_id(key);
         sources
@@ -362,7 +365,8 @@ fn patterned(
     else {
         return None;
     };
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
     let occurrences = std::iter::once(seed)
         .chain(generated)
         .map(|instance| {

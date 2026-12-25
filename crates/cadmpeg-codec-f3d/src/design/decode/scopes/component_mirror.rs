@@ -7,7 +7,6 @@ use cadmpeg_core::CodecError;
 
 use super::assembly_operand_paths::{POSITION_PATH_WRAPPER_TYPE_GUID, WIDE_PATH_LOCATOR_TYPE_GUID};
 use super::shared_frames::rigid_transform_at;
-use crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     assembly_operand_path_wrapper as wrapper, component_mirror_item_prefix as item,
@@ -16,13 +15,14 @@ use crate::layout::{
     sketch_item_placement_matrix as matrix_form, sketch_item_placement_path as selection,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
+use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentMirrorPlane, DesignComponentMirrorStep, DesignDerivedInstanceConstruction,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::mesh::DesignOccurrenceKey;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const ITEM_TYPE_GUID: &str = "71BBEDD5-81F8-4585-816B-05908C207204";
 const PLACEMENT_TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
@@ -155,7 +155,7 @@ fn zero_run(frame: &[u8]) -> Option<()> {
 }
 
 fn reference(frame: &[u8], at: &mut usize) -> Option<u64> {
-    let stored = crate::bytes::take_reference(frame, at)?;
+    let stored = cadmpeg_f3d_native::bytes::take_reference(frame, at)?;
     let (target, _) = stored.local()?;
     Some(target)
 }

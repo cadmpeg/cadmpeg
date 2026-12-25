@@ -57,8 +57,8 @@ use crate::design::configurations::{
 };
 use crate::design::features::Feature;
 use crate::design::parameters::Parameter;
-use crate::ids::document_prefix;
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::ids::document_prefix;
 
 pub(super) mod occurrences;
 pub(crate) mod rebase;

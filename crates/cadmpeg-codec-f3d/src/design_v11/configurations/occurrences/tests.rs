@@ -12,7 +12,7 @@ use super::*;
 fn occurrence(key: &str, suppressed: Option<bool>) -> Occurrence {
     let mut occurrence = Occurrence::new(
         OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap(),
-        crate::ids::archive_product_definition_id(),
+        cadmpeg_f3d_native::ids::archive_product_definition_id(),
         None,
     );
     occurrence.suppressed = suppressed;
@@ -245,12 +245,14 @@ fn reference(ordinal: u32, carrier: Option<u32>) -> XrefReference {
         id: format!("f3d:xref:reference#{ordinal}-occurrence-0"),
         ordinal,
         occurrence_ordinal: 0,
-        placement_source: carrier.map(|carrier| crate::records::xref::XrefPlacementSource {
-            frame_bytes: Vec::new().into(),
-            occurrence_guid: None,
-            stream: "f3d:Design/BulkStream.dat".into(),
-            carrier_record_index: u64::from(carrier),
-            owner: None,
+        placement_source: carrier.map(|carrier| {
+            cadmpeg_f3d_native::records::xref::XrefPlacementSource {
+                frame_bytes: Vec::new().into(),
+                occurrence_guid: None,
+                stream: "f3d:Design/BulkStream.dat".into(),
+                carrier_record_index: u64::from(carrier),
+                owner: None,
+            }
         }),
         from: "root.f3d".to_owned().try_into().unwrap(),
         relative_path: "part.f3d".to_owned().try_into().unwrap(),
@@ -264,8 +266,8 @@ fn reference(ordinal: u32, carrier: Option<u32>) -> XrefReference {
 /// changes an insert which can create another one.
 #[test]
 fn a_cell_of_an_insert_with_an_unnamed_occurrence_is_charged() {
-    use crate::records::feature::assembly_features::DesignComponentInsertPlacement;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+    use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertPlacement;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
     let bound = [reference(0, Some(52)), reference(1, Some(52))];
     let unbound = [reference(0, None)];
     for (carrier_record_index, references, losses) in [
@@ -375,10 +377,10 @@ fn a_copy_without_a_cell_stays_present_with_a_loss_where_its_source_changes() {
 /// of the product while its feature is active.
 #[test]
 fn a_copy_that_stores_no_placement_is_not_charged() {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignDerivedInstancePlacement, DesignDerivedInstanceReference,
     };
-    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
     let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#30",
         DesignFeatureKind::DerivedInstance,

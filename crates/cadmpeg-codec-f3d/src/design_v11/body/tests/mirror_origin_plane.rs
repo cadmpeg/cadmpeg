@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::mesh::DesignRelaxedGuidText;
-use crate::records::recipes::DesignComponentNamingSpace;
 use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 
 const META_STREAM: &str = "f3d:Design/MetaStream.dat";
 
@@ -78,7 +78,7 @@ fn a_mirror_plane_that_is_an_origin_of_the_root_component_is_its_own_for_the_doc
 
 /// A Mirror of `owner` whose plane selection names `identity`.
 fn mirror_document(owner: Option<DesignScopeOwner>, identity: u64) -> Document {
-    use crate::records::feature::mirror::DesignMirrorConstruction;
+    use cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction;
     let mut scope = scope(DesignFeatureKind::Mirror);
     let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
         panic!("mirror scope")
@@ -92,7 +92,7 @@ fn mirror_document(owner: Option<DesignScopeOwner>, identity: u64) -> Document {
         seed_feature_scope_record_index: None,
         plane_scope_record_index: None,
         plane_selection_record_index: Some(31),
-        plane: crate::records::feature::patterns::DesignPlane::from_parts(
+        plane: cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
             FinitePoint3::ZERO,
             cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
         ),

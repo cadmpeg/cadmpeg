@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 const ID: &str = "f3d:Design/BulkStream.dat:record#1";
 
 fn member(text: &str) -> Option<String> {
-    crate::ids::qualify(text, "member-1")
+    cadmpeg_f3d_native::ids::qualify(text, "member-1")
 }
 
 fn record(id: &str, fields: &Value) -> NativeRecord {

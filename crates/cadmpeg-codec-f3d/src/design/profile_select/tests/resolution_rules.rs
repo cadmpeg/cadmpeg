@@ -13,13 +13,13 @@ use crate::design::profiles::{
     PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
 };
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder, AsmHistoricalEdge,
     AsmHistoricalEntityDelta, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
     AsmHistoricalTopologyDelta, AsmHistory,
 };
-use crate::records::sketch_relations::SketchRelationOperand;
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMember,
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -95,22 +95,22 @@ pub(in crate::design::profile_select) fn make_member(
     resolved_geometry: Option<SketchRelationOperand>,
 ) -> DesignExtrudeSelectionMember {
     DesignExtrudeSelectionMember::try_new(
-        crate::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
+        cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
             id: format!("f3d:Design/BulkStream.dat:selection-member#{record_index}"),
             group_record_index,
             group_member_ordinal: ordinal,
             record_index,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("278".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("278".to_owned())
                 .unwrap(),
             local_id: 200,
             local_id_offset: 21,
-            asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
             )
             .unwrap(),
             asset_id_offset: 33,
-            context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
             )
             .unwrap(),
@@ -144,7 +144,7 @@ fn circle(center: (f64, f64), radius: f64) -> SketchGeometry {
 fn multiloop_fallback_selects_smallest_profile() {
     crate::test_support::with_decode_context(|decode_ctx| {
         let sk_id = SketchId::mint("f3d:model:sketch#test_fallback").unwrap();
-        let shared_curve_id = crate::ids::neutral_sketch_curve_id(&sk_id, 42, 1);
+        let shared_curve_id = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sk_id, 42, 1);
         let other_e2 = SketchEntityId::mint("synthetic:test:id#curve_other2").unwrap();
         let other_e3 = SketchEntityId::mint("synthetic:test:id#curve_other3").unwrap();
         let other_e4 = SketchEntityId::mint("synthetic:test:id#curve_other4").unwrap();
@@ -638,8 +638,8 @@ fn unresolved_explicit_region_fixture(
 ) -> (
     Sketch,
     Vec<SketchEntity>,
-    Vec<crate::records::sketch_geometry::SketchCurveIdentity>,
-    crate::records::feature::scope::DesignParameterScope,
+    Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity>,
+    cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
 ) {
     use cadmpeg_core::json;
 
@@ -653,27 +653,29 @@ fn unresolved_explicit_region_fixture(
     let mut curves = Vec::new();
     for (primary, geom) in specs {
         entities.push(SketchEntity::new(
-            crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
             sketch_id.clone(),
             geom,
         ));
-        curves.push(crate::records::sketch_geometry::SketchCurveIdentity {
-            id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
-            record_index: primary,
-            owner_reference: Some(42),
-            geometry_group: None,
-            class_tag: "300".to_owned().try_into().unwrap(),
-            byte_offset: 0,
-            geometry_offset: 0,
-            entity_genesis: None,
-            primary_id: std::num::NonZeroU64::new(u64::from(primary)).unwrap(),
-            secondary_id: 0,
-            geometry: None,
-            planar_z_noise: None,
-            tail_marker: None,
-            construction: None,
-            fixed: None,
-        });
+        curves.push(
+            cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity {
+                id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
+                record_index: primary,
+                owner_reference: Some(42),
+                geometry_group: None,
+                class_tag: "300".to_owned().try_into().unwrap(),
+                byte_offset: 0,
+                geometry_offset: 0,
+                entity_genesis: None,
+                primary_id: std::num::NonZeroU64::new(u64::from(primary)).unwrap(),
+                secondary_id: 0,
+                geometry: None,
+                planar_z_noise: None,
+                tail_marker: None,
+                construction: None,
+                fixed: None,
+            },
+        );
     }
     let sketch = make_sketch(
         "f3d:model:sketch#explicit_conflict",
@@ -684,7 +686,7 @@ fn unresolved_explicit_region_fixture(
             vec![entities[0].id().clone(), entities[2].id().clone()],
         ],
     );
-    let operand: crate::records::topology::sketch_profile::DesignSketchProfileOperand =
+    let operand: cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand =
         json::from_value(json!({
             "scope_reference_ordinal": 0,
             "record_index": 100,
@@ -718,12 +720,12 @@ fn unresolved_explicit_region_fixture(
             }
         }))
         .unwrap();
-    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#7",
-        crate::records::feature::scope::DesignScopePayload::Extrude(Some(
-            crate::records::feature::scope::DesignExtrudeScope {
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Extrude(Some(
+            cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope {
                 extrude_profile: Some(operand),
-                ..crate::records::feature::scope::DesignExtrudeScope::default()
+                ..cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope::default()
             },
         )),
         7,
@@ -833,7 +835,7 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
         );
 
         let run_portion = |incidence_words: [u32; 8]| -> ProfileRef {
-            let operand: crate::records::topology::sketch_profile::DesignSketchProfileOperand =
+            let operand: cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand =
                 json::from_value(json!({
                     "scope_reference_ordinal": 0,
                     "record_index": 100,
@@ -867,12 +869,12 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                     }
                 }))
                 .unwrap();
-            let scope = crate::records::feature::scope::DesignParameterScope::try_empty(
+            let scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
                 "f3d:Design/BulkStream.dat:scope#7",
-                crate::records::feature::scope::DesignScopePayload::Extrude(Some(
-                    crate::records::feature::scope::DesignExtrudeScope {
+                cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Extrude(Some(
+                    cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope {
                         extrude_profile: Some(operand),
-                        ..crate::records::feature::scope::DesignExtrudeScope::default()
+                        ..cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope::default()
                     },
                 )),
                 7,
@@ -945,27 +947,29 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
         let mut curves = Vec::new();
         for (primary, geom) in line_specs {
             entities.push(SketchEntity::new(
-                crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
                 sketch_id.clone(),
                 geom,
             ));
-            curves.push(crate::records::sketch_geometry::SketchCurveIdentity {
-                id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
-                record_index: primary,
-                owner_reference: Some(42),
-                geometry_group: None,
-                class_tag: "300".to_owned().try_into().unwrap(),
-                byte_offset: 0,
-                geometry_offset: 0,
-                entity_genesis: None,
-                primary_id: std::num::NonZeroU64::new(u64::from(primary)).unwrap(),
-                secondary_id: 0,
-                geometry: None,
-                planar_z_noise: None,
-                tail_marker: None,
-                construction: None,
-                fixed: None,
-            });
+            curves.push(
+                cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity {
+                    id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
+                    record_index: primary,
+                    owner_reference: Some(42),
+                    geometry_group: None,
+                    class_tag: "300".to_owned().try_into().unwrap(),
+                    byte_offset: 0,
+                    geometry_offset: 0,
+                    entity_genesis: None,
+                    primary_id: std::num::NonZeroU64::new(u64::from(primary)).unwrap(),
+                    secondary_id: 0,
+                    geometry: None,
+                    planar_z_noise: None,
+                    tail_marker: None,
+                    construction: None,
+                    fixed: None,
+                },
+            );
         }
         let sketch = make_sketch(
             "f3d:model:sketch#resolved_exp_conflict",
@@ -979,7 +983,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
             ],
         );
 
-        let two_regions_operand: crate::records::topology::sketch_profile::DesignSketchProfileOperand =
+        let two_regions_operand: cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand =
             json::from_value(json!({
                 "scope_reference_ordinal": 0,
                 "record_index": 100,
@@ -1045,17 +1049,18 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 }
             }))
             .unwrap();
-        let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
-            "f3d:Design/BulkStream.dat:scope#7",
-            crate::records::feature::scope::DesignScopePayload::Extrude(Some(
-                crate::records::feature::scope::DesignExtrudeScope {
-                    extrude_profile: Some(two_regions_operand),
-                    ..crate::records::feature::scope::DesignExtrudeScope::default()
-                },
-            )),
-            7,
-        )
-        .unwrap();
+        let mut scope =
+            cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+                "f3d:Design/BulkStream.dat:scope#7",
+                cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Extrude(Some(
+                    cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope {
+                        extrude_profile: Some(two_regions_operand),
+                        ..cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope::default()
+                    },
+                )),
+                7,
+            )
+            .unwrap();
         scope
             .try_edit(|draft| {
                 draft.frame_length = 124;
@@ -1204,7 +1209,7 @@ fn face_member_topology(curved: bool) -> AsmHistoricalTopology {
         });
     } else {
         topo.surface_planes
-            .push(crate::history_records::AsmHistoricalPlane {
+            .push(cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
                 surface: 50,
                 origin: Point3::new(0.0, 0.0, 0.0),
                 normal: Vector3::new(0.0, 0.0, 1.0),
@@ -1218,11 +1223,13 @@ fn historical_face_profile_of(curved: bool) -> Option<PlanarProfileRef> {
     let history = history_with_topologies(&[topo]);
     let group = extrude_group(vec![21]);
     let mut member = make_member(group.record_index, 0, 21, None);
-    member.historical = Some(crate::records::topology::fillet::HistoricalBinding {
-        kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Loop,
-        entity_ref: 11,
-        state_ids: Vec::new(),
-    });
+    member.historical = Some(
+        cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding {
+            kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Loop,
+            entity_ref: 11,
+            state_ids: Vec::new(),
+        },
+    );
     let mut note = None;
     let profile = super::super::historical_face_profile_selection(
         &[&group],
@@ -1250,9 +1257,9 @@ fn historical_face_profile_requires_a_face_off_curved_carriers() {
 
 #[test]
 fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
-    use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-    use crate::records::topology::construction::DesignConstructionOperandRole;
-    use crate::records::topology::extrude_selection::DesignOperandRole;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+    use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
     let segments = [
         (103, (0.0, 0.0), (4.0, 0.0)),
@@ -1308,11 +1315,13 @@ fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
     tracked.id = "stream:selection-group".into();
     let mut member = make_member(tracked.record_index, 0, 21, None);
     member.id = "stream:selection-member".into();
-    member.historical = Some(crate::records::topology::fillet::HistoricalBinding {
-        kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Loop,
-        entity_ref: 11,
-        state_ids: Vec::new(),
-    });
+    member.historical = Some(
+        cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding {
+            kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Loop,
+            entity_ref: 11,
+            state_ids: Vec::new(),
+        },
+    );
     let mut scope =
         DesignParameterScope::try_empty("stream:scope#7", DesignScopePayload::Extrude(None), 7)
             .unwrap();

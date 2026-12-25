@@ -7,13 +7,13 @@ use super::{
     PLANE_SELECTION_TYPE_GUID, POSITION_PATH_WRAPPER_TYPE_GUID, TYPED_OCCURRENCE_PATH_TYPE_GUID,
     WIDE_PATH_LOCATOR_TYPE_GUID,
 };
-use crate::records::feature::assembly_features::{
+use crate::test_support::{indexed_header, lp_utf16, optional_reference};
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentMirrorStep, DesignDerivedInstanceAuxiliaryPair,
     DesignDerivedInstanceConstruction, DesignDerivedInstancePlacement,
     DesignDerivedInstanceReference,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::test_support::{indexed_header, lp_utf16, optional_reference};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const SCOPE: u32 = 900;
 const ITEM: u64 = 400;
@@ -186,7 +186,7 @@ impl Mirror {
 fn keys(step: &DesignComponentMirrorStep) -> Vec<&str> {
     step.seed_path
         .iter()
-        .map(crate::records::mesh::DesignOccurrenceKey::as_str)
+        .map(cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::as_str)
         .collect()
 }
 
@@ -212,7 +212,7 @@ fn an_identity_placement_states_the_model_frame() {
     .unwrap();
     assert_eq!(
         step.plane.unwrap().placement,
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
     );
 }
 

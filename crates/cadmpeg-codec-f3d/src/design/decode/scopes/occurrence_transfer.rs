@@ -4,19 +4,19 @@
 use super::component_context::{context_owner, paired_owner};
 use super::shared_frames::rigid_transform_at;
 use super::shared_frames::zeros;
-use crate::bytes::lp_utf16_bounded;
 use crate::layout::{
     copy_paste_identity_source_prefix as copy_identity_prefix, copy_paste_prefix as copy_prefix,
     cut_paste_prefix as cut_prefix, indexed_design_record_header as indexed_header,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::occurrence_transfer::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     DesignOccurrenceTransfer, DesignOccurrenceTransferSource, DesignPasteOwner, COMPONENT_TYPE,
     CONTEXT_TYPE, OWNER_TYPE,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
     let (index, valid) = reference_field(view)?;
@@ -26,12 +26,13 @@ fn reference(view: &mut View<'_>) -> Option<u32> {
 fn reference_field(view: &mut View<'_>) -> Option<(Option<u32>, bool)> {
     let typed = View::u32_le_at(view.unread(), 9) == Some(36);
     let width = if typed {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {
         11
     };
     let field = view.take(width)?;
-    let index = crate::bytes::local_reference_target(field, 0, typed).filter(|index| *index != 0);
+    let index = cadmpeg_f3d_native::bytes::local_reference_target(field, 0, typed)
+        .filter(|index| *index != 0);
     Some((index, index.is_some()))
 }
 
@@ -155,11 +156,12 @@ fn copy_paste_prefix_with_shift(
         return prefix;
     }
     prefix.progress = 1;
-    let reference_extra = if crate::bytes::typed_local_reference(bytes, view.position()).is_some() {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
-    } else {
-        0
-    };
+    let reference_extra =
+        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, view.position()).is_some() {
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
+        } else {
+            0
+        };
     let Some((_, companion_valid)) = reference_field(&mut view) else {
         return prefix;
     };
@@ -445,8 +447,9 @@ pub(crate) fn occurrence_transfer_intent(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Option<crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent> {
-    use crate::records::feature::occurrence_transfer::{
+) -> Option<cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent>
+{
+    use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
     };
     let mode = match scope.kind_name() {
@@ -457,7 +460,9 @@ pub(crate) fn occurrence_transfer_intent(
     let start = usize::try_from(scope.byte_offset()).ok();
     let scope_table_at = usize::try_from(scope.reference_count_offset()).ok();
     let prefix_end = scope_table_at
-        .and_then(|table_at| table_at.checked_add(4 + crate::bytes::TYPED_LOCAL_REFERENCE_LEN))
+        .and_then(|table_at| {
+            table_at.checked_add(4 + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN)
+        })
         .map(|end| end.min(bytes.len()));
     let prefix_bytes = prefix_end.and_then(|end| bytes.get(..end));
     let prefix = start
@@ -590,11 +595,12 @@ fn cut_paste_prefix_with_shift(
     if view.position() != removal_at {
         return prefix;
     }
-    let reference_extra = if crate::bytes::typed_local_reference(bytes, removal_at).is_some() {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
-    } else {
-        0
-    };
+    let reference_extra =
+        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, removal_at).is_some() {
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
+        } else {
+            0
+        };
     let Some((removal, removal_valid)) = reference_field(&mut view) else {
         return prefix;
     };
@@ -771,7 +777,7 @@ fn carrier_components(
     };
     if !is(
         occurrence_record_index,
-        crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+        cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
     ) {
         return Vec::new();
     }

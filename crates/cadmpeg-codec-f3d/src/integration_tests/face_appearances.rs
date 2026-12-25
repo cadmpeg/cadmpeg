@@ -6,11 +6,11 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_test_support::appearance::stated_color;
 
 use super::decode;
-use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
 use crate::test_support::appearance_fixture::{
     f3d_with_face_entries_of_two_bodies, f3d_with_painted_face, FaceEntry, FACE_GUID,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_face_material_smbh;
+use cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
 
 const VISUAL: &str = "00000000-2222-3333-4444-555555555555";
 const PROTEIN_ASSET_MANAGER: &str = "2C54F6D6-5C2B-4C4A-89A2-2AB486EF152D";

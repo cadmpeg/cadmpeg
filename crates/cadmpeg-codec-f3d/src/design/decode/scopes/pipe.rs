@@ -7,27 +7,27 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
 };
-use crate::ids::design_segment;
 use crate::layout::fixed_pipe_operation_prefix as compact;
 use crate::layout::legacy_pipe_operation_prefix as legacy;
 use crate::layout::pipe_section_frame as section_frame;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::path_features::pipe::{self, PipeIndex};
-use crate::records::feature::path_features::{
-    DesignPipeConstruction, DesignPipePointSelection, DesignPipeSection,
-};
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
-use crate::records::feature::work_geometry::DesignWorkPointConstruction;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::design_segment;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::path_features::pipe::{self, PipeIndex};
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignPipeConstruction, DesignPipePointSelection, DesignPipeSection,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointConstruction;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) struct PipeSources<'a> {
@@ -258,7 +258,7 @@ pub(crate) fn bind_constructions(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
@@ -276,7 +276,7 @@ pub(crate) fn bind_constructions(
         let records = scan.design_record_offsets(&entry.name)?;
         for (ordinal, scope) in scopes.iter().enumerate().filter(|(_, scope)| {
             scope.kind() == DesignFeatureKind::Pipe
-                && crate::ids::native_stream(&scope.id) == Some(stream.as_str())
+                && cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
         }) {
             let Some(reading) = read_scope(bytes, scope, &indexed, &records, &index) else {
                 continue;
@@ -324,7 +324,8 @@ pub(crate) fn bind_constructions(
 
 #[derive(Debug, Clone)]
 pub(crate) struct PipePrefix {
-    pub(crate) operation: Option<crate::records::feature::extrude::DesignExtrudeOperation>,
+    pub(crate) operation:
+        Option<cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation>,
     pub(crate) operation_value: Option<u32>,
     pub(crate) operation_offset: u64,
     pub(crate) is_hollow_value: Option<u8>,
