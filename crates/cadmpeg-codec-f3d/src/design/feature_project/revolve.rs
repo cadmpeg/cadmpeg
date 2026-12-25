@@ -463,10 +463,8 @@ pub(super) fn resolve_sketch_axis_selection(
             && operand.group_member_ordinal == 0
             && operand.record_index() == axis_member
     }))?;
-    let placement = unique_feature_match(placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream)
-            && placement.entity_id.suffix() == selection.primary_identity
-    }))?;
+    let placement =
+        DesignSketchPlacement::sole_of_suffix(placements, stream, selection.primary_identity)?;
     let curve = CurveName::of_selection(stream, selection)?.sole_of(curve_identities)?;
     let SketchCurveGeometry::Line {
         start, direction, ..

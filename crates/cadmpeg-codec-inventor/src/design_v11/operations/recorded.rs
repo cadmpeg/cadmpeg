@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
 use cadmpeg_ir::design::options::{
     BodyForm, BooleanOp, ProjectionDirection, SolidOutput, SymmetricMeasure,
 };
-use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::NonzeroVector3;
 use cadmpeg_ir::units::UnitVector3;
@@ -669,7 +669,7 @@ fn sketch_tool(
         tools: selections::grouped(
             curves
                 .iter()
-                .map(|id| selections::picked(PickTarget::SketchEntity(id.clone())))
+                .map(|id| Picked::new(PickTarget::SketchEntity(id.clone())))
                 .collect(),
             native,
         )?,

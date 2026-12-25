@@ -26,7 +26,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 };
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
-use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks, Witness};
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -36,7 +36,7 @@ pub(super) use self::sheet::Brep;
 use self::sheet::{Sheet, Vec3};
 use super::parameters::Entries;
 use super::sheet_metal::{native_position, restate_native};
-use super::sketch::{pick, selection};
+use super::sketch::selection;
 use super::swept::Context;
 use super::typed::{counted_note, listed};
 use crate::design_read::DesignRead;
@@ -537,7 +537,7 @@ fn edge_pick(
         .map_or(feature.as_str(), |(_, key)| key);
     let name = format!("sldprt:model:input-edge#{key}:0");
     let direction = sheet::unit(sheet::sub(end, start))?;
-    let mut picked = pick(PickTarget::Native {
+    let mut picked = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Feature(feature.clone())),
     });
     picked.native = Some(NativeName {

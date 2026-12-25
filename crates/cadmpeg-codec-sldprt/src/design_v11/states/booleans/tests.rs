@@ -11,10 +11,11 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::topology::{Face, Unstated};
 
 use super::super::super::ops::UNREAD_BOOLEAN;
-use super::{settle, Settled};
+use super::{settle, sole_makers, Settled};
+use std::collections::{HashMap, HashSet};
 
 fn id(name: &str) -> FeatureId {
     FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap()
@@ -83,6 +84,8 @@ fn second(current: &[BodyId], second: Vec<RecordRef>, first: Vec<RecordRef>) -> 
             evaluations: states.iter().collect(),
             configuration: None,
             current: (&after("Third"), current),
+            faces: &[],
+            alone: HashSet::new(),
         },
         &ResourceLimits::default(),
         &mut unread,
@@ -136,6 +139,8 @@ fn a_feature_without_a_state_before_it_stays_unread() {
         evaluations: Vec::new(),
         configuration: None,
         current: (&at, &bodies),
+        faces: &[],
+        alone: HashSet::new(),
     };
     settle(
         &mut features,
@@ -199,10 +204,182 @@ fn a_feature_that_adds_a_body_and_changes_another_stays_unread() {
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &bodies),
+            faces: &[],
+            alone: HashSet::new(),
         },
         &ResourceLimits::default(),
         &mut unread,
         |_| true,
     );
     assert_eq!(unread.len(), 1);
+}
+
+/// A face of the body before the feature that the state before states again: `second_loop` is its
+/// loop there, and `loop#1` its loop now.
+fn restated_face(second_loop: &str) -> bool {
+    let face = |surface: &str, own: &str| -> Face {
+        json::from_value(json!({
+            "id": "sldprt:brep:face#1",
+            "shell": "sldprt:brep:shell#1",
+            "surface": format!("sldprt:brep:surface#{surface}"),
+            "sense": "forward",
+            "loops": {"kind": "unspecified", "loops": [format!("sldprt:brep:loop#{own}")]},
+        }))
+        .unwrap()
+    };
+    let mut features = vec![revolve("First"), revolve("Second")];
+    let mut unread = vec![(id("Second"), UNREAD_BOOLEAN)];
+    let bodies = [body("a"), body("b")];
+    let at = after("Second");
+    let mut first = state(
+        "First",
+        StateBase::Current(at.clone()),
+        vec![RecordRef::Body(body("b"))],
+    );
+    let records = &mut first.content.as_mut().unwrap().delta.records;
+    records.faces.push(face("before", second_loop));
+    settle(
+        &mut features,
+        &Settled {
+            scope: &super::super::super::root_definition(),
+            evaluations: vec![&first],
+            configuration: None,
+            current: (&at, &bodies),
+            faces: &[face("now", "1")],
+            alone: HashSet::new(),
+        },
+        &ResourceLimits::default(),
+        &mut unread,
+        |_| true,
+    );
+    let output = features[1].definition.operation.solid_output().unwrap();
+    assert_eq!(unread.is_empty(), output.boolean == Some(Boolean::NewBody));
+    unread.is_empty()
+}
+
+#[test]
+fn a_face_with_another_carrier_and_the_same_loops_is_no_change_of_its_body() {
+    assert!(restated_face("1"));
+    assert!(!restated_face("2"));
+}
+
+/// The feature that made every face of a body made the body, and a feature
+/// that made some of its faces did not.
+#[test]
+fn a_feature_that_made_every_face_of_a_body_made_the_body() {
+    let geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let (first, second) = (id("First"), id("Second"));
+    let mut makers = HashMap::new();
+    for face in &geometry.faces {
+        makers.insert(&face.id, &second);
+    }
+    let current = [geometry.bodies[0].id.clone()];
+    let alone = sole_makers(&geometry, &current, &makers);
+    assert_eq!(alone, HashSet::from([second.clone()]));
+    // A body of another configuration shows nothing of this one.
+    assert!(sole_makers(&geometry, &[body("other")], &makers).is_empty());
+    let mut features = vec![revolve("First"), revolve("Second")];
+    let mut unread = vec![(id("Second"), UNREAD_BOOLEAN)];
+    settle(
+        &mut features,
+        &Settled {
+            scope: &super::super::super::root_definition(),
+            evaluations: Vec::new(),
+            configuration: None,
+            current: (&after("Second"), &[]),
+            faces: &[],
+            alone,
+        },
+        &ResourceLimits::default(),
+        &mut unread,
+        |_| true,
+    );
+    assert!(unread.is_empty());
+    let boolean = &features[1]
+        .definition
+        .operation
+        .solid_output()
+        .unwrap()
+        .boolean;
+    assert_eq!(*boolean, Some(Boolean::NewBody));
+
+    makers.insert(&geometry.faces[0].id, &first);
+    assert!(sole_makers(&geometry, &current, &makers).is_empty());
+    makers.remove(&geometry.faces[0].id);
+    assert!(sole_makers(&geometry, &current, &makers).is_empty());
+}
+
+/// The states that show a join settle it, also where the feature made every
+/// face of a current body.
+#[test]
+fn the_stored_states_come_before_the_maker_of_every_face() {
+    let mut features = vec![revolve("First"), revolve("Second")];
+    let mut unread = vec![(id("Second"), UNREAD_BOOLEAN)];
+    let bodies = [body("a")];
+    let at = after("Second");
+    let first = state("First", StateBase::Current(at.clone()), Vec::new());
+    settle(
+        &mut features,
+        &Settled {
+            scope: &super::super::super::root_definition(),
+            evaluations: vec![&first],
+            configuration: None,
+            current: (&at, &bodies),
+            faces: &[],
+            alone: HashSet::from([id("Second")]),
+        },
+        &ResourceLimits::default(),
+        &mut unread,
+        |_| true,
+    );
+    let output = features[1].definition.operation.solid_output().unwrap();
+    assert!(matches!(
+        output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            ..
+        })
+    ));
+}
+
+/// A curve between two features holds no body, and no state is stored for it.
+#[test]
+fn a_curve_before_a_feature_leaves_the_state_before_the_curve() {
+    let mut curve = revolve("Curve");
+    curve.definition = json::from_value(json!({"operation": {"kind": "curve", "value": {
+        "definition": {"kind": "constructed", "value": {"inputs": [], "after": [], "resolved_in": {}}},
+        "native_options": {},
+        "source_settings": {},
+    }}}))
+    .unwrap();
+    let mut features = vec![revolve("First"), curve, revolve("Second")];
+    let mut unread = vec![(id("Second"), UNREAD_BOOLEAN)];
+    let at = after("Second");
+    let first = state(
+        "First",
+        StateBase::Current(at.clone()),
+        vec![RecordRef::Body(body("b"))],
+    );
+    settle(
+        &mut features,
+        &Settled {
+            scope: &super::super::super::root_definition(),
+            evaluations: vec![&first],
+            configuration: None,
+            current: (&at, &[body("a"), body("b")]),
+            faces: &[],
+            alone: HashSet::new(),
+        },
+        &ResourceLimits::default(),
+        &mut unread,
+        |_| true,
+    );
+    assert!(unread.is_empty());
+    let boolean = &features[2]
+        .definition
+        .operation
+        .solid_output()
+        .unwrap()
+        .boolean;
+    assert_eq!(*boolean, Some(Boolean::NewBody));
 }

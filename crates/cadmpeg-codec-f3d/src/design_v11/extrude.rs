@@ -8,7 +8,8 @@ mod other_component;
 mod target_side;
 
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
+    kinds, Construction, ConstructionInput, InputRole, PlaneValue, Relation, ScalarDimension,
+    Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -28,7 +29,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{input, names_bodies, output, Source, TARGET_BODIES};
+use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
 use super::read::{ProfileFrame, Read};
 use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
@@ -642,9 +643,8 @@ pub(super) fn plane(
     };
     let plane = source.read.plane(source.scope, member.value)?;
     Some(Construction::new(
-        vec![input(
+        vec![ConstructionInput::coincident(
             source.members(Some(group), operand),
-            Some((Subject::Whole, Relation::Coincident)),
         )],
         Some(plane),
     ))
@@ -734,10 +734,7 @@ fn extent(
                 StoredEnd::Next => Limit::Next,
                 StoredEnd::ThroughAll => Limit::ThroughAll,
             };
-            let span = Span::Between {
-                start: Box::new(limit(start, -along)),
-                end: Box::new(limit(end, along)),
-            };
+            let span = Span::between(limit(start, -along), limit(end, along));
             (Some(span), sides)
         }
     };
