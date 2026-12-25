@@ -12,7 +12,13 @@ pub(crate) enum Shapr3dLossCode {
     MetadataUnreadable,
     WorkspaceUnreadable,
     WorkspaceScanCapped,
-    BodiesPending,
+    BodyUnreadable,
+    BodyPartial,
+    BodyDeltaUnverified,
+    BodyChunkIncomplete,
+    BodyRevisionUncommitted,
+    BodyTransformUnreadable,
+    BodySourceUnsupported,
     HistoryPending,
     SketchesPending,
 }
@@ -32,7 +38,23 @@ impl Shapr3dLossCode {
                 ("workspace.unreadable", LossTaxonomy::MissingGeometryStream)
             }
             Self::WorkspaceScanCapped => ("workspace.scan-capped", LossTaxonomy::DecodeDiagnostic),
-            Self::BodiesPending => ("body.decode-pending", LossTaxonomy::GeometryNotTransferred),
+            Self::BodyUnreadable => ("body.unreadable", LossTaxonomy::MissingGeometryStream),
+            Self::BodyPartial => ("body.partial", LossTaxonomy::GeometryNotTransferred),
+            Self::BodyDeltaUnverified => ("body.delta-unverified", LossTaxonomy::DecodeDiagnostic),
+            Self::BodyChunkIncomplete => {
+                ("body.chunk-incomplete", LossTaxonomy::MissingGeometryStream)
+            }
+            Self::BodyRevisionUncommitted => {
+                ("body.revision-uncommitted", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::BodyTransformUnreadable => (
+                "body.transform-unreadable",
+                LossTaxonomy::BodyTransformNotApplied,
+            ),
+            Self::BodySourceUnsupported => (
+                "body.source-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::HistoryPending => (
                 "history.decode-pending",
                 LossTaxonomy::FeatureHistoryRetained,
@@ -53,5 +75,61 @@ impl Shapr3dLossCode {
     pub(crate) fn matches(self, note: &LossNote) -> bool {
         let (code, _) = self.descriptor();
         note.code.namespace() == "shapr3d" && note.code.local_code() == code
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::Shapr3dLossCode;
+
+    #[test]
+    fn loss_codes_match_contract() {
+        let expected = [
+            (
+                Shapr3dLossCode::ContainerNoncanonical,
+                "container.noncanonical",
+            ),
+            (Shapr3dLossCode::MetadataUnreadable, "metadata.unreadable"),
+            (Shapr3dLossCode::WorkspaceUnreadable, "workspace.unreadable"),
+            (
+                Shapr3dLossCode::WorkspaceScanCapped,
+                "workspace.scan-capped",
+            ),
+            (Shapr3dLossCode::BodyUnreadable, "body.unreadable"),
+            (Shapr3dLossCode::BodyPartial, "body.partial"),
+            (
+                Shapr3dLossCode::BodyDeltaUnverified,
+                "body.delta-unverified",
+            ),
+            (
+                Shapr3dLossCode::BodyChunkIncomplete,
+                "body.chunk-incomplete",
+            ),
+            (
+                Shapr3dLossCode::BodyRevisionUncommitted,
+                "body.revision-uncommitted",
+            ),
+            (
+                Shapr3dLossCode::BodyTransformUnreadable,
+                "body.transform-unreadable",
+            ),
+            (
+                Shapr3dLossCode::BodySourceUnsupported,
+                "body.source-unsupported",
+            ),
+            (Shapr3dLossCode::HistoryPending, "history.decode-pending"),
+            (Shapr3dLossCode::SketchesPending, "sketch.decode-pending"),
+        ];
+        assert_eq!(Shapr3dLossCode::ALL.len(), expected.len());
+        let mut seen = BTreeSet::new();
+        for (variant, text) in expected {
+            let note = variant.note("detail");
+            assert_eq!(note.code.namespace(), "shapr3d");
+            assert_eq!(note.code.local_code(), text);
+            assert!(variant.matches(&note));
+            assert!(seen.insert(text), "duplicate loss code {text}");
+        }
     }
 }
