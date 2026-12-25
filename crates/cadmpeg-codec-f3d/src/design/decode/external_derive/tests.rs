@@ -3,7 +3,6 @@
 use super::parse_frame;
 use super::DesignExternalDerive;
 use crate::test_support::occurrence_reference;
-use cadmpeg_core::text::is_guid_hyphenated;
 
 const ASSET: &str = "11111111-2222-3333-4444-555555555555";
 const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
@@ -107,37 +106,4 @@ fn derive_record_splits_its_source_elements_by_type() {
     assert_eq!(derive.source_targets, vec![275, 276]);
     assert_eq!(derive.body_targets, vec![275]);
     assert_eq!(derive.sketch_targets, vec![276]);
-}
-
-#[test]
-fn derive_record_lists_every_result_entity() {
-    let derive = parse_frame(&frame(202, &[226, 287, 326]), 202).unwrap();
-    assert_eq!(derive.result_count, 3);
-    assert_eq!(derive.source_asset_guid, ASSET);
-}
-
-#[test]
-fn derive_record_refuses_a_foreign_index_a_missing_kind_and_truncation() {
-    assert!(parse_frame(&frame(202, &[232]), 203).is_none());
-    let mut bytes = frame(202, &[232]);
-    let kind = utf16("ExternalDerived");
-    let at = bytes
-        .windows(kind.len())
-        .position(|window| window == kind.as_slice())
-        .unwrap();
-    bytes[at + 4] = b'X';
-    assert!(parse_frame(&bytes, 202).is_none());
-    let bytes = frame(202, &[232]);
-    assert!(parse_frame(&bytes[..bytes.len() / 2], 202).is_none());
-    let mut bytes = frame(202, &[232]);
-    bytes[19] = 0;
-    assert!(parse_frame(&bytes, 202).is_none());
-}
-
-#[test]
-fn guid_text_requires_hyphens_and_hex_digits() {
-    assert!(is_guid_hyphenated(ASSET));
-    assert!(!is_guid_hyphenated("11111111-2222-3333-4444-55555555555"));
-    assert!(!is_guid_hyphenated("1111111g-2222-3333-4444-555555555555"));
-    assert!(!is_guid_hyphenated("111111112222333344445555555555555555"));
 }

@@ -1708,11 +1708,6 @@ fn qualified_or_linked_point_locus(
     .then_some(locus)
 }
 
-#[cfg(test)]
-pub(super) fn qualified_point_marker_key(marker_id: &str) -> String {
-    format!("{marker_id}:qualified-point")
-}
-
 fn resolved_marker_locus(
     marker_id: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
@@ -1742,9 +1737,7 @@ impl LinkedLoci<'_> {
 struct LinkedMarker<'a, 'loci> {
     marker_id: &'a str,
     links: std::vec::IntoIter<&'a str>,
-    /// The order in which the walk entered the marker.
     place: usize,
-    /// The lowest place of the markers that it is known to reach.
     lowest: usize,
     loci: LinkedLoci<'loci>,
 }

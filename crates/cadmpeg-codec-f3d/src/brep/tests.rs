@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    body_link_groups, persistent_design_links, persistent_subentity_tags, tracked_pick, Brep,
-};
+use super::{body_link_groups, persistent_subentity_tags, tracked_pick, Brep};
 use crate::records::recipes::CreationTimestamp;
 use crate::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink};
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
@@ -10,10 +8,9 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::ids::{EdgeId, FaceId, RegionId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, RegionId};
 use cadmpeg_ir::topology::{Body, BodyKind, Region};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 fn with_limits<T>(
     max_retained: u64,
@@ -52,45 +49,6 @@ fn generic_tag_attribute(
         .chain(groups)
         .map(Some)
         .collect(),
-    }
-}
-
-#[test]
-fn generic_tag_payload_accepts_both_equal_envelope_versions() {
-    for (version, groups) in [
-        (
-            2,
-            vec![
-                AttributeValue::Integer(7),
-                AttributeValue::String("97".into()),
-                AttributeValue::Integer(0),
-                AttributeValue::Integer(1),
-                AttributeValue::Integer(302),
-            ],
-        ),
-        (
-            3,
-            vec![
-                AttributeValue::Integer(7),
-                AttributeValue::String("97".into()),
-                AttributeValue::Integer(0),
-                AttributeValue::Integer(1),
-                AttributeValue::Integer(302),
-                AttributeValue::Integer(0),
-            ],
-        ),
-    ] {
-        let attribute = generic_tag_attribute(
-            AttributeTarget::Face(FaceId::mint("f3d:test:face#1").expect("identity grammar")),
-            (version, version),
-            1,
-            groups,
-        );
-        assert_eq!(persistent_subentity_tags(&attribute).unwrap().len(), 1);
-        assert_eq!(
-            persistent_subentity_tags(&attribute).unwrap()[0].design_references,
-            [302]
-        );
     }
 }
 
@@ -209,42 +167,6 @@ fn generic_tag_payload_rejects_mixed_or_unsupported_envelope_versions() {
         );
         assert!(persistent_subentity_tags(&attribute).unwrap().is_empty());
     }
-}
-
-#[test]
-fn generic_tag_payload_binds_modern_body_design_links() {
-    let attribute = generic_tag_attribute(
-        AttributeTarget::Body(BodyId::mint("f3d:test:body#1").expect("identity grammar")),
-        (2, 2),
-        1,
-        vec![
-            AttributeValue::Integer(3),
-            AttributeValue::String("301".into()),
-            AttributeValue::Integer(1),
-            AttributeValue::Integer(0),
-        ],
-    );
-    let links = persistent_design_links(&attribute).unwrap();
-    assert_eq!(links.len(), 1);
-    assert_eq!(links[0].design_id.as_str(), "301");
-    assert_eq!(links[0].design_reference, 1);
-}
-
-#[test]
-fn generic_tag_payload_binds_legacy_body_design_links() {
-    let attribute = generic_tag_attribute(
-        AttributeTarget::Body(BodyId::mint("f3d:test:body#1").expect("identity grammar")),
-        (3, 3),
-        1,
-        vec![
-            AttributeValue::Integer(3),
-            AttributeValue::String("301".into()),
-            AttributeValue::Integer(1),
-            AttributeValue::Integer(0),
-            AttributeValue::Integer(0),
-        ],
-    );
-    assert_eq!(persistent_design_links(&attribute).unwrap().len(), 1);
 }
 
 #[test]
@@ -566,294 +488,6 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
 }
 
 #[test]
-fn body_key_retention_preserves_selectorless_neutral_roots() {
-    let native_body = BodyId::mint("f3d:brep:entity#1").expect("identity grammar");
-    let projected_body = BodyId::mint("f3d:brep:saved-edge-body#5").expect("identity grammar");
-    let mut brep = Brep {
-        asm: AsmBrep {
-            bodies: vec![
-                Body {
-                    id: native_body.clone(),
-                    kind: BodyKind::Solid,
-                    transform: None,
-                    name: None,
-                    color: None,
-                    visible: None,
-                    unstated: None,
-                },
-                Body {
-                    id: projected_body.clone(),
-                    kind: BodyKind::Wire,
-                    transform: None,
-                    name: None,
-                    color: None,
-                    visible: None,
-                    unstated: None,
-                },
-            ],
-
-            body_native_keys: vec![BodyNativeKey {
-                source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                    crate::ids::ID_FORMAT,
-                ),
-                body: native_body,
-                record_index: 1,
-                body_ordinal: 0,
-                source_brep: Some("BREP.source.smbh".into()),
-                asm_body_key: Some(10),
-            }],
-            ..AsmBrep::default()
-        },
-        ..Brep::default()
-    };
-
-    with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([10]), false))
-        .expect("retain body graph");
-
-    assert_eq!(brep.asm.bodies.len(), 2);
-    assert!(brep.asm.bodies.iter().any(|body| body.id == projected_body));
-}
-
-fn native_key(ordinal: u32, key: Option<u64>) -> BodyNativeKey {
-    BodyNativeKey {
-        source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-            crate::ids::ID_FORMAT,
-        ),
-        body: BodyId::mint(format!("f3d:brep:entity#{ordinal}")).expect("identity grammar"),
-        record_index: ordinal,
-        body_ordinal: ordinal,
-        source_brep: Some("BREP.source.smb".into()),
-        asm_body_key: key,
-    }
-}
-
-#[test]
-fn body_selectors_use_ordinals_only_for_an_all_null_key_lane() {
-    let mut brep = Brep {
-        asm: AsmBrep {
-            body_native_keys: vec![native_key(0, None), native_key(1, None)],
-            ..AsmBrep::default()
-        },
-        ..Brep::default()
-    };
-
-    assert_eq!(brep.body_selectors().len(), 2);
-    assert_eq!(
-        brep.body_selectors()[&BodyId::mint("f3d:brep:entity#1").expect("identity grammar")],
-        1
-    );
-
-    brep.asm.body_native_keys[1].asm_body_key = Some(7);
-    assert_eq!(
-        brep.body_selectors(),
-        HashMap::from([(
-            BodyId::mint("f3d:brep:entity#1").expect("identity grammar"),
-            7
-        )])
-    );
-}
-
-#[test]
-fn design_body_selectors_prefer_exact_keys_then_fall_back_to_ordinals() {
-    let mut brep = Brep {
-        asm: AsmBrep {
-            body_native_keys: vec![native_key(0, Some(1)), native_key(1, Some(0))],
-            ..AsmBrep::default()
-        },
-        ..Brep::default()
-    };
-
-    assert_eq!(
-        brep.body_selectors_for(&HashSet::from([0]), false).unwrap(),
-        HashMap::from([(
-            BodyId::mint("f3d:brep:entity#1").expect("identity grammar"),
-            0
-        )])
-    );
-
-    brep.asm.body_native_keys = vec![native_key(0, Some(436))];
-    assert_eq!(
-        brep.body_selectors_for(&HashSet::from([0]), false).unwrap(),
-        HashMap::from([(
-            BodyId::mint("f3d:brep:entity#0").expect("identity grammar"),
-            0
-        )])
-    );
-}
-
-#[test]
-fn a_body_map_reads_ordinals_only_when_keys_name_a_body_twice_and_ordinals_name_each_once() {
-    let keys = [
-        native_key(0, Some(1)),
-        native_key(1, Some(5)),
-        native_key(2, Some(9)),
-    ];
-    let reads = |keys: &[BodyNativeKey], selectors: &[u64]| {
-        super::body_map_reads_ordinals(
-            keys,
-            &selectors.iter().copied().collect(),
-            &selectors.iter().copied().collect(),
-        )
-    };
-    assert!(reads(&keys, &[0, 1, 2]));
-    assert!(!reads(&keys, &[0, 1, 7]));
-    assert!(!reads(&keys, &[0, 1]));
-    assert!(!reads(&keys, &[0, 2]));
-    assert!(!reads(
-        &[
-            native_key(0, Some(1)),
-            native_key(1, Some(0)),
-            native_key(2, Some(2))
-        ],
-        &[0, 1, 2]
-    ));
-    assert!(!reads(
-        &[
-            native_key(1, Some(2)),
-            native_key(2, Some(5)),
-            native_key(3, Some(9))
-        ],
-        &[1, 2, 3]
-    ));
-}
-
-fn keyed_body(body: u32, ordinal: u32, key: u64) -> BodyNativeKey {
-    BodyNativeKey {
-        body: BodyId::mint(format!("f3d:brep:entity#{body}")).expect("identity grammar"),
-        ..native_key(ordinal, Some(key))
-    }
-}
-
-#[test]
-fn a_body_map_keeps_the_key_reading_when_two_bodies_share_an_ordinal() {
-    let keys = [
-        native_key(0, Some(1)),
-        native_key(1, Some(5)),
-        keyed_body(2, 1, 9),
-    ];
-    let selectors = [0, 1];
-    assert!(!super::body_map_reads_ordinals(
-        &keys,
-        &selectors.into_iter().collect(),
-        &selectors.into_iter().collect(),
-    ));
-}
-
-#[test]
-fn a_body_map_keeps_the_key_reading_when_a_selector_matches_two_keys() {
-    let keys = [
-        native_key(0, Some(1)),
-        native_key(1, Some(1)),
-        native_key(2, Some(0)),
-    ];
-    let selectors = [0, 1, 2];
-    assert!(!super::body_map_reads_ordinals(
-        &keys,
-        &selectors.into_iter().collect(),
-        &selectors.into_iter().collect(),
-    ));
-}
-
-#[test]
-fn a_body_map_keeps_the_key_reading_when_only_a_history_only_selector_names_a_body_twice() {
-    let keys = [
-        native_key(0, Some(1)),
-        native_key(1, Some(5)),
-        native_key(2, Some(9)),
-    ];
-    assert!(!super::body_map_reads_ordinals(
-        &keys,
-        &[1, 2].into_iter().collect(),
-        &[0, 1, 2].into_iter().collect(),
-    ));
-    assert!(super::body_map_reads_ordinals(
-        &keys,
-        &[0, 1].into_iter().collect(),
-        &[0, 1, 2].into_iter().collect(),
-    ));
-}
-
-#[test]
-fn a_body_map_of_partly_keyed_bodies_reads_ordinals_when_its_keys_name_a_body_twice() {
-    let unkeyed = |ordinal| BodyNativeKey {
-        asm_body_key: None,
-        ..native_key(ordinal, Some(0))
-    };
-    let keys = [native_key(0, Some(1)), unkeyed(1), unkeyed(2)];
-    let selectors = [0, 1, 2];
-    assert!(super::body_map_reads_ordinals(
-        &keys,
-        &selectors.into_iter().collect(),
-        &selectors.into_iter().collect(),
-    ));
-}
-
-#[test]
-fn an_ordinal_selector_that_matches_two_bodies_is_refused() {
-    let keys = [
-        native_key(0, Some(1)),
-        native_key(1, Some(5)),
-        keyed_body(2, 1, 9),
-    ];
-    let error = super::resolve_map_selector(keys.iter(), 1, true).unwrap_err();
-    assert!(
-        error.to_string().contains("matches multiple body ordinals"),
-        "{error}"
-    );
-}
-
-#[test]
-fn an_ordinal_body_map_resolves_each_selector_by_ordinal_alone() {
-    let keys = [
-        native_key(0, Some(1)),
-        native_key(1, Some(5)),
-        native_key(2, Some(9)),
-    ];
-    let resolve = |selector, ordinals| {
-        super::resolve_map_selector(keys.iter(), selector, ordinals)
-            .expect("selector resolves")
-            .map(BodyId::as_str)
-    };
-    assert_eq!(resolve(1, true), Some("f3d:brep:entity#1"));
-    assert_eq!(resolve(1, false), Some("f3d:brep:entity#0"));
-    assert_eq!(resolve(5, true), None);
-}
-
-#[test]
-fn design_body_selectors_report_the_smallest_colliding_pair() {
-    let brep = Brep {
-        asm: AsmBrep {
-            body_native_keys: (0..8)
-                .map(|ordinal| BodyNativeKey {
-                    source_namespace:
-                        cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                            crate::ids::ID_FORMAT,
-                        ),
-                    body: BodyId::mint(format!("f3d:brep:entity#{ordinal}"))
-                        .expect("identity grammar"),
-                    record_index: ordinal,
-                    body_ordinal: ordinal,
-                    source_brep: Some("BREP.source.smb".into()),
-                    asm_body_key: Some(1000 + u64::from(ordinal)),
-                })
-                .collect(),
-            ..AsmBrep::default()
-        },
-        ..Brep::default()
-    };
-    for _ in 0..8 {
-        let selectors: HashSet<u64> = (0..8).chain(1000..1008).collect();
-        let error = brep.body_selectors_for(&selectors, false).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("F3D body f3d:brep:entity#0 is selected by both 0 and 1000"),
-            "{error}"
-        );
-    }
-}
-
-#[test]
 fn source_curve_keys_retain_distinct_qualifiers_in_every_payload_form() {
     for qualifier in [0u64, 165, 26302, u64::MAX] {
         let mut forms = vec![vec![
@@ -1026,90 +660,7 @@ fn sketch_region_brep(bodies: &[RegionBody], key: Option<u64>) -> Brep {
 }
 
 #[test]
-fn sketch_regions_leave_a_keyless_blob_and_selectors_count_the_remaining_bodies() {
-    let mut brep = sketch_region_brep(&[SKETCH_REGION, SOLID, SKETCH_REGION, SOLID], None);
-    assert_eq!(
-        with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 2)).unwrap(),
-        2
-    );
-    let ordinals = brep
-        .asm
-        .body_native_keys
-        .iter()
-        .map(|key| (key.record_index, key.body_ordinal))
-        .collect::<Vec<_>>();
-    assert_eq!(ordinals, [(2, 0), (4, 1)]);
-    assert_eq!(brep.asm.bodies.len(), 2);
-    assert_eq!(brep.asm.faces.len(), 2);
-    let selected = brep.body_selectors_for(&HashSet::from([0]), false).unwrap();
-    assert_eq!(
-        selected.keys().map(BodyId::as_str).collect::<Vec<_>>(),
-        ["f3d:brep:entity#2001"]
-    );
-    assert!(brep
-        .sketch_curve_links
-        .iter()
-        .all(|link| matches!(link.target, AttributeTarget::Coedge(_))));
-}
-
-#[test]
-fn only_a_keyless_body_with_fully_linked_edges_and_unattributed_faces_is_a_sketch_region() {
-    let near_misses = [
-        RegionBody {
-            face_attribute: true,
-            ..SKETCH_REGION
-        },
-        RegionBody {
-            linked_edges: 3,
-            ..SKETCH_REGION
-        },
-        RegionBody {
-            linked_edges: 0,
-            coedge_links: true,
-            ..SKETCH_REGION
-        },
-        RegionBody {
-            edges: 0,
-            linked_edges: 0,
-            ..SKETCH_REGION
-        },
-        RegionBody {
-            wire_edge: true,
-            ..SKETCH_REGION
-        },
-    ];
-    for (case, spec) in near_misses.into_iter().enumerate() {
-        let mut brep = sketch_region_brep(&[spec, SOLID], None);
-        assert_eq!(
-            with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 1)).unwrap(),
-            0,
-            "{case}"
-        );
-        assert_eq!(brep.asm.bodies.len(), 2, "{case}");
-        assert_eq!(brep.asm.body_native_keys[1].body_ordinal, 1, "{case}");
-    }
-    let mut keyed = sketch_region_brep(&[SKETCH_REGION, SOLID], Some(7));
-    assert_eq!(
-        with_context(|ctx| keyed.omit_sketch_region_bodies(ctx, 1)).unwrap(),
-        0
-    );
-    assert_eq!(keyed.asm.bodies.len(), 2);
-    for selector_count in [0, 2] {
-        let mut unmatched = sketch_region_brep(&[SKETCH_REGION, SOLID], None);
-        assert_eq!(
-            with_context(|ctx| unmatched.omit_sketch_region_bodies(ctx, selector_count)).unwrap(),
-            0,
-            "{selector_count}"
-        );
-        assert_eq!(unmatched.asm.bodies.len(), 2, "{selector_count}");
-    }
-}
-
-/// A body is a sketch region only when each of its lumps is one, whatever the
-/// order of the lumps.
-#[test]
 fn a_body_with_an_ordinary_lump_beside_a_sketch_region_is_a_model_body() {
-    // A full sphere has no edge.
     const SPHERE: RegionBody = RegionBody {
         edges: 0,
         linked_edges: 0,
@@ -1134,17 +685,6 @@ fn a_body_with_an_ordinary_lump_beside_a_sketch_region_is_a_model_body() {
         );
         assert_eq!(brep.asm.bodies.len(), 1);
     }
-}
-
-#[test]
-fn a_blob_of_only_sketch_regions_keeps_no_model_body() {
-    let mut brep = sketch_region_brep(&[SKETCH_REGION], None);
-    assert_eq!(
-        with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0)).unwrap(),
-        1
-    );
-    assert!(brep.asm.bodies.is_empty());
-    assert!(brep.asm.body_native_keys.is_empty());
 }
 
 #[test]

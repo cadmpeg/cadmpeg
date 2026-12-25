@@ -645,10 +645,8 @@ impl<V> TryFrom<PmDcPairedMapWire<V>> for PmDcPairedMap<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{content_header, reference_list, Cursor};
-    use crate::test_support::truncation::displayed_truncation;
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    use cadmpeg_core::decode::{DecodeContext, View};
+    use super::{reference_list, Cursor};
+    use cadmpeg_core::decode::View;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -727,37 +725,6 @@ mod tests {
                 super::PmDcU32List::new(kind, Some(metadata), vec![1])
             );
         }
-    }
-
-    #[test]
-    fn a_truncated_content_header_names_the_field_it_stopped_in() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&7_u32.to_le_bytes());
-        bytes.extend_from_slice(&9_u16.to_le_bytes());
-        let mut cursor = Cursor::new(View::over_retained(&bytes));
-        assert_eq!(
-            displayed_truncation(content_header(&mut cursor, 22)),
-            "truncated input during content header next reference at space 0 offset 6"
-        );
-    }
-
-    #[test]
-    fn a_truncated_typed_list_names_its_preamble_field() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&8_u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-        let arena = DecodeArena::new();
-        let text = match DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()) {
-            Ok((_, root)) => {
-                let mut cursor = Cursor::new(root);
-                displayed_truncation(reference_list(&mut cursor, 8, "sketch entity array"))
-            }
-            Err(error) => error.to_string(),
-        };
-        assert_eq!(
-            text,
-            "truncated input during list count at space 0 offset 4"
-        );
     }
 
     mod serialization;

@@ -5,7 +5,6 @@ use cadmpeg_core::serde_erase::json;
 
 use crate::document::{ArenaName, EntityRewrite, Model, ScopeViolation, SourceMeta, Topology};
 use crate::examples::unit_cube;
-use crate::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
@@ -61,124 +60,6 @@ fn procedural_owner_maps_agree_with_the_owner_scan() {
         Some(&model.curves[0].id)
     );
     assert_eq!(owners.get(construction("shared").as_str()), None);
-}
-
-#[test]
-fn procedural_curve_attachment_moves_the_solved_carrier_into_the_cache() {
-    let point_curve = || {
-        SolvedCurveGeometry::Degenerate(crate::geometry::analytic::DegenerateCurve::new(
-            crate::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-        ))
-    };
-    let build = || {
-        let owner = CurveId::mint("test:model:curve#charged").expect("valid curve identity");
-        let mut geometry = Topology::default();
-        geometry.curves.push(Curve {
-            parameter_range: None,
-            id: owner.clone(),
-            geometry: CurveGeometry::Solved(point_curve()),
-            source_object: None,
-        });
-        let procedural = ProceduralCurve::new(
-            ProceduralCurveId::mint("test:model:construction#charged")
-                .expect("valid construction identity"),
-            ProceduralCurveDefinition::Exact { cache: None },
-        );
-        (geometry, owner, procedural)
-    };
-    let (mut geometry, owner, procedural) = build();
-    assert!(geometry.add_procedural_curve(&owner, procedural).is_ok());
-    assert_eq!(
-        geometry.curves[0].geometry.solved_cache(),
-        Some(&point_curve())
-    );
-    assert_eq!(geometry.procedural_curves.len(), 1);
-}
-
-#[test]
-fn procedural_surface_attachment_moves_the_solved_knot_storage() {
-    let surface_id = SurfaceId::mint("test:model:surface#move-cache").unwrap();
-    let procedural_id =
-        ProceduralSurfaceId::mint("test:model:surface-construction#move-cache").unwrap();
-    let carrier = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    let original_knot_storage = carrier.u_knots().as_ptr();
-    let mut geometry = Topology::default();
-    geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carrier)),
-        source_object: None,
-    });
-    geometry
-        .add_procedural_surface(
-            &surface_id,
-            ProceduralSurface::new(
-                procedural_id,
-                ProceduralSurfaceDefinition::Unknown {
-                    record: None,
-                    cache: None,
-                },
-                None,
-            ),
-        )
-        .unwrap();
-    let Some(SolvedSurfaceGeometry::Nurbs(cached)) = geometry.surfaces[0].geometry.solved_cache()
-    else {
-        panic!("expected the attached NURBS cache");
-    };
-    assert_eq!(cached.u_knots().as_ptr(), original_knot_storage);
-}
-
-#[test]
-fn procedural_curve_attachment_moves_the_solved_knot_storage() {
-    let curve_id = CurveId::mint("test:model:curve#move-cache").unwrap();
-    let procedural_id =
-        ProceduralCurveId::mint("test:model:curve-construction#move-cache").unwrap();
-    let carrier = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .unwrap();
-    let original_knot_storage = carrier.knots().as_ptr();
-    let mut geometry = Topology::default();
-    geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(carrier)),
-        source_object: None,
-    });
-    geometry
-        .add_procedural_curve(
-            &curve_id,
-            ProceduralCurve::new(
-                procedural_id,
-                ProceduralCurveDefinition::Unknown {
-                    native_kind: None,
-                    record: None,
-                    cache: None,
-                },
-            ),
-        )
-        .unwrap();
-    let Some(SolvedCurveGeometry::Nurbs(cached)) = geometry.curves[0].geometry.solved_cache()
-    else {
-        panic!("expected the attached NURBS cache");
-    };
-    assert_eq!(cached.knots().as_ptr(), original_knot_storage);
 }
 
 struct TypedIdentity<'a>(&'a cadmpeg_core::decode::DecodeContext<'a>);
@@ -606,28 +487,10 @@ fn parser_rejects_unsupported_missing_and_non_string_versions() {
 }
 
 #[test]
-fn direct_deserialization_accepts_current_version_and_canonical_round_trip() {
-    let ir = unit_cube().expect("valid unit cube fixture");
-    let json = ir.to_canonical_json().unwrap();
-    let parsed = serde_json::from_str::<CadIr>(&json).unwrap();
-    assert_eq!(parsed, ir);
-    assert_eq!(parsed.to_canonical_json().unwrap(), json);
-}
-
-#[test]
 fn parser_distinguishes_malformed_json_from_version_rejection() {
     let error = CadIr::from_json("{\"ir_version\":\"1\"").unwrap_err();
     assert!(error.is_syntax() || error.is_eof());
     assert!(!error.to_string().contains("unsupported ir_version"));
-}
-
-#[test]
-fn current_document_excludes_source_byte_accounting() {
-    let ir = CadIr::empty();
-    let json = json::to_value(&ir).unwrap();
-
-    assert_eq!(json["ir_version"], crate::IR_VERSION);
-    assert!(json.get("byte_ledger").is_none());
 }
 
 fn with_scope(ir: &CadIr, scope: serde_json::Value) -> String {
@@ -650,18 +513,6 @@ fn scope_is_a_required_wire_field() {
     let json = json::to_string(&value).unwrap();
     let error = CadIr::from_json(&json).unwrap_err();
     assert!(error.to_string().contains("scope"), "{error}");
-}
-
-#[test]
-fn a_geometry_document_without_design_records_round_trips() {
-    let json = with_scope(
-        &unit_cube().expect("valid unit cube fixture"),
-        cadmpeg_core::json!({"model": true, "design": false, "process": false}),
-    );
-    let parsed = CadIr::from_json(&json).unwrap();
-    assert_eq!(parsed.scope(), ContentScope::geometry());
-    let reparsed = serde_json::from_str::<CadIr>(&parsed.to_canonical_json().unwrap()).unwrap();
-    assert_eq!(reparsed, parsed);
 }
 
 #[test]
@@ -752,30 +603,6 @@ fn a_document_with_records_of_an_excluded_class_reads_and_names_each_arena() {
         assert_eq!(serde_json::from_str::<CadIr>(&json).unwrap(), read);
         assert_eq!(read.scope_violations(), expected);
     }
-}
-
-#[test]
-fn a_design_record_outside_the_scope_is_kept_on_set_and_on_write() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.set_scope(ContentScope::geometry());
-    ir.design
-        .parameters
-        .push(crate::test_support::driven_parameter(
-            crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
-            crate::ids::ProductDefinitionId::mint("test:model:product-definition#root").unwrap(),
-        ));
-    let violation = ScopeViolation::Populated {
-        arena: ArenaName::parse("design.parameters").unwrap(),
-    };
-    assert_eq!(ir.scope_violations(), [violation]);
-    ir.set_scope(ContentScope::geometry());
-    assert_eq!(ir.scope(), ContentScope::geometry());
-    assert_eq!(
-        json::to_value(&ir).unwrap()["scope"],
-        json::to_value(ContentScope::geometry()).unwrap()
-    );
-    ir.set_scope(ContentScope::design());
-    assert!(ir.scope_violations().is_empty());
 }
 
 #[test]

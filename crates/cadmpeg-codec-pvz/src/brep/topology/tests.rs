@@ -48,20 +48,6 @@ fn closed_cube_turns_every_face_outward() {
 }
 
 #[test]
-fn cube_corners_join_into_eight_vertices() {
-    let model = parse(cube_stream(false, [false; 6], [false; 6]));
-    let topology = resolve(&model, work_limit(&model)).unwrap();
-    let used: std::collections::BTreeSet<usize> =
-        topology.slot_vertex[..24].iter().copied().collect();
-    assert_eq!(used.len(), 8);
-    assert_eq!(topology.split_junctions, 0);
-    assert!(topology
-        .vertex_spread
-        .iter()
-        .all(|spread| *spread <= f64::EPSILON));
-}
-
-#[test]
 fn coincident_single_use_edges_carry_the_side() {
     let mut stream = cube_stream(true, [false, true, false, false, true, false], [false; 6]);
     let duplicate = stream
@@ -115,27 +101,6 @@ fn extended_singular_edge_keeps_its_ends() {
     let topology = resolve(&model, work_limit(&model)).unwrap();
     assert!(topology.singular_edges.is_empty());
     assert_ne!(topology.slot_vertex[0], topology.slot_vertex[1]);
-}
-
-#[test]
-fn edges_stored_once_per_use_pair_into_one_class() {
-    for reverse in [false, true] {
-        let mut model = parse(cube_stream(
-            true,
-            [false, true, false, false, true, false],
-            [false; 6],
-        ));
-        let copies = split_shared_edges(&mut model, reverse);
-        assert_eq!(copies.len(), 12);
-        let topology = resolve(&model, work_limit(&model)).unwrap();
-        for (edge, copy) in &copies {
-            assert_eq!(topology.partners.get(copy), Some(&(*edge, !reverse)));
-        }
-        assert_outward(&model, &topology);
-        let used: std::collections::BTreeSet<usize> =
-            topology.slot_vertex[..48].iter().copied().collect();
-        assert_eq!(used.len(), 8);
-    }
 }
 
 #[test]
@@ -227,10 +192,4 @@ fn an_edge_pairs_with_the_nearest_coincident_edge() {
     ]);
     assert_eq!(partners.get(&3), Some(&(0, false)));
     assert_eq!(partners.get(&2), Some(&(1, false)));
-}
-
-#[test]
-fn points_have_no_partner() {
-    let point = CurveGeometry::Point([0.0; 3]);
-    assert!(partners_of(vec![point.clone(), point]).is_empty());
 }

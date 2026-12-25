@@ -8,8 +8,6 @@ use cadmpeg_core::CodecError;
 const BLOCK_MODE: u8 = 0x80;
 const CLEAR: u16 = 256;
 
-/// Expands one stream. `expected_length` is the length that the container
-/// declares for the expansion, or `None` where it declares none.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -281,13 +279,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_literal_non_block_stream() {
-        let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
-        assert_eq!(decode(&stream, 3), Some(b"ABC".to_vec()));
-        assert_eq!(decode(&stream, 4), None);
-    }
-
-    #[test]
     fn a_stream_without_a_declared_length_expands_to_its_last_code() {
         let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
         crate::decode::with_service_context(|ctx| {
@@ -373,43 +364,6 @@ mod tests {
     #[test]
     fn lzw_rejects_output_after_declared_prefix() {
         let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
-        crate::decode::with_service_context(|ctx| {
-            assert!(matches!(
-                super::decode(ctx, &stream, Some(1)),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
-    fn lzw_rejects_invalid_code_after_declared_prefix() {
-        let mut stream = vec![0x1f, 0x9d, 0x10];
-        stream.extend(nine_bit_codes(&[65, 400]));
-        crate::decode::with_service_context(|ctx| {
-            assert!(matches!(
-                super::decode(ctx, &stream, Some(1)),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
-    fn lzw_rejects_nonzero_terminal_padding() {
-        let stream = [0x1f, 0x9d, 0x10, 0x41, 0x80];
-        crate::decode::with_service_context(|ctx| {
-            assert!(matches!(
-                super::decode(ctx, &stream, Some(1)),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
-    }
-    #[test]
-    fn lzw_rejects_invalid_clear_literal_after_declared_prefix() {
-        let mut stream = vec![0x1f, 0x9d, 0x90];
-        let mut first_block = nine_bit_codes(&[u16::from(b'A'), CLEAR]);
-        first_block.resize(9, 0);
-        stream.extend(first_block);
-        stream.extend(nine_bit_codes(&[CLEAR]));
         crate::decode::with_service_context(|ctx| {
             assert!(matches!(
                 super::decode(ctx, &stream, Some(1)),

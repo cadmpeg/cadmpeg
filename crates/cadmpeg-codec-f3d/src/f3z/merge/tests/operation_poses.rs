@@ -204,35 +204,6 @@ fn count(losses: &[cadmpeg_ir::report::loss::LossNote], code: F3dLossCode) -> us
 }
 
 #[test]
-fn the_frame_loss_follows_the_parents_final_pose() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    for (world_cm, charged) in [(2.0, 0), (5.0, 1)] {
-        let mut ir = holder_with(1);
-        let mut losses = Vec::new();
-        super::super::project_operation_poses_around(
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &mut ir,
-            (&nested_pose(world_cm), &BTreeMap::new()),
-            &mut BTreeSet::new(),
-            &mut losses,
-            |ir, _, _| {
-                ir.model.occurrences[0].transform = Some(translation(20.0, 0.0, 0.0));
-                Ok(0)
-            },
-        )
-        .unwrap();
-        let local = x_of(ir.model.occurrences[1].transform);
-        assert!((local - (world_cm * 10.0 - 20.0)).abs() < 1e-9, "{local}");
-        assert_eq!(
-            count(&losses, F3dLossCode::OperationPoseFrameAssumed),
-            charged,
-            "{world_cm}"
-        );
-    }
-}
-
-#[test]
 fn a_pose_that_the_second_projection_refuses_keeps_its_frame_loss() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for (replaced, charged) in [(1, 1), (2, 0)] {

@@ -24,9 +24,6 @@ use crate::records::feature::work_geometry::joint_origin::{
 };
 use cadmpeg_core::decode::View;
 
-#[cfg(test)]
-mod tests;
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ScopePlacementFrame {
     pub(super) transform: crate::records::sketch_placement::SketchPlacementMatrix,

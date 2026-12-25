@@ -39,7 +39,6 @@ pub(crate) enum PinState {
     Active,
     Suppressed,
     RolledBack,
-    /// The pin has no item tail.
     Unread,
 }
 
@@ -80,7 +79,6 @@ fn pin_record(pin: Pin, extension: Extension) -> Vec<u8> {
     bytes
 }
 
-/// The locator of type version 3 (62 bytes) or 5 (87 bytes).
 fn locator(version: u32) -> Vec<u8> {
     let mut bytes = if version == 3 {
         let mut bytes = body(LOCATOR, 6);

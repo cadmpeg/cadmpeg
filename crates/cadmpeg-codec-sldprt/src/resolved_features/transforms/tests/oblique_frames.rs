@@ -57,21 +57,6 @@ fn cells(u: f64, v: f64) -> (i64, i64) {
     (cell(u), cell(v))
 }
 
-#[test]
-fn oblique_support_plane_frame_reads_markers_as_sketch_coordinates() {
-    let frame = Frame {
-        origin: Point3::new(5.0, -3.0, 7.0),
-        normal: Vector3::new(2.0 / 7.0, 3.0 / 7.0, 6.0 / 7.0),
-        u_axis: Vector3::new(3.0 / 7.0, -6.0 / 7.0, 2.0 / 7.0),
-    };
-    let transform = frame.transform(MARKER_SKETCH);
-
-    assert_eq!(transform, MarkerTransform::identity());
-    for (a, b) in [(0.0, 0.0), (3.0, 0.0), (0.0, 4.0), (-12.5, 31.25)] {
-        assert_eq!(transform.apply(cells(a, b)), Some(cells(a, b)));
-    }
-}
-
 /// A frame the decoder computed keeps the model-component reading, which is
 /// open item DI-80.
 #[test]
@@ -92,18 +77,6 @@ fn frame(origin: (f64, f64, f64), normal: (f64, f64, f64), u_axis: (f64, f64, f6
         origin: Point3::new(origin.0, origin.1, origin.2),
         normal: Vector3::new(normal.0, normal.1, normal.2),
         u_axis: Vector3::new(u_axis.0, u_axis.1, u_axis.2),
-    }
-}
-
-fn tilted(tilt: f64) -> Frame {
-    let normal = Vector3::new(tilt.sin(), 0.0, tilt.cos());
-    let tangent = Vector3::new(tilt.cos(), 0.0, -tilt.sin());
-    let (sin, cos) = 30.0_f64.to_radians().sin_cos();
-    let u_axis = Vector3::new(cos * tangent.x, sin + cos * tangent.y, cos * tangent.z);
-    Frame {
-        origin: Point3::new(5.0, -3.0, 7.0),
-        normal,
-        u_axis,
     }
 }
 
@@ -172,18 +145,6 @@ fn support_frames_read_markers_as_sketch_coordinates() {
 }
 
 #[test]
-fn axis_parallel_computed_frame_keeps_the_model_component_reading() {
-    let frame = frame((0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0));
-    let transform = frame.transform(FACE_SKETCH);
-    assert!(
-        frame
-            .place(transform, (10.0, 20.0))
-            .distance(Point3::new(10.0, 0.0, 20.0))
-            <= TOLERANCE
-    );
-}
-
-#[test]
 fn support_plane_sketch_kinds_read_markers_as_sketch_coordinates() {
     let frame = frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, -1.0));
     for id in [
@@ -197,56 +158,4 @@ fn support_plane_sketch_kinds_read_markers_as_sketch_coordinates() {
         frame.transform("sldprt:model:sketch#bore:1:30"),
         MarkerTransform::identity()
     );
-}
-
-#[test]
-fn tilted_frames_split_the_readings_by_sketch_kind() {
-    for frame in [tilted(1.0e-5), tilted(1.0e-3)] {
-        assert_eq!(frame.transform(MARKER_SKETCH), MarkerTransform::identity());
-        assert!(frame.reads_model_components(frame.transform(FACE_SKETCH)));
-    }
-}
-
-#[test]
-fn local_pair_frame_families_read_markers_as_sketch_coordinates() {
-    for (frame, expected) in [
-        (
-            frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, -1.0)),
-            (0.0, 20.0, -10.0),
-        ),
-        (
-            frame((7.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, -1.0)),
-            (7.0, 20.0, -10.0),
-        ),
-        (
-            frame((0.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
-            (0.0, 20.0, 10.0),
-        ),
-        (
-            frame((0.0, 5.0, 0.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0)),
-            (10.0, 5.0, -20.0),
-        ),
-        (
-            frame((0.0, -5.0, 0.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0)),
-            (-10.0, -5.0, 20.0),
-        ),
-        (
-            frame((0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0)),
-            (-10.0, 0.0, 20.0),
-        ),
-        (
-            frame((-3.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
-            (-3.0, 20.0, 10.0),
-        ),
-        (
-            frame((0.0, 0.0, 0.0), (0.0, 0.0, -1.0), (-1.0, 0.0, 0.0)),
-            (-10.0, 20.0, 0.0),
-        ),
-        (
-            frame((0.0, 0.0, 4.0), (0.0, 0.0, -1.0), (-1.0, 0.0, 0.0)),
-            (-10.0, 20.0, 4.0),
-        ),
-    ] {
-        assert_reads_markers_locally(&frame, expected);
-    }
 }

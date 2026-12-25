@@ -95,8 +95,6 @@ pub fn binary_header(text: View<'_>) -> Option<Vec<u8>> {
 
 struct Tokens<'v> {
     view: View<'v>,
-    /// Interval, Hvec, and box values whose leading null token stated null
-    /// reals.
     null_composites: usize,
 }
 

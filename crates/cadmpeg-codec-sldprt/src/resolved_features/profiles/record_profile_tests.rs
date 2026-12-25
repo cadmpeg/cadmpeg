@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashSet;
 
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
@@ -31,7 +32,7 @@ fn line(name: &str, start: &str, end: &str) -> SketchEntity {
     };
     SketchEntity::new(
         id(name),
-        SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        mint::<SketchId>("synthetic:test:id#sketch"),
         SketchGeometry::try_from(SketchGeometryDefinition::Line {
             start: at(start),
             end: at(end),

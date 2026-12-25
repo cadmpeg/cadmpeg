@@ -67,11 +67,8 @@ pub(super) struct NxXtHost<'a, 'scan> {
     rmfastload_ids: Vec<u32>,
     preselection: Option<Preselection>,
     selection_applied: bool,
-    /// Whether the body selection dropped topology whose carriers stay.
     carriers_unpruned: bool,
-    /// Attribute facts of every parsed stream.
     attributes: Vec<StreamAttributes>,
-    /// GROUP records of every parsed stream that states one.
     groups: Vec<StreamGroups>,
 }
 

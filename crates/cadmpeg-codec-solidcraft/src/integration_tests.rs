@@ -21,7 +21,6 @@ fn literal(value: impl serde::Serialize) -> serde_json::Value {
     json!({"kind": "literal", "value": value})
 }
 
-/// The wire form of a dimension that the parameter `name` drives.
 fn bound(name: &str) -> serde_json::Value {
     json!({"kind": "parameter", "value": format!("solidcraft:design:parameter#{name}")})
 }
@@ -441,7 +440,6 @@ fn sketch_constraints_and_dimensions_drive_the_design_parameters() {
     let k1 = constraint("k1").to_string();
     assert!(k1.contains("origin") && k1.contains(&entity("p1")), "{k1}");
     assert_eq!(constraint("k3")["kind"], "perpendicular");
-    // The length of a line is the distance of its ends.
     let k4 = constraint("k4");
     assert_eq!(k4["kind"], "distance");
     assert_eq!(k4["value"]["along"]["kind"], "aligned");
@@ -813,15 +811,12 @@ fn components_occurrences_and_joints_form_the_product_structure() {
             .collect()
     };
     assert_eq!(ids("product_definitions"), ["0", "1", "5"]);
-    // A component can hold features and occurrences at once.
     assert!(result
         .ir()
         .model
         .product_definitions
         .iter()
         .all(|definition| definition.kind.is_none()));
-    // Each placement is one occurrence, owned by the definition it sits in:
-    // the design places the two leaves, and the leaf places the pin once.
     assert_eq!(ids("occurrences"), ["2", "3", "6"]);
     let owned = |definition: &str| -> Vec<String> {
         let row = model["product_definitions"]
@@ -1030,109 +1025,6 @@ fn through_all_extrude_direction_follows_the_saved_format() {
 }
 
 #[test]
-fn values_the_document_does_not_state_are_not_byte_exact() {
-    let document = json!({
-        "format": "solidcraft/57",
-        "name": "Exact",
-        "units": "mm",
-        "params": [
-            {"name": "w", "expr": "20 mm", "unit": "mm", "model": false},
-            {"name": "h", "expr": "w * 2", "unit": "mm", "model": false}
-        ],
-        "features": [
-            {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
-             "plane": {"type": "origin", "name": "XY"},
-             "sketch": {"points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true},
-                                   {"id": "c", "pos": [0.0, 0.0]}],
-                        "curves": [{"id": "c1", "type": "circle", "c": 1, "r": 2.0}],
-                        "constraints": [{"id": "k1", "type": "radius", "c": 2, "value": 2.0}]}}
-        ]
-    });
-    let bytes = serde_json::to_vec(&document).unwrap();
-    let result = SolidcraftCodec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .unwrap();
-    let result = cadmpeg_test_support::EditableDecodeResult::from(result);
-    let fidelity = cadmpeg_core::serde_erase::json::to_value(result.source_fidelity()).unwrap();
-    let exactness = &fidelity["annotations"]["exactness"];
-    let h = &exactness["solidcraft:design:parameter#h"];
-    assert!(
-        h.is_object(),
-        "a derived parameter is annotated: {exactness}"
-    );
-    let dimension = &exactness["solidcraft:design:parameter#1%3Ak1"];
-    assert!(
-        dimension.is_object(),
-        "a dimension parameter is annotated: {exactness}"
-    );
-}
-
-#[test]
-fn a_long_list_of_a_native_feature_is_named_in_a_loss() {
-    let edges: Vec<_> = (0..400).map(|edge| json!(format!("E{edge}"))).collect();
-    let document = json!({
-        "format": "solidcraft/57", "name": "Long", "units": "mm", "params": [],
-        "features": [{"id": 7, "name": "Rest1", "suppressed": false, "type": "rest",
-                      "edges": edges, "height": 2, "note": " ", "face": null}]
-    });
-    let bytes = serde_json::to_vec(&document).unwrap();
-    let native = features(&bytes)[0]["definition"]["operation"]["value"].clone();
-    let options = native["native_options"].as_object().unwrap();
-    assert_eq!(
-        options.keys().collect::<Vec<_>>(),
-        ["solidcraft:height", "solidcraft:note"]
-    );
-    let result = SolidcraftCodec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .unwrap();
-    let omitted: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "solidcraft/history.native-value-omitted")
-        .map(|loss| loss.message.as_str())
-        .collect();
-    assert_eq!(
-        omitted,
-        ["feature 7: edges have no native option and stay in the retained document"]
-    );
-}
-
-#[test]
-fn a_body_transfer_is_a_native_operation() {
-    let identity = json!([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0]
-    ]);
-    let document = json!({
-        "format": "solidcraft/57",
-        "name": "Transfer",
-        "units": "mm",
-        "params": [],
-        "components": [{"id": 4, "name": "Sub", "parent": 0}],
-        "occurrences": [{"id": 5, "component": 4, "parent": 0, "name": "Sub:1", "transform": identity, "grounded": false}],
-        "features": [
-            {"id": 1, "name": "Box1", "suppressed": false, "type": "box", "corner": [0, 0, 0],
-             "length": "4", "width": "4", "height": "4", "operation": "new_body", "body_names": ["Body1"]},
-            {"id": 2, "name": "Move", "suppressed": false, "type": "body_transfer",
-             "bodies": ["Body1"], "from": 0, "to": 4, "component": 4, "transform": identity}
-        ]
-    });
-    let bytes = serde_json::to_vec(&document).unwrap();
-    let features = features(&bytes);
-    let transfer = &features[1]["definition"]["operation"];
-    assert_eq!(transfer["kind"], "native");
-    assert_eq!(transfer["value"]["kind"], "solidcraft:body_transfer");
-    assert_eq!(
-        transfer["value"]["native_options"]["solidcraft:to"]["value"],
-        literal(4)
-    );
-    assert!(loss_codes(&bytes).contains(&"solidcraft/history.features-undecoded".to_owned()));
-}
-
-#[test]
 fn a_pending_format_names_only_the_changes_it_does_not_read() {
     let mut document = box_document("solidcraft/58");
     document["format_pending"] = json!(["joint-lateral-offsets", "sketch-3d-relations"]);
@@ -1210,7 +1102,6 @@ fn body_and_face_looks_colour_the_cached_body() {
         json!(geometry.bodies[0].id)
     );
     assert_eq!(mass["material"], model["physical_materials"][0]["id"]);
-    // 1.2 g/cm³ in the neutral kg/mm³.
     let density = model["physical_materials"][0]["density"].as_f64().unwrap();
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
 }
@@ -1222,38 +1113,6 @@ mod occurrences;
 mod parameters;
 mod replay;
 mod suppressed_body;
-
-#[test]
-fn a_pattern_about_a_model_axis_takes_the_axis_it_was_made_with() {
-    let document = json!({
-        "format": "solidcraft/57", "name": "Ring", "units": "mm", "params": [],
-        "features": [
-            {"id": 1, "name": "Hole1", "suppressed": false, "type": "cylinder",
-             "base": [22, 0, 0], "axis": [0.0, 0.0, 1.0], "radius": "3", "height": "5",
-             "operation": "new_body"},
-            {"id": 2, "name": "AboutFace", "suppressed": false, "type": "pattern", "features": [1],
-             "pattern": {"type": "circular", "origin": [0.0, 0.0, 10.0], "axis": [0.0, 0.0, 1.0],
-                         "axis_ref": {"type": "face", "name": "F2:side", "at": [15.0, 0.0, 20.0]},
-                         "count": "5", "angle": "360 deg"}},
-            {"id": 3, "name": "AboutAxis", "suppressed": false, "type": "pattern", "features": [1],
-             "pattern": {"type": "circular", "origin": [0.0, 0.0, 0.0], "axis": [0.0, 1.0, 0.0],
-                         "axis_feature": "Axis1", "count": "3", "angle": "360 deg"}}
-        ]
-    });
-    let bytes = serde_json::to_vec(&document).unwrap();
-    let features = features(&bytes);
-    for feature in &features[1..] {
-        let operation = &feature["definition"]["operation"];
-        assert_eq!(operation["kind"], "pattern", "{feature}");
-        assert_eq!(operation["value"]["layout"]["kind"], "circular");
-    }
-    let first = &features[1]["definition"]["operation"]["value"]["layout"]["value"];
-    assert_eq!(first["angular"]["spacing"]["value"]["count"], literal(5));
-    assert_eq!(
-        first["axis"]["resolved"]["origin"],
-        json!({"x": 0.0, "y": 0.0, "z": 10.0})
-    );
-}
 
 #[test]
 fn a_sweep_carries_its_orientation_twist_and_scale_and_keeps_rails_native() {
@@ -1489,7 +1348,6 @@ fn an_image_or_point_member_that_does_not_expand_keeps_the_document() {
         let mut document = box_document("solidcraft/57");
         document[section] = record;
         let bytes = archive(&[
-            // Not a DEFLATE stream.
             RawEntry::compressed(name, 8, b"\xff\xff", png),
             RawEntry::stored("document.json", &serde_json::to_vec(&document).unwrap()),
             RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),

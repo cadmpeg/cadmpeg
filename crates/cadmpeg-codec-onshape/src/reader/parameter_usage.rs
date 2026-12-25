@@ -12,7 +12,6 @@ use crate::loss::OnshapeLossCode;
 enum Disposition {
     Unread,
     Accounted,
-    /// Stated, in a form the remark names.
     Remarked(&'static str),
     Partial(&'static str),
 }

@@ -15,6 +15,7 @@ use cadmpeg_parasolid::test_support::fixed_streams::{
 use cadmpeg_parasolid::test_support::fixed_streams::{
     deltas_record, push_bspline_curve_data, push_bspline_surface_data, push_references,
 };
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn status_framed_deltas_stream() -> Vec<u8> {
     let mut stream = DELTAS_PREAMBLE.to_vec();
@@ -25,9 +26,7 @@ pub(crate) fn status_framed_deltas_stream() -> Vec<u8> {
     face.push(b'+');
     push_references(&mut face, &[1; 5]);
     stream.extend(face);
-    stream.extend_from_slice(&16u16.to_be_bytes());
-    stream.extend_from_slice(&50_000u16.to_be_bytes());
-    stream.extend_from_slice(&[0, 1]);
+    push_fields(&mut stream, "u16be:16 u16be:50000 00 01");
     stream
 }
 

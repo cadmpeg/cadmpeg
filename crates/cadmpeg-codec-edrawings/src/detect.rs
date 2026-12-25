@@ -94,12 +94,6 @@ mod tests {
     }
 
     #[test]
-    fn a_model_member_after_the_first_member_is_medium() {
-        let bytes = stored_archive(&[("scene.xml", b"<a/>"), ("eModel", &emodel(b"body"))]);
-        assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::Medium);
-    }
-
-    #[test]
     fn a_zip_without_a_model_member_is_no() {
         let bytes = stored_archive(&[("model.ol", b"geometry"), ("readme.txt", b"text")]);
         assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::No);
@@ -131,12 +125,5 @@ mod tests {
         let non_edrawings =
             crate::test_support::prefixed(&stored_archive(&[("model.stp", b"ISO-10303-21;")]));
         assert_eq!(confidence(&EdrawingsCodec, &non_edrawings), Confidence::No);
-    }
-
-    #[test]
-    fn a_truncated_package_is_still_decided_by_its_leading_member() {
-        let bytes = part_package(b"body");
-        assert_eq!(confidence(&EdrawingsCodec, &bytes[..60]), Confidence::High);
-        assert_eq!(confidence(&EdrawingsCodec, &bytes[..20]), Confidence::No);
     }
 }

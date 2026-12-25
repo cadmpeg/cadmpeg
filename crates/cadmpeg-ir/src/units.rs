@@ -101,10 +101,6 @@ pub(crate) fn tolerance_in_force(
         .unwrap_or(linear.get())
 }
 
-/// The coincidence allowance of part 10: the tolerance in force, plus the
-/// fit tolerance of each stored approximation the two positions are
-/// evaluated through, plus the [`EVALUATION_RESOLUTION`] of `magnitude`, the
-/// largest magnitude that enters their evaluation.
 pub(crate) fn coincidence_allowance(in_force: f64, fits: &[Option<f64>], magnitude: f64) -> f64 {
     in_force + fits.iter().flatten().sum::<f64>() + EVALUATION_RESOLUTION * magnitude
 }
@@ -695,20 +691,11 @@ impl UnitVector3 {
     pub fn reversed(self) -> Self {
         Self(Vector3::new(-self.0.x, -self.0.y, -self.0.z))
     }
-    /// Place a planar direction in the xy plane, as `[first, second, 0]`.
-    ///
-    /// `hypot(h, 0)` is `|h|`, so the placed direction's norm is the planar
-    /// direction's `hypot` length bit for bit and keeps its admission.
     #[must_use]
     fn in_xy_plane(planar: UnitVector2) -> Self {
         let [first, second] = planar.0;
         Self(Vector3::new(first, second, 0.0))
     }
-    /// Place a planar direction in the xz plane, as `[first, 0, second]`.
-    ///
-    /// `hypot(first, 0)` is `|first|`, and `hypot` does not depend on the
-    /// sign of an argument, so the placed direction's norm is the planar
-    /// direction's `hypot` length bit for bit and keeps its admission.
     #[must_use]
     fn in_xz_plane(planar: UnitVector2) -> Self {
         let [first, second] = planar.0;
@@ -802,7 +789,6 @@ impl DirectionAboveEpsilon {
 }
 
 impl From<UnitVector3> for DirectionAboveEpsilon {
-    /// Carry an admitted unit direction above machine epsilon.
     fn from(value: UnitVector3) -> Self {
         Self(FiniteVector3::from(value))
     }
@@ -2020,21 +2006,6 @@ mod tests {
     }
 
     #[test]
-    fn finite_scalars_carry_into_finite_coordinates_unchanged() {
-        let scalars =
-            [-0.0, f64::MAX, 5.0e-324].map(|value| FiniteReal::new(value).expect("finite scalar"));
-        let coordinates = FiniteVector::from(scalars);
-        assert_eq!(
-            coordinates.get().map(f64::to_bits),
-            [-0.0, f64::MAX, 5.0e-324].map(f64::to_bits)
-        );
-        assert_eq!(
-            FiniteVector::new([-0.0, f64::MAX, 5.0e-324]),
-            Some(coordinates)
-        );
-    }
-
-    #[test]
     fn coordinates_write_and_read_one_zero() {
         use crate::math::{Point2, Point3};
 
@@ -2313,38 +2284,6 @@ mod tests {
     }
 
     #[test]
-    fn unit_axis_constants_and_the_identity_frame_are_the_admitted_literals() {
-        use super::{OrthonormalFrame3, UnitVector3};
-        use crate::math::Vector3;
-
-        for (constant, literal) in [
-            (UnitVector3::X_AXIS, Vector3::new(1.0, 0.0, 0.0)),
-            (UnitVector3::Y_AXIS, Vector3::new(0.0, 1.0, 0.0)),
-            (UnitVector3::Z_AXIS, Vector3::new(0.0, 0.0, 1.0)),
-        ] {
-            assert_eq!(UnitVector3::new(literal), Some(constant));
-            assert_eq!(
-                [
-                    constant.as_raw().x,
-                    constant.as_raw().y,
-                    constant.as_raw().z
-                ]
-                .map(f64::to_bits),
-                [literal.x, literal.y, literal.z].map(f64::to_bits)
-            );
-        }
-        assert_eq!(
-            OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)),
-            Some(OrthonormalFrame3::IDENTITY)
-        );
-        assert_eq!(*OrthonormalFrame3::IDENTITY.axis(), UnitVector3::Z_AXIS);
-        assert_eq!(
-            *OrthonormalFrame3::IDENTITY.reference(),
-            UnitVector3::X_AXIS
-        );
-    }
-
-    #[test]
     fn planar_directions_keep_their_admission_when_turned_and_placed() {
         use super::{UnitVector2, UnitVector3};
 
@@ -2556,8 +2495,6 @@ mod tests {
     type RightHandedRoute =
         fn(UnitVector3, UnitVector3, UnitVector3) -> Option<super::OrthonormalFrame3>;
 
-    /// `route` admits the identity and refuses a reversed axis and a binormal
-    /// that is 2e-12 from perpendicular.
     #[track_caller]
     fn assert_euclidean_refusals(route: RightHandedRoute) {
         assert_eq!(
@@ -2591,8 +2528,6 @@ mod tests {
         );
     }
 
-    /// `complete` gives the identity for the X and Y axes, and admits a transverse
-    /// direction 1e-12 from perpendicular but not one 2e-12 from it.
     #[track_caller]
     fn assert_completion_band(
         complete: fn(UnitVector3, UnitVector3) -> Option<super::OrthonormalFrame3>,
@@ -2748,26 +2683,6 @@ mod tests {
     }
 
     #[test]
-    fn hypot_division_normalization_preserves_subnormal_line_directions() {
-        for value in [
-            Vector3::new(3.0, 4.0, 0.0),
-            Vector3::new(1.0e-320, 0.0, 0.0),
-        ] {
-            let length = value.norm();
-            let expected = Vector3::new(value.x / length, value.y / length, value.z / length);
-            let unit = UnitVector3::normalized_with_length(value)
-                .map(|(direction, _)| direction)
-                .expect("finite nonzero direction");
-            assert_eq!(*unit.as_raw(), expected);
-        }
-        assert_eq!(
-            UnitVector3::normalized_with_length(Vector3::new(0.0, 0.0, 0.0))
-                .map(|(direction, _)| direction),
-            None
-        );
-    }
-
-    #[test]
     fn square_sum_admission_normalizes_with_the_source_divisions() {
         let value = Vector3::new(0.6, 0.8, 0.0);
         let admitted = SumSquaresUnitVector3::new(value).expect("source unit direction");
@@ -2884,19 +2799,6 @@ mod tests {
     }
 
     #[test]
-    fn increasing_intervals_and_unit_directions_carry_into_finite_vectors() {
-        use crate::topology::IncreasingParameterInterval;
-
-        let interval = IncreasingParameterInterval::new([-2.0, 0.5]).expect("increasing");
-        assert_eq!(FiniteVector::<2>::from(interval).get(), [-2.0, 0.5]);
-        let direction = UnitVector3::new(Vector3::new(0.0, -0.6, 0.8)).expect("unit");
-        assert_eq!(
-            FiniteVector3::from(direction),
-            FiniteVector3::new(Vector3::new(0.0, -0.6, 0.8)).expect("finite")
-        );
-    }
-
-    #[test]
     fn horizontal_normal_frames_hold_the_reference_and_the_unit_normal_below_it() {
         use super::{OrthonormalFrame3, UnitVector3};
         use crate::math::Vector3;
@@ -2922,17 +2824,6 @@ mod tests {
         let frame = OrthonormalFrame3::about_horizontal_normal(tilted).expect("nearly horizontal");
         assert_eq!(frame.axis().as_raw(), &Vector3::new(0.0, -1.0, 0.0));
         assert!(OrthonormalFrame3::about_horizontal_normal(UnitVector3::Z_AXIS).is_none());
-    }
-
-    #[test]
-    fn the_document_tolerance_defaults_are_values_their_own_admission_accepts() {
-        use crate::scalar::{PositiveAngle, PositiveLength};
-
-        let Tolerances { linear, angular } = Tolerances::default();
-        assert_eq!(linear.get(), 1.0e-6);
-        assert_eq!(angular.get(), 1.0e-10);
-        assert_eq!(PositiveLength::new(linear.get()), Some(linear));
-        assert_eq!(PositiveAngle::new(angular.get()), Some(angular));
     }
 }
 

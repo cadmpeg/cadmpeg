@@ -68,8 +68,6 @@ impl Side {
 #[derive(Default)]
 struct PlaneOrder {
     faces: Vec<(f64, i64)>,
-    /// The largest difference between the distances of two faces for which
-    /// [`Side::shares_plane`] holds.
     spread: f64,
 }
 
@@ -154,21 +152,14 @@ fn can_be_flat(points: &[Point3]) -> bool {
 
 #[derive(Default)]
 pub(super) struct PlainEdges {
-    /// The outward sides of the plane faces.
     sides: FastMap<i64, Side>,
-    /// The face of each coedge of an edge.
     faces_of_edge: FastMap<i64, Vec<i64>>,
     edges_of_face: FastMap<i64, Vec<i64>>,
     ends: FastMap<i64, [Point3; 2]>,
-    /// The faces of the shells whose every edge has two coedges.
     closed: FastSet<i64>,
-    /// The faces that share their surface with no other face.
     alone: FastSet<i64>,
     planes: PlaneOrder,
-    /// The poles of the spans of the spline faces that can be flat.
     flat_spans: Vec<Vec<Point3>>,
-    /// Whether the surface of a face of the state is not known. Such a face can
-    /// lie in any plane.
     has_unread_face: bool,
 }
 

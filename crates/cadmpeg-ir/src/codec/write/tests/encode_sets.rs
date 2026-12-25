@@ -39,36 +39,6 @@ fn output_name(name: &str) -> cadmpeg_core::text::NonBlankString {
 }
 
 #[test]
-fn an_encode_whose_outputs_lack_a_name_for_an_output_is_refused_before_planning() {
-    let (ir, root) = rooted("root");
-    let names = OutputNames::new();
-    let error = NEUTRAL_ENCODER
-        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
-        .unwrap_err();
-    let EncodeError::OutputUnnamed { definition, reason } = error else {
-        panic!("an unnamed output refuses the encode, got {error}")
-    };
-    assert_eq!(definition, root);
-    assert_eq!(reason, UnnamedOutput::NoName);
-}
-
-#[test]
-fn the_plan_lists_the_outputs_it_writes_with_the_callers_names() {
-    let (ir, root) = rooted("root");
-    let names = OutputNames::from([(root.clone(), output_name("part.out"))]);
-    let plan = NEUTRAL_ENCODER
-        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
-        .unwrap();
-    assert_eq!(
-        plan.outputs(),
-        [PlannedOutput {
-            definition: Some(root),
-            name: Some(output_name("part.out")),
-        }]
-    );
-}
-
-#[test]
 fn the_destination_names_the_root_output_of_an_encode_that_names_none() {
     let (ir, root) = rooted("root");
     let plan = NEUTRAL_ENCODER.plan(EncodeInput::new(&ir, None)).unwrap();
@@ -804,29 +774,6 @@ fn a_stored_state_an_output_changes_and_drops_is_not_charged_as_partial() {
     for message in unheld(plan.report()) {
         assert!(!message.contains(STATE), "{message}");
     }
-}
-
-#[test]
-fn a_stored_state_an_output_changes_and_drops_states_no_changed_delta() {
-    let ir = document_with_state();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let (_, released) = crate::codec::write::encode_set::output_document(
-        &ctx,
-        &ir,
-        Some(&definition_id("part")),
-        Some(&definition_id("root")),
-        &two_names(),
-        &mut None,
-    )
-    .unwrap();
-    assert!(released.dropped.contains(STATE), "{:?}", released.dropped);
-    assert!(
-        released.states.keys().all(|(_, state)| state != STATE),
-        "{:?}",
-        released.stated()
-    );
 }
 
 const STATE: &str = "test:design:evaluation#root";

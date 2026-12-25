@@ -11,9 +11,7 @@ use crate::units::{FiniteVector3, ProperRigidTransform};
 pub(super) const EPS_RIGID: f64 = 1.0e-9;
 
 struct Gram {
-    /// `x·x`, `y·y` and `z·z`.
     squares: [f64; 3],
-    /// `x·y`, `x·z` and `y·z`.
     products: [f64; 3],
 }
 
@@ -195,8 +193,6 @@ impl Transform {
     }
 }
 
-/// One Newton–Schulz step `R (3 I − RᵀR) / 2` to the orthogonal matrix nearest
-/// to the columns of `R`.
 fn closer_to_rotation(columns: [Vector3; 3]) -> [Vector3; 3] {
     let Gram {
         squares,

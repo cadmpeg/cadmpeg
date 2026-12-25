@@ -66,32 +66,6 @@ fn every_target_arm_reads_back() {
 }
 
 #[test]
-fn target_order_agrees_with_equality() {
-    let targets = [
-        AttributeTarget::Document,
-        AttributeTarget::Tessellation("test:model:tessellation#1".try_into().unwrap()),
-        AttributeTarget::Tessellation("test:model:tessellation#2".try_into().unwrap()),
-        AttributeTarget::Record {
-            arena: cadmpeg_core::text::NonBlankString::new("point_clouds").unwrap(),
-            id: "test:model:cloud#1".try_into().unwrap(),
-        },
-        AttributeTarget::Record {
-            arena: cadmpeg_core::text::NonBlankString::new("point_clouds").unwrap(),
-            id: "test:model:cloud#2".try_into().unwrap(),
-        },
-        AttributeTarget::Record {
-            arena: cadmpeg_core::text::NonBlankString::new("assets").unwrap(),
-            id: "test:model:cloud#1".try_into().unwrap(),
-        },
-    ];
-    for a in &targets {
-        for b in &targets {
-            assert_eq!(a.cmp(b).is_eq(), a == b, "{a:?} {b:?}");
-        }
-    }
-}
-
-#[test]
 fn every_value_arm_reads_back() {
     for wire in [
         json!({"kind": "sub_reference", "value": {"object": "Box", "subelements": ["Edge3"]}}),

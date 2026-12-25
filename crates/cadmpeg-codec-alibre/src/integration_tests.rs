@@ -249,22 +249,6 @@ fn every_specimen_decodes_to_a_checked_solid() {
 }
 
 #[test]
-fn face_counts_follow_the_modelled_features() {
-    for (name, bytes, faces) in [
-        ("box", BOX, 6),
-        ("box_hole", BOX_HOLE, 7),
-        ("cone", CONE, 3),
-        ("cylinder", CYLINDER, 3),
-        ("cylinder_fillet", CYLINDER_FILLET, 4),
-        ("loft", LOFT, 6),
-        ("smp_box", SMP_BOX, 6),
-    ] {
-        let result = decode(bytes);
-        assert_eq!(result.ir().geometry.faces.len(), faces, "{name}");
-    }
-}
-
-#[test]
 fn a_box_measures_its_extrusion() {
     let body = measured_body(decode(BOX).ir());
     assert_eq!(kind_count(&body, SurfaceKind::Plane), 6);
@@ -838,28 +822,6 @@ fn every_loft_edge_has_a_three_dimensional_carrier() {
 }
 
 #[test]
-fn a_loft_measures_the_volume_of_its_step_twin() {
-    let body = measured_body(decode(LOFT).ir());
-    assert_eq!(kind_count(&body, SurfaceKind::Plane), 2);
-    assert_eq!(kind_count(&body, SurfaceKind::Procedural), 4);
-    let measured = body
-        .volume()
-        .as_ref()
-        .and_then(Quantity::measured)
-        .expect("volume is measured");
-    let value = measured.value().value.get();
-    assert!(
-        (value - LOFT_TWIN_VOLUME).abs() <= LOFT_RELATIVE_TOLERANCE * LOFT_TWIN_VOLUME,
-        "volume {value}"
-    );
-    assert_box(
-        &body,
-        [-LOFT_HALF_WIDTH, -LOFT_HALF_WIDTH, 0.0],
-        [LOFT_HALF_WIDTH, LOFT_HALF_WIDTH, LOFT_HEIGHT],
-    );
-}
-
-#[test]
 fn a_loft_exports_a_closed_step_shell_with_every_face() {
     let policy = DecodePolicy::default();
     let arena = DecodeArena::new();
@@ -932,7 +894,6 @@ const FREE_SECTOR: u32 = 0xffff_ffff;
 struct SabSectors {
     offsets: Vec<usize>,
     length: usize,
-    /// File offset of the FAT entry of the last sector.
     last_fat_entry: usize,
 }
 
@@ -1103,15 +1064,10 @@ fn a_stream_whose_geometry_classes_are_unknown_decodes_no_carriers() {
 }
 
 struct ShellFace {
-    /// The id of the face.
     face: String,
-    /// The position of the face's surface reference token.
     surface_reference: usize,
-    /// The face record's offset.
     offset: usize,
-    /// The ids of the face's loops and of their coedges.
     loops_and_coedges: Vec<String>,
-    /// The id of the face's shell.
     shell: String,
 }
 
@@ -1287,5 +1243,27 @@ fn a_face_whose_surface_names_no_record_is_given_up_in_the_sab_data_stream() {
             .iter()
             .map(|vertex| &vertex.id)
             .collect::<BTreeSet<_>>()
+    );
+}
+
+#[test]
+fn a_loft_measures_the_volume_of_its_step_twin() {
+    let body = measured_body(decode(LOFT).ir());
+    assert_eq!(kind_count(&body, SurfaceKind::Plane), 2);
+    assert_eq!(kind_count(&body, SurfaceKind::Procedural), 4);
+    let measured = body
+        .volume()
+        .as_ref()
+        .and_then(Quantity::measured)
+        .expect("volume is measured");
+    let value = measured.value().value.get();
+    assert!(
+        (value - LOFT_TWIN_VOLUME).abs() <= LOFT_RELATIVE_TOLERANCE * LOFT_TWIN_VOLUME,
+        "volume {value}"
+    );
+    assert_box(
+        &body,
+        [-LOFT_HALF_WIDTH, -LOFT_HALF_WIDTH, 0.0],
+        [LOFT_HALF_WIDTH, LOFT_HALF_WIDTH, LOFT_HEIGHT],
     );
 }

@@ -36,8 +36,6 @@ pub(crate) struct CurvePrototype {
     /// determines the interpretation.
     pub(crate) type_byte: u8,
     pub(crate) feature_id: Option<u32>,
-    /// The two named-prototype `crv_pnt_dir` orientation flags, when the
-    /// prototype carries a complete direction array.
     directions: Option<[u8; 2]>,
     pub(crate) offset: usize,
 }
@@ -310,11 +308,8 @@ impl CurveExpressionQuantity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CurveExpressionActivation {
-    /// The assignment executes in the current source-ordered evaluation.
     Active,
-    /// A resolved enclosing condition excludes the assignment.
     Inactive,
-    /// An enclosing condition cannot be evaluated from available scalar values.
     Conditional,
 }
 
@@ -447,20 +442,6 @@ pub(crate) struct CurveParameterRecord {
     pub(crate) count_framed: bool,
 }
 
-#[cfg(test)]
-impl CurveParameterRecord {
-    pub(crate) fn scalar_values(&self) -> Vec<f64> {
-        self.scalar_tokens.iter().map(|token| token.value).collect()
-    }
-
-    pub(crate) fn skipped_references(&self) -> Vec<u32> {
-        self.references
-            .iter()
-            .map(|reference| reference.entity_id)
-            .collect()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveParameterScalar {
     pub(crate) value: f64,
@@ -544,9 +525,7 @@ impl serde::Serialize for FcCurveCoordinateToken {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FcCurveOpaqueSpan {
-    /// Exact source bytes in the span.
     raw: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
-    /// Span offset relative to the complete curve parameter body.
     offset: usize,
 }
 
@@ -563,9 +542,7 @@ impl serde::Serialize for FcCurveOpaqueSpan {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParameterSense {
-    /// Parameters increase with polar angle.
     Increasing,
-    /// Parameters decrease with polar angle.
     Decreasing,
 }
 
@@ -580,13 +557,9 @@ impl ParameterSense {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Fc05AngleParameterRelation {
-    /// Neither unique parameter sense establishes a reference direction.
     Inconsistent,
-    /// A unique parameter sense establishes a reference direction.
     Consistent {
-        /// Direction of increasing stored parameters.
         sense: ParameterSense,
-        /// Unit radial direction at stored parameter zero.
         reference_direction_row_frame: [f64; 2],
     },
 }
@@ -2250,7 +2223,6 @@ fn relation_unit_symbol(symbol: &str) -> Option<RelationUnit> {
     })
 }
 
-/// The unit of the neutral vocabulary that a Creo unit name states.
 pub(crate) fn neutral_unit(name: &str) -> Option<UnitSymbol> {
     Some(match name.to_ascii_lowercase().as_str() {
         "nm" => UnitSymbol::Nm,
@@ -6084,8 +6056,6 @@ fn refine_nonlinear_solution(
     Ok(Some(point))
 }
 
-/// Central-difference Jacobian rows of `residuals` at `point`, probing the
-/// residuals through `evaluate`.
 fn nonlinear_jacobian_rows(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     variable_count: usize,
@@ -6438,11 +6408,6 @@ pub(crate) fn expression_helix(
             angular_travel < 0.0,
         )
     })())
-}
-
-#[cfg(test)]
-fn topology_rows(payload: &[u8]) -> Vec<CurveTopologyRow> {
-    topology_rows_with_face_ids(payload, None)
 }
 
 #[cfg(test)]
@@ -7435,12 +7400,6 @@ fn curve_opaque_spans(body: &[u8], claimed: &[bool]) -> Vec<CurveParameterOpaque
 }
 
 #[cfg(test)]
-fn parameter_records(payload: &[u8]) -> Vec<CurveParameterRecord> {
-    crate::decode::with_service_context(|ctx| parameter_records_with_face_ids(ctx, payload, None))
-        .expect("test curve parameter records")
-}
-
-#[cfg(test)]
 fn parameter_records_with_face_ids(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
@@ -7770,7 +7729,6 @@ pub(crate) struct CurveSection<'a> {
     scalars: &'a scalar::ScalarCache,
     framed: Vec<FramedRow>,
     two_chart_frames: Vec<TwoChartScalarFrame<'a>>,
-    /// Losses of the sampled frames, charged by the sampled-pcurve decoder.
     two_chart_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
@@ -7817,7 +7775,6 @@ fn two_chart_scalar_frames<'a>(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<TwoChartScalarFrame<'a>> {
     let mut canonical_counts = BTreeMap::<(usize, u32, u8), BTreeSet<u32>>::new();
-    // A row without an explicit count reuses the last counted array width in section order.
     let mut remembered_counts = BTreeMap::<usize, u32>::new();
     let mut rows = Vec::new();
     for row in framed {

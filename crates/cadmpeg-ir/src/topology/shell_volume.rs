@@ -14,8 +14,6 @@ const FLAT_PART: f64 = 1.0e-9;
 /// surface and the segments of its sampled rings.
 #[derive(Debug, Clone, Default)]
 pub struct ShellVolume {
-    /// The first sampled point: volumes are summed near the shell, not from
-    /// a model origin far from it.
     origin: Option<Point3>,
     six_volume: f64,
     /// The sum that `six_volume` would have if every triangle stood at a right

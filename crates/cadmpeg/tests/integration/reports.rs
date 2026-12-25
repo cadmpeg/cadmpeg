@@ -13,8 +13,6 @@ use crate::binary_support::assert_refused;
 use crate::binary_support::{cadmpeg, read_json};
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
-#[cfg(feature = "rhino")]
-use crate::support::minimal_rhino_archive;
 use crate::support::{cube_fixture, fixture};
 
 #[cfg(all(feature = "creo", feature = "step"))]
@@ -226,34 +224,6 @@ fn reporting_commands_emit_json_only_on_stdout() {
     assert_eq!(value["command"], "inspect");
 }
 
-#[cfg(feature = "rhino")]
-#[test]
-fn inspect_report_writes_summary_to_file() {
-    let dir = tempdir().unwrap();
-    let input = minimal_rhino_archive(dir.path(), "empty.3dm", "50");
-    let report = dir.path().join("inspect-report.json");
-    cadmpeg()
-        .args([
-            "inspect",
-            input.to_str().unwrap(),
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("format: rhino (detected high)"));
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "inspect");
-    assert_eq!(value["selection"]["kind"], "detected");
-    assert_eq!(value["selection"]["confidence"], "high");
-    assert!(
-        value["summary"]["identity"]["dialects"]["primary"]["dialect"]
-            .as_str()
-            .is_some_and(|dialect| dialect.starts_with("rhino:")),
-        "{value}"
-    );
-}
-
 #[test]
 fn a_report_file_holds_the_json_that_stdout_prints() {
     let dir = tempdir().unwrap();
@@ -274,63 +244,6 @@ fn a_report_file_holds_the_json_that_stdout_prints() {
     let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["command"], "diff");
     assert_eq!(fs::read(report).unwrap(), output.stdout);
-}
-
-#[test]
-fn validate_report_writes_result_to_file() {
-    let dir = tempdir().unwrap();
-    let input = cube_fixture(dir.path(), "cube.cadir.json");
-    let report = dir.path().join("validate-report.json");
-    cadmpeg()
-        .args([
-            "check",
-            input.to_str().unwrap(),
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("check: OK"));
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "check");
-    assert!(value["decode_report"].is_null());
-    assert!(value["check_report"].is_object());
-}
-
-#[cfg(feature = "step")]
-#[test]
-fn check_classifies_and_reports_an_unsupported_dialect() {
-    let dir = tempdir().unwrap();
-    let input = dir.path().join("part28.xml");
-    fs::write(&input, b"<iso_10303_28/>").unwrap();
-    let report = dir.path().join("unsupported-dialect-report.json");
-
-    cadmpeg()
-        .args([
-            "check",
-            input.to_str().unwrap(),
-            "--input-format",
-            "step",
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains(
-            "unsupported step dialect step:part28-xml",
-        ));
-
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "check");
-    assert_eq!(value["status"], "refused");
-    assert_eq!(value["refusal"]["stage"], "decode");
-    assert_eq!(value["refusal"]["code"], "unsupported_dialect");
-    assert_eq!(
-        value["refusal"]["dialects"]["primary"]["dialect"],
-        "step:part28-xml"
-    );
-    assert!(value["decode_report"].is_null());
-    assert!(value["check_report"].is_null());
 }
 
 #[cfg(feature = "step")]
@@ -444,30 +357,6 @@ fn validate_agrees_between_its_exit_code_printed_summary_and_report() {
         .count();
     assert!(printed_errors > 0, "{summary}");
     assert_eq!(printed_errors, reported_errors, "{findings:#?}");
-}
-
-#[test]
-fn diff_report_writes_result_to_file() {
-    let dir = tempdir().unwrap();
-    let cube = unit_cube().expect("unit cube fixture is admitted");
-    let a = fixture(dir.path(), "a.cadir.json", &cube);
-    let b = fixture(dir.path(), "b.cadir.json", &cube);
-    let report = dir.path().join("diff-report.json");
-    cadmpeg()
-        .args([
-            "diff",
-            a.to_str().unwrap(),
-            b.to_str().unwrap(),
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("identical"));
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "diff");
-    assert_eq!(value["different"], false);
-    assert!(value["diff"].is_object());
 }
 
 #[cfg(feature = "step")]

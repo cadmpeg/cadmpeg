@@ -348,16 +348,11 @@ pub(crate) struct NativeInstall {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Table {
     pub(crate) typecode: u32,
-    /// Complete table chunk range.
     range: std::ops::Range<usize>,
-    /// Table body range, excluding the table header and checksum.
     body: std::ops::Range<usize>,
-    /// Chunk bytes outside the body: the header and any checksum.
     framing: NonZeroU32,
     pub(crate) records: Vec<Record>,
-    /// Number of direct records, including compactly summarized records.
     record_count: usize,
-    /// Object record typecode counts discovered without class parsing.
     object_typecodes: BTreeMap<u32, usize>,
 }
 
@@ -1564,11 +1559,8 @@ pub(crate) fn warning_losses<'s>(scan: &'s Scan<'_>) -> impl Iterator<Item = Los
 }
 
 pub(crate) enum SourceMetaDetail<'a> {
-    /// Facts available from the flat V1 archive.
     FlatLegacyArchive,
-    /// Facts reported only by container inspection.
     ContainerOnly(&'a Scan<'a>),
-    /// Facts reported only after full decoding.
     Full {
         scan: &'a Scan<'a>,
         attributes: BTreeMap<NonBlankString, String>,

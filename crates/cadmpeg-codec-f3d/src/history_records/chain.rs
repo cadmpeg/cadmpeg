@@ -70,11 +70,8 @@ pub(crate) struct CachedRecordArchive {
 
 type TailRecords = FastMap<i64, TailRecord>;
 
-/// The position of each state id in a chain, counted from the newest state.
-/// `None` for an id that several states hold.
 type ChainPositions = FastMap<i64, Option<usize>>;
 
-/// Derived state topologies. Clones start without materializations.
 #[derive(Default)]
 pub(crate) struct MaterializedTopologies {
     states: Mutex<StateCache>,
@@ -105,18 +102,11 @@ impl std::fmt::Debug for MaterializedTopologies {
 
 const RECENT_TOPOLOGIES: usize = 8;
 
-/// A long history keeps every state it materializes whose position in the
-/// chain, counted from the oldest state, is a multiple of its adaptive spacing,
-/// up to [`retained_checkpoints`] checkpoints.
 const CHECKPOINT_SPACING: usize = 16;
 const RETAINED_CHECKPOINTS: usize = 32;
 const CHECKPOINT_RETENTION_LIMIT: usize = 256;
 const RETAINED_ENVELOPE_CHECKPOINTS: usize = 8;
 
-/// Adaptive retained checkpoint count for a history of `states_len` states.
-/// Scales with chain length up to [`CHECKPOINT_RETENTION_LIMIT`] so histories
-/// of at most 8,192 states retain every spaced checkpoint without eviction.
-/// Keeps chains of at most 520 states within the baseline 32-checkpoint bound.
 pub(crate) fn retained_checkpoints(states_len: usize) -> usize {
     if states_len <= 520 {
         return RETAINED_CHECKPOINTS;
@@ -214,9 +204,6 @@ impl StateCache {
             .insert(index, (rank, face.clone(), edge.clone()));
     }
 
-    /// Keep `topology` as the checkpoint at `index` (oldest-first `rank`),
-    /// bounding retained checkpoints to [`retained_checkpoints`] by evicting the
-    /// interior checkpoint whose removal minimizes the maximum gap.
     fn checkpoint(&mut self, index: usize, rank: usize, topology: &Arc<AsmHistoricalTopology>) {
         if let Some(held) = self.held.get_mut(index) {
             *held = Arc::downgrade(topology);
@@ -568,11 +555,6 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
         Some(result)
     }
 
-    #[cfg(test)]
-    fn apply(&self, family: &mut Vec<R>) -> Result<(), AsmTransitionError> {
-        self.apply_inner(family, false)
-    }
-
     fn apply_inner_shared(
         &self,
         family: &mut crate::history_records::SharedVec<R>,
@@ -642,7 +624,6 @@ impl<R: Clone> RunRows<R> for &[R] {
     }
 }
 
-/// A slot that a family states `count` times.
 #[derive(Clone, Copy)]
 struct RepeatedSlot {
     slot: i64,
@@ -659,15 +640,12 @@ impl RunRows<i64> for RepeatedSlot {
     }
 }
 
-/// The rows that a family holds for one key after an edit.
 struct RunEdit<Rows> {
     key: i64,
     rows: Rows,
-    /// The family must hold the key before the edit.
     present: bool,
 }
 
-/// One edit for each key that `set` or `removed` names, both sorted by key.
 fn run_edits<'a, R: 'a>(
     set: impl IntoIterator<Item = (i64, &'a [R])>,
     removed: &[i64],
@@ -695,8 +673,6 @@ fn run_edits<'a, R: 'a>(
     edits
 }
 
-/// The run of rows with the key of `edit`, from `cursor` on in a slice sorted
-/// by key.
 fn key_run<R, Rows>(
     source: &[R],
     key: &impl Fn(&R) -> i64,
@@ -714,7 +690,6 @@ fn key_run<R, Rows>(
     Ok(start..end)
 }
 
-/// `source` with the rows of each edit in place of the run of its key.
 fn with_runs_replaced<R: Clone, Rows: RunRows<R>>(
     source: &[R],
     runs: impl IntoIterator<Item = (std::ops::Range<usize>, Rows)>,
@@ -733,7 +708,6 @@ fn with_runs_replaced<R: Clone, Rows: RunRows<R>>(
     Ok(next)
 }
 
-/// The rows of a shared page after sorted edits.
 fn edited_page<R: Clone, Rows: RunRows<R>>(
     source: &[R],
     key: &impl Fn(&R) -> i64,
@@ -755,8 +729,6 @@ fn edited_page<R: Clone, Rows: RunRows<R>>(
     with_runs_replaced(source, runs, out_len)
 }
 
-/// Apply sorted edits to rows that one buffer holds, in a family sorted by key.
-/// Rows before the first run whose length changes stay in place.
 fn edit_page_in_place<R: Clone, Rows: RunRows<R>>(
     family: &mut Vec<R>,
     key: &impl Fn(&R) -> i64,
@@ -859,8 +831,6 @@ fn coalesce_neighbor_pages<R: Clone>(pages: &mut Vec<Arc<Vec<R>>>) {
     }
 }
 
-/// Replace the run of rows with each set key by that key's rows and drop the
-/// run of each removed key.
 fn replace_key_runs_shared<'a, R: Clone + 'a>(
     family: &mut crate::history_records::SharedVec<R>,
     key: impl Fn(&R) -> i64,
@@ -870,8 +840,6 @@ fn replace_key_runs_shared<'a, R: Clone + 'a>(
     edit_pages(family, &key, &run_edits(set, removed))
 }
 
-/// Apply sorted edits to a paged family sorted by key. Only touched pages are
-/// changed or rebuilt; untouched pages stay shared by `Arc`.
 fn edit_pages<R: Clone, Rows: RunRows<R>>(
     family: &mut crate::history_records::SharedVec<R>,
     key: &impl Fn(&R) -> i64,
@@ -987,7 +955,6 @@ fn edit_pages<R: Clone, Rows: RunRows<R>>(
     Ok(())
 }
 
-/// 2-level paged cursor lookup for sorted `PagedSlots`.
 struct PagedSlotCursor<'a> {
     pages: &'a [Arc<Vec<i64>>],
     page: usize,
@@ -1898,9 +1865,6 @@ fn check_delta_order(delta: &AsmHistoricalEntityDelta) -> Result<(), AsmTransiti
     Ok(())
 }
 
-/// Check that a sorted change fits the sorted family before it: the change
-/// updates each held slot of `updated_records` that it does not delete, inserts
-/// no held slot, and deletes only held slots.
 fn check_membership_change(
     delta: &AsmHistoricalEntityDelta,
     family: &crate::history_records::PagedSlots,
@@ -2530,7 +2494,6 @@ impl AsmHistory {
         (positions.len() == order.len()).then_some(order)
     }
 
-    /// The bound chain, newest first, with the position of each state id.
     fn chain_positions(&self) -> Option<(&[usize], &ChainPositions)> {
         let order = self.bound_chain_newest_first()?;
         let positions = self.materialized.positions.get_or_init(|| {
@@ -3783,7 +3746,6 @@ mod adaptive_checkpoint_tests {
             assert_eq!(stored_ranks, expected_ranks);
         }
 
-        // Two full passes across sampled states must stay bit-identical and evict zero checkpoints.
         let order = history.states_oldest_first().unwrap();
         let probes = [0usize, 15, 16, 511, 512, 1023, 1024, 1488, 1499];
         let mut first_pass = Vec::new();

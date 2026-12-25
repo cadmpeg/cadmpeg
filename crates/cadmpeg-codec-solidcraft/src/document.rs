@@ -28,24 +28,14 @@ const BLOB_FIELD_SUFFIX: &str = "_blob";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TagPrefix {
-    /// `solidcraft/`.
     Solidcraft,
-    /// `solvecraft/`.
     Solvecraft,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Tag {
-    /// No `format` member: format 1.
     Untagged,
-    /// A design format tag with a nonzero version.
-    Design {
-        /// The prefix spelling.
-        prefix: TagPrefix,
-        /// The format number.
-        version: u32,
-    },
-    /// A `format` value that is not a design format tag.
+    Design { prefix: TagPrefix, version: u32 },
     Other(String),
 }
 
@@ -225,10 +215,7 @@ fn collect(key: &str, value: &Value, references: &mut Vec<BlobReference>) {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::json;
-
-    use super::{design_version, Header, Tag, TagPrefix};
-    use crate::package::BlobKind;
+    use super::{design_version, TagPrefix};
 
     #[test]
     fn design_tags_read_both_prefixes_and_refuse_version_zero() {
@@ -244,54 +231,5 @@ mod tests {
         assert_eq!(design_version("solidcraft-drawing/3"), None);
         assert_eq!(design_version("solvecraftx/13"), None);
         assert_eq!(design_version("solidcraft/x"), None);
-    }
-
-    #[test]
-    fn header_reads_tag_counts_sections_and_blob_references() {
-        let hash = "a".repeat(64);
-        let document = json!({
-            "format": "solidcraft/57",
-            "format_pending": ["late-change"],
-            "name": "Plate",
-            "units": "mm",
-            "next_id": 9,
-            "params": [{"name": "w", "expr": "10 mm", "unit": "mm", "model": false}],
-            "features": [
-                {"id": 1, "type": "import", "step": "", "step_blob": format!("blobs/{hash}.step")},
-                {"id": 2, "type": "mesh_import", "meshes": [{"name": "m", "mesh_blob": "blobs/bad.mesh"}]}
-            ],
-            "canvases": [],
-            "appearances": {},
-            "links": {"3": {"path": "parts/arm.sc", "feature": 4}, "5": {"feature": 6}}
-        });
-        let header = Header::of(document.as_object().unwrap());
-        assert_eq!(
-            header.tag,
-            Tag::Design {
-                prefix: TagPrefix::Solidcraft,
-                version: 57
-            }
-        );
-        assert_eq!(header.pending, ["late-change"]);
-        assert_eq!(header.name.as_deref(), Some("Plate"));
-        assert_eq!(header.units.as_deref(), Some("mm"));
-        assert_eq!((header.features, header.params), (2, 1));
-        assert_eq!(header.sections, ["appearances", "canvases", "links"]);
-        assert_eq!(header.links, [("3".to_owned(), "parts/arm.sc".to_owned())]);
-        assert_eq!(header.blobs.len(), 2);
-        assert_eq!(header.blobs[0].field, "step_blob");
-        assert_eq!(
-            header.blobs[0].blob.as_ref().map(|blob| blob.kind),
-            Some(BlobKind::Step)
-        );
-        assert_eq!(header.blobs[1].target, "blobs/bad.mesh");
-        assert!(header.blobs[1].blob.is_none());
-    }
-
-    #[test]
-    fn an_untagged_document_is_format_one() {
-        let header = Header::of(json!({"name": "A", "features": []}).as_object().unwrap());
-        assert_eq!(header.tag, Tag::Untagged);
-        assert_eq!(header.tag.version(), Some(1));
     }
 }

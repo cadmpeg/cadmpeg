@@ -6,6 +6,7 @@
 
 use super::test_bytes::{shifted_f64_bytes, transmit_preamble, zlib_compress};
 use cadmpeg_core::bytes::find;
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn segment_index_payload() -> Vec<u8> {
     let mut payload = Vec::new();
@@ -157,9 +158,7 @@ pub(crate) fn segment_om_record_area_payload() -> Vec<u8> {
 
 pub(crate) fn segment_om_record_area_with_state_counter_map() -> Vec<u8> {
     let mut payload = segment_om_record_area_payload();
-    payload.extend_from_slice(&[
-        0x05, 0x01, 0x83, 0x20, 0x01, 0x02, 0x4e, 0x05, 0x02, 0x90, 0x12, 0x34, 0x03, 0x04, 0x4e,
-    ]);
+    push_fields(&mut payload, "05 01 83 20 01 02 4e 05 02 90 12 34 03 04 4e");
     grow_section_len(&mut payload, 32, 15);
     payload
 }
@@ -346,9 +345,7 @@ pub(crate) fn composed_feature_history_section_with_classes(
         &(u32::try_from(record_area).expect("fixture value fits u32")).to_le_bytes(),
     );
     bytes.resize(record_area, 0);
-    bytes.extend_from_slice(&13u32.to_le_bytes());
-    bytes.extend_from_slice(&14u32.to_le_bytes());
-    bytes.extend_from_slice(&44u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:13 u32:14 u32:44");
     bytes.extend_from_slice(b"\x05\x01\x0eNX 2027.3102\0");
     for (slots, label, payload) in operations {
         push_feature_operation(&mut bytes, slots, label, payload);
@@ -521,9 +518,7 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         for value in 1..=18u8 {
             payload.extend([0xf0, value]);
         }
-        payload.extend([0x01, 0xf1, 0x01, 0x00]);
-        payload.extend([0xff; 11]);
-        payload.extend([0; 4]);
+        push_fields(&mut payload, "01 f1 01 00 ff*11 00*4");
         payload
     };
     let projected_curve = projected_curve_payload();
@@ -566,10 +561,7 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
     let mut block1: Vec<u8> = Vec::new();
     block1.extend_from_slice(&[0x03, 0x08]);
     block1.extend_from_slice(b"Point7");
-    block1.push(0x00);
-    block1.extend_from_slice(&[
-        0x50, 0x59, 0x66, 0x58, 0x00, 0x30, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
-    ]);
+    push_fields(&mut block1, "00 50 59 66 58 00 30 4c 93 33 33 33 33 07");
     let block2: Vec<u8> = vec![
         0x50, 0x59, 0x66, 0x59, 0x00, 0x31, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
     ];
@@ -577,23 +569,20 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
     let mut block3: Vec<u8> = Vec::new();
     block3.extend_from_slice(&[0x03, 0x08]);
     block3.extend_from_slice(b"Point1");
-    block3.push(0x00);
-    block3.extend_from_slice(&[
-        0x50, 0x59, 0x66, 0x58, 0x00, 0x30, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
-    ]);
-    block3.extend_from_slice(&[
-        0x50, 0x59, 0x66, 0x59, 0x00, 0x31, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
-    ]);
+    push_fields(
+        &mut block3,
+        "00 50 59 66 58 00 30 4c 93 33 33 33 33 07 50 59 66 59 00 31 4c 93 33 33 33 33 07",
+    );
     block3.extend_from_slice(&[0x66, 0x32, 0x03, 0x08]);
     block3.extend_from_slice(b"Point2");
     block3.push(0x00);
     let point2_discriminator = [0x04, 0xe0, 0x48, 0x0e, 0x02, 0x03, 0x80, 0x84];
     let point2_offset = block3.len();
     block3.extend_from_slice(&point2_discriminator);
-    block3.extend_from_slice(&[
-        0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ]);
+    push_fields(
+        &mut block3,
+        "30 40 00 00 00 00 00 00 00 30 c0 00 00 00 00 00 00",
+    );
     block3.extend_from_slice(&[0x66, 0x32, 0x03, 0x08]);
     block3.extend_from_slice(b"Point3");
     block3.push(0x00);
@@ -607,16 +596,15 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
     ];
     let sketch_branch_offset = block3.len();
     block3.extend_from_slice(&sketch_branch_discriminator);
-    block3.extend_from_slice(&[
-        0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ]);
-    block3.extend_from_slice(&[0x6d, 0x00, 0xf0]);
-    block3.extend_from_slice(&[
-        0x08, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
-        0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ]);
+    push_fields(
+        &mut block3,
+        "30 40 00 00 00 00 00 00 00 30 c0 00 00 00 00 00 00",
+    );
+    push_fields(
+        &mut block3,
+        "6d 00 f0 08 02 03 01 03 01 c0 45 04 00 80 86 02 00 03 30 40 00 00 00 00 00 00 00 30 \
+             c0 00 00 00 00 00 00",
+    );
     block3.push(0x00);
     block3.extend_from_slice(COMPOSED_DESCRIPTOR_IDENTITY);
     block3.push(0x00);
@@ -781,10 +769,10 @@ pub(crate) fn offset_only_indexed_om_section_with_named_point() -> Vec<u8> {
         0x03, 0x08, b'P', b'o', b'i', b'n', b't', b'7', 0x00, 0x50, 0x59, 0x66, 0x58, 0x00, 0x30,
         0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
     ];
-    named_point.extend_from_slice(&[
-        0x45, 0x04, 0x00, 0x50, 0x59, 0x66, 0x58, 0x00, 0x30, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33,
-        0x07,
-    ]);
+    push_fields(
+        &mut named_point,
+        "45 04 00 50 59 66 58 00 30 4c 93 33 33 33 33 07",
+    );
 
     offset_store_section(b"\x04\x01\x0eNX 2027.3102\0", &named_point, &[0xbb; 8])
 }
@@ -827,9 +815,7 @@ pub(crate) fn size_framed_om_section() -> Vec<u8> {
         bytes.extend_from_slice(name);
         bytes.push(code);
         if index == 0 {
-            bytes.extend_from_slice(&[
-                0x81, 0x21, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x06,
-            ]);
+            push_fields(&mut bytes, "81 21 01 23 45 67 89 ab cd ef 06");
         }
     }
     for (name, code, suffix) in [
@@ -863,9 +849,7 @@ pub(crate) fn size_framed_audit_trail_section_with_record_area() -> Vec<u8> {
         bytes.extend_from_slice(name);
         bytes.push(code);
         if index == 0 {
-            bytes.extend_from_slice(&[
-                0x81, 0x21, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x06,
-            ]);
+            push_fields(&mut bytes, "81 21 01 23 45 67 89 ab cd ef 06");
         }
     }
     for (name, code, suffix) in [
@@ -883,9 +867,7 @@ pub(crate) fn size_framed_audit_trail_section_with_record_area() -> Vec<u8> {
         &(u32::try_from(record_area).expect("fixture value fits u32")).to_le_bytes(),
     );
     bytes.resize(record_area, 0);
-    bytes.extend_from_slice(&13u32.to_le_bytes());
-    bytes.extend_from_slice(&14u32.to_le_bytes());
-    bytes.extend_from_slice(&44u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:13 u32:14 u32:44");
     bytes.extend_from_slice(b"\x05\x01\x0eNX 2027.3102\0");
     bytes.extend_from_slice(&[
         0x41, 0x00, 0x03, 0x05, 0x01, 0x04, 0x00, 0x04, 0x02, 0x13, 0xe0, 0x65, 0x53, 0x4d, 0x20,
@@ -904,9 +886,7 @@ pub(crate) fn size_framed_om_section_with_record_area() -> Vec<u8> {
         &(u32::try_from(record_area).expect("fixture value fits u32")).to_le_bytes(),
     );
     bytes.resize(record_area, 0);
-    bytes.extend_from_slice(&13u32.to_le_bytes());
-    bytes.extend_from_slice(&14u32.to_le_bytes());
-    bytes.extend_from_slice(&44u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:13 u32:14 u32:44");
     bytes.extend_from_slice(b"\x05\x01\x0eNX 2027.3102\0feature-records\x80\xcd\x01\x04\x01\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\xff\xff\x01\x82\x40\x90\x17\xd3\xff\x03\x07UNITE\0\x31\x00\x00\x01\x00\x14\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\x03\x00\x00\xe0\x7f\xff\xff\xff\x01\x01\x01\x02\x90\x19\x42\x00\x01\x03\x90\x19\x4c\x7f\x00\x01\x02\x10\x90\x19\x42\xff");
     let payload_len = u32::try_from(bytes.len() - 16).expect("fixture value fits u32");
     bytes[8..12].copy_from_slice(&payload_len.to_be_bytes());
@@ -933,12 +913,10 @@ pub(crate) fn size_framed_om_section_with_repeated_operations(count: usize) -> V
 pub(crate) fn projected_curve_payload() -> Vec<u8> {
     let mut bytes = vec![4, 0, 0, 1, 0, 0, 0];
     bytes.extend_from_slice(&shifted_f64_bytes(4.0e-5));
-    bytes.extend([0, 0, 0, 1, 2, 0x80, 0x57, 0xff, 1, 2, 5]);
-    bytes.extend([
-        0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0, 0, 1, 1, 0xff, 0xff, 1, 1, 1, 0, 0,
-    ]);
-    bytes.extend([
-        1, 2, 0xf1, 2, 0xc8, 0xf1, 2, 0xc9, 0x80, 0x57, 0, 2, 1, 0xf1, 2, 0xca, 0xff, 1, 2, 2, 0x7d,
-    ]);
+    push_fields(
+        &mut bytes,
+        "00 00 00 01 02 80 57 ff 01 02 05 00 00 01 00 00 00 00 00 00 00 00 ff 00 00 01 01 ff \
+             ff 01 01 01 00 00 01 02 f1 02 c8 f1 02 c9 80 57 00 02 01 f1 02 ca ff 01 02 02 7d",
+    );
     bytes
 }

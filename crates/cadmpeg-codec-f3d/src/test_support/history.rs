@@ -900,16 +900,12 @@ pub(crate) fn three_faces_at_one_vertex() -> AsmHistoricalTopology {
     }
 }
 
-/// Let `feature` leave the history state `state_id`.
 pub(crate) fn set_history_state(feature: &mut DesignParameterScope, state_id: i64) {
     feature
         .try_edit(|draft| draft.history_state_id = Some(state_id))
         .unwrap();
 }
 
-/// The history `id`, whose state `state_id` holds
-/// [`three_faces_at_one_vertex`]. The faces 10, 11 and 12 carry `names` under
-/// the Design reference `reference`.
 pub(crate) fn three_face_history(
     id: &str,
     state_id: i64,
@@ -935,7 +931,6 @@ pub(crate) fn three_face_history(
     )
 }
 
-/// An authored timeline of the scopes at `records`, in that order.
 pub(crate) fn authored_timeline(
     stream: &str,
     records: &[u64],

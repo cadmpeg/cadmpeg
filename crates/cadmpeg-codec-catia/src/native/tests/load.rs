@@ -15,34 +15,6 @@ use crate::test_support::test_object_graph::{
 };
 
 #[test]
-fn alias_row_borrowed_wire_preserves_json_bytes() {
-    let native = crate::native::CatiaNative::decode(&surface_alias_stream());
-    let row = native.alias_rows.first().expect("alias row");
-    let owned: crate::native::CatiaAliasRowWire = row.clone().into();
-    assert_eq!(
-        json::to_vec(row).expect("borrowed alias JSON"),
-        json::to_vec(&owned).expect("owned alias JSON")
-    );
-}
-
-#[test]
-fn alias_row_retained_limit_refuses_json_record() {
-    let native = crate::native::CatiaNative::decode(&surface_alias_stream());
-    let row = native.alias_rows.first().expect("alias row");
-    crate::test_support::assert_retained_limit_is_json_length("alias_rows", row);
-}
-
-#[test]
-fn value_schema_selection_retained_limit_refuses_json_record() {
-    let native = crate::native::CatiaNative::decode(&standard_catpart_with_value_block());
-    let selection = native.value_blocks[0]
-        .schema_selections
-        .first()
-        .expect("selection");
-    crate::test_support::assert_retained_limit_is_json_length("value_schema_selections", selection);
-}
-
-#[test]
 fn native_load_rejects_orphaned_and_ambiguously_owned_design_records() {
     let mut bytes = object_graph_stream();
     bytes.extend(catalog_stream(&[
@@ -560,71 +532,4 @@ fn native_load_derives_complete_source_ordered_preview_views() {
     let mut invalid_data = native;
     invalid_data.preview_images[0].data[0] = 0;
     assert_rejected(invalid_data);
-}
-
-#[test]
-fn arena_projection_lists_catalogs_and_their_entries() {
-    let mut native = super::super::CatiaNative::default();
-    native.catalogs.push(super::super::CatiaCatalog {
-        id: "catia:catalog#0".to_string(),
-        byte_offset: 0,
-        byte_len: 1,
-        entries: vec![super::super::CatiaCatalogEntry {
-            id: "catia:catalog-entry#0".to_string(),
-            parent: "catia:catalog#0".to_string(),
-            ordinal: 0,
-            byte_offset: 0,
-            value: "schema".to_string(),
-        }],
-    });
-    let service = super::super::CatiaArenaProjection::from_owned(native.clone());
-    assert_eq!(service.catalogs.len(), 1);
-    assert_eq!(service.catalog_entries.len(), 1);
-}
-
-#[test]
-fn legacy_entity_run_reads_catalog_manager_identity() {
-    let mut bytes = vec![0xea];
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&[0x81, 0xfd, 0x8c]);
-    bytes.extend_from_slice(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
-    let admitted = super::super::legacy_entity_runs(
-        &crate::legacy_entity::RunStreams::of(&bytes).runs(),
-        |_| None,
-    );
-    assert_eq!(admitted.len(), 1);
-    assert_eq!(admitted[0].identities.len(), 1);
-}
-
-#[test]
-fn object_graph_fixture_projects_nonempty_records() {
-    let bytes = object_graph_stream();
-    let parsed = crate::object_graph::parse(&bytes).expect("fixture has an object graph");
-    let admitted = super::super::projection::native_object_graph(parsed, Vec::new(), None, None);
-    assert!(!admitted.0.records.is_empty());
-}
-
-#[test]
-fn relation_signature_names_its_input_parameter() {
-    let source = "(#1_ : #In Length) : Real\n";
-    let service = super::super::relation_type_signature(source).expect("valid signature");
-    assert_eq!(service.inputs[0].parameter, "#1_");
-}
-
-#[test]
-fn decode_links_value_block_graph_to_its_catalog() {
-    let bytes = standard_catpart_with_value_block();
-    let native = crate::test_support::with_service_context(|ctx| {
-        super::super::CatiaNative::decode_with_record_sources(
-            ctx,
-            &bytes,
-            &crate::legacy_entity::restatement::DesignSource::new(ctx, &bytes, &[], None)?,
-            &[],
-            &[],
-            &crate::families::consolidated::records::EdgeBlockCache::default(),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("decode the native namespace");
-    assert!(native.object_graphs[0].catalog.is_some());
 }

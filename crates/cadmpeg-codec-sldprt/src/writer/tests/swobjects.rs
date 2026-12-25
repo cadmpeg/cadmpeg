@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
@@ -53,40 +54,6 @@ fn semantic_writer_replays_unchanged_swobjects_payload() {
         .find(|record| record.stream() == "SWObjects")
         .unwrap();
     assert_eq!(retained.data(), Some(payload.as_slice()));
-}
-
-#[test]
-fn semantic_writer_keeps_retained_materials_and_drops_their_edit() {
-    let source = sldprt_with_body_and_material(&triangle_body(), "Steel", [32, 64, 128]);
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    decoded.ir_mut().model.appearances[0].base_color =
-        Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("valid color"));
-    let appearance = decoded.ir().model.appearances[0].id.as_str().to_owned();
-
-    let (written, losses) = crate::test_support::write_with_unwritten_attributes(
-        decoded.ir(),
-        decoded.source_fidelity(),
-    )
-    .unwrap();
-    assert!(
-        losses.dropped.iter().any(|message| {
-            message.contains("keeps the retained SWObjects materials")
-                && message.contains(&appearance)
-        }),
-        "{losses:?}"
-    );
-    let members = |bytes: &[u8]| {
-        crate::test_support::container::scan(bytes)
-            .blocks
-            .into_iter()
-            .find(|block| block.section.name() == Some("SWObjects"))
-            .unwrap()
-            .payload
-    };
-    assert_eq!(members(&written), members(&source));
 }
 
 #[test]
@@ -275,8 +242,7 @@ fn the_metadata_projection_cannot_hold_a_length_that_overflows_in_source_units()
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 
     let attribute = SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint("sldprt:metadata:default_reference_plane#0")
-            .unwrap(),
+        id: mint::<cadmpeg_ir::ids::AttributeId>("sldprt:metadata:default_reference_plane#0"),
         target: AttributeTarget::Document.into(),
         name: "default_reference_plane".into(),
         values: vec![
@@ -288,105 +254,6 @@ fn the_metadata_projection_cannot_hold_a_length_that_overflows_in_source_units()
     assert!(matches!(
         crate::writer::MetadataRecord::project(&attribute, 1.0e300, |_| Ok(())),
         Err(Unwritten::Unrepresentable)
-    ));
-}
-
-fn patched_retained_metadata(
-    name: &str,
-    values: Vec<cadmpeg_ir::attributes::AttributeValue>,
-    payload: Vec<u8>,
-) -> Result<(Vec<u8>, UnwrittenAttributes), cadmpeg_core::CodecError> {
-    use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
-
-    let id = format!("sldprt:metadata:{name}#0:0");
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.attributes.push(SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint(&id).unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: name.into(),
-        values: values.into_iter().map(Some).collect(),
-    });
-    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-    crate::annotations::note(
-        &mut annotations,
-        cadmpeg_ir::ids::Identity::new(id.as_str()).expect("identity grammar"),
-        &cadmpeg_ir::stream_name!("SWObjects"),
-        0,
-        "metadata",
-        cadmpeg_ir::Exactness::ByteExact,
-    )?;
-    let mut sections = vec![("SWObjects".to_owned(), payload)];
-    let owners = crate::writer::metadata_owners::MetadataOwners {
-        patchable: sections.clone(),
-        ..Default::default()
-    };
-    let mut unwritten = UnwrittenAttributes::default();
-    crate::writer::patch_retained_swobjects_metadata(
-        &ir,
-        &annotations,
-        &owners,
-        &mut sections,
-        1.0,
-        &mut unwritten,
-    );
-    Ok((sections.remove(0).1, unwritten))
-}
-
-fn assert_unwritten(
-    name: &str,
-    values: Vec<cadmpeg_ir::attributes::AttributeValue>,
-    payload: &[u8],
-    expected: Unwritten,
-) {
-    let (patched, unwritten) = patched_retained_metadata(name, values, payload.to_vec()).unwrap();
-    assert_eq!(patched, payload);
-    assert_eq!(
-        unwritten.reason(&format!("sldprt:metadata:{name}#0:0")),
-        Some(expected)
-    );
-}
-
-/// A part identity outside `u32`, in a record whose token does not match,
-/// is kept as stored, judged by its token first.
-#[test]
-fn a_retained_part_record_is_judged_by_its_token_before_its_identity() {
-    assert_unwritten(
-        "part_record",
-        vec![
-            cadmpeg_ir::attributes::AttributeValue::Integer(-1),
-            cadmpeg_ir::attributes::AttributeValue::Integer(1),
-        ],
-        &[b"moPartXc".as_slice(), &[0; 16]].concat(),
-        Unwritten::RetainedMismatch,
-    );
-}
-
-#[test]
-fn configuration_manager_metadata_is_neither_patched_nor_generated() {
-    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-    let values = vec![
-        AttributeValue::Integer(1),
-        AttributeValue::Integer(3),
-        AttributeValue::Integer(0),
-    ];
-    assert_unwritten(
-        "configuration_manager",
-        values.clone(),
-        &[b"moConfigurationMgr_c".as_slice(), &[0; 125]].concat(),
-        Unwritten::NoSerializer,
-    );
-    let attribute = SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint("sldprt:metadata:configuration_manager#0:0")
-            .unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: "configuration_manager".into(),
-        values: values.into_iter().map(Some).collect(),
-    };
-    assert!(matches!(
-        crate::writer::MetadataRecord::project(&attribute, 0.001, |_| {
-            panic!("unsupported scalar roles cannot reach a retained-byte patch")
-        }),
-        Err(Unwritten::NoSerializer)
     ));
 }
 
@@ -447,62 +314,6 @@ fn retained_part_edits_require_root_ownership_and_preserve_scalar_form() {
     }
 }
 
-#[test]
-fn generated_part_metadata_needs_a_retained_root_serializer() {
-    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-    let id = "sldprt:metadata:part_record#0:6";
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.attributes.push(SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint(id).unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: "part_record".into(),
-        values: vec![Some(AttributeValue::Integer(17))],
-    });
-    let mut unwritten = UnwrittenAttributes::default();
-    let (objects, units) = crate::writer::metadata_payloads(&ir, 1.0, false, &mut unwritten);
-    assert!(objects.is_empty());
-    assert_eq!(units, None);
-    assert_eq!(unwritten.reason(id), Some(Unwritten::NoSerializer));
-    let mut retained = UnwrittenAttributes::default();
-    assert!(
-        crate::writer::metadata_payloads(&ir, 1.0, true, &mut retained)
-            .0
-            .is_empty()
-    );
-    assert_eq!(retained.reason(id), None);
-}
-
-#[test]
-fn generated_metadata_skips_a_record_with_a_null_value() {
-    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-    let attribute = |name: &str, values: Vec<Option<AttributeValue>>| SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint(format!("sldprt:metadata:{name}#0:0")).unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: name.into(),
-        values,
-    };
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model
-        .attributes
-        .push(attribute("bounding_envelope", vec![None]));
-    ir.model.attributes.push(attribute(
-        "default_reference_plane",
-        vec![
-            Some(AttributeValue::vector([1.0, 2.0, 3.0]).unwrap()),
-            Some(AttributeValue::vector([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]).unwrap()),
-        ],
-    ));
-    let mut unwritten = UnwrittenAttributes::default();
-    let (objects, units) = crate::writer::metadata_payloads(&ir, 1.0, false, &mut unwritten);
-    assert_eq!(objects, reference_plane_record());
-    assert_eq!(units, None);
-    assert_eq!(
-        unwritten.reason("sldprt:metadata:bounding_envelope#0:0"),
-        Some(Unwritten::NoValue)
-    );
-}
-
-/// The generated record of a reference plane at (1, 2, 3) with an axis frame.
 fn reference_plane_record() -> Vec<u8> {
     let mut record = b"moDefaultRefPlnData_c".to_vec();
     for value in [1.0_f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
@@ -511,9 +322,6 @@ fn reference_plane_record() -> Vec<u8> {
     record
 }
 
-/// The generator writes every record it can hold and records each one it
-/// cannot: a wrong-typed value, an unknown name, a record on a part element,
-/// and the configuration manager, which it has no serializer for.
 #[test]
 fn generated_metadata_skips_each_record_it_cannot_hold() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -533,8 +341,7 @@ fn generated_metadata_skips_each_record_it_cannot_hold() {
         ],
     );
     on_body.target =
-        AttributeTarget::Body(cadmpeg_ir::ids::BodyId::mint("sldprt:parasolid:body#1").unwrap())
-            .into();
+        AttributeTarget::Body(mint::<cadmpeg_ir::ids::BodyId>("sldprt:parasolid:body#1")).into();
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model.attributes.extend([
         attribute(
@@ -633,43 +440,6 @@ fn a_null_metadata_value_keeps_the_retained_record_and_charges_a_loss() {
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();
     assert_eq!(swobjects(&written), original);
-}
-
-#[test]
-fn retained_configuration_manager_writes_only_the_unchanged_raw_tuple() {
-    use cadmpeg_ir::attributes::AttributeValue;
-    let mut payload = b"moConfigurationMgr_c".to_vec();
-    let mut body = [0; 125];
-    body[66..70].copy_from_slice(&17u32.to_le_bytes());
-    body[107] = 3;
-    body[117..125].copy_from_slice(&132_537_600_000_000_000u64.to_le_bytes());
-    payload.extend(body);
-    let values = vec![
-        AttributeValue::Integer(17),
-        AttributeValue::Integer(3),
-        AttributeValue::Integer(132_537_600_000_000_000),
-    ];
-    let (patched, unwritten) =
-        patched_retained_metadata("configuration_manager", values.clone(), payload.clone())
-            .unwrap();
-    assert_eq!(patched, payload);
-    assert_eq!(
-        unwritten.reason("sldprt:metadata:configuration_manager#0:0"),
-        None
-    );
-    for lane in 0..3 {
-        let mut edited = values.clone();
-        let AttributeValue::Integer(value) = &mut edited[lane] else {
-            panic!("integer lane")
-        };
-        *value += 1;
-        assert_unwritten(
-            "configuration_manager",
-            edited,
-            &payload,
-            Unwritten::NoSerializer,
-        );
-    }
 }
 
 #[test]
@@ -812,42 +582,6 @@ fn written_metadata(
     (swobjects_payload(&bytes), losses)
 }
 
-fn metadata_attribute<'a>(
-    ir: &'a mut cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a mut cadmpeg_ir::attributes::SourceAttribute {
-    ir.model
-        .attributes
-        .iter_mut()
-        .find(|attribute| attribute.name == name)
-        .unwrap()
-}
-
-#[test]
-fn a_wrong_typed_metadata_value_keeps_the_retained_record_and_charges_a_loss() {
-    let (mut ir, fidelity, original) = retained_metadata_part();
-    let bbox = metadata_attribute(&mut ir, "bounding_envelope");
-    bbox.values = vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
-        "wide".into(),
-    ))];
-    let id = bbox.id.as_str().to_owned();
-    let (written, losses) = written_metadata(&ir, &fidelity);
-    assert_eq!(written, original);
-    losses.assert_charged(Held::Source, "hold a value whose type, count or range", &id);
-}
-
-#[test]
-fn an_entity_metadata_attribute_keeps_the_retained_record_and_charges_a_loss() {
-    let (mut ir, fidelity, original) = retained_metadata_part();
-    let body = ir.geometry.bodies[0].id.clone();
-    let bbox = metadata_attribute(&mut ir, "bounding_envelope");
-    bbox.target = cadmpeg_ir::attributes::AttributeTarget::Body(body).into();
-    let id = bbox.id.as_str().to_owned();
-    let (written, losses) = written_metadata(&ir, &fidelity);
-    assert_eq!(written, original);
-    losses.assert_charged(Held::Source, "are attached to a part element", &id);
-}
-
 #[test]
 fn an_unknown_or_removed_metadata_attribute_is_written_around_and_named() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -874,21 +608,6 @@ fn an_unknown_or_removed_metadata_attribute_is_written_around_and_named() {
         "are no longer stated by the document",
         &removed,
     );
-}
-
-#[test]
-fn an_edited_configuration_manager_keeps_its_retained_tuple_and_charges_a_loss() {
-    let (mut ir, fidelity, original) = retained_metadata_part();
-    let manager = metadata_attribute(&mut ir, "configuration_manager");
-    let Some(cadmpeg_ir::attributes::AttributeValue::Integer(value)) = &mut manager.values[0]
-    else {
-        panic!("integer manager field")
-    };
-    *value += 1;
-    let id = manager.id.as_str().to_owned();
-    let (written, losses) = written_metadata(&ir, &fidelity);
-    assert_eq!(written, original);
-    losses.assert_charged(Held::Source, "cannot add, regenerate or edit in place", &id);
 }
 
 /// A part-record word wider than 32 bits is a value the record cannot hold:

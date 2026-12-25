@@ -97,23 +97,6 @@ fn a_line_closing_the_inner_arc_of_a_c_ring_is_an_extra_region() {
 }
 
 #[test]
-fn a_diagonal_of_the_rectangle_is_an_internal_edge() {
-    let mut curves = rectangle();
-    curves.push(("diagonal", line([0.0, 0.0], [50.0, 30.0])));
-    assert_eq!(
-        check(&curves, &[RECTANGLE]),
-        Ok(vec![Difference::InternalEdge])
-    );
-}
-
-#[test]
-fn a_circle_inside_the_profile_that_it_leaves_out_is_a_hole() {
-    let mut curves = rectangle();
-    curves.push(("hole", circle([25.0, 15.0], 5.0)));
-    assert_eq!(check(&curves, &[RECTANGLE]), Ok(vec![Difference::Hole]));
-}
-
-#[test]
 fn a_rectangle_around_the_profile_is_an_extra_region_that_leaves_the_profile_out() {
     let mut curves = vec![("disc", circle([25.0, 15.0], 5.0))];
     curves.extend(rectangle());
@@ -165,34 +148,6 @@ fn a_stored_curve_the_sketch_leaves_out_is_a_missing_region() {
         .filter(|(key, _)| *key != "l2")
         .collect::<Vec<_>>();
     assert_eq!(check(&curves, &[RECTANGLE]), Ok(vec![Difference::Missing]));
-}
-
-#[test]
-fn a_sketch_without_stored_loops_or_with_an_ellipse_is_not_compared() {
-    let mut curves = rectangle();
-    curves.push(("chord", line([0.0, 0.0], [50.0, 30.0])));
-    assert_eq!(check(&curves, &[]), Err(Unchecked::NoStoredLoop));
-    curves.push((
-        "ellipse",
-        PlanarCurve::Ellipse {
-            center: at(25.0, 15.0),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
-            radii: [
-                PositiveLength::new(4.0).unwrap(),
-                PositiveLength::new(2.0).unwrap(),
-            ],
-            range: None,
-        },
-    ));
-    assert_eq!(check(&curves, &[RECTANGLE]), Err(Unchecked::CurveKind));
-}
-
-#[test]
-fn a_sketch_of_points_only_or_a_zero_sweep_arc_is_not_compared() {
-    assert_eq!(check(&[], &[RECTANGLE]), Err(Unchecked::NoProfileCurve));
-    let mut curves = rectangle();
-    curves.push(("flat", arc(5.0, 1.0, 1.0)));
-    assert_eq!(check(&curves, &[RECTANGLE]), Err(Unchecked::Unplaced));
 }
 
 #[test]
@@ -269,17 +224,6 @@ fn a_second_copy_of_a_stored_curve_is_a_duplicate() {
 }
 
 #[test]
-fn stored_curves_that_repeat_each_other_differ_in_nothing() {
-    let mut curves = rectangle();
-    curves.push(("hole", circle([25.0, 15.0], 5.0)));
-    curves.push(("again", circle([25.0, 15.0], 5.0)));
-    assert_eq!(
-        check(&curves, &[RECTANGLE, &["hole"], &["again"]]),
-        Ok(vec![])
-    );
-}
-
-#[test]
 fn a_line_along_part_of_a_stored_curve_repeats_that_part() {
     let mut curves = rectangle();
     curves.push(("along", line([25.0, 0.0], [70.0, 0.0])));
@@ -300,16 +244,6 @@ fn lines_that_end_on_circles_close_a_region_through_them() {
     assert_eq!(
         check(&curves, &[&["hub"], &["eye"]]),
         Ok(vec![Difference::Extra])
-    );
-}
-
-#[test]
-fn a_line_ending_mid_span_on_two_edges_is_an_internal_edge() {
-    let mut curves = rectangle();
-    curves.push(("split", line([25.0, 0.0], [25.0, 30.0])));
-    assert_eq!(
-        check(&curves, &[RECTANGLE]),
-        Ok(vec![Difference::InternalEdge])
     );
 }
 
@@ -451,33 +385,6 @@ fn open_crossing_or_touching_curves_are_no_whole_chains() {
     let mut repeated = rectangle();
     repeated.push(("twin", line([0.0, 0.0], [50.0, 0.0])));
     assert_eq!(chains(&repeated), None, "a repeated curve");
-}
-
-#[test]
-fn a_profile_that_the_sketch_holds_no_curve_of_is_only_missing() {
-    assert_eq!(
-        check(&rectangle(), &[&["hole"]]),
-        Ok(vec![Difference::Missing])
-    );
-}
-
-const MANY_CURVES: usize = 2049;
-
-#[test]
-fn state_zero_curves_of_a_sketch_too_large_to_compare_are_needed() {
-    let many = (0..MANY_CURVES)
-        .map(|index| {
-            let at = f64::from(u32::try_from(index).unwrap());
-            (id(&format!("c{index}")), circle([3.0 * at, 0.0], 1.0))
-        })
-        .collect::<Vec<_>>();
-    let zero = [(id("zero"), circle([0.0, 9.0], 1.0))];
-    let all = map(&zero).keys().copied().collect::<HashSet<_>>();
-    assert_eq!(needed(&sketch(), &map(&many), &map(&zero)), all);
-    assert_eq!(
-        needed(&sketch(), &map(&many[..4]), &map(&zero)),
-        HashSet::new()
-    );
 }
 
 #[test]

@@ -53,22 +53,6 @@ use records::{
     patch_tolerant_coedge_parameters, patch_transform_hints, patch_wire_topologies,
 };
 
-/// Apply supported semantic edits to a retained F3D archive.
-///
-/// `source` must be the F3D source represented by `target`. The function
-/// validates changed topology, geometry, design, sketch, history, and
-/// appearance fields before patching records. Unsupported edits return
-/// [`CodecError::NotImplemented`], except those of the design, which the
-/// patch leaves as the archive stores them and returns. The configuration
-/// tables are written as the configurations state them, and `losses` takes
-/// what they state otherwise.
-///
-/// Completeness of the patch outside the design is checked by rebuilding the
-/// document from the baseline plus the supported edits and comparing its
-/// machine-local content digest to the target's. Both sides are computed here,
-/// in this process, from this binary, which is the only setting in which
-/// [`decode::document_local_sha256`] means anything; the comparison is bitwise
-/// because the question is whether an unsupported field moved at all.
 pub(crate) fn write_semantic<'c: 'a, 'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'c>,
     token: NativeToken,
@@ -284,8 +268,6 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
     let entity_color_edits = validate_color_edits(&bodies, &faces)?;
     let mut edge_range_edits =
         validate_edge_range_edits(&baseline.ir().geometry.edges, &target.geometry.edges)?;
-    // IR line-edge parameters are millimeter arc lengths; the native stream
-    // stores centimeters. Conic parameters are angles in both.
     let mut edge_curves = BTreeMap::new();
     let mut lines = std::collections::BTreeSet::new();
     if !edge_range_edits.is_empty() {
@@ -824,8 +806,6 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
     Ok(dropped)
 }
 
-/// The shift from a subset curve's local parameter onto its ACIS parameter,
-/// which is the parameter of the curve it trims, negated on a reversed carrier.
 fn native_subset_shift(ir: &CadIr, curve: &cadmpeg_ir::ids::CurveId) -> Option<f64> {
     ir.geometry.procedural_curves.iter().find_map(|procedural| {
         let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) =

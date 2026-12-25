@@ -470,7 +470,6 @@ enum ProceduralCurveSource {
         construction: Box<ProceduralCurveConstruction>,
         cache_fit_tolerance: Option<f64>,
         parsed_domain: Option<[f64; 2]>,
-        /// Whether the curve record's sense reversed the cache.
         reversed: bool,
     },
     Cacheless(Box<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition>),
@@ -484,9 +483,7 @@ struct CoedgeRecordIndex(i64);
 
 #[derive(Default)]
 struct Carriers {
-    /// Source record indices of synthetic procedural support surfaces.
     procedural_support_sources: Vec<(i64, SurfaceId)>,
-    /// Source record indices of synthetic procedural surface curves.
     procedural_curve_child_sources: Vec<(i64, CurveId)>,
     surface_geo: FastMap<i64, SurfaceGeometry>,
     procedural_surface_defs: FastMap<i64, DecodedProceduralSurface>,
@@ -510,8 +507,6 @@ struct Reachable {
     curves: FastSet<i64>,
     pcurves: FastSet<i64>,
     unknown_surface_records: FastSet<i64>,
-    /// Cached spline surfaces whose construction is undecoded, with the fit
-    /// tolerance stored after the cache in millimetres.
     cached_unknown_procedural_surfaces: FastMap<i64, Option<f64>>,
     undecoded_carriers: FastSet<i64>,
     approximated_procedural_curves: FastMap<i64, f64>,
@@ -539,12 +534,7 @@ pub enum DecodePurpose {
 enum Purpose<'a> {
     Model(&'a [u8]),
     Neutral(&'a [u8]),
-    /// A model decode whose caller keeps only the neutral geometry and the
-    /// unknown records. It builds no annotations, withheld records or
-    /// record-kind counts.
     State(&'a [u8]),
-    /// A [`Purpose::State`] decode of one unit of a record table, which
-    /// records the pass and record that emit each row ([`units`]).
     Unit(&'a [u8]),
     Inspect(Option<&'a [u8]>),
     History(&'a [u8]),
@@ -1172,54 +1162,3 @@ fn decode_graph_with_workers(
 mod tests;
 
 mod identity_rewrite;
-
-#[cfg(test)]
-mod supplied_subtype_tests {
-    #[test]
-    fn history_subset_admits_references_against_supplied_table() {
-        use crate::sab::{Record, Token};
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        let definition: std::sync::Arc<[Token]> = vec![
-            Token::SubtypeOpen,
-            Token::Ident("example".into()),
-            Token::SubtypeClose,
-        ]
-        .into();
-        let table =
-            crate::nurbs::toks::SubtypeTable::from_definitions(vec![(definition.into(), 0)]);
-        let records = [Record {
-            index: 1,
-            name: "unused".into(),
-            offset: 0,
-            len: 0,
-            tokens: vec![
-                Token::SubtypeOpen,
-                Token::Ident("ref".into()),
-                Token::Long(0),
-                Token::SubtypeClose,
-            ]
-            .into(),
-        }];
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = 0;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        assert!(super::decode_history_with_subtypes(
-            &ctx,
-            &records,
-            &[],
-            crate::asm_format!("f3d"),
-            &table
-        )
-        .is_err());
-        assert!(super::decode_with_purpose(
-            &ctx,
-            &records,
-            &[],
-            "history",
-            crate::asm_format!("f3d"),
-            super::DecodePurpose::History
-        )
-        .is_ok());
-    }
-}

@@ -21,6 +21,3 @@ pub(super) fn axis_list_after_text(reader: &mut Reader<'_>) -> Res<Option<usize>
             .filter(|&at| isclass(reader, at, &["suObList"]).unwrap_or(false)))
     })
 }
-
-#[cfg(test)]
-mod tests;

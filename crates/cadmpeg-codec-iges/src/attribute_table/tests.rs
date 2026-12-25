@@ -4,8 +4,6 @@ use super::*;
 use crate::parameter::{Token, TokenValue};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-/// The record of the comma-separated `parameters`, where an empty field is
-/// omitted and a word is a string.
 fn record(parameters: &str) -> ParameterRecord {
     let tokens = parameters
         .split(',')
@@ -21,7 +19,6 @@ fn record(parameters: &str) -> ParameterRecord {
     ParameterRecord::from_test_tokens(1, 1..2, Vec::new(), tokens.len(), tokens, Vec::new())
 }
 
-/// The place and the count of each attribute, and the end of the last one.
 type Walked = (Vec<(usize, Option<usize>)>, usize);
 
 fn walk(parameters: &str, form: i64) -> Option<Walked> {

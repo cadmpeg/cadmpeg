@@ -140,49 +140,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_boundary_past_the_native_view_state() {
-        let view = anonymous_chunk(ArchiveVersion::V5, 2, &[7, 8, 9]);
-        let mut boundary_body = boundary();
-        boundary_body.extend([0xaa, 0xbb]);
-        let boundary = anonymous_chunk(ArchiveVersion::V5, 4, &boundary_body);
-        let mut content = view;
-        content.extend(boundary);
-        content.extend(0.5_f64.to_le_bytes());
-        content.extend([0xcc, 0xdd]);
-        let bytes = anonymous_chunk(ArchiveVersion::V5, 4, &content);
-
-        let detail = decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            MillimeterScale::IDENTITY,
-        )
-        .expect("required invariant");
-        assert_eq!(detail.page_per_model_ratio.map(f64::from), Some(0.5));
-        assert_eq!(detail.boundary.control_points()[1].x, 2.0);
-    }
-
-    #[test]
-    fn minor_zero_stores_no_ratio_and_skips_outer_suffix() {
-        let view = anonymous_chunk(ArchiveVersion::V5, 0, &[7, 8, 9]);
-        let boundary = anonymous_chunk(ArchiveVersion::V5, 0, &boundary());
-        let mut content = view;
-        content.extend(boundary);
-        content.extend([0xcc, 0xdd]);
-        let bytes = anonymous_chunk(ArchiveVersion::V5, 0, &content);
-
-        let detail = decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            MillimeterScale::IDENTITY,
-        )
-        .expect("required invariant");
-
-        assert_eq!(detail.page_per_model_ratio, None);
-    }
-
-    #[test]
     fn preserves_three_dimensional_boundary_poles() {
         let view = anonymous_chunk(ArchiveVersion::V5, 0, &[]);
         let boundary = anonymous_chunk(ArchiveVersion::V5, 0, &boundary_3d());

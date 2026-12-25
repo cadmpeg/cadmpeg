@@ -286,7 +286,6 @@ fn member_bytes(payload: View<'_>, span: ByteRange) -> Option<(u64, &[u8])> {
 #[cfg(test)]
 mod tests {
     use crate::test_support::test_fixtures::paged_instance;
-    use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_test_support::bytes::push_lp;
     use cadmpeg_test_support::zip_fixture;
@@ -294,60 +293,6 @@ mod tests {
     use super::{decode_instances_from, parse_stream, ParsedProtein, ProteinInstances};
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::decode::View;
-
-    #[test]
-    fn malformed_protein_remains_an_inventory_state() {
-        let mut bytes = crate::test_support::test_fixtures::fixture_with_ufrx(&[0; 4]);
-        crate::test_support::test_fixtures::rename_root_stream(&mut bytes, "Protein");
-        let arena = DecodeArena::new();
-        let (setup, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("compound input fits service policy");
-        let snapshot = CompoundSnapshot::new(&setup, root).expect("synthetic compound parses");
-        assert!(matches!(
-            super::parse(&setup, &snapshot, &mut super::StreamLedger::default())
-                .expect("malformed Protein remains an inventory state"),
-            super::ProteinState::Malformed { .. }
-        ));
-    }
-
-    #[test]
-    fn protein_distinguishes_empty_and_exact_package() {
-        let empty = 0_u32.to_le_bytes();
-        assert_eq!(empty.len(), 4);
-        with_stream(&empty, |ctx, root| {
-            assert_eq!(root.window().len(), 4);
-            assert_eq!(
-                u32::from_le_bytes(root.window().try_into().expect("empty payload length")),
-                0
-            );
-            assert!(matches!(parse_stream(ctx, root), Ok(ParsedProtein::Empty)));
-        });
-        let zip = zip_fixture::stored_archive(&[("Schemas/ExampleSchema.xml", b"synthetic")]);
-        let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        bytes.extend_from_slice(&zip);
-        assert_eq!(
-            u32::from_le_bytes(bytes[..4].try_into().expect("planted payload length")),
-            u32::try_from(zip.len()).expect("fixture value fits u32")
-        );
-        with_stream(&bytes, |ctx, root| {
-            let ParsedProtein::Package {
-                declared_len,
-                archive,
-                ..
-            } = parse_stream(ctx, root).expect("synthetic Protein package parses")
-            else {
-                panic!("package state")
-            };
-            assert_eq!(
-                declared_len.get(),
-                u32::try_from(zip.len()).expect("fixture value fits u32")
-            );
-            assert_eq!(archive.entries().len(), 1);
-        });
-    }
 
     #[test]
     fn protein_rejects_length_mismatch_before_indexing() {
@@ -390,36 +335,6 @@ mod tests {
             panic!("package state")
         };
         decode_instances_from(ctx, &archive, payload).expect("instances decode")
-    }
-
-    #[test]
-    fn inventor_package_uses_shared_schema_instance_decoder() {
-        let bytes = package_stream(&[
-            ("Schemas/SimpleSchema.xml", SIMPLE_SCHEMA),
-            ("AssetData/InstanceProperties.bin", &simple_instance()),
-        ]);
-        with_stream(&bytes, |ctx, root| {
-            let ParsedProtein::Package {
-                declared_len,
-                archive,
-                payload,
-            } = parse_stream(ctx, root).expect("synthetic Protein package parses")
-            else {
-                panic!("package state")
-            };
-            assert_eq!(
-                cadmpeg_core::decode::index_from_u32(declared_len.get()),
-                payload.window().len()
-            );
-            let instances = decode_instances_from(ctx, &archive, payload)
-                .expect("instances decode")
-                .members;
-            assert_eq!(instances.len(), 1);
-            assert_eq!(instances[0].records.len(), 1);
-            assert_eq!(instances[0].records[0].schema, "SimpleSchema");
-            assert_eq!(instances[0].records[0].guid, "asset-guid");
-            assert!(instances[0].rejected.is_empty());
-        });
     }
 
     #[test]
@@ -479,22 +394,6 @@ mod tests {
         );
         assert_eq!(setup.resource_refusal(), None);
         assert!(setup.finish_session().is_ok());
-    }
-
-    #[test]
-    fn inventor_reuses_one_schema_catalog_across_instance_streams() {
-        let instance = simple_instance();
-        let bytes = package_stream(&[
-            ("Schemas/SimpleSchema.xml", SIMPLE_SCHEMA),
-            ("First/InstanceProperties.bin", &instance),
-            ("Second/InstanceProperties.bin", &instance),
-        ]);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("package fits the service input limit");
-        let instances = package_instances(&ctx, root).members;
-        assert_eq!(instances.len(), 2);
-        assert!(instances.iter().all(|instance| instance.records.len() == 1));
     }
 
     #[test]

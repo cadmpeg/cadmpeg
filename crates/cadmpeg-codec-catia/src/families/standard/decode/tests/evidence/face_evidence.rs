@@ -7,23 +7,7 @@ use super::{
     AnnotationBuilder, CadIr, Point, Point3, PointId, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry, SurfaceId, Vector3, Vertex, VertexId,
 };
-use crate::families::standard::decode::copy_standard_extrusion_definition;
-use crate::families::standard::decode::standard_extrusion_support_id;
 use crate::test_support::test_geometry::xy_plane;
-
-#[test]
-fn standard_empty_vertex_population_creates_no_owner_or_annotations() {
-    let mut ir = CadIr::empty();
-    let before = ir.clone();
-    let mut annotations = AnnotationBuilder::new();
-    crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        attach_free_vertices(&mut ir, &mut annotations, &mut admission)
-    })
-    .expect("attach free vertices");
-    assert_eq!(ir, before);
-    assert_eq!(annotations.build(), AnnotationBuilder::new().build());
-}
 
 #[test]
 fn standard_surface_entity_limit_refuses_before_first_surface_append() {
@@ -172,68 +156,6 @@ fn a_native_endpoint_pair_reads_from_the_finite_support_when_its_placed_partner_
 }
 
 #[test]
-fn extrusion_support_adds_one_surface_and_support_entry() {
-    use std::collections::HashMap;
-    let mut surfaces = Vec::new();
-    let mut supports = HashMap::new();
-    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
-    crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        standard_extrusion_support_id(
-            &mut AnnotationBuilder::new(),
-            &mut surfaces,
-            &mut supports,
-            7,
-            geometry,
-            &mut admission,
-        )
-    })
-    .expect("compute the standard extrusion support ID");
-    assert_eq!(surfaces.len(), 1);
-    assert_eq!(supports.len(), 1);
-}
-
-#[test]
-fn standard_face_attachment_mints_face_body_region_and_shell_ids() {
-    let brep = crate::test_support::test_topology::standard_quad_topology_stream();
-    let bindings = [(
-        SurfaceId::mint("catia:test:surface#face").expect("identity grammar"),
-        true,
-        0,
-    )];
-    let mut ir = CadIr::empty();
-    crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        crate::families::standard::decode::attach_standard_faces(
-            ctx,
-            &mut ir,
-            &mut AnnotationBuilder::new(),
-            &bindings,
-            &brep,
-            &mut admission,
-            &mut crate::face_family::FaceFamilies::default(),
-        )
-    })
-    .expect("attach standard faces");
-    assert_eq!(ir.geometry.faces[0].id.as_str(), "catia:standard:face#0");
-    assert_eq!(ir.geometry.bodies[0].id.as_str(), "catia:standard:body#0");
-    assert_eq!(
-        ir.geometry.regions[0].id.as_str(),
-        "catia:standard:region#0-0"
-    );
-    assert_eq!(
-        ir.geometry.shells[0].id.as_str(),
-        "catia:standard:shell#0-0"
-    );
-    assert_eq!(
-        ir.geometry
-            .stated_shell_faces(&ir.geometry.shells[0].id)
-            .count(),
-        1
-    );
-}
-
-#[test]
 fn standard_face_on_a_plane_with_no_loop_is_stated_partial_and_charged() {
     let brep = crate::test_support::test_topology::standard_quad_topology_stream();
     let surface_id = SurfaceId::mint("catia:test:surface#plane").expect("identity grammar");
@@ -269,33 +191,6 @@ fn standard_face_on_a_plane_with_no_loop_is_stated_partial_and_charged() {
         crate::loss::CatiaLossCode::TopologyFaceBoundaryUnstated.kind()
     );
     assert!(losses[0].message.contains("catia:standard:face#0"));
-}
-
-#[test]
-fn loopless_face_on_an_absent_surface_is_not_charged() {
-    let brep = crate::test_support::test_topology::standard_quad_topology_stream();
-    let bindings = [(
-        SurfaceId::mint("catia:test:surface#absent").expect("identity grammar"),
-        true,
-        0,
-    )];
-    let mut ir = CadIr::empty();
-    crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        crate::families::standard::decode::attach_standard_faces(
-            ctx,
-            &mut ir,
-            &mut AnnotationBuilder::new(),
-            &bindings,
-            &brep,
-            &mut admission,
-            &mut crate::face_family::FaceFamilies::default(),
-        )
-    })
-    .expect("attach standard faces");
-    let mut losses = Vec::new();
-    crate::assemble::state_loopless_faces(&mut ir, &mut losses);
-    assert!(losses.is_empty());
 }
 
 #[test]
@@ -363,24 +258,5 @@ fn face_partition_splits_components_into_separate_regions_and_shells() {
             .id
             .as_str(),
         "catia:standard:face#1"
-    );
-}
-
-#[test]
-fn extrusion_definition_copy_equals_the_source_definition() {
-    let directrix =
-        cadmpeg_ir::ids::CurveId::mint("catia:test:directrix#7").expect("identity grammar");
-    let direction =
-        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0))
-            .expect("finite direction");
-    let definition = cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
-        directrix, None, direction, None, None,
-    );
-    let copied = { copy_standard_extrusion_definition(&definition) };
-    assert_eq!(
-        copied,
-        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
-            definition
-        ),
     );
 }

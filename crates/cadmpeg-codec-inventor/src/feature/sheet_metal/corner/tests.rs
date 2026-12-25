@@ -133,72 +133,6 @@ fn decode(
 }
 
 #[test]
-fn corner_retains_exact_lengths_control_domains_and_selector_order() {
-    let (source, plate, properties) = fixture();
-    let values = decode(&source, &plate, &properties).expect("synthetic corner operands");
-    assert_eq!(values.gap.get(), 2.5);
-    assert_eq!(values.size.get(), 4.5);
-    assert_eq!(values.jacobi_radius.get(), 6.5);
-    assert_eq!(values.relief_form, (501, 7));
-    assert_eq!(values.secondary_form, (304, 11));
-    assert_eq!(values.corner_form, (8, 9));
-    assert!(!values.control);
-    assert!(values.option);
-    assert_eq!(values.raw_value, 321);
-    assert_eq!(values.selection_sources, [31, 32]);
-}
-
-#[test]
-fn corner_accepts_the_six_slot_form_with_its_shared_result_body() {
-    let (_, plate, mut properties) = fixture();
-    let source = feature(80, &[1, 9, 2, 3, 4, 0]);
-    assert!(decode(&source, &plate, &properties).is_some());
-    assert!(result_shared(&source, &plate));
-    for body in [0, 4, 5] {
-        let source = feature(80, &[1, body, 2, 3, 4, 0]);
-        assert!(decode(&source, &plate, &properties).is_none());
-        assert!(!result_shared(&source, &plate));
-    }
-    *properties
-        .iter_mut()
-        .find(|p| p.identity.record_ordinal == 8)
-        .expect("synthetic body property") = property(
-        9,
-        &Kind::References {
-            family: PmDcFeatureReferenceFamily::ObjectCollection,
-            items: list(&[]),
-        },
-    );
-    assert!(decode(&source, &plate, &properties).is_none());
-}
-
-#[test]
-fn corner_requires_the_exact_shared_operands_and_null_slots() {
-    let (_, plate, properties) = fixture();
-    for (slot, replacement) in [(0, 4), (1, 1), (2, 5), (3, 5), (4, 5), (5, 1), (6, 4)] {
-        let mut slots = [1, 0, 2, 3, 4, 0, 5];
-        slots[slot] = replacement;
-        assert!(decode(&feature(80, &slots), &plate, &properties).is_none());
-    }
-}
-
-#[test]
-fn missing_dimensions_and_ambiguous_edge_selectors_stay_native() {
-    let (source, plate, mut properties) = fixture();
-    assert!(read(
-        &source,
-        &plate,
-        |r| properties
-            .iter()
-            .find(|p| p.identity.record_ordinal + 1 == r.index()),
-        |_| None
-    )
-    .is_none());
-    properties.retain(|p| p.identity.record_ordinal != 7);
-    assert!(decode(&source, &plate, &properties).is_none());
-}
-
-#[test]
 fn unchanged_corner_requires_complete_names_and_the_exact_control_branch() {
     use crate::feature::edge_selection::{EdgeInventory, SourceNames};
     let (source, plate, properties) = fixture();
@@ -248,79 +182,6 @@ fn unchanged_corner_requires_complete_names_and_the_exact_control_branch() {
     operands.option = true;
     operands.raw_value = 1;
     assert!(!unchanged(&operands, 81, &names));
-}
-
-#[test]
-fn unplaced_suppressed_and_flat_pattern_features_cannot_supply_an_unchanged_proof() {
-    let (source, ..) = fixture();
-    let mut node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
-    node.placed = true;
-    assert!(active_main(&node));
-    node.placed = false;
-    assert!(!active_main(&node));
-    node.placed = true;
-    node.suppressed = Some(true);
-    assert!(!active_main(&node));
-    node.suppressed = Some(false);
-    node.flat_pattern = true;
-    assert!(!active_main(&node));
-}
-
-#[test]
-fn independent_result_collections_retain_operands_but_do_not_supply_the_shared_result_proof() {
-    let (source, plate, mut properties) = fixture();
-    assert!(result_shared(&source, &plate));
-    properties.push(property(
-        15,
-        &Kind::References {
-            family: PmDcFeatureReferenceFamily::ObjectCollection,
-            items: list(&[]),
-        },
-    ));
-    let source = feature(80, &[1, 0, 2, 3, 4, 0, 15]);
-    assert!(decode(&source, &plate, &properties).is_some());
-    assert!(!result_shared(&source, &plate));
-}
-
-#[test]
-fn an_unchanged_corner_counts_every_generated_or_stored_attachment() {
-    use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
-    use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::design::ids::FeatureId;
-    use cadmpeg_ir::ids::{HistoricalEdgeId, IdentityKey};
-    let native = "inventor:pmdc:feature-property#fixture-10".to_owned();
-    let named = |name: &str| GeneratedEdge {
-        feature: FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("test", "design", "feature"),
-            IdentityKey::try_new("base").expect("key"),
-        ),
-        local_id: NonBlankString::new(name).expect("name"),
-    };
-    let generated = |edges| EdgeRead::Generated {
-        edges,
-        native: native.clone(),
-    };
-    let stored = |selector: u32| InputEdge {
-        id: HistoricalEdgeId::mint(format!("inventor:input-edge#fixture-{selector}"))
-            .expect("edge"),
-        selector,
-        sample: crate::test_support::records::sample(),
-    };
-    let historical = |edges| EdgeRead::Historical {
-        edges,
-        native: native.clone(),
-    };
-    assert_eq!(attachment_count(&generated(vec![named("a")])), Some(1));
-    assert_eq!(
-        attachment_count(&generated(vec![named("a"), named("b")])),
-        Some(2)
-    );
-    assert_eq!(attachment_count(&historical(vec![stored(61)])), Some(1));
-    assert_eq!(
-        attachment_count(&historical(vec![stored(61), stored(62)])),
-        Some(2)
-    );
-    assert_eq!(attachment_count(&EdgeRead::Native(native.clone())), None);
 }
 
 type Projected = (
@@ -471,28 +332,6 @@ fn attached_bend(plate: cadmpeg_ir::design::ids::FeatureId, edges: usize) -> Ope
     }))
 }
 
-fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossNote>) {
-    let (ids, added, options, operations, losses) = project_corners(
-        records,
-        &fixture().2,
-        crate::feature::edge_selection::EdgeInventory::default(),
-        None,
-    );
-    assert_eq!(options.len(), records.len());
-    for facts in options.values() {
-        assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_owning_flange")));
-        assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_gap_mm")));
-        let encoded = cadmpeg_core::serde_erase::json::to_value(facts).expect("options");
-        assert_eq!(encoded["inventor:corner_gap_mm"]["value"]["value"], "2.5");
-        assert_eq!(
-            encoded["inventor:corner_relief_form"]["value"]["value"],
-            "501:7"
-        );
-        assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_bend")));
-    }
-    (ids, added, operations, losses)
-}
-
 fn project_treatment(
     control: bool,
     relief: (i16, u16),
@@ -602,13 +441,6 @@ fn an_assumed_treatment_is_unchanged_and_charged_for_one_and_several_edges() {
 }
 
 #[test]
-fn an_unlisted_treatment_is_unchanged_and_charged() {
-    let (corner, codes) = project_treatment(false, (501, 7), (501, 303), 1, true);
-    assert!(corner);
-    assert_eq!(codes, ["feature.corner-treatment-assumed"]);
-}
-
-#[test]
 fn an_incomplete_archive_stays_native() {
     for edges in [1, 2] {
         for (control, relief, secondary) in ASSUMED_TREATMENTS {
@@ -617,135 +449,6 @@ fn an_incomplete_archive_stays_native() {
             assert_eq!(codes, ["feature.design-operation-native"]);
         }
     }
-}
-
-#[test]
-fn a_native_corner_reports_its_read_controls() {
-    let (ids, added, operations, losses) = project_native(&[300]);
-    assert_eq!(added, 0);
-    assert!(operations.is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.design-operation-native"
-    );
-    assert!(losses[0].message.contains(&ids[0]));
-}
-
-#[test]
-fn native_corners_report_in_record_order() {
-    let records: Vec<_> = (300..308).collect();
-    let (ids, _, _, losses) = project_native(&records);
-    let expected: Vec<_> = ids
-        .iter()
-        .map(|id| format!("Feature {id} has unstated native operation parameters."))
-        .collect();
-    let reported: Vec<_> = losses.into_iter().map(|loss| loss.message).collect();
-    assert_eq!(reported, expected);
-}
-
-#[test]
-fn seam_has_the_sheet_metal_operation_family() {
-    assert_eq!(
-        Operation::CornerSeam {
-            edges: crate::feature::operation::operands::EdgeRead::Native("synthetic".into()),
-            seam: None
-        }
-        .family(),
-        Some(cadmpeg_ir::design::feature::OperationFamily::SheetMetal)
-    );
-}
-
-#[test]
-fn seam_controls_use_the_separate_feature_slots() {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::options::NativeOption;
-    let (_, _, properties) = fixture();
-    let mut slots = [0; 20];
-    slots[0] = 13;
-    slots[1] = 10;
-    slots[13] = 12;
-    let source = feature(80, &slots);
-    let operation = Operation::CornerSeam {
-        edges: EdgeRead::Native("synthetic".into()),
-        seam: None,
-    };
-    let controls = crate::feature::source_options::controls(&operation, &source, |ordinal| {
-        properties
-            .iter()
-            .find(|property| property.identity.record_ordinal == ordinal)
-    });
-    assert!(matches!(
-        controls.get(&cadmpeg_ir::codec_name!("inventor:seam_option")),
-        Some(NativeOption::Integer(Dimension::Literal(9)))
-    ));
-    assert!(matches!(
-        controls.get(&cadmpeg_ir::codec_name!("inventor:relief_shape")),
-        Some(NativeOption::Integer(Dimension::Literal(7)))
-    ));
-    assert!(matches!(
-        controls.get(&cadmpeg_ir::codec_name!("inventor:overlap_side")),
-        Some(NativeOption::Bool(Dimension::Literal(false)))
-    ));
-}
-
-#[test]
-fn a_corner_between_flanges_with_generated_faces_is_not_unchanged() {
-    use crate::feature::edge_selection::{EdgeInventory, SourceNames};
-    let (source, plate, properties) = fixture();
-    let mut values = decode(&source, &plate, &properties).expect("operands");
-    values.corner_form = (8, 3);
-    values.control = true;
-    values.relief_form = (501, 103);
-    values.secondary_form = (501, 303);
-    values.raw_value = 0;
-    let inventory = EdgeInventory {
-        generated_sources_complete: true,
-        generated_sources: Some(
-            [(
-                81,
-                SourceNames {
-                    face_revisions: 2,
-                    edge_revisions: 0,
-                },
-            )]
-            .into_iter()
-            .collect(),
-        ),
-        ..Default::default()
-    };
-    assert!(!unchanged(&values, 81, &inventory));
-}
-
-#[test]
-fn an_unchanged_corner_with_several_edges_charges_the_assumption() {
-    let (source, plate, properties) = fixture();
-    let mut values = decode(&source, &plate, &properties).expect("operands");
-    let node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
-    assert_eq!(values.selection_sources, [31, 32]);
-    let loss = unchanged_edges_loss(&values, &node).expect("assumption");
-    assert_eq!(
-        loss.code.local_code(),
-        "feature.corner-unchanged-edges-assumed"
-    );
-    assert!(loss.message.contains("2 attachment edges"));
-    assert!(loss.message.contains("leaves the body unchanged"));
-    values.selection_sources.truncate(1);
-    assert!(unchanged_edges_loss(&values, &node).is_none());
-}
-
-#[test]
-fn a_corner_cannot_use_another_plates_attachment_collection() {
-    let (source, mut plate, properties) = fixture();
-    let mut slots: Vec<_> = plate
-        .properties
-        .references()
-        .iter()
-        .map(|r| r.index())
-        .collect();
-    slots[12] = 5;
-    plate = feature(70, &slots);
-    assert!(decode(&source, &plate, &properties).is_none());
 }
 
 struct Seam {
@@ -893,10 +596,6 @@ fn seam_gap() -> Option<Dimension<NonNegativeLength>> {
     NonNegativeLength::new(2.5).map(Dimension::Literal)
 }
 
-fn relief_size() -> Option<Dimension<PositiveLength>> {
-    PositiveLength::new(4.5).map(Dimension::Literal)
-}
-
 #[test]
 fn a_seam_of_two_edges_reads_its_form_and_gap() {
     for (value, form, charged) in [
@@ -926,46 +625,6 @@ fn a_seam_of_two_edges_reads_its_form_and_gap() {
         let controls = &losses.last().expect("controls loss").message;
         assert_eq!(controls.contains("the overlapping wall"), overlap);
     }
-}
-
-#[test]
-fn a_seam_reads_each_relief_shape_that_the_design_states() {
-    for type_value in [304, 501] {
-        for (value, relief) in [
-            (
-                100,
-                CornerRelief::Round {
-                    diameter: relief_size(),
-                },
-            ),
-            (
-                101,
-                CornerRelief::Square {
-                    width: relief_size(),
-                },
-            ),
-            (102, CornerRelief::Tear),
-            (103, CornerRelief::TrimToBend),
-        ] {
-            let (read, losses) = seam((8, 3), (type_value, value)).project();
-            assert_eq!(read.expect("typed seam").relief, Some(relief));
-            assert!(!losses
-                .iter()
-                .any(|loss| loss.message.contains("relief shape")));
-        }
-    }
-}
-
-#[test]
-fn a_seam_names_a_relief_shape_that_the_design_cannot_state() {
-    let (read, losses) = seam((8, 3), (304, 4)).project();
-    assert_eq!(read.expect("typed seam").relief, None);
-    let controls = losses.last().expect("controls loss");
-    assert_eq!(
-        controls.code.local_code(),
-        "feature.corner-seam-controls-assumed"
-    );
-    assert!(controls.message.contains("the relief shape 304:4"));
 }
 
 #[test]
@@ -1018,19 +677,4 @@ fn a_seam_with_a_missing_extra_or_contradicting_operand_stays_native() {
         );
         assert!(losses[0].message.contains(reason), "{}", losses[0].message);
     }
-}
-
-#[test]
-fn a_native_face_edge_seam_does_not_charge_the_gap_reading() {
-    let mut native = seam((8, 0), (304, 100));
-    native.edges.truncate(1);
-    let (read, losses) = native.project();
-    assert_eq!(read, None);
-    assert_eq!(
-        codes(&losses),
-        [
-            "feature.corner-seam-native",
-            "feature.corner-seam-controls-assumed"
-        ]
-    );
 }

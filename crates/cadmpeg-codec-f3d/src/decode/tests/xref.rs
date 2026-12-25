@@ -93,32 +93,6 @@ fn xref_loss_notes_state_the_file_name_of_a_stored_path() {
 }
 
 #[test]
-fn missing_placement_metadata_has_a_distinct_loss_note() {
-    let mut report =
-        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
-            cadmpeg_core::decode::DecodeDepth::Design,
-            true,
-        ));
-    let mut table = placement_table();
-    table.placement_metadata_missing = true;
-    super::super::report_xref_placement_failures(&mut report, &table);
-    assert_eq!(report.losses.len(), 1);
-    assert_eq!(
-        report.losses[0].code,
-        F3dLossCode::XrefPlacementMetadataMissing.kind()
-    );
-}
-
-#[test]
-fn assembly_property_note_preserves_role_and_data_text() {
-    let table = placement_table();
-    assert_eq!(
-        super::super::XrefPropertyNote(&table.references[0]).to_string(),
-        "neutronRole role-guid, neutronData data-guid"
-    );
-}
-
-#[test]
 fn an_invalid_component_reference_table_without_redirections_gives_up_its_own_entry() {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);

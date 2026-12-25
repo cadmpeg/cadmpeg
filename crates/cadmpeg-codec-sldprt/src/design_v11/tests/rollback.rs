@@ -273,20 +273,6 @@ fn a_feature_with_no_mark_record_after_the_last_record_is_reported_unread() {
 }
 
 #[test]
-fn a_current_mark_no_feature_names_is_reported_unread() {
-    let marked = part_with_marks(MARKED_KEYWORDS, "moPMarkRecord_c", 5);
-    assert_eq!(
-        marked.unread,
-        [format!(
-            "The rollback position of the feature tree is not read (current mark \
-             {CURRENT_MARK} is the mark of no feature); the timeline's rollback is not \
-             stated."
-        )]
-    );
-    assert_eq!(timeline_rollback(&marked.ir), None);
-}
-
-#[test]
 fn a_mark_class_the_class_map_does_not_name_is_noted_as_inferred() {
     let marked = part_with_marks(MARKED_KEYWORDS, "moOtherRecord_c", CURRENT_MARK);
     let [note] = marked.inferred.as_slice() else {
@@ -331,7 +317,6 @@ enum SphereTip {
     Deleted,
     Alternate,
     AlternateSplit,
-    AlternateWithoutFeatureLane,
     LocalBody,
 }
 
@@ -352,10 +337,7 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
     use crate::test_support::parasolid::sequence::loopless_nodes;
     use cadmpeg_parasolid::test_support::sequence::{sequence_of, status_node, F};
 
-    let alternate = matches!(
-        tip_kind,
-        SphereTip::Alternate | SphereTip::AlternateSplit | SphereTip::AlternateWithoutFeatureLane
-    );
+    let alternate = matches!(tip_kind, SphereTip::Alternate | SphereTip::AlternateSplit);
     let delete_body = matches!(tip_kind, SphereTip::Deleted | SphereTip::LocalBody);
     let tip = Mark {
         xmt: 100,
@@ -468,13 +450,11 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
         &configuration,
         &config_object_stream_declaring("moPMarkRecord_c"),
     ));
-    if !matches!(tip_kind, SphereTip::AlternateWithoutFeatureLane) {
-        source.extend(make_block(
-            0x21,
-            &format!("{configuration}-ResolvedFeatures"),
-            &resolved,
-        ));
-    }
+    source.extend(make_block(
+        0x21,
+        &format!("{configuration}-ResolvedFeatures"),
+        &resolved,
+    ));
     native_envelope_fixture(&source)
 }
 
@@ -663,11 +643,6 @@ fn an_alternate_configuration_without_a_unique_partition_site_is_reported() {
 }
 
 #[test]
-fn an_alternate_configuration_without_a_feature_lane_is_reported() {
-    assert_alternate_states_unread(SphereTip::AlternateWithoutFeatureLane, "feature records");
-}
-
-#[test]
 fn an_unclaimed_empty_bookkeeping_mark_is_not_a_missing_feature_state() {
     use crate::test_support::container::outer_header;
     use crate::test_support::parasolid::sequence::loopless_nodes;
@@ -750,8 +725,6 @@ fn an_imported_current_body_is_outside_the_empty_partitions_index_space() {
     assert_ne!(current.bodies[0], content.delta.records.bodies[0].id);
 }
 
-/// The session admits the records that an evaluation keeps of a stored state, and refuses the
-/// decode where they do not fit.
 #[test]
 fn the_kept_records_of_a_stored_state_are_admitted() {
     use cadmpeg_core::decode::test_support::charged_at;

@@ -23,15 +23,10 @@ use crate::records::placement_construction::DesignPlacementConstruction;
 const TANGENT_ANGLE_REF_TYPE: u32 = 10;
 
 struct Form {
-    /// Whether the selection has a type that this form reads.
     admits: fn(&SegmentTypeData) -> bool,
-    /// Why another type is refused.
     refused: &'static str,
-    /// The name of the selection.
     operand: &'static str,
-    /// The relation of the plane to the selection.
     relation: Relation,
-    /// What the reader takes without a check.
     unchecked: &'static str,
 }
 
@@ -56,12 +51,8 @@ fn form(ref_type: u32) -> Option<Form> {
 }
 
 enum Line {
-    /// An origin axis, a construction axis, or a planar sketch line that the
-    /// solved plane holds.
     Held(Box<Picked>),
-    /// A line that does not lie in the solved plane.
     Apart,
-    /// The selection names no such line.
     Unresolved,
 }
 

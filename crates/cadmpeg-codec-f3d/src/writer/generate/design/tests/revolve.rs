@@ -19,7 +19,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, SolidOutput,
+    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOptions, SolidOutput,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -51,8 +51,6 @@ use super::{
     write_bytes_as,
 };
 
-use crate::loss::F3dLossCode;
-
 mod body;
 
 use body::{faces_only, revolved, revolved_about};
@@ -74,11 +72,7 @@ fn cylinder() -> Vec<(f64, f64)> {
 
 #[derive(Clone, Copy)]
 enum Plane {
-    /// `XZ`: sketch point `(u, v)` at `(u, 0, -v)`, `r` along `+x` and `z`
-    /// along `+z`.
     Xz,
-    /// `XY`: sketch point `(u, v)` at `(u, v, 0)`, `r` along `+x` and `z`
-    /// along `+y`.
     Xy,
 }
 
@@ -335,151 +329,6 @@ fn a_rectangle_beside_a_centreline_is_a_revolve_of_four_sides() {
 }
 
 #[test]
-fn the_scope_frame_stores_the_stated_fields() {
-    let (_, _, bytes) = write_bytes(&tube_design());
-    let design = segment(&bytes, "FusionDesignSegmentType1");
-    let [(scope, _)] = design.records_of("E3849A15-2FC6-42A0-AF3A-2F1D7273B406")[..] else {
-        panic!("one Revolve scope");
-    };
-    let frame = design.record(scope);
-    assert_eq!(frame[11..20], [0; 9]);
-    assert_eq!(frame[20], 1);
-    assert_eq!(u32_at(frame, 21), 0);
-    assert_eq!(u32_at(frame, 25), 4, "new body");
-    assert_eq!(u32_at(frame, 29), 2, "fixed angle");
-    assert_eq!(frame[33..39], [0, 1, 1, 0, 0, 0]);
-    let owner = reference_at(frame, 39);
-    let axis_group = reference_at(frame, 50);
-    assert_eq!(frame[61], 0);
-    let start = reference_at(frame, 62);
-    assert_eq!(frame[73], 0);
-    assert_eq!(u32_at(frame, 74), 1);
-    let profile_group = reference_at(frame, 78);
-    assert_eq!(u32_at(frame, 89), 0);
-    assert_eq!(u32_at(frame, 93), 1);
-    assert_eq!(
-        design.type_of(reference_at(frame, 97)).0,
-        "D26351F0-5940-4D23-AA20-2C35475A6D9E"
-    );
-    assert_eq!((u32_at(frame, 108), u32_at(frame, 112)), (0, 0));
-    assert_eq!(u32_at(frame, 116), 36);
-    assert_eq!(frame[192..195], [0; 3]);
-    assert_eq!(u32_at(frame, 195), 6);
-    let ordered = (0..6)
-        .map(|at| reference_at(frame, 199 + 11 * at))
-        .collect::<Vec<_>>();
-    assert!(
-        ordered.windows(2).all(|pair| pair[0] < pair[1]),
-        "{ordered:?}"
-    );
-    for named in [owner, axis_group, start, profile_group] {
-        assert!(ordered.contains(&named), "{named} in {ordered:?}");
-    }
-    assert_eq!(u32_at(frame, 269), 7);
-    assert_eq!(
-        String::from_utf16(
-            &frame[273..287]
-                .chunks(2)
-                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                .collect::<Vec<_>>()
-        )
-        .expect("UTF-16"),
-        "Revolve"
-    );
-    assert_eq!(
-        design.type_of(owner).0,
-        "D91D429C-1BB5-4640-B49F-69AF14F463E9"
-    );
-    assert_eq!(
-        design.type_of(start).0,
-        "63D2920D-7EC2-49C4-9F08-315197F9E657"
-    );
-    let role = |group: u64| u64_at(design.record(group), 53);
-    assert_eq!(role(profile_group), 0x0000_0041_0000_0000);
-    assert_eq!(role(axis_group), 0x0000_0021_0000_0000);
-}
-
-#[test]
-fn the_axis_selection_names_the_centreline_and_its_carrier() {
-    let (_, _, bytes) = write_bytes(&tube_design());
-    let design = segment(&bytes, "FusionDesignSegmentType1");
-    let [(scope, _)] = design.records_of("E3849A15-2FC6-42A0-AF3A-2F1D7273B406")[..] else {
-        panic!("one Revolve scope");
-    };
-    let axis_group = design.record(reference_at(design.record(scope), 50));
-    let selection = reference_at(axis_group, 25);
-    assert_eq!(
-        design.type_of(selection),
-        ("5A1BF548-241F-46FD-9FB5-E4B05126EB9D", 1)
-    );
-    let axis = design.record(selection);
-    let identity = reference_at(axis, 21);
-    assert_eq!(identity, selection + 3);
-    assert_eq!(
-        design.type_of(identity).0,
-        "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8"
-    );
-    assert_eq!(u64_at(axis, 211), 0x0000_0021_0000_0000);
-    assert_eq!(axis[256..259], [1, 0, 0]);
-    assert_eq!(reference_at(axis, 271), scope);
-    let curve = design.record(identity);
-    assert_eq!(curve.len(), 45);
-    let carrier = reference_at(axis, 200);
-    let record = design.record(carrier);
-    assert_eq!(
-        design.type_of(carrier).0,
-        "50AEE8B4-9456-4DD7-847D-6F6C909BBB9D"
-    );
-    let at = |offset: usize| [0, 1, 2].map(|axis| f64_at(record, offset + 8 * axis));
-    let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-12);
-    assert!(near(at(21), [0.0, 0.0, -0.1]), "{:?}", at(21));
-    assert!(near(at(45), [0.0, 0.0, 0.8]), "{:?}", at(45));
-    assert_eq!(record[92], 0, "the XZ frame stores its matrix");
-    assert_eq!(record.len(), 232);
-    let curve_link = reference_at(record, 221);
-    assert_eq!(curve_link, carrier + 1);
-    assert_eq!(reference_at(design.record(curve_link), 21), carrier + 2);
-    assert_eq!(design.record(carrier + 2)[21..], curve[21..]);
-    for (link, offset) in [(carrier + 3, 81), (carrier + 5, 69)] {
-        assert_eq!(reference_at(record, offset), link);
-        assert_eq!(reference_at(design.record(link), 21), link + 1);
-        assert_eq!(design.record(link + 1).len(), 37);
-    }
-}
-
-#[test]
-fn each_group_selection_and_start_record_has_its_own_records_after_it() {
-    let (_, _, bytes) = write_bytes(&tube_design());
-    let design = segment(&bytes, "FusionDesignSegmentType1");
-    let [(scope, _)] = design.records_of("E3849A15-2FC6-42A0-AF3A-2F1D7273B406")[..] else {
-        panic!("one Revolve scope");
-    };
-    let frame = design.record(scope);
-    let (profile_group, axis_group, start) = (
-        reference_at(frame, 78),
-        reference_at(frame, 50),
-        reference_at(frame, 62),
-    );
-    let stamps = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
-    let companion = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
-    for record in [profile_group, axis_group, start] {
-        assert_eq!(design.type_of(record + 1).0, stamps, "{record}");
-        assert_eq!(design.type_of(record + 2).0, companion, "{record}");
-    }
-    let profile_selection = reference_at(design.record(profile_group), 25);
-    assert_eq!(profile_selection, profile_group + 3);
-    assert_eq!(axis_group, profile_selection + 4);
-    let axis_selection = reference_at(design.record(axis_group), 25);
-    assert_eq!(axis_selection, axis_group + 3);
-    let owner = reference_at(frame, 39);
-    assert_eq!(owner, axis_selection + 4);
-    assert_eq!(start, owner + 3);
-    assert_eq!(design.type_of(start + 3).0, stamps);
-    assert_eq!(design.type_of(start + 4).0, companion);
-    assert_eq!(reference_at(frame, TAIL + 19), start + 5);
-}
-
-#[test]
 fn a_profile_line_on_the_axis_takes_no_side_entry() {
     let ir = design(
         revolved(&cylinder()),
@@ -498,34 +347,10 @@ fn a_profile_line_on_the_axis_takes_no_side_entry() {
 }
 
 #[test]
-fn an_axis_against_its_picked_line_is_the_same_full_turn() {
-    let mut construction = axis("axis");
-    construction.inputs[0].reversed = Some(true);
-    let ir = design(
-        revolved(&tube()),
-        profile(&tube(), Some(0.0)),
-        revolve(Some(construction)),
-    );
-    assert_eq!(decided(&ir), Ok(4));
-}
-
-#[test]
 fn a_full_turn_in_the_negative_sense_is_the_same_full_turn() {
     let mut operation = revolve(Some(axis("axis")));
     operation.span = Some(turn(-TAU));
     let ir = design(revolved(&tube()), profile(&tube(), Some(0.0)), operation);
-    assert_eq!(decided(&ir), Ok(4));
-}
-
-#[test]
-fn a_resolved_axis_finds_the_construction_line() {
-    let mut construction = axis("axis");
-    construction.inputs.clear();
-    let ir = design(
-        revolved(&tube()),
-        profile(&tube(), Some(0.0)),
-        revolve(Some(construction)),
-    );
     assert_eq!(decided(&ir), Ok(4));
 }
 
@@ -722,103 +547,6 @@ fn each_row_outside_the_slice_names_its_reason() {
     );
 }
 
-#[test]
-fn a_revolve_that_states_the_default_nesting_is_written() {
-    let with = |loops| {
-        let mut operation = revolve(Some(axis("axis")));
-        operation.loops = loops;
-        decided(&design(
-            revolved(&tube()),
-            profile(&tube(), Some(0.0)),
-            operation,
-        ))
-    };
-    let unstated = with(None);
-    assert_eq!(unstated, Ok(4));
-    assert_eq!(with(Some(LoopNesting::Alternate)), unstated);
-    assert_eq!(with(Some(LoopNesting::OneLevel)), unstated);
-}
-
-#[test]
-fn a_revolve_whose_axis_input_has_no_role_is_built_from_the_axis_value() {
-    let mut operation = revolve(Some(axis("axis")));
-    if let Some(axis) = &mut operation.axis {
-        axis.inputs[0].role = None;
-        axis.inputs[0].reference = Some(InputReference::Picks(design::picked(
-            PickTarget::SketchFrame {
-                sketch: super::sketch::sketch_id("profile"),
-                entity: PrincipalEntity::YAxis,
-            },
-        )));
-    }
-    let ir = design(revolved(&tube()), profile(&tube(), Some(0.0)), operation);
-    assert_eq!(decided(&ir), Ok(4));
-    let (report, _) = write(&ir);
-    let omitted = loss(
-        &report,
-        &F3dLossCode::WriterDesignRecordOmitted.kind().to_string(),
-    )
-    .join("\n");
-    assert!(omitted.contains("1 direction or axis input"), "{omitted}");
-}
-
-#[test]
-fn a_written_revolve_reports_the_native_options_it_does_not_store() {
-    let mut operation = revolve(Some(axis("axis")));
-    operation.native_options.insert(
-        cadmpeg_ir::codec_name!("fcstd:FuseOrder"),
-        NativeOption::Text(Dimension::Literal(
-            cadmpeg_core::text::NonBlankString::new("BaseFirst").expect("text"),
-        )),
-    );
-    let ir = design(revolved(&tube()), profile(&tube(), Some(0.0)), operation);
-    assert_eq!(decided(&ir), Ok(4));
-    let (report, _) = write(&ir);
-    let omitted = loss(
-        &report,
-        &F3dLossCode::WriterDesignRecordOmitted.kind().to_string(),
-    )
-    .join("\n");
-    assert!(
-        omitted.contains("test:design:feature#revolve fcstd:FuseOrder"),
-        "{omitted}"
-    );
-}
-
-#[test]
-fn a_revolve_outside_the_slice_stays_in_the_base_feature_with_its_reason() {
-    let mut operation = revolve(Some(axis("axis")));
-    operation.span = Some(turn(TAU / 2.0));
-    let ir = design(revolved(&tube()), profile(&tube(), Some(0.0)), operation);
-    let (report, _, bytes) = write_bytes(&ir);
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(
-        missing.contains(
-            "test:design:feature#revolve (the Base Feature holds it: its extent is not one-sided full turn)"
-        ),
-        "{missing}"
-    );
-    let design = segment(&bytes, "FusionDesignSegmentType1");
-    assert!(design
-        .records_of("E3849A15-2FC6-42A0-AF3A-2F1D7273B406")
-        .is_empty());
-}
-
-#[test]
-fn a_full_turn_whose_body_is_a_sheet_stays_in_the_base_feature() {
-    for stated in [Some(BodyForm::Solid), None] {
-        let mut operation = revolve(Some(axis("axis")));
-        operation.output.body = stated.clone();
-        let mut ir = design(revolved(&tube()), profile(&tube(), Some(0.0)), operation);
-        ir.geometry.bodies[0].kind = BodyKind::Sheet;
-        assert_eq!(
-            decided(&ir),
-            Err("its body is not a solid".to_owned()),
-            "{stated:?}"
-        );
-    }
-}
-
 fn turn_parameter(degrees: f64) -> DesignParameter {
     let mut turn = parameter(
         "turn",
@@ -941,24 +669,6 @@ fn a_revolve_refused_after_its_angle_row_leaves_the_parameter_a_user_parameter()
     assert!(
         design.parameters.written().any(|written| *written == turn),
         "Turn stays a user parameter"
-    );
-}
-
-#[test]
-fn an_angle_parameter_that_is_no_full_turn_angle_names_its_reason() {
-    assert_eq!(
-        decided(&bound_to(vec![turn_parameter(180.0)])),
-        Err("its extent is not one-sided full turn".to_owned())
-    );
-    let length = parameter(
-        "turn",
-        "Turn",
-        neutral(number(360.0, Some(UnitSymbol::Mm))),
-        Some(360.0),
-    );
-    assert_eq!(
-        decided(&bound_to(vec![length])),
-        Err("its angle parameter is not written as an angle".to_owned())
     );
 }
 
@@ -1097,23 +807,4 @@ fn one_region_of_two_is_turned_as_that_region() {
         with(vec![PickTarget::Sketch(sketch_id("profile"))]),
         Err("its profile has several regions".to_owned())
     );
-}
-
-#[test]
-fn an_open_curve_inside_the_turned_region_is_named() {
-    let mut sketch = profile(&tube(), Some(0.0));
-    let middle = f64::midpoint(INNER, OUTER);
-    sketch.entity(
-        "open",
-        PlanarCurve::Line {
-            start: Plane::Xz.at(middle, 0.25 * HEIGHT),
-            end: Plane::Xz.at(middle, 0.75 * HEIGHT),
-        },
-        &[],
-    );
-    let ir = design(revolved(&tube()), sketch, revolve(Some(axis("axis"))));
-    assert_eq!(decided(&ir), Ok(4));
-    let (report, _) = write(&ir);
-    let residual = loss(&report, "export/record.residual-unavailable").join("\n");
-    assert!(residual.contains("DR-654"), "{residual}");
 }

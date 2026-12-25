@@ -18,7 +18,6 @@ use crate::test_support::{
 };
 use crate::EdrawingsCodec;
 
-/// Cuts at or below this length leave no complete local file header.
 const MIN_HEADER_LEN: usize = 4;
 
 fn inspect(bytes: &[u8]) -> Result<ContainerSummary, CodecError> {

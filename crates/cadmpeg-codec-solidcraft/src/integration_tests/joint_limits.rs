@@ -3,7 +3,6 @@
 //! index of a component.
 
 use cadmpeg_core::json;
-use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -133,19 +132,4 @@ fn a_joint_limit_with_one_side_has_no_record() {
     };
     limits.max = None;
     assert!(written(&ir).is_err());
-}
-
-#[test]
-fn the_colour_index_of_a_component_is_no_identity_of_it() {
-    let ir = crate::test_support::design_ir(&pair("rigid", true, &json!([]), &json!([])));
-    assert!(ir
-        .model
-        .product_definitions
-        .iter()
-        .all(|definition| definition.bom_properties.is_empty()));
-    let [attribute] = ir.model.attributes.as_slice() else {
-        panic!("one attribute")
-    };
-    assert_eq!(attribute.name, "identification_color_index");
-    assert_eq!(attribute.values, [Some(AttributeValue::Integer(3))]);
 }

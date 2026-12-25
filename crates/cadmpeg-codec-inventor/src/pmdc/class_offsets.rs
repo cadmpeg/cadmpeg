@@ -16,13 +16,9 @@ pub(crate) const fn stores_class_offsets(version: u8) -> bool {
 }
 
 struct ClassOffsetLayout {
-    /// The record type identifier.
     type_id: [u8; 16],
-    /// The segment major versions that use this layout.
     versions: &'static [u8],
-    /// Word offsets from the payload start.
     leading: &'static [usize],
-    /// Word offsets from the payload end, measured to the word start.
     trailing: &'static [usize],
 }
 

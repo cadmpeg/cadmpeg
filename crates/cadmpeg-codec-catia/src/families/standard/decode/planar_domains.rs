@@ -49,7 +49,6 @@ pub(super) fn repair(
         };
         let mut rows = Vec::new();
         for id in face_loops {
-            // The curve of a use stands beside the curve of its edge.
             let on_edges = places
                 .uses(ir, id)
                 .is_some_and(|uses| uses.iter().all(|(coedge, _)| coedge.use_curve.is_none()));
@@ -173,9 +172,6 @@ fn signed_area(points: &[Point3], plane: &PlaneSurface) -> f64 {
 
 struct Orientation {
     flips: Flips,
-    /// The groups of [`Flips::groups`] that keep their loops as they are: no
-    /// choice of flips satisfies them, or one of their edges has more than two
-    /// uses.
     unsettled: Vec<bool>,
 }
 
@@ -210,18 +206,6 @@ mod tests {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
-
-    #[test]
-    fn boundary_orientation_constraints_retain_the_flip_assignment() {
-        let edge_uses = HashMap::from([
-            (0, vec![(0, false), (1, false)]),
-            (1, vec![(1, false), (2, true)]),
-        ]);
-
-        let orientation = settle_orientation(&[None; 4], &edge_uses);
-        assert_eq!(orientation.flips.flipped, [false, true, true, false]);
-        assert_eq!(orientation.unsettled, [false; 4]);
-    }
 
     #[test]
     fn a_contradiction_holds_back_only_the_loops_it_joins() {

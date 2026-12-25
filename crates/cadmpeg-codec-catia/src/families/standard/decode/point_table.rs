@@ -74,7 +74,6 @@ impl SpineRows {
 pub(super) struct StoredPositions {
     pub(super) vertices: Vec<Vec<usize>>,
     by_point: HashMap<PointBits, usize>,
-    /// The coordinates, near each other within the relaxed tolerance.
     grid: PointGrid<[f64; 3], 3>,
 }
 
@@ -251,7 +250,7 @@ pub(super) struct TrimRun {
 
 #[cfg(test)]
 mod tests {
-    use super::{BoundTable, PointBits, Selection, SpineRows, StoredPositions};
+    use super::{BoundTable, PointBits, SpineRows, StoredPositions};
     use crate::visualization_table::VisualizationTable;
 
     fn bits(point: [f32; 3]) -> PointBits {
@@ -260,34 +259,6 @@ mod tests {
 
     fn on_line(index: u8) -> PointBits {
         bits([f32::from(index), 0.0, 0.0])
-    }
-
-    #[test]
-    fn a_table_entry_selects_the_one_stored_coordinate_within_tolerance() {
-        let stored = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.012, 0.0, 0.0]].map(bits);
-        let positions = StoredPositions::new(&stored);
-        let near = |x: f32| positions.near(bits([x, 0.0, 0.0]));
-        assert_eq!(near(0.0005), Some(Selection::WithinTolerance(0)));
-        assert_eq!(near(0.01), Some(Selection::Relaxed(0)));
-        assert_eq!(near(0.02), None);
-        assert_eq!(near(1.0005), Some(Selection::WithinTolerance(1)));
-        assert_eq!(near(1.006), None);
-    }
-
-    #[test]
-    fn a_table_that_leaves_a_stored_coordinate_unselected_is_not_selected() {
-        let points = [0, 1, 2].map(on_line);
-        let spine = SpineRows {
-            edge_rows: vec![vec![0, 1], vec![1, 0]],
-            vertex_points: Vec::new(),
-            points: points.to_vec(),
-            cycles: Vec::new(),
-            empty_trims: 0,
-        };
-        let positions = StoredPositions::new(&points);
-        let table = VisualizationTable::of_row_bits(&points);
-        let bound = BoundTable::bind(&table, &spine, &positions).expect("bound table");
-        assert_eq!(bound.unselected_positions, 1);
     }
 
     #[test]

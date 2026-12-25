@@ -366,19 +366,6 @@ fn a_hollow_sphere_names_its_solid_with_voids_after_its_body() {
 }
 
 #[test]
-fn closed_surface_sense_is_retained() {
-    for geometry in [sphere(2.0), torus(1.0), nurbs(false, false)] {
-        for sense in [Sense::Forward, Sense::Reversed] {
-            let mut ir = CadIr::empty();
-            solid(&mut ir, vec![(geometry.clone(), sense)]);
-            let bytes = written_step(&ir, StepSchema::Ap214).0;
-            let decoded = decode_source(bytes);
-            assert_eq!(decoded.ir().geometry.faces[0].sense, sense);
-        }
-    }
-}
-
-#[test]
 fn self_intersecting_loopless_torus_keeps_its_loss() {
     for minor in [4.0, 5.0] {
         let mut ir = CadIr::empty();

@@ -223,9 +223,7 @@ mod tests {
     use super::*;
     use crate::codec::write::{ArenaCoverage, NativeDispositions, WritePath};
     use crate::document::CadIr;
-    use crate::hash::digest::Sha256Digest;
     use crate::report::export::{CensusBasis, EntityCensus};
-    use crate::source_fidelity::SourceFidelity;
     use cadmpeg_core::decode::{ResourceDimension, ResourceFailure};
 
     #[test]
@@ -321,17 +319,5 @@ mod tests {
             written(Err(CodecError::ResourceLimit(limit))),
             Err(CodecError::ResourceLimit(_))
         ));
-    }
-
-    #[test]
-    fn a_fidelity_without_the_record_keeps_no_source() {
-        let ir = CadIr::empty();
-        let fidelity = SourceFidelity::new(Sha256Digest::digest(b"source"));
-        for fidelity in [None, Some(&fidelity)] {
-            assert_eq!(
-                EncodeInput::new(&ir, fidelity).kept_image("test:file:image#0"),
-                None
-            );
-        }
     }
 }

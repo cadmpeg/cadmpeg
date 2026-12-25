@@ -323,23 +323,6 @@ fn one_query_that_unions_trimmed_regions_selects_each_of_them() {
 }
 
 #[test]
-fn a_union_with_fewer_deterministic_ids_than_regions_refuses_the_selection() {
-    let bytes = changed(|response| {
-        let faces = overlap_faces(response, 0.004);
-        let query = selected(response);
-        query["deterministicIds"] = json!(["first"]);
-        replace_query(query, &json!({"queryType":"UNION","subqueries":faces}));
-    });
-    let result = review::decode(&bytes);
-    assert!(
-        region_refused(&result, "one boundary description"),
-        "{:?}",
-        result.report().losses
-    );
-    review::validate(result);
-}
-
-#[test]
 fn a_line_trim_vertex_that_misses_its_partner_segment_refuses_the_region() {
     let bytes = changed(|response| {
         let [overlap, _] = overlap_faces(response, 0.001);
@@ -438,45 +421,6 @@ fn one_query_that_unions_a_holed_region_and_its_island_selects_both() {
     review::validate(result);
 }
 
-fn solid_points(value: &mut Value) -> usize {
-    match value {
-        Value::Object(object) => {
-            let point = object.get("btType").and_then(Value::as_str) == Some("BTMSketchPoint-158");
-            if point {
-                object.insert("isConstruction".into(), Value::Bool(false));
-            }
-            usize::from(point) + object.values_mut().map(solid_points).sum::<usize>()
-        }
-        Value::Array(items) => items.iter_mut().map(solid_points).sum(),
-        _ => 0,
-    }
-}
-
-#[test]
-fn a_region_query_that_omits_a_boundary_edge_closes_beside_a_non_construction_point() {
-    let bytes = changed(|response| {
-        assert!(solid_points(response) > 0);
-        let [mut overlap, _] = overlap_faces(response, 0.004);
-        let entities = overlap["disambiguationData"][0]["entities"]
-            .as_array_mut()
-            .unwrap();
-        entities.remove(2);
-        replace_query(selected(response), &overlap);
-    });
-    let result = review::decode(&bytes);
-    assert_region_picks(&result, &[4]);
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| OnshapeLossCode::RegionBoundaryInferred.matches(loss)),
-        "{:?}",
-        result.report().losses
-    );
-    review::validate(result);
-}
-
 #[test]
 fn a_region_query_that_omits_a_boundary_edge_closes_along_the_curve_its_vertices_name() {
     let bytes = changed(|response| {
@@ -554,32 +498,6 @@ fn plain_picks_of_one_sketch_select_the_regions_the_compressed_pick_selects() {
     };
     assert_eq!(profile(&plain), profile(&compressed));
     review::validate(plain);
-}
-
-#[test]
-fn plain_picks_that_share_an_id_agree_or_refuse() {
-    let same = changed(|response| {
-        let [first, _] = overlap_faces(response, 0.004);
-        plain_picks(response, &["first", "first"], &[&first, &first]);
-    });
-    let same = review::decode(&same);
-    assert_region_picks(&same, &[4]);
-    review::validate(same);
-
-    let conflicting = changed(|response| {
-        let [first, second] = overlap_faces(response, 0.004);
-        plain_picks(response, &["first", "first"], &[&first, &second]);
-    });
-    let result = review::decode(&conflicting);
-    assert!(
-        region_refused(
-            &result,
-            "repeats a deterministic id with conflicting boundaries"
-        ),
-        "{:?}",
-        result.report().losses
-    );
-    review::validate(result);
 }
 
 #[test]

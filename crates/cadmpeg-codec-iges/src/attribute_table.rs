@@ -6,17 +6,11 @@ use std::ops::Range;
 
 use crate::parameter::ParameterRecord;
 
-/// The parameter that states how many attributes a definition has.
 const ATTRIBUTE_COUNT: usize = 3;
 
-/// One attribute of a definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Attribute {
-    /// The parameter that states its type. The type of its values, their
-    /// count, and the values of the definition follow.
     pub(crate) at: usize,
-    /// How many values it has in a row, `None` where the record states no
-    /// usable count.
     pub(crate) count: Option<usize>,
 }
 
@@ -30,7 +24,6 @@ impl Attribute {
     }
 }
 
-/// The parameters that each value takes in a definition of `form`.
 const fn value_width(form: i64) -> Option<usize> {
     match form {
         0 => Some(0),
@@ -40,10 +33,6 @@ const fn value_width(form: i64) -> Option<usize> {
     }
 }
 
-/// The attributes of the definition `record` of `form`, whose parameters end
-/// at `end`, and the parameter after them. `None` where the record does not
-/// hold them all. The end of the record defaults the last value count and the
-/// last display template.
 pub(crate) fn attributes(
     record: &ParameterRecord,
     form: i64,
@@ -78,26 +67,16 @@ pub(crate) fn attributes(
     Some((attributes, at))
 }
 
-/// Why an instance states no readable rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnstatableAttributeTable {
-    /// The definition record does not hold the attributes it declares.
     AttributeCount,
-    /// The definition record does not state a usable value count for one
-    /// attribute: the count field lies past the record's parameter end, or the
-    /// record states it as a negative integer, a real or a string.
     ValueCount { attribute: usize },
-    /// The per-attribute value counts sum past what `usize` can state.
     ValueTotal,
-    /// The instance record does not state a row count.
     RowCount,
-    /// The instance record's primary parameters do not hold the rows it
-    /// declares.
     RowsNotHeld { declared: usize, available: usize },
 }
 
 impl UnstatableAttributeTable {
-    /// The clause naming this refusal in the instance's loss message.
     pub(crate) fn reason(self) -> String {
         match self {
             Self::AttributeCount => {

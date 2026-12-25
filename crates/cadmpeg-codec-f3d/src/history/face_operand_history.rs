@@ -63,22 +63,14 @@ fn is_profile_operand(
 
 #[derive(Clone, Copy, PartialEq)]
 enum RecipeReading {
-    /// Its nodes bind one complete face boundary.
     Unique,
-    /// Its references name one earlier feature, whose tag candidates bind one
-    /// complete face boundary.
     PriorFeature,
     /// Its nodes bind one complete boundary of a face that the operation
     /// deletes, where the negative Design references of its prefix operands
     /// name faces too.
     EarlierFeatures,
-    /// Its nodes bind several complete face boundaries, and one of them binds
-    /// faces that carry every persistent name of their operands.
     EveryName,
     StaleReference,
-    /// Its prefix operands that bind no tagged face take the faces of the
-    /// feature their first Design reference names, and its nodes bind one
-    /// complete face boundary one to one.
     FeatureSide,
 }
 
@@ -1679,7 +1671,6 @@ let mut groups=matching_groups();
             {
                 bounded
             } else {
-                // The radius rule reads a seed face, a member of the seed group.
                 let pattern = if feature_family
                     == Some(crate::design::DesignFeatureFamily::CircularPattern)
                     && operand.group_record_index().is_some()

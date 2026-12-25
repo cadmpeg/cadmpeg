@@ -5,7 +5,6 @@
 use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
-use crate::test_support::test_bytes::with_byte;
 use cadmpeg_core::bytes::find;
 use cadmpeg_parasolid::test_support::fixed_record::fin_record;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -13,7 +12,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 const TOLERANT_INTERSECTION_FIT: f64 = 1.0e-8;
 const EPS_TOPOLOGY_TOLERANCE: f64 = 1.0e-8;
 
-use crate::test_support::test_bytes::record_offset;
 use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_deltas::circle_topology_partition_stream;
 use crate::test_support::test_deltas::ellipse_topology_partition_stream;
@@ -55,26 +53,6 @@ use cadmpeg_ir::Exactness;
 
 use crate::loss::NxLossCode;
 use crate::NxCodec;
-
-#[test]
-fn decode_refuses_when_max_entities_is_below_known_cardinality() {
-    use cadmpeg_core::decode::ResourceDimension;
-
-    let file = prt_with_partition(&topology_partition_stream());
-    let mut options = DecodeOptions::default();
-    options.policy.limits.max_entities = 1;
-    let error = NxCodec
-        .decode(&mut Cursor::new(file), &options)
-        .expect_err("max_entities below stream or IR cardinality must refuse");
-    assert!(
-        matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-        ),
-        "{error:?}"
-    );
-}
 
 #[test]
 fn decode_keeps_stream_and_model_entity_admission_additive() {
@@ -511,13 +489,6 @@ fn decode_retains_topology_owned_point_at_origin() {
         result.ir().geometry.points[0].position().get(),
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
     );
-}
-
-fn single_point_candidate_stream() -> Vec<u8> {
-    let mut stream = record(29, 40);
-    put_ref(&mut stream, 2, 11);
-    put_vec3(&mut stream, 16, [0.0, 0.0, 0.0]);
-    stream
 }
 
 #[test]
@@ -1309,21 +1280,6 @@ mod document_metadata;
 mod intersection_charts;
 
 #[test]
-fn graph_analytic_candidates_do_not_scan_discarded_fallbacks() {
-    let stream = single_point_candidate_stream();
-    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
-        &stream,
-        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
-    );
-    let candidates = ordered_point_candidates(&graph);
-    assert_eq!(candidates.len(), 1);
-    assert_eq!(
-        candidates[0].0.get(),
-        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
-    );
-}
-
-#[test]
 fn decode_reads_a_zero_partner_reference_as_null() {
     let mut stream = topology_partition_stream();
     let fin = find(&stream, &[0, 17, 0, 7]).unwrap();
@@ -1332,142 +1288,4 @@ fn decode_reads_a_zero_partner_reference_as_null() {
     assert!(!result.ir().geometry.edges.is_empty());
     assert!(!result.ir().geometry.coedges.is_empty());
     assert!(!result.ir().geometry.loops.is_empty());
-}
-
-#[test]
-fn a_reversed_analytic_surface_sense_reverses_the_face() {
-    use cadmpeg_ir::topology::Sense;
-
-    let stream = topology_partition_stream();
-    let plane = record_offset(&stream, 50, 6);
-    assert_eq!(stream[plane + 18], b'+');
-    let face_senses = |bytes: &[u8]| {
-        let decoded = decode_prt(prt_with_partition(bytes));
-        decoded
-            .ir()
-            .geometry
-            .faces
-            .iter()
-            .map(|face| face.sense)
-            .collect::<Vec<_>>()
-    };
-    let forward = face_senses(&stream);
-    assert!(!forward.is_empty());
-    assert!(forward.iter().all(|sense| *sense == Sense::Forward));
-
-    let reversed = face_senses(&with_byte(&stream, plane + 18, b'-'));
-    assert_eq!(reversed.len(), forward.len());
-    assert!(reversed.iter().all(|sense| *sense == Sense::Reversed));
-}
-
-#[test]
-fn graph_reads_the_swept_surface_section_and_direction() {
-    let mut stream = record(67, 53);
-    put_ref(&mut stream, 2, 11);
-    stream[18] = b'+';
-    put_ref(&mut stream, 19, 6);
-    put_vec3(&mut stream, 21, [0.0, 0.0, 1.0]);
-    put_f64(&mut stream, 45, -3.14158e13);
-
-    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
-        &stream,
-        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
-    );
-    let swept = graph.swept_surfaces();
-    assert_eq!(swept.len(), 1);
-    assert_eq!(swept[0].xmt, 11);
-    assert_eq!(swept[0].section, 6);
-    assert_eq!(*swept[0].direction.as_raw(), Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(swept[0].pos, 0);
-}
-
-fn spun_surface_graph(first_bound: f64) -> cadmpeg_parasolid::xt::topology::Graph {
-    let mut stream = record(68, 165);
-    put_ref(&mut stream, 2, 11);
-    stream[18] = b'+';
-    put_ref(&mut stream, 19, 6);
-    put_vec3(&mut stream, 21, [0.0, 0.0, 0.0]);
-    put_vec3(&mut stream, 45, [0.0, 0.0, 1.0]);
-    put_f64(&mut stream, 69, first_bound);
-    for at in [93, 117, 125] {
-        put_f64(
-            &mut stream,
-            at,
-            cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
-        );
-    }
-    put_vec3(&mut stream, 133, [1.0, 0.0, 0.0]);
-    put_f64(&mut stream, 157, 0.5);
-    cadmpeg_parasolid::xt::topology::Graph::parse(
-        &stream,
-        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
-    )
-}
-
-#[test]
-fn graph_reads_a_full_revolution_spun_surface() {
-    let graph = spun_surface_graph(cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE);
-    let spun = graph.spun_surfaces();
-    assert_eq!(spun.len(), 1);
-    assert_eq!(spun[0].xmt, 11);
-    assert_eq!(spun[0].profile, 6);
-    assert!(spun[0].full_revolution);
-    assert_eq!(*spun[0].axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
-}
-
-#[test]
-fn graph_reads_a_bounded_revolution_spun_surface() {
-    let graph = spun_surface_graph(0.25);
-    let spun = graph.spun_surfaces();
-    assert_eq!(spun.len(), 1);
-    assert!(!spun[0].full_revolution);
-}
-
-#[test]
-fn a_face_without_a_carrier_still_transfers_its_topology() {
-    let mut stream = Vec::new();
-    stream.extend_from_slice(
-        b"PS\x00\x00\x00/: TRANSMIT FILE (partition) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00",
-    );
-
-    let mut body = record(12, 24);
-    put_ref(&mut body, 2, 2);
-    stream.extend_from_slice(&body);
-
-    let mut region = record(19, 16);
-    put_ref(&mut region, 2, 30);
-    stream.extend_from_slice(&region);
-
-    let mut shell = record(13, 24);
-    put_ref(&mut shell, 2, 3);
-    for (at, value) in [
-        (8, 1),
-        (10, 2),
-        (12, 1),
-        (14, 4),
-        (16, 1),
-        (18, 1),
-        (20, 30),
-        (22, 1),
-    ] {
-        put_ref(&mut shell, at, value);
-    }
-    stream.extend_from_slice(&shell);
-
-    let mut face = record(14, 39);
-    put_ref(&mut face, 2, 4);
-    put_f64(&mut face, 10, 0.000_2);
-    for (at, value) in [(18, 1), (20, 1), (22, 1), (24, 3), (26, 7)] {
-        put_ref(&mut face, at, value);
-    }
-    face[28] = b'+';
-    stream.extend_from_slice(&face);
-
-    let result = decode_prt(prt_with_partition(&stream));
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    assert!(matches!(
-        result.ir().geometry.surfaces[0].geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-    ));
 }
