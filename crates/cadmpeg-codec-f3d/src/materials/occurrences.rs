@@ -14,15 +14,15 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::appearance_index::{AppearanceIndex, Selection};
-use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::design::decode::components::is_root_instance;
 use crate::loss::F3dLossCode;
-use crate::records::body_ownership::COMPONENT_GUID;
-use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
-use crate::records::presentation::{
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
+use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
+use cadmpeg_f3d_native::records::presentation::{
     lp_visual_token, APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID,
 };
-use crate::records::references::DesignVisualToken;
+use cadmpeg_f3d_native::records::references::DesignVisualToken;
 
 pub(super) const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
 const TYPE_VERSION: u32 = 2;
@@ -219,7 +219,7 @@ pub(super) fn read_stream(
         root_instances,
         components: records_of(COMPONENT_GUID, None),
     };
-    let stream = crate::ids::native_scope(stream_name);
+    let stream = cadmpeg_f3d_native::ids::native_scope(stream_name);
     for frame in frames {
         let Some(version) = versions.get(&frame.entity_id) else {
             continue;
@@ -650,8 +650,12 @@ pub(crate) fn bind(
         for (path, record, appearance) in shown.into_iter().take(stated) {
             let set = &appearances.set[record];
             let path = if uniform { Vec::new() } else { path };
-            let id =
-                crate::ids::occurrence_appearance_binding_id(&set.stream, set.entity, body, &path);
+            let id = cadmpeg_f3d_native::ids::occurrence_appearance_binding_id(
+                &set.stream,
+                set.entity,
+                body,
+                &path,
+            );
             bindings.push(AppearanceBinding {
                 precedence: (!path.is_empty()).then_some(AppearancePrecedence::Nearest),
                 ..AppearanceBinding::new(

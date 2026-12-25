@@ -3,7 +3,7 @@
 use crate::design::decode::sketch::{
     decode_persistent_references_from_stream, finish_persistent_references,
 };
-use crate::records::references::PersistentReference;
+use cadmpeg_f3d_native::records::references::PersistentReference;
 
 fn reference_bytes() -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -31,6 +31,6 @@ fn persistent_reference_scan_preserves_byte_order_after_kind_scan() {
     assert_eq!(references[1].value, 29);
     assert_eq!(
         references[0].id,
-        crate::ids::native_persistent_reference_id("BulkStream.dat", 0)
+        cadmpeg_f3d_native::ids::native_persistent_reference_id("BulkStream.dat", 0)
     );
 }

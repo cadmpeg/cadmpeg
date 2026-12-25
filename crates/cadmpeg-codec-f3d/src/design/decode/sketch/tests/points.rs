@@ -5,8 +5,8 @@ use crate::design::decode::sketch::{
     decode_sketch_point_record, SKETCH_CONTAINER_TYPE_GUID, SKETCH_POINT_COMPANION_TYPE,
     SKETCH_POINT_TYPE_GUID,
 };
-use crate::records::sketch_geometry::{SketchPointClosure, SketchPointRecordForm};
 use crate::test_support::lp_ascii;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchPointClosure, SketchPointRecordForm};
 
 const POINT: u32 = 41;
 const COMPANION: u32 = 43;
@@ -231,8 +231,8 @@ fn group_stream(members: &[u32], group_owner: u32) -> (Vec<u8>, crate::metastrea
 }
 
 type GroupDecode = (
-    Vec<crate::records::sketch_geometry::SketchPoint>,
-    Vec<crate::records::sketch_geometry::SketchCurveIdentity>,
+    Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchPoint>,
+    Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
     Vec<crate::design::decode::record::GivenUpFrame>,
 );
@@ -312,7 +312,7 @@ fn unreadable_group_keeps_point_and_curve_values_without_its_owner_join() {
     assert_eq!(curves.len(), 1);
     assert_eq!(curves[0].primary_id.get(), 700);
     assert!(
-        matches!(curves[0].geometry, Some(crate::records::sketch_geometry::SketchCurveGeometry::Line { start, .. }) if start.get() == cadmpeg_ir::math::Point3::new(10.0, 20.0, 0.0))
+        matches!(curves[0].geometry, Some(cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Line { start, .. }) if start.get() == cadmpeg_ir::math::Point3::new(10.0, 20.0, 0.0))
     );
     assert_eq!(curves[0].owner_reference, None);
     assert_eq!(curves[0].geometry_group, None);
@@ -349,7 +349,7 @@ fn decode_group_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> (
-    Vec<crate::records::sketch_geometry::SketchGeometryGroup>,
+    Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchGeometryGroup>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
     Vec<crate::design::decode::record::GivenUpFrame>,
 ) {
@@ -387,7 +387,7 @@ fn sketch_geometry_group_reports_a_member_without_a_backlink() {
 #[test]
 fn unreadable_point_keeps_sibling_points_and_curves() {
     use crate::design::test_support::primary_record;
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
     for failure in ["members", "owner", "companion", "coordinates"] {
         let (mut bytes, mut meta) = group_stream(&[41, 42, 60], OWNER);

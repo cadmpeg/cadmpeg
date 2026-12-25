@@ -7,7 +7,7 @@ fn group_json_keys_match_serde_and_return_allocation_refusals() {
     use cadmpeg_core::decode::ResourceFailure;
     let scope = form_scope(201, vec![]);
     crate::design::test_support::with_test_decode_context(|ctx| {
-        let reference = crate::bytes::Reference::CrossDocument {
+        let reference = cadmpeg_f3d_native::bytes::Reference::CrossDocument {
             target: 42,
             inline_type_guid: Some("11111111-1111-4111-8111-111111111111".to_owned()),
             segment: 3,

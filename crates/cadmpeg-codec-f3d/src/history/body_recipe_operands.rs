@@ -10,23 +10,23 @@ use super::body_index::CompleteBodyIndex;
 use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
 use super::face_boundaries::face_changes_across_state_chain;
 use super::{finalized_documents, projection_was_finalized, selection};
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::states::{
-    effective_scope_previous_history_state_id, unique_history_state_pair,
-};
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_layout::sole;
 use cadmpeg_core::decode::extend_unique;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::states::{
+    effective_scope_previous_history_state_id, unique_history_state_pair,
+};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) fn bind_body_recipe_operand_history_candidates(
-    operands: &mut [crate::records::topology::body_recipe::DesignBodyRecipeOperand],
-    recipes: &[crate::records::recipes::ConstructionRecipe],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    operands: &mut [cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand],
+    recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     mut histories: BindingHistories<'_>,
 ) -> Result<Vec<(usize, LossNote)>, cadmpeg_core::CodecError> {
     let mut losses = Vec::new();
@@ -34,7 +34,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         return Ok(losses);
     }
     let finalized = finalized_documents(histories.get());
-    let is_finalized = |id: &str| finalized.contains(crate::ids::document_prefix(id));
+    let is_finalized = |id: &str| finalized.contains(cadmpeg_f3d_native::ids::document_prefix(id));
     let scopes_by_key = build_scope_index(scopes);
     let recipes_by_id = recipes_by_id(recipes);
     for operand in operands.iter_mut() {
@@ -92,7 +92,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     let mut length_assumed = BTreeSet::new();
     let mut refused = BTreeSet::new();
     {
-        let snapshot: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
+        let snapshot: &[cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
         let batches = visit_histories_with_topology(
             histories.reborrow(),
             jobs,
@@ -104,7 +104,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
              group,
              updates: &mut Vec<(
                 usize,
-                crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+                cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
                 bool,
                 bool,
             )>| {
@@ -136,7 +136,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 let face_slots = bound_operands
                     .iter()
                     .flat_map(|(_, operand)| {
-                        crate::records::topology::body_recipe::DesignBodyRecipeOperand::references(
+                        cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand::references(
                             operand,
                         )
                     })
@@ -237,8 +237,8 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             }
         }
     }
-    let identity = |operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand| -> Result<Option<_>, cadmpeg_core::CodecError> {
-        let Some(stream) = crate::ids::native_stream(&operand.id) else { return Ok(None) };
+    let identity = |operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand| -> Result<Option<_>, cadmpeg_core::CodecError> {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&operand.id) else { return Ok(None) };
         let Some(recipe) = recipes_by_id
             .get(operand.recipe_id.as_str())
             .and_then(|recipe| *recipe) else { return Ok(None) };
@@ -407,8 +407,8 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<
 }
 
 pub(super) fn recipes_by_id(
-    recipes: &[crate::records::recipes::ConstructionRecipe],
-) -> FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>> {
+    recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
+) -> FastMap<&str, Option<&cadmpeg_f3d_native::records::recipes::ConstructionRecipe>> {
     let mut out = FastMap::default();
     extend_unique(
         &mut out,
@@ -438,7 +438,7 @@ impl<'h> LastBodyLinks<'h> {
         for (history_index, history) in histories.iter().enumerate() {
             let document = out
                 .documents
-                .entry(crate::ids::document_prefix(&history.id))
+                .entry(cadmpeg_f3d_native::ids::document_prefix(&history.id))
                 .or_insert_with(|| Some(Vec::new()));
             if let Some(document) = document {
                 document.push(history_index);
@@ -477,12 +477,15 @@ impl<'h> LastBodyLinks<'h> {
 
     pub(super) fn select(
         &self,
-        operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
-        recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
+        operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
+        recipes_by_id: &FastMap<
+            &str,
+            Option<&cadmpeg_f3d_native::records::recipes::ConstructionRecipe>,
+        >,
     ) -> Option<LinkedBody> {
         let histories = self
             .documents
-            .get(crate::ids::document_prefix(&operand.id))?
+            .get(cadmpeg_f3d_native::ids::document_prefix(&operand.id))?
             .as_ref()?;
         let (design_id, selector) = design_link(operand, recipes_by_id)?;
         sole(
@@ -497,8 +500,11 @@ impl<'h> LastBodyLinks<'h> {
     pub(super) fn select_in(
         &self,
         history: usize,
-        operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
-        recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
+        operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
+        recipes_by_id: &FastMap<
+            &str,
+            Option<&cadmpeg_f3d_native::records::recipes::ConstructionRecipe>,
+        >,
     ) -> Option<LinkedBody> {
         let (design_id, selector) = design_link(operand, recipes_by_id)?;
         self.bodies
@@ -509,14 +515,17 @@ impl<'h> LastBodyLinks<'h> {
 }
 
 fn design_link<'r>(
-    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
-    recipes_by_id: &FastMap<&str, Option<&'r crate::records::recipes::ConstructionRecipe>>,
+    operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
+    recipes_by_id: &FastMap<
+        &str,
+        Option<&'r cadmpeg_f3d_native::records::recipes::ConstructionRecipe>,
+    >,
 ) -> Option<(&'r str, i64)> {
     let recipe = recipes_by_id
         .get(operand.recipe_id.as_str())
         .copied()
         .flatten()?;
-    if recipe.kind != crate::records::recipes::ConstructionRecipeKind::Body {
+    if recipe.kind != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body {
         return None;
     }
     let design = recipe.design.as_ref()?;
@@ -524,21 +533,21 @@ fn design_link<'r>(
 }
 
 fn is_combine(
-    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
 ) -> bool {
-    let stream = crate::ids::native_stream(&operand.id);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
     scopes_by_key
         .get(&(stream, operand.scope_record_index))
         .copied()
         .flatten()
         .is_some_and(|scope| {
-            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Combine
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Combine
         })
 }
 
 fn made_by_unnamed_feature(
-    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     topology: &AsmHistoricalTopology,
     body: i64,
 ) -> bool {
@@ -555,8 +564,11 @@ fn made_by_unnamed_feature(
 }
 
 fn names_last_clause(
-    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
-    recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
+    operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
+    recipes_by_id: &FastMap<
+        &str,
+        Option<&cadmpeg_f3d_native::records::recipes::ConstructionRecipe>,
+    >,
 ) -> bool {
     let design = recipes_by_id
         .get(operand.recipe_id.as_str())
@@ -569,8 +581,11 @@ fn names_last_clause(
 }
 
 fn design_linked_body_slot_indexed(
-    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
-    recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
+    operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
+    recipes_by_id: &FastMap<
+        &str,
+        Option<&cadmpeg_f3d_native::records::recipes::ConstructionRecipe>,
+    >,
     design_links: &DesignLinkIndex<'_>,
 ) -> Option<(i64, bool)> {
     design_links
@@ -580,7 +595,7 @@ fn design_linked_body_slot_indexed(
 }
 
 fn bind_body_recipe_operand_preceding_faces(
-    operand: &mut crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    operand: &mut cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     topology: &AsmHistoricalTopology,
     source: &str,
 ) {
@@ -596,7 +611,7 @@ fn bind_body_recipe_operand_preceding_faces(
 }
 
 fn resolve_body_recipe_operand_preceding_body(
-    operand: &mut crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    operand: &mut cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
 ) {
     if let [reference] = operand.references().as_slice() {
         if let [face] = reference.preceding_candidate_faces.as_slice() {
@@ -628,14 +643,14 @@ fn resolve_body_recipe_operand_preceding_body(
 }
 
 pub(super) fn body_recipe_operand_history_pair<'a>(
-    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes: &[DesignParameterScope],
     histories: &'a [AsmHistory],
 ) -> Option<((&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState), bool)> {
-    let stream = crate::ids::native_stream(&operand.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id)?;
     let mut matching_scopes = scopes.iter().filter(|scope| {
         scope.record_index == operand.scope_record_index
-            && crate::ids::native_stream(&scope.id) == Some(stream)
+            && cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream)
     });
     let scope = matching_scopes.next()?;
     if matching_scopes.next().is_some() {
@@ -645,7 +660,7 @@ pub(super) fn body_recipe_operand_history_pair<'a>(
 }
 
 fn body_recipe_operand_history_pair_for_scope<'a>(
-    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     scope: &DesignParameterScope,
     histories: &'a [AsmHistory],
 ) -> Option<((&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState), bool)> {
@@ -666,11 +681,11 @@ fn body_recipe_operand_history_pair_for_scope<'a>(
 }
 
 fn body_recipe_operand_state_indexes(
-    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
     histories: &[AsmHistory],
 ) -> Option<(usize, usize, usize)> {
-    let stream = crate::ids::native_stream(&operand.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id)?;
     let scope = scopes_by_key
         .get(&(Some(stream), operand.scope_record_index))
         .copied()

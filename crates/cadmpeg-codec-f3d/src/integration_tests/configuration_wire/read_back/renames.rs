@@ -9,9 +9,11 @@ use serde_json::Value;
 use super::{authored_width, native_length, seed, write_and_decode, ENTRY};
 use crate::integration_tests::configuration_wire as wire;
 use crate::record_ids::neutral_parameter_id;
-use crate::records::configuration::table::{push_column, set_cell, CellData, ColumnTarget};
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::configuration::table::{
+    push_column, set_cell, CellData, ColumnTarget,
+};
 
 fn retained_height(expression: &str) -> CadIr {
     let mut ir = seed(false);
@@ -93,9 +95,9 @@ fn generator_leaves_an_independent_member_reference_alone() {
     let mut ir = retained_height("Width + 1 mm");
     update_f3d_native(&mut ir, |native| {
         let mut width = native_length("Width", 702, 0.2, "2 mm");
-        width.id = crate::ids::qualify(&width.id, "member").unwrap();
+        width.id = cadmpeg_f3d_native::ids::qualify(&width.id, "member").unwrap();
         let height = &mut native.design_parameters[1];
-        height.id = crate::ids::qualify(&height.id, "member").unwrap();
+        height.id = cadmpeg_f3d_native::ids::qualify(&height.id, "member").unwrap();
         native.design_parameters.push(width);
     });
     let (back, _) = write_and_decode(&ir, None);

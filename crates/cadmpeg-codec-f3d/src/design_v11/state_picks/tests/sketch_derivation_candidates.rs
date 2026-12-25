@@ -8,7 +8,7 @@ use cadmpeg_ir::design::selection::Picks;
 
 use super::super::{assumed_source_losses, ASSUMED_SOURCE_NOTES};
 use super::*;
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchDerivation, SketchDerivationAssumedSource, SketchDerivationEntityKind,
     SketchDerivationResolvedSource,
 };
@@ -114,8 +114,8 @@ fn bind(
         occ.native_ref = Some(cadmpeg_ir::ids::Identity::new(occ_native.clone()).unwrap());
         ir.model.occurrences.push(occ);
         records.design_component_occurrences.push(
-            crate::records::feature::assembly_features::DesignComponentOccurrence::try_new(
-                crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
+            cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence::try_new(
+                cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrenceDraft {
                     id: occ_native,
                     class_tag: "323".to_owned().try_into().unwrap(),
                     record_index: 300,
@@ -127,7 +127,7 @@ fn bind(
                         .unwrap(),
                     occurrence_guid: "1".to_owned().try_into().unwrap(),
                     placement:
-                        crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
+                        cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
                     owner_entity: 3,
                 },
             )

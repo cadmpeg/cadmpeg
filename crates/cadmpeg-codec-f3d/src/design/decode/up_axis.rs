@@ -14,15 +14,15 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::up_axis::UpAxis;
 
-use crate::bytes::{
-    local_reference_target, lp_utf16_bounded_view_no_control, TYPED_LOCAL_REFERENCE_LEN,
-};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
 use crate::layout::asset_settings_v0 as first_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::{
+    local_reference_target, lp_utf16_bounded_view_no_control, TYPED_LOCAL_REFERENCE_LEN,
+};
 
 const RECORD_INDEX: u32 = 0;
 const PLAIN_REFERENCE_LEN: usize = 11;

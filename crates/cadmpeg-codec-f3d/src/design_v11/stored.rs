@@ -14,8 +14,10 @@ use cadmpeg_ir::transform::Transform;
 use super::body::Source;
 use super::read;
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::{DesignBaseFeatureConstruction, DesignMovedBody};
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::base_feature::{
+    DesignBaseFeatureConstruction, DesignMovedBody,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(super) mod consumed;
 

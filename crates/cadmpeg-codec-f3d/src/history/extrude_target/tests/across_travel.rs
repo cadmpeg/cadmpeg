@@ -2,18 +2,18 @@
 use super::*;
 use crate::design::test_support::component_naming_space;
 use crate::history::extrude_target::across_travel::ProfileSources;
-use crate::records::feature::extrude::{
+use crate::test_support::extrusion::{distance, profile_group, prologue};
+use crate::test_support::region_selection::sketch_placement;
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandFlag, DesignConstructionOperandTransform,
     DesignConstructionOperandTransformDraft,
 };
-use crate::test_support::extrusion::{distance, profile_group, prologue};
-use crate::test_support::region_selection::sketch_placement;
 
 const SELECTED: i64 = 3465;
 const X: Vector3 = Vector3 {
@@ -59,7 +59,8 @@ fn a_face_in_a_plane_along_the_travel_ends_no_side() {
                 select(operand, before, X);
                 if active {
                     operand.resolved_face_slots.clear();
-                    operand.resolved_active_face = Some(crate::ids::brep_face_id(SELECTED));
+                    operand.resolved_active_face =
+                        Some(cadmpeg_f3d_native::ids::brep_face_id(SELECTED));
                 }
             });
         assert_eq!(

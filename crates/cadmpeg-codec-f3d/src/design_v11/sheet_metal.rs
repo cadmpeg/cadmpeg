@@ -33,28 +33,30 @@ use cadmpeg_ir::Exactness;
 use super::body::{Source, MM_PER_CM};
 use super::records::Records;
 use super::{pattern, read, selections};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::sheet_metal::contour::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
     DesignContourExtent, DesignContourFlangeOperation,
 };
-use crate::records::feature::sheet_metal::convert::DesignConvertOperation;
-use crate::records::feature::sheet_metal::edge::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::convert::DesignConvertOperation;
+use cadmpeg_f3d_native::records::feature::sheet_metal::edge::{
     DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
 };
-use crate::records::feature::sheet_metal::fold::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::fold::{
     DesignBendLine, DesignRefoldOperation, DesignUnfoldOperation,
 };
-use crate::records::feature::sheet_metal::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::{
     DesignBendPosition, DesignEdgeFlangeHeightExtent, DesignEdgeFlangeOperation,
     DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeSide, DesignHemForm,
     DesignHemFrame, DesignHemGapForm, DesignHemOperation, DesignSheetMetalHeightDatum,
     SheetMetalHemBendPosition,
 };
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::{DesignRuleReliefs, DesignSheetMetalSettings};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{
+    DesignRuleReliefs, DesignSheetMetalSettings,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 mod contour;
 mod reliefs;
@@ -106,8 +108,12 @@ pub(super) fn rules(
     });
     for stored in named.chain(converted) {
         let Some((id, definition)) = native_stream(stored.named_by).and_then(|stream| {
-            let definition = definitions.get(crate::ids::document_prefix(stream))?;
-            let id = crate::ids::neutral_sheet_metal_rule_id(definition, stream, stored.record);
+            let definition = definitions.get(cadmpeg_f3d_native::ids::document_prefix(stream))?;
+            let id = cadmpeg_f3d_native::ids::neutral_sheet_metal_rule_id(
+                definition,
+                stream,
+                stored.record,
+            );
             Some((id, definition))
         }) else {
             continue;

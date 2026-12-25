@@ -4,25 +4,25 @@
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::FixedScalarFrame;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::extrude::DesignExtrudeExtent;
-use crate::records::feature::extrude::DesignExtrudePrologue;
-use crate::records::feature::fixed_parameters::DesignFixedChamferDistance;
-use crate::records::feature::fixed_parameters::DesignFixedChamferParameters;
-use crate::records::feature::fixed_parameters::DesignFixedExtrudeDistance;
-use crate::records::feature::fixed_parameters::DesignFixedExtrudeParameters;
-use crate::records::feature::fixed_parameters::DesignFixedExtrudeScalar;
-use crate::records::feature::fixed_parameters::DesignFixedFilletGroup;
-use crate::records::feature::fixed_parameters::DesignFixedFilletParameters;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameter;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedChamferDistance;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedChamferParameters;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeDistance;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeParameters;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeScalar;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletGroup;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletParameters;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 
 /// Fixed scalar lanes of a distance Extrude. A one-sided or symmetric Extrude
@@ -35,7 +35,7 @@ pub(super) fn exact_fixed_extrude_parameters(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
-    parameter_owners: &[crate::records::parameters::DesignParameterOwner],
+    parameter_owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Option<DesignFixedExtrudeParameters> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Extrude) {
         return None;
@@ -59,7 +59,7 @@ fn exact_ordered_fixed_extrude_lanes(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
-    parameter_owners: &[crate::records::parameters::DesignParameterOwner],
+    parameter_owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Option<DesignFixedExtrudeParameters> {
     let lane_count = match scope
         .extrude_prologue()
@@ -442,7 +442,7 @@ pub(super) fn exact_fixed_fillet_parameters(
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignFixedFilletParameters> {
-    use crate::records::feature::fixed_parameters::{
+    use cadmpeg_f3d_native::records::feature::fixed_parameters::{
         DesignFixedFilletIntermediate, DesignFixedFilletLaw, DesignFixedFilletScalar,
     };
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {

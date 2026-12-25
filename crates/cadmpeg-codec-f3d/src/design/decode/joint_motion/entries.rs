@@ -6,11 +6,13 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::text::NonBlankString;
 
 use super::{FreedomEntry, JOINT_TYPE_GUID};
-use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::layout::assembly_motion_suffix as suffix;
 use crate::layout::assembly_motion_v2_state as v2_state;
-use crate::records::feature::joint_motion::{DesignJointActivation, DesignJointFreedomWord};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference, Reference};
+use cadmpeg_f3d_native::records::feature::joint_motion::{
+    DesignJointActivation, DesignJointFreedomWord,
+};
+use cadmpeg_f3d_native::records::identity::Located;
 
 const SLOT_CODES: [&[u32]; 6] = [&[0, 3], &[1, 4], &[2, 5], &[6], &[7], &[8]];
 const REFERENCE_PROPERTY: &str = "StrongRefMetaType";

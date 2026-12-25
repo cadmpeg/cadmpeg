@@ -4,8 +4,8 @@
 //! definitions.
 
 use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentSet, TreatmentSize};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::{EdgeId, FeatureInputTopologyId, HistoricalEdgeId};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -100,12 +100,12 @@ pub(crate) enum Definition {
 fn edge_id(feature: &FeatureId, state_id: i64, slot: i64) -> HistoricalEdgeId {
     HistoricalEdgeId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "history-input", "edge"),
-        crate::ids::feature_input_prefix(feature, state_id).colon(slot),
+        cadmpeg_f3d_native::ids::feature_input_prefix(feature, state_id).colon(slot),
     )
 }
 
 fn edge_slot(feature: &FeatureId, state_id: i64, edge: &HistoricalEdgeId) -> Option<i64> {
-    let prefix = crate::ids::feature_input_prefix(feature, state_id);
+    let prefix = cadmpeg_f3d_native::ids::feature_input_prefix(feature, state_id);
     let (_, key) = edge.as_str().split_once('#')?;
     let slot = key
         .strip_prefix(prefix.as_str())?
@@ -127,7 +127,7 @@ pub(crate) fn selection(edges: &GroupEdges, feature: &FeatureId, native: &str) -
             unresolved,
             ..
         } => {
-            let state = crate::ids::feature_input_topology_id(feature, *state_id);
+            let state = cadmpeg_f3d_native::ids::feature_input_topology_id(feature, *state_id);
             let edges = slots
                 .iter()
                 .map(|slot| edge_id(feature, *state_id, *slot))
@@ -192,8 +192,8 @@ pub(crate) fn sets<'a>(
                 .filter(|group| {
                     group.id == native
                         && group.scope_record_index == scope.record_index
-                        && crate::ids::native_stream(&group.id)
-                            == crate::ids::native_stream(&scope.id)
+                        && cadmpeg_f3d_native::ids::native_stream(&group.id)
+                            == cadmpeg_f3d_native::ids::native_stream(&scope.id)
                 })
                 .collect::<Vec<_>>()
                 .as_slice()
