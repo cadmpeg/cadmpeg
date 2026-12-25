@@ -24,7 +24,7 @@ use super::chamfer_specification::chamfer_specification;
 use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
-use super::coil::exact_long_coil_transform;
+use super::coil::exact_scope_coil_transform;
 use super::combine::{exact_combine_operation, ListForm};
 use super::component_constructions::bind_component_pattern_occurrences;
 use super::component_constructions::component_insert_construction;
@@ -1046,7 +1046,7 @@ fn decode_header_chunk(
                 *slot = construction;
             }
         }
-        if let Some(operation) = exact_modify_operation(bytes, records, &scope) {
+        if let Some(operation) = exact_modify_operation(bytes, records, &scope, class_types) {
             losses.extend(marked_move_transform_loss(
                 bytes,
                 records,
@@ -2871,25 +2871,7 @@ pub(super) fn parse_registered_parameter_scope(
         .and_then(|at| {
             let state = kind_end.checked_add(at.state)?;
             let flags = kind_end.checked_add(at.flags)?;
-            let bit = |at: usize| match bytes.get(at)? {
-                0 => Some(false),
-                1 => Some(true),
-                _ => None,
-            };
-            let stored: [u8; 3] = bytes.get(state..state.checked_add(3)?)?.try_into().ok()?;
-            Some(scope::DesignScopeTailFlags {
-                suppression: [stored[0] != 0, stored[1] != 0],
-                unevaluated: stored[2] != 0,
-                wide_state: stored
-                    .iter()
-                    .any(|byte| *byte > 1)
-                    .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
-                state_offset: u64_from_index(state),
-                no_result: bit(flags)?,
-                rolled_back: bit(flags.checked_add(1)?)?,
-                no_result_offset: u64_from_index(flags),
-                envelope_offset: None,
-            })
+            scope::DesignScopeTailFlags::read(bytes, state, flags)
         });
         let named_references = named
             .map(|named| named.references)
@@ -3004,7 +2986,7 @@ pub(super) fn parse_registered_parameter_scope(
             None
         };
         let coil_transform = if family == Some(DesignFeatureFamily::Coil) {
-            exact_long_coil_transform(bytes, start, paired_at, &kind, reference_members)
+            exact_scope_coil_transform(bytes, start, paired_at, &kind, reference_members)
         } else {
             None
         };

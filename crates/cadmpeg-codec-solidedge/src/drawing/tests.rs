@@ -943,19 +943,6 @@ fn curve_owners_pair_counts_and_keep_direct_route() {
 }
 
 #[test]
-fn curve_owner_orientation_must_match_when_decoded() {
-    use crate::layout::drawing_curve_table as ct;
-    let body = vec![0; ct::LEN];
-    let mut view = DrawingView::default();
-    assert!(table_orientation_matches(&body, &view));
-    view.direction = cadmpeg_ir::units::NonzeroVector::new([0., 0., 1.]);
-    assert!(!table_orientation_matches(&body, &view));
-    let mut body = body;
-    body[ct::DIRECTION_Z..ct::DIRECTION_Z + 8].copy_from_slice(&1f64.to_le_bytes());
-    assert!(table_orientation_matches(&body, &view));
-}
-
-#[test]
 fn view_table_orientation_transfers_model_axes() {
     let iso = 1.0 / 3.0_f64.sqrt();
     let diagonal = 1.0 / 2.0_f64.sqrt();

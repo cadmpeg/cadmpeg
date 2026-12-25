@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::face_resolution::{entity_in_brep_source, historical_brep_source};
+use super::brep_source::{entity_in_brep_source, sole_history};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
 use crate::records::{
@@ -160,14 +160,10 @@ impl<'a> Index<'a> {
             faces.retain(|face| !self.past.contains(face.as_str()));
         }
         faces.first()?;
-        let mut matches = histories.iter().copied().filter(|history| {
-            historical_brep_source(&history.id).is_some_and(|source| {
-                faces
-                    .iter()
-                    .all(|face| entity_in_brep_source(face.as_str(), source))
-            })
-        });
-        let history = matches.next()?;
-        matches.next().is_none().then_some(history)
+        sole_history(histories.iter().copied(), |source| {
+            faces
+                .iter()
+                .all(|face| entity_in_brep_source(face.as_str(), source))
+        })
     }
 }

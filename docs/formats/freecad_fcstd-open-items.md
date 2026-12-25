@@ -59,30 +59,6 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
 
-## TD-4799A. Position of an annotation on a view
-
-**Question.** Are the `X` and `Y` of an annotation whose `Owner` names a view measured from the
-centre of that view, along its unrotated axes, and does the scale of the view apply to them?
-
-**Known.** Each note and symbol of the committed files has an empty `Owner` and lies on the page that
-lists it. The decoder reads the position in the frame of the view that `Owner` names, and charges no
-loss for it. A position with an `Owner` that names nothing in the file is read in the frame of the
-page, and `drawing.annotation-position-frame-assumed` names that reading.
-
-**Need.** One file with the same note on a page and on a view, where the view has a scale other than 1
-and a rotation, and a print of the page.
-
-## TD-4799B. Dimensions of vertices and of two straight edges
-
-**Question.** Which points does a distance between two vertices, or between two parallel edges, have
-as its ends, and which end is the first reference's?
-
-**Known.** The dimensions of the committed files name one straight edge, one circular edge, or, for an
-angle, two straight edges. Their saved geometry gives the value and the anchors.
-
-**Need.** A saved distance between two vertices and one between two parallel edges, each with its
-reference list in both orders and a print of the page.
-
 ## TD-4065. Equal-matrix edge pcurves without a matching native location chain
 
 **Question.** Which pcurve applies when an edge stores multiple parameter-space curves whose evaluated transforms yield equal matrices, but none matches the native location chain of the owning face?
@@ -284,14 +260,13 @@ that identify the side of the travel.
 
 ## EX-4065B. Attachment references and modes with no stored example
 
-**Question.** From which end of an edge does `NormalToEdge` measure `MapPathParameter`, which rules give the in-plane X axis, and which input roles do the attachment modes and references with no stored example have?
+**Question.** Which rules give the in-plane X axis of an attached frame, and which input roles do the attachment modes and references with no stored example have?
 
-**Known.** `F16h` establishes `NormalToEdge` for one line edge at the fraction 0.5, and `F16f` establishes `TangentPlane` for a cylindrical face and then a vertex on it (`freecad_fcstd.md` §8, Attachment roles). The decoder tests a circle, and a fraction other than 0.5 from the start of the edge, against the stored frame. `support` in `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs` gives every other case one input with no role and emits `fcstd/design.sketch-support-unread` for a sketch or `fcstd/feature.operand-not-transferred` for a datum.
+**Known.** `F16h` and `normal_planes.FCStd` establish `NormalToEdge` for one edge, and `F16f` establishes `TangentPlane` for a cylindrical face and then a vertex on it (`freecad_fcstd.md` §8, Attachment roles). `support` in `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs` gives every other case one input with no role and emits `fcstd/design.sketch-support-unread` for a sketch or `fcstd/feature.operand-not-transferred` for a datum.
 
 **Need.** Saved objects of these kinds, each with its resolved `Placement`:
 
-- `NormalToEdge` at a fraction other than 0.5, on a line and on a circle, each also on an edge with reversed orientation.
-- `NormalToEdge` on an ellipse, a B-spline, and another curve whose parameter is not proportional to its length.
+- `NormalToEdge` at a fraction below 0 or above 1.
 - `NormalToEdge` with a vertex as a second reference, and with a whole object or a datum line as the reference.
 - `TangentPlane` on a cone, a sphere, a torus, and a B-spline face, with a vertex that is not on the face, and with the vertex as the first reference.
 - `InertialCS` and the other modes that have no role in the decoder.
@@ -303,6 +278,16 @@ that identify the side of the travel.
 **Known.** `crates/cadmpeg-codec-freecad/src/design/v11/omissions.rs:74` emits `fcstd/feature.output-not-stated` when a feature names output bodies that no design state identifies as its own.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
+
+## EX-4065D. Bound axis of an attachment offset
+
+**Question.** Which rotation does FreeCAD store where expressions bind components of `AttachmentOffset.Rotation.Axis`, and where they bind an axis component, or a yaw, pitch, or roll, together with `Rotation.Angle`?
+
+**Known.** `F13b` binds `AttachmentOffset.Rotation.Angle` alone and stores the axis X. `turned_offsets.FCStd` binds the angle alone about Z, -Z, -X, and (1, 2, 3), and each offset keeps that axis. CADIR §5.9 states a rotation with bound axis components as `AxisRotate`. The decoder keeps such bindings native, states the stored rotation as numbers, and emits `fcstd/design.sketch-offset-unbound` for a sketch or `fcstd/feature.operand-not-transferred` for another object.
+
+**Need.** Saved sketches whose offset binds one axis component, two axis components of a length other than 1, and an axis component with the angle, each with the stored `AttachmentOffset`.
+
+**Conflict.** None.
 
 ## PT-01. The extent that a pattern in Spacing mode stores
 
@@ -368,14 +353,14 @@ lists.
 shape is in a linked file, where the saved connector frames fit more than one type?
 
 **Known.** `freecad_fcstd.md` §9 gives the sub-name, the mapped name, and the connector frames, and
-reads the `:G0;XTR` and `FAC` operations as planes. Other operations do not give the type: `:G;XTR`
-names planes and a cylinder in `design_history.FCStd`, and the face of the revolution in
-`recipes/1.1.4-A02a.FCStd` has the name `;#17:4;:H-c24,F`, whose `#17` is a string-table id of the
-linked file.
+reads the `:G0;XTR` and `FAC` operations as planes. `:G;XTR` names planes and a cylinder in
+`design_history.FCStd`, so that it leaves three types. Other names do not limit the type: the face of
+the revolution in `recipes/1.1.4-A02a.FCStd` has the name `;#17:4;:H-c24,F`, whose `#17` is a
+string-table id of the linked file.
 
 **Need.** Saved assemblies of linked files with a distance joint for each other pair of the table in §9:
-plane and cylinder, plane and sphere, two cylinders, cylinder and sphere, and two circles, each with
-its linked files, at solved positions.
+plane and sphere, two cylinders, cylinder and sphere, and two circles, each with its linked files, at
+solved positions.
 
 **Conflict.** None.
 
@@ -438,7 +423,7 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 
 **Question.** Which flat shape do an unfolded wall with a gap, on more than one edge, or on a plate that already has a bend, store, and which part of the sheet does a refold with another `Position` keep in place?
 
-**Known.** The stored unfolded walls are on one full edge of a flat plate, with `angle` 90, `radius` 1, thickness 2, and `kfactor` 0.44. Their flat length agrees with `a (r + kfactor t)`. One angle, one radius, and one K-factor do not separate this rule from another rule with the same value there. The stored refolds have `Position` 3, `forward`, with the line at the start of the bend zone, and fold back the one unfolded wall. Only straight edges cross the limits of the bend zone. The decoder tests each other line position and each other size on the stored shape.
+**Known.** The stored unfolded walls are on one full edge of a flat plate, with `angle` 90, `radius` 1, thickness 2, and `kfactor` 0.44. Their flat length agrees with `a (r + kfactor t)`. One angle, one radius, and one K-factor do not separate this rule from another rule with the same value there. The stored refolds have `Position` 3, `forward`, with the line at the start of the bend zone, and fold back the one unfolded wall. Only straight edges cross the limits of the bend zone. For a circular arc the decoder expects a vertex where the arc crosses a limit, as for a straight edge, and a fold whose stored shape has other vertices stays native. The decoder tests each other line position and each other size on the stored shape.
 
 **Need.** Saved unfolded walls with a gap, on two edges, and with another angle, radius, and K-factor. Saved refolds with each other `Position`, with a K-factor other than that of the wall, of one of two unfolded walls, and of a sheet with a round hole across the bend zone.
 
@@ -458,4 +443,4 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 
 **Conflict.** None.
 
-**Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`.
+**Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`. A filled object that a step takes as its profile is a sketch of its stored curves, which do not follow these values, and emits `fcstd/design.draft-outline-as-curves`.

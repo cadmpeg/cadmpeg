@@ -210,6 +210,41 @@ fn a_trim_against_the_direction_of_its_basis_is_written_as_it_was_read() {
     assert!(written.contains(",(1.),(0.),.F.,.PARAMETER.)"), "{written}");
 }
 
+/// The parameter of a trim starts at its first select, also where the trim runs
+/// against its basis.
+#[test]
+fn a_trim_of_a_trim_is_written_as_it_was_read() {
+    let sheet = String::from_utf8_lossy(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);");
+    for trims in [
+        ["(-1.),(2.),.T.", "(1.),(2.),.T."],
+        ["(-1.),(2.),.T.", "(2.),(1.),.F."],
+        ["(2.),(-1.),.F.", "(1.),(2.),.T."],
+        ["(2.),(-1.),.F.", "(2.),(1.),.F."],
+    ] {
+        let [inner, outer] = trims;
+        let decoded = decode_source(
+            sheet
+                .replace(
+                    "#54=LINE('',#51,#53);",
+                    &format!(
+                        "#54=TRIMMED_CURVE('',#72,{outer},.PARAMETER.);
+#72=TRIMMED_CURVE('',#71,{inner},.PARAMETER.);
+#71=LINE('',#51,#53);"
+                    ),
+                )
+                .into_bytes(),
+        );
+        let written = written_step(decoded.ir(), StepSchema::Ap214).0;
+        for trim in trims {
+            assert!(
+                written.contains(&format!(",{trim},.PARAMETER.)")),
+                "{trims:?}: {written}"
+            );
+        }
+    }
+}
+
 /// The side of an offset follows the direction of the record of its basis, and
 /// ISO 10303-42 gives a `PARABOLA` record and a trim their own direction.
 #[test]

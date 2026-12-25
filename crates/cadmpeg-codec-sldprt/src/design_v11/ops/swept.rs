@@ -17,8 +17,9 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
+use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
@@ -29,6 +30,7 @@ use crate::carchive::reader::WalkedSweepCurve;
 use crate::classification::{classify, makes_curve, FeatureClass};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
+use crate::records;
 use crate::resolved_features::lofts::MIN_SECTIONS;
 
 /// A Boolean explicitly named by the feature's history record.
@@ -117,6 +119,7 @@ impl Reader<'_> {
                 let value = self.named_size(name, &LENGTH, PositiveLength::new)?;
                 return Some(ThinWall::new(Thickness::Symmetric(value)));
             }
+            (3, false) if name == "D5" => return self.wall_of_two_sides(),
             _ => return None,
         };
         let value = self.named_size(name, &LENGTH, PositiveLength::new)?;
@@ -124,6 +127,22 @@ impl Reader<'_> {
             value: Some(value),
             side: Some(side),
         }))
+    }
+
+    /// The wall of a thin extrude with the thickness `D5` on one side of an open
+    /// profile and `D6` on the other, where the solid shows the sides. The left
+    /// side of the profile is the outside.
+    fn wall_of_two_sides(&mut self) -> Option<ThinWall> {
+        let mut names = ["D5", "D6"];
+        let [first, second] = names.map(|name| self.value(name, &LENGTH, PositiveLength::new));
+        let thicknesses = [first?.0?.get(), second?.0?.get()];
+        let sketch = self.profile_sketch()?;
+        if !super::wall_witness::first_on_left(self, &sketch, thicknesses)? {
+            names.reverse();
+        }
+        let [outside, inside] = names.map(|name| self.named_size(name, &LENGTH, Length::new));
+        self.inferred("definition.operation.value.output.body.thickness");
+        Some(ThinWall::new(Thickness::Offsets { outside, inside }))
     }
 
     /// The form of a result that is a `sheet` or a solid.
@@ -241,6 +260,42 @@ pub(super) struct Profiles {
 }
 
 impl Reader<'_> {
+    /// The curves of the sketch `record`, planar or spatial, that the path of
+    /// the sweep names, in the order of the path. An alias `<base><n>` of a sketch names the
+    /// curves of its base.
+    fn stated_chain(&mut self, record: &records::Feature) -> Option<OrderedSelection> {
+        let context = self.context;
+        let record = context.read.repeated(record).unwrap_or(record);
+        let feature = context.features.get(&record.id)?;
+        if !context.precedes(feature, &self.feature.id) {
+            return None;
+        }
+        let chain = context.read.sweep_chain(self.record, record)?;
+        let sketch = self.sketch_of(&record.id);
+        let planar = |curve: &str| {
+            let mut entities = context.entities.iter();
+            let entity = entities.find(|entity| {
+                Some(&entity.sketch) == sketch.as_ref()
+                    && entity.native_ref.as_ref().map(Identity::as_str) == Some(curve)
+            })?;
+            Some(PickTarget::SketchEntity(entity.id.clone()))
+        };
+        let spatial = |curve: &str| {
+            let mut sketches = context.spatial.iter();
+            let sketch = sketches.find(|sketch| sketch.sketch.owner == *feature)?;
+            let mut entities = sketch.entities.iter();
+            let entity = entities
+                .find(|entity| entity.native_ref.as_ref().map(Identity::as_str) == Some(curve))?;
+            Some(PickTarget::SpatialSketchEntity(entity.id.clone()))
+        };
+        let picks = chain.into_iter().map(|curve| {
+            let target = planar(curve).or_else(|| spatial(curve))?;
+            Some(Picked::new(target))
+        });
+        let picks = named(picks)?;
+        Some(self.selection(picks))
+    }
+
     /// The curves of the sketch `record` that are no construction, where they
     /// make one chain, in the order of the chain.
     fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
@@ -406,6 +461,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let curve = unsettled
         .filter(|record| makes_curve(record))
         .and_then(|record| reader.chain(&record.id))
+        .or_else(|| reader.stated_chain(unsettled?))
         .or_else(|| reader.sketch_path(&unsettled?.id));
     let path = match (path, curve) {
         (Some(Some(path)), _) | (_, Some(path)) => Some(path),

@@ -7,7 +7,8 @@ use crate::test_support::test_a5a8::{
 };
 use crate::test_support::test_b2::{
     b2_circle_stream, b2_cone_stream, b2_cylinder_stream, b2_edge_node_stream,
-    b2_edge_parameter_stream_for, b2_sphere_stream, b2_torus_stream,
+    b2_edge_parameter_stream_for, b2_sphere_stream, b2_sphere_stream_with_chart_radius,
+    b2_torus_stream,
 };
 
 pub(crate) fn a5_circle_bound_edge_stream() -> Vec<u8> {
@@ -73,7 +74,18 @@ pub(crate) fn a5_torus_bound_edge_stream() -> Vec<u8> {
 pub(crate) fn a5_sphere_bound_edge_stream() -> Vec<u8> {
     const SPHERE_RADIUS: f64 = 5.0;
     let u = [0.0, SPHERE_RADIUS * std::f64::consts::FRAC_PI_2];
-    sphere_bound_edge_stream(u, [[6.0, 2.0, 3.0], [1.0, 7.0, 3.0]])
+    sphere_bound_edge_stream(u, [[6.0, 2.0, 3.0], [1.0, 7.0, 3.0]], &b2_sphere_stream())
+}
+
+/// The quarter turn of `a5_sphere_bound_edge_stream` on an offset sphere, whose
+/// angles are stored times `chart_radius`.
+pub(crate) fn a5_offset_sphere_bound_edge_stream(chart_radius: f64) -> Vec<u8> {
+    let u = [0.0, chart_radius * std::f64::consts::FRAC_PI_2];
+    sphere_bound_edge_stream(
+        u,
+        [[6.0, 2.0, 3.0], [1.0, 7.0, 3.0]],
+        &b2_sphere_stream_with_chart_radius(chart_radius),
+    )
 }
 
 /// The same carrier with an equatorial arc of a sixth of a turn, whose end
@@ -92,16 +104,17 @@ pub(crate) fn a5_sphere_bound_sixth_turn_stream() -> Vec<u8> {
                 3.0,
             ],
         ],
+        &b2_sphere_stream(),
     )
 }
 
-fn sphere_bound_edge_stream(u: [f64; 2], vertices: [[f32; 3]; 2]) -> Vec<u8> {
+fn sphere_bound_edge_stream(u: [f64; 2], vertices: [[f32; 3]; 2], sphere: &[u8]) -> Vec<u8> {
     let v = [0.0, 0.0];
     let mut bytes = a5_pcurve_stream_with_uv(u, v);
     bytes.extend_from_slice(&a5_pcurve_stream_with_uv(u, v));
     bytes.extend_from_slice(&b2_edge_parameter_stream_for(0.0, 1.0));
     bytes.extend_from_slice(&a5_native_edge_identity_stream(6, 139, 142));
-    bytes.extend_from_slice(&b2_sphere_stream());
+    bytes.extend_from_slice(sphere);
     for point in vertices {
         bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
         for value in point {

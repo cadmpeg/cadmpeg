@@ -3056,7 +3056,7 @@ pub(crate) fn mesh_component_flag_losses(
             .filter(|stream| stream.component_flag)
             .map(|stream| {
                 crate::loss::F3dLossCode::MeshComponentFlagUninterpreted.note(format!(
-                    "mesh body {} stream {} reads the payload of a component flagged Z: true as unflagged f32 components; the native record retains the flag",
+                    "mesh body {} stream {} reads a payload flagged Z: true as unflagged f32 components; the native record retains the flag",
                     body.placement.record().record_index(), stream.name
                 ))
             })
@@ -4505,7 +4505,30 @@ mod tests {
         assert_eq!(body_wire["body_words"]["flagged_word"], 0x1122_3344_u32);
         assert_eq!(body_wire["body_words"]["body_word"], 0x5566_7788_u32);
         assert_eq!(body_wire["body_words_offset"], start + 21);
-        assert_eq!(super::mesh_word_losses(&features).count(), 2);
+        let collection = feature.collection().record().record_index();
+        let losses = super::mesh_word_losses(&features).collect::<Vec<_>>();
+        let [body_loss, collection_loss] = losses.as_slice() else {
+            panic!("one loss per record: {losses:?}")
+        };
+        for (loss, code, record) in [
+            (
+                body_loss,
+                crate::loss::F3dLossCode::MeshBodyWordsNative,
+                104,
+            ),
+            (
+                collection_loss,
+                crate::loss::F3dLossCode::MeshCollectionWordsNative,
+                collection,
+            ),
+        ] {
+            assert_eq!(loss.code, code.kind());
+            assert!(
+                loss.message.contains(&format!(" {record} ")),
+                "{}",
+                loss.message
+            );
+        }
         assert_eq!(
             body_wire["transform_offsets"],
             cadmpeg_core::json!([start + 46, start + 175])

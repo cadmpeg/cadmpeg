@@ -792,6 +792,57 @@ fn a_degree_unit_with_an_approximate_factor_reads_as_pi_over_180() {
     assert_eq!(corrections(&result), 1);
 }
 
+/// `π/180` to nine significant digits is `π/180` as written; the next number
+/// of that length is not.
+#[test]
+fn a_degree_factor_of_nine_digits_reports_no_correction() {
+    for (factor, expected) in [
+        ("0.0174532925", 0),
+        ("1.74532925E-02", 0),
+        ("0.0174532926", 1),
+        ("0.01745329", 1),
+    ] {
+        let result = quarter_circle_trim("degree", factor);
+        assert_eq!(trim_end(&result), 90.0 * (std::f64::consts::PI / 180.0));
+        assert_eq!(corrections(&result), expected, "{factor}");
+    }
+}
+
+/// The exponents of a unit repeat its kind; exponents that differ from it, or
+/// that one of two units contradicts, are data of their own.
+#[test]
+fn exponents_that_repeat_the_kind_of_their_units_are_read() {
+    use crate::test_support::retains_record_number;
+
+    let units = |angle: &str, length: &str| {
+        format!(
+            "#1=DIMENSIONAL_EXPONENTS({angle});\n\
+             #2=DIMENSIONAL_EXPONENTS({length});\n\
+             #3=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+             #4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+             #5=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#3);\n\
+             #6=PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.0174532925199433),#4);\n\
+             #7=(CONVERSION_BASED_UNIT('INCH',#5) LENGTH_UNIT() NAMED_UNIT(#2));\n\
+             #8=(CONVERSION_BASED_UNIT('DEGREE',#6) NAMED_UNIT(#1) PLANE_ANGLE_UNIT());\n\
+             #9=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#7,#8)) REPRESENTATION_CONTEXT('model','3D'));\n\
+             #10=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #11=GEOMETRIC_SET('',(#10));\n\
+             #12=SHAPE_REPRESENTATION('',(#11),#9);\n"
+        )
+    };
+    let zero = "0.,0.,0.,0.,0.,0.,0.";
+    let length = "1.,0.,0.,0.,0.,0.,0.";
+    let retained = |source: &str| {
+        let result = crate::test_support::exchange::decode_inline(source);
+        [1, 2].map(|number| retains_record_number(result.ir(), number))
+    };
+    assert_eq!(retained(&units(zero, length)), [false, false]);
+    assert_eq!(retained(&units(length, length)), [true, false]);
+    assert_eq!(retained(&units(zero, "1.,0.,0.")), [false, true]);
+    let shared = units(zero, length).replace("NAMED_UNIT(#2)", "NAMED_UNIT(#1)");
+    assert!(retained(&shared)[0]);
+}
+
 /// A unit named DEGREE that states `π/180` needs no correction.
 #[test]
 fn a_degree_unit_with_the_exact_factor_reports_no_correction() {

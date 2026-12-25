@@ -218,6 +218,84 @@ fn variable_fillet_radii_join_control_vertices_to_edge_endpoints() {
     );
 }
 
+/// Each end of an edge takes the dimension of its own control vector, also where another edge has
+/// the same two radii. An edge without endpoint references shares radii that all the others have.
+#[test]
+fn edges_of_equal_radii_keep_the_dimensions_of_their_own_vertices() {
+    let names = ["D0", "D01", "D02", "D03"];
+    let radii = ["R5mm", "R8mm", "R5mm", "R8mm"];
+    let vertices = [40, 50, 60, 70].map(signature);
+    let marker = |index: usize| 130 + 110 * index;
+    let mut payload = fillet_payload("moVertDim_c");
+    payload.resize(700, 0);
+    for (index, vertex) in vertices.into_iter().enumerate() {
+        let edge = (0x8521, signature(20));
+        let entries = [
+            (edge.0, edge.1, 7),
+            (edge.0, edge.1, 6),
+            (0x8083, vertex, 1),
+        ];
+        write_control(&mut payload, marker(index), &entries);
+    }
+    let mut history = fillet_history(cadmpeg_core::nonblank_literal!("D01"));
+    for (name, radius) in names.into_iter().zip(radii) {
+        let name = cadmpeg_core::text::NonBlankString::new(name).unwrap();
+        history.features[0].parameters.insert(name, radius.into());
+    }
+    let mut lane = fillet_lane(
+        payload,
+        "vertex-class",
+        "moVertDim_c",
+        [
+            object_name("d0-name", 100, 100, "D0"),
+            object_name("d01-name", 210, 101, "D01"),
+        ],
+    );
+    lane.names[3].offset = 600;
+    lane.names
+        .insert(3, object_name("d02-name", 320, 102, "D02"));
+    lane.names
+        .insert(4, object_name("d03-name", 430, 103, "D03"));
+    let endpoint = |vertex: [u8; 12]| {
+        vec![FeatureInputComponentPathEntry {
+            instance: Some(0x8083),
+            type_signature: vertex.into(),
+            local_id: Some(1),
+        }]
+    };
+    let edge = |ordinal: u32, ends: &[[u8; 12]]| FeatureInputEdgeSelection {
+        ordinal,
+        ..fillet_selection(vec![ordinal], ends.iter().copied().map(endpoint).collect())
+    };
+    let edges = [
+        edge(0, &vertices[..2]),
+        edge(1, &vertices[2..]),
+        edge(2, &[]),
+    ];
+    let groups = variable_fillet_radius_groups(
+        "variable",
+        &VariableFilletObjects::new(std::slice::from_ref(&history), std::slice::from_ref(&lane)),
+        &edges.iter().collect::<Vec<_>>(),
+        None,
+    )
+    .expect("two edges with four controls");
+    let read = groups.iter().map(|group| {
+        let dimensions = group
+            .stations
+            .iter()
+            .map(|station| station.dimension.as_str());
+        let edges = group.selections.iter().map(|edge| edge.ordinal);
+        (dimensions.collect::<Vec<_>>(), edges.collect::<Vec<_>>())
+    });
+    assert_eq!(
+        read.collect::<Vec<_>>(),
+        [
+            (vec!["D0", "D01"], vec![0, 2]),
+            (vec!["D02", "D03"], vec![1])
+        ]
+    );
+}
+
 #[test]
 fn variable_fillet_legacy_edge_controls_apply_one_profile_to_endpointless_edges() {
     let mut payload = fillet_payload("moEdgeDim_c");

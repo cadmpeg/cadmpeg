@@ -606,7 +606,7 @@ fn finish_decode(
     if tables.exhausted() {
         crate::display_mesh::charge_exhausted(&mut report);
     }
-    crate::mesh_owner::bind_and_orient(ctx, &mut ir)?;
+    crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations)?;
     crate::edge_sections::complete(ctx, &mut ir, &mut annotations, &mut report.losses)?;
     crate::families::freeform::surface_caches::complete(
         ctx,
@@ -2852,7 +2852,11 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
-    ir.source = Some(crate::assemble::source_meta(scan, matched)?);
+    ir.source = Some(crate::assemble::source_meta(
+        scan,
+        matched,
+        &mut body.losses,
+    )?);
     body.notes = crate::container::notes(scan);
     let admission = if ctx.container_only() {
         crate::product::admission(

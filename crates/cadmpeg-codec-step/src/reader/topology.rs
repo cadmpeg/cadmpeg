@@ -53,6 +53,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use self::admissions::{pcurve_admission_note, PcurveAdmission};
 use self::representation_bodies::RepresentationBodies;
+use self::seam::{LoopUse, SeamReader};
 use super::claims::Claims;
 use super::geometry::directed_curve_range;
 use super::groups::NonemptyGroup;
@@ -63,8 +64,10 @@ const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 mod admissions;
+mod pcurve_identity;
 pub(super) mod representation_bodies;
 pub(crate) mod roots;
+mod seam;
 pub(super) mod tolerances;
 
 pub(super) struct TopologyData {
@@ -3533,6 +3536,8 @@ fn build_one(
                     return Err(BuildError::Absent);
                 }
                 let mut coedge_ids = vec![];
+                let mut resolved_uses = Vec::new();
+                let mut loop_uses = Vec::new();
                 for use_step in uses {
                     let o = require_carrier(
                         exchange.records().get(use_step).and_then(oriented_def),
@@ -3548,6 +3553,40 @@ fn build_one(
                         CarrierKind::EdgeDefinition,
                     )
                     .ok_or(BuildError::Absent)?;
+                    loop_uses.push(LoopUse {
+                        edge_step: o.edge,
+                        edge,
+                        forward: o.forward == bound_forward,
+                        pcurves: surface_step.zip(edge.curve()).map_or_else(
+                            Vec::new,
+                            |(surface, curve)| {
+                                associated_pcurves(curve, surface, exchange, decoded_pcurves)
+                            },
+                        ),
+                    });
+                    resolved_uses.push((use_step, o, edge));
+                }
+                let seam_reader = index.zip(surface_step).and_then(|(index, surface_step)| {
+                    Some(SeamReader {
+                        index,
+                        exchange,
+                        surface: index.surfaces(
+                            ids::data(kind!("surface"), surface_step).as_str(),
+                            cadmpeg_ir::index::StandardIndex,
+                        )?,
+                        vdefs,
+                        point_positions,
+                        seed_cache,
+                        ctx,
+                    })
+                });
+                let mut seam_pcurves = match seam_reader {
+                    Some(reader) => reader.associate(&loop_uses)?,
+                    None => BTreeMap::new(),
+                };
+                for (position, ((use_step, o, edge), LoopUse { pcurves, .. })) in
+                    resolved_uses.into_iter().zip(loop_uses).enumerate()
+                {
                     let cid = CoedgeId::from(ids::data(
                         kind!("coedge"),
                         IdentityKey::from(use_step)
@@ -3588,8 +3627,9 @@ fn build_one(
                             Vec::new()
                         }
                     } else if let (Some(surface), Some(curve)) = (surface_step, edge.curve()) {
-                        let associated =
-                            associated_pcurves(curve, surface, exchange, decoded_pcurves);
+                        let associated = seam_pcurves
+                            .remove(&position)
+                            .map_or(pcurves, |pcurve| vec![pcurve]);
                         if associated.is_empty() {
                             Vec::new()
                         } else {
@@ -3611,11 +3651,13 @@ fn build_one(
                                     )
                                 }) {
                                 Ok(selected) => {
-                                    admissions.push(PcurveAdmission {
-                                        curve,
-                                        surface,
-                                        coedge_use: use_step,
-                                    });
+                                    if !selected.is_proved {
+                                        admissions.push(PcurveAdmission {
+                                            curve,
+                                            surface,
+                                            coedge_use: use_step,
+                                        });
+                                    }
                                     vec![(selected.id, selected.curve_interval)]
                                 }
                                 Err(PcurveSelectionFailure::ResourceLimit(limit)) => {
@@ -3628,7 +3670,7 @@ fn build_one(
                                     let note = match failure {
                                         PcurveSelectionFailure::NotUnique { count } =>
                                             StepLossCode::PcurveAssociationAmbiguous.note(format!(
-                                                "curve #{curve} associates {count} pcurves with surface #{surface}; Part 42 provides no non-seam selector, so the coedge has no pcurve"
+                                                "curve #{curve} associates {count} pcurves with surface #{surface} and the loop does not select one; the coedge has no pcurve"
                                             )),
                                         PcurveSelectionFailure::Carrier =>
                                             StepLossCode::PcurveCandidatesCarrierUnresolved.note(format!(
@@ -4393,17 +4435,19 @@ fn associated_pcurves(
     associated
 }
 
-/// Select the only non-seam pcurve candidate with endpoint and locus witnesses.
-/// Part 42 supplies no selector for competing same-surface pcurves; the CADIR
-/// policy leaves that set detached. A sole candidate uses its declared trim or
-/// a bounded search when no usable finite trim is declared. The interval found
-/// is stated where neither the trim nor the domain of the pcurve runs from
-/// vertex to vertex. The model-space samples are an admission witness, not a
-/// global equality proof.
+/// Select the only pcurve candidate with endpoint and locus witnesses. The
+/// connectivity of the loop reduces the two pcurves of a seam to one candidate
+/// for each use; any other competing set stays detached. A sole candidate uses
+/// its declared trim or a bounded search when no usable finite trim is
+/// declared. The interval found is stated where neither the trim nor the domain
+/// of the pcurve runs from vertex to vertex. The model-space samples are an
+/// admission witness, not a global equality proof.
 struct SelectedPcurve {
     id: PcurveId,
     /// The interval that the edge runs over, in the direction of its curve.
     curve_interval: Option<[f64; 2]>,
+    /// The carriers prove what the finite witness only admits.
+    is_proved: bool,
 }
 
 #[derive(Debug)]
@@ -4549,9 +4593,22 @@ fn select_associated_pcurve(
         let middle = || edge_middle(ctx, index, exchange, edge, witness);
         pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle, &seeds)?
     };
+    let is_proved = edge
+        .curve()
+        .and_then(|curve| curve_carrier_record(curve, exchange))
+        .and_then(|curve| {
+            index.curves(
+                ids::data(kind!("curve"), curve).as_str(),
+                cadmpeg_ir::index::StandardIndex,
+            )
+        })
+        .is_some_and(|curve| {
+            pcurve_identity::is_curve(&surface.geometry, geometry, &curve.geometry, bound)
+        });
     Ok(SelectedPcurve {
         id: candidate,
         curve_interval,
+        is_proved,
     })
 }
 
@@ -5302,7 +5359,8 @@ fn periodic_seed_coordinate([lower, upper]: [f64; 2], fraction: f64) -> Option<f
     }
 }
 
-fn pcurve_has_angular_parameterization(geometry: &PcurveGeometry) -> bool {
+/// Whether the parameter of `geometry` is an angle.
+pub(super) fn pcurve_has_angular_parameterization(geometry: &PcurveGeometry) -> bool {
     match geometry {
         PcurveGeometry::Circle(_)
         | PcurveGeometry::Ellipse(_)

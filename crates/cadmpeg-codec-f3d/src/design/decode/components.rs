@@ -219,18 +219,13 @@ fn admitted_stream_occurrences(
 ) -> Result<AdmittedOccurrences, CodecError> {
     let DiscoveredOccurrences {
         mut occurrences,
-        unproven,
         ends,
     } = discover_occurrences(ctx, bytes, &crate::ids::native_scope(stream), frame_ends);
     let frame = |occurrence: &DesignComponentOccurrence| {
         let start = usize::try_from(occurrence.byte_offset()).ok()?;
         Some(RecordFrame::new(stream, start, *ends.get(&start)?))
     };
-    let recognized = occurrences
-        .iter()
-        .chain(&unproven)
-        .map(occurrence_key)
-        .collect();
+    let recognized = occurrences.iter().map(occurrence_key).collect();
     let mut losses = Vec::new();
     let mut given_up = Vec::new();
     let mut dropped = DroppedFrames {
@@ -239,12 +234,6 @@ fn admitted_stream_occurrences(
         losses: &mut losses,
         given_up: &mut given_up,
     };
-    for occurrence in &unproven {
-        let Some(why) = unproven_identity(occurrence) else {
-            continue;
-        };
-        dropped.give_up(std::slice::from_ref(occurrence), Cause::Undecoded, |_| why)?;
-    }
     let superseded = admit_occurrence_envelopes(&mut occurrences, primary, typed_primary);
     drop_class_256_first_matrices(&mut occurrences, &mut dropped)?;
     yield_to_registered(&mut occurrences, typed_primary, &mut dropped)?;
@@ -270,9 +259,7 @@ fn admitted_stream_occurrences(
 struct DiscoveredOccurrences {
     /// Frames that state an occurrence.
     occurrences: Vec<DesignComponentOccurrence>,
-    /// Identity frames whose later ordinal no matrix states.
-    unproven: Vec<DesignComponentOccurrence>,
-    /// The end of each frame of `occurrences` and `unproven`, by its start.
+    /// The end of each frame of `occurrences`, by its start.
     ends: std::collections::BTreeMap<usize, usize>,
 }
 
@@ -285,7 +272,6 @@ fn discover_occurrences(
     frame_ends: &std::collections::BTreeMap<usize, usize>,
 ) -> DiscoveredOccurrences {
     let mut occurrences = Vec::new();
-    let mut unproven = Vec::new();
     let mut ends = std::collections::BTreeMap::new();
     let mut at = 0;
     while let Some(start) = next_indexed_record_offset(bytes, at) {
@@ -307,22 +293,14 @@ fn discover_occurrences(
                 .map(|occurrence| (occurrence, end))
         }) {
             ends.insert(start, end);
-            if occurrence.has_unresolved_identity_ordinal() {
-                unproven.push(occurrence);
-            } else {
-                occurrences.push(occurrence);
-            }
+            occurrences.push(occurrence);
         }
         let Some(next_at) = start.checked_add(1) else {
             break;
         };
         at = next_at;
     }
-    DiscoveredOccurrences {
-        occurrences,
-        unproven,
-        ends,
-    }
+    DiscoveredOccurrences { occurrences, ends }
 }
 
 /// The native component paths of one Design stream. An element is an
@@ -391,16 +369,6 @@ fn component_paths(
             })
         })
         .collect()
-}
-
-fn unproven_identity(occurrence: &DesignComponentOccurrence) -> Option<String> {
-    occurrence.has_unresolved_identity_ordinal().then(|| {
-        format!(
-            "local component occurrence {} has identity flag 1 and ordinal {}; its placement remains unresolved (DR-146)",
-            occurrence.id,
-            occurrence.occurrence_ordinal()
-        )
-    })
 }
 
 /// The records that the Design segment's type table registers to the
@@ -1528,6 +1496,7 @@ fn typed_component_occurrence(
     at += 1;
     let placement = match frame.get(flag_at)? {
         1 if ordinal.get() == 1 => DesignComponentOccurrencePlacement::Base,
+        1 => DesignComponentOccurrencePlacement::Identity { ordinal },
         0 if class_tag != "256" || ordinal.get() > 1 => {
             if frame.len() < prefix_len + typed_matrix_tail::LEN {
                 return None;
@@ -2064,17 +2033,17 @@ mod tests {
     }
 
     #[test]
-    fn fixed_identity_later_ordinal_has_an_exact_loss() {
+    fn a_fixed_identity_frame_keeps_its_later_ordinal() {
         let mut frame = common(229, 2);
         frame[208] = 1;
         frame[218] = 1;
         indexed_header(&mut frame, *b"333", 21);
         let record = exact_component_occurrence(&frame, 0, "f3d:Design/BulkStream.dat").unwrap();
-        let why = super::unproven_identity(&record).unwrap();
-        assert!(why.contains("ordinal 2"));
-        assert!(why.contains(&record.id));
+        assert_eq!(record.occurrence_ordinal(), 2);
+        assert_eq!(record.transform(), None);
         let wire = json::to_value(&record).unwrap();
-        assert!(json::from_value::<super::DesignComponentOccurrence>(wire).is_err());
+        let decoded: super::DesignComponentOccurrence = json::from_value(wire).unwrap();
+        assert_eq!(decoded, record);
     }
 
     #[test]
@@ -2766,6 +2735,24 @@ mod tests {
             } else {
                 assert!(occurrence.transform().is_none());
             }
+        }
+    }
+
+    #[test]
+    fn a_later_typed_occurrence_with_the_identity_flag_is_placed_at_identity() {
+        for separated in [true, false] {
+            let mut frame = typed_fixed(separated, false);
+            frame[super::typed_prefix::OCCURRENCE_ORDINAL..][..4]
+                .copy_from_slice(&2_u32.to_le_bytes());
+            let occurrence = exact_component_occurrence(&frame, 0, "f3d:Design/BulkStream.dat")
+                .expect("later typed identity occurrence");
+            assert_eq!(occurrence.occurrence_ordinal(), 2);
+            assert_eq!(occurrence.owner_entity, 277);
+            assert!(occurrence.transform().is_none());
+            let wire = json::to_value(&occurrence).unwrap();
+            let restored: crate::records::feature::assembly_features::DesignComponentOccurrence =
+                json::from_value(wire).unwrap();
+            assert_eq!(restored, occurrence);
         }
     }
 

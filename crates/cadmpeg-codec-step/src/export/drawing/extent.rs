@@ -10,7 +10,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{Occurrence, Presence, ProductDefinition};
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -120,7 +120,7 @@ pub(super) struct Extents<'a> {
 
 impl<'a> Extents<'a> {
     pub(super) fn new(ir: &'a CadIr) -> Self {
-        let absent = ir.rolled_back_occurrences();
+        let presence = Presence::new(ir);
         Self {
             definitions: ir
                 .model
@@ -132,7 +132,7 @@ impl<'a> Extents<'a> {
                 .model
                 .occurrences
                 .iter()
-                .filter(|occurrence| !absent.contains(&occurrence.id))
+                .filter(|occurrence| presence.absence(&[occurrence]).is_none())
                 .map(|occurrence| (occurrence.id.as_str(), occurrence))
                 .collect(),
             bodies: HashMap::new(),
@@ -185,9 +185,7 @@ impl<'a> Extents<'a> {
     fn placed(&self, id: &str) -> impl Iterator<Item = &'a Occurrence> + use<'_, 'a> {
         let definition = self.definition(id);
         let occurrences = definition.into_iter().flat_map(|one| &one.occurrences);
-        occurrences
-            .filter_map(|id| self.occurrences.get(id.as_str()).copied())
-            .filter(|occurrence| occurrence.suppressed != Some(true))
+        occurrences.filter_map(|id| self.occurrences.get(id.as_str()).copied())
     }
 
     /// The extent of a definition whose prototypes have one.

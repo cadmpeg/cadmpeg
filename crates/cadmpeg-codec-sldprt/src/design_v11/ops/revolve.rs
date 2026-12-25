@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
 };
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::geometry::{parallel, SurfaceGeometry};
@@ -206,6 +206,10 @@ fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option
     )
 }
 
+/// The end condition of a revolution that turns by half its angle to each side
+/// of the profile.
+const MID_PLANE: u32 = 6;
+
 pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let objects = &context.read.objects;
@@ -261,14 +265,13 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         .is_some_and(|condition| condition.eq_ignore_ascii_case("TwoSided"));
     let has_second =
         record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2");
-    let symmetric = record
-        .properties
-        .get("EndCondition")
-        .is_some_and(|condition| condition.eq_ignore_ascii_case("Symmetric"));
+    let symmetric = record.properties.get("EndCondition").map_or_else(
+        || context.read.turn_end(record) == Some(MID_PLANE),
+        |condition| condition.eq_ignore_ascii_case("Symmetric"),
+    );
     let unstated = has_second && !record.properties.contains_key("EndCondition");
     let span = if symmetric {
-        reader.unread("the symmetric extent of a revolve");
-        None
+        Some(reader.symmetric_turn())
     } else if (two_sided || unstated) && sensed {
         if unstated {
             let revolve = (reader.feature.id.clone(), reader.feature.name.clone());
@@ -326,6 +329,23 @@ fn side_angle(value: f64) -> Option<Angle> {
 }
 
 impl<'a> Reader<'a> {
+    /// The span of a revolve that turns by half its angle to each side of the
+    /// profile. It is the same solid in either sense.
+    fn symmetric_turn(&mut self) -> Span<Angle> {
+        let amount = match self.angle() {
+            Some((name, angle)) => self.bind(name, &ANGLE, angle.map(Angle::from)),
+            None => self.zero_angle(),
+        };
+        if amount.is_none() {
+            self.unread("the angle of a revolve");
+        }
+        Span::Symmetric {
+            amount,
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
+        }
+    }
+
     /// The first side of a two-way revolve: its dimension `Angle` or `D1`,
     /// never that of the second side. A first side of zero leaves the turn of
     /// the second, which has the same sense.
