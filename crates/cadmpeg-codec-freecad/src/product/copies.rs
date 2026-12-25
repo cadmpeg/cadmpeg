@@ -20,8 +20,8 @@ use super::{
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::{
-    malformed, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord, ProductNode,
-    ProductNodeRecord, PropertyRecord,
+    malformed, parse_finite, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord,
+    ProductNode, ProductNodeRecord, PropertyRecord,
 };
 
 /// A `Part::Mirroring` stated as the reflection of the product `source`.
@@ -572,14 +572,7 @@ pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
     let [value] = property.values() else {
         return None;
     };
-    let component = |name: &str| {
-        value
-            .attributes
-            .get(name)?
-            .parse::<f64>()
-            .ok()
-            .filter(|component| component.is_finite())
-    };
+    let component = |name: &str| parse_finite(value.attributes.get(name)?);
     (value.tag == "PropertyVector").then_some(Vector3::new(
         component("valueX")?,
         component("valueY")?,

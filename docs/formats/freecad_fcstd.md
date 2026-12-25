@@ -716,8 +716,9 @@ the feature keeps the stored value and emits `feature.operand-not-transferred` w
 its expression, and the parameter.
 
 A formula can name a stored value that has no parameter of its own. CADIR decision: an
-`App::PropertyBool` of a design object, and a `Base` component of the `AttachmentOffset` of a sketch
-or a datum, then becomes a parameter whose expression is its stored value.
+`App::PropertyBool` of a design object, a `Base` component of its `Placement` or `AttachmentOffset`,
+and a `Rotation` component of its `AttachmentOffset` then becomes a parameter whose expression is its
+stored value.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -2068,7 +2069,9 @@ increasing. Nested elements in these roots or their value records are malformed.
 respectively, `FloatList`, `VectorList`, and `PlacementList` with one `file` attribute. Their named
 side entries begin with a little-endian `u32` count and contain, respectively, `f64` values,
 three `f64` values per vector, or position `x y z` followed by quaternion `Q0 Q1 Q2 Q3` as seven
-little-endian `f64` values per placement. These side entries have no trailing bytes.
+little-endian `f64` values per placement. These side entries have no trailing bytes. A document that
+stores its lists in single precision has `f32` values in the same places, and the exact entry length
+distinguishes the two widths for every property that uses these lists.
 `App::PropertyColorList` uses `ColorList` with the same
 direct `file` carrier; its side entry is a little-endian `u32` count followed by that many packed
 `u32` colors and no trailing bytes. `App::PropertyMaterialList` uses `MaterialList` with the same
@@ -2908,7 +2911,8 @@ use `Float`; and `App::PropertyVector`, `App::PropertyVectorDistance`,
 `valueX`, `valueY`, and `valueZ`. `App::PropertyFloatList` and `App::PropertyVectorList` use one
 direct `FloatList` or `VectorList` root. A non-empty `file` names exactly one side entry; an empty
 `file` names an empty list and no side entry. A named side entry begins with a little-endian `u32`
-count followed by that many `f64` values or XYZ triples and has no trailing bytes.
+count followed by that many `f64` values or XYZ triples and has no trailing bytes; the values are
+`f32` where the exact entry length matches that width.
 `Part::PropertyGeometryList` and
 `Sketcher::PropertyConstraintList` use one direct `GeometryList` or `ConstraintList` root; its
 `count` equals the number of direct `Geometry` or `Constrain` records, and no nested or other

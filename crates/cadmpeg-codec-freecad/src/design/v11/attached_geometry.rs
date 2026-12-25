@@ -16,7 +16,7 @@ use cadmpeg_ir::topology::{Edge, Face, Point, Sense, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
-use super::sketches::{stored_bool, Attached, Scope};
+use super::sketches::{Attached, Scope};
 use crate::design::resolve::index_occurrences;
 use crate::design::stored::StoredValue;
 use crate::native::PropertyRecord;
@@ -363,7 +363,7 @@ pub(super) fn roles(
             let flipped = scope
                 .source
                 .property(object, "MapReversed")
-                .and_then(stored_bool)
+                .and_then(crate::native::PropertyRecord::sole_flag)
                 .unwrap_or(false);
             AttachedFrame::of(placement, offset, flipped)
         })
