@@ -3,10 +3,13 @@
 
 use clap::Args;
 
+/// Shared output arguments for record-oriented queries.
 #[derive(Debug, Args)]
 pub(super) struct OutputArgs {
+    /// Comma-separated dotted field paths relative to each result; project as TSV.
     #[arg(long, value_delimiter = ',', conflicts_with = "json")]
     fields: Option<Vec<String>>,
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }
