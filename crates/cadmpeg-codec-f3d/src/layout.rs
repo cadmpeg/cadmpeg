@@ -3352,6 +3352,18 @@ pub(crate) mod sketch_profile_region_member {
     pub(crate) const ZERO_WORD_AFTER_SECONDARY: usize = 16;
 }
 
+/// Byte offsets for the `sketch_profile_short_region_member` record.
+///
+/// Spec §3.1. Record length 32 B.
+///
+/// ```text
+/// The fields have the offsets of the 40-byte member. The kind is `0`.
+/// ```
+pub(crate) mod sketch_profile_short_region_member {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 32;
+}
+
 /// Byte offsets for the `base_feature_class_377_prefix` record.
 ///
 /// Spec §3.1. Record length 363 B.
@@ -8164,6 +8176,38 @@ pub(crate) mod two_sided_revolve_prologue {
     pub(crate) const ANGLE_REFERENCE_MARKER: usize = 49;
 }
 
+/// Byte offsets for the `unmarked_symmetric_revolve_prologue` record.
+///
+/// Spec §3.1. Record length 56 B.
+///
+/// ```text
+/// Offsets are relative to the Revolve primary indexed header.
+/// ```
+pub(crate) mod unmarked_symmetric_revolve_prologue {
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 21;
+    /// Offset of `extent_kind` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const EXTENT_KIND: usize = 25;
+    /// Offset of `direction_kind` (`u8`). Spec §3.1.
+    pub(crate) const DIRECTION_KIND: usize = 29;
+    /// Offset of `project_axis` (`u8`). Spec §3.1.
+    pub(crate) const PROJECT_AXIS: usize = 30;
+    /// Offset of `solid` (`u8`). Spec §3.1.
+    pub(crate) const SOLID: usize = 31;
+    /// Offset of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC: usize = 32;
+    /// Stated value of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC_VALUE: u8 = 1;
+    /// Offset of `two_sides` (`u8`). Spec §3.1.
+    pub(crate) const TWO_SIDES: usize = 33;
+    /// Offset of `opposite_angle_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const OPPOSITE_ANGLE_REFERENCE: usize = 34;
+    /// Offset of `angle_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const ANGLE_REFERENCE: usize = 45;
+}
+
 /// Byte offsets for the `typed_reference_parameter_scope_tail` record.
 ///
 /// Spec §3.1. Record length 196 B.
@@ -12415,6 +12459,46 @@ pub(crate) mod sphere_typed_prefix {
     pub(crate) const PLACEMENT: usize = 26;
 }
 
+/// Byte offsets for the `torus_compact_prefix` record.
+///
+/// Spec §3.1. Record length 74 B.
+pub(crate) mod torus_compact_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 74;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 25;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 29;
+    /// Offset of `major_diameter_owner` (`bytes[11]`). Spec §3.1.
+    pub(crate) const MAJOR_DIAMETER_OWNER: usize = 30;
+    /// Offset of `placement` (`bytes[11]`). Spec §3.1.
+    pub(crate) const PLACEMENT: usize = 41;
+    /// Offset of `minor_diameter_owner` (`bytes[11]`). Spec §3.1.
+    pub(crate) const MINOR_DIAMETER_OWNER: usize = 52;
+    /// Offset of `result` (`bytes[11]`). Spec §3.1.
+    pub(crate) const RESULT: usize = 63;
+}
+
+/// Byte offsets for the `torus_shifted_prefix` record.
+///
+/// Spec §3.1. Record length 70 B.
+pub(crate) mod torus_shifted_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 70;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 21;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 25;
+    /// Offset of `major_diameter_owner` (`bytes[11]`). Spec §3.1.
+    pub(crate) const MAJOR_DIAMETER_OWNER: usize = 26;
+    /// Offset of `placement` (`bytes[11]`). Spec §3.1.
+    pub(crate) const PLACEMENT: usize = 37;
+    /// Offset of `minor_diameter_owner` (`bytes[11]`). Spec §3.1.
+    pub(crate) const MINOR_DIAMETER_OWNER: usize = 48;
+    /// Offset of `result` (`bytes[11]`). Spec §3.1.
+    pub(crate) const RESULT: usize = 59;
+}
+
 /// Byte offsets for the `captured_position_prefix` record.
 ///
 /// Spec §Captured component positions. Record length 33 B.
@@ -12544,6 +12628,8 @@ pub(crate) mod unmarked_sphere_local_frame {
 /// Offsets are relative to the first byte after the third prefix reference. The marked matrix form has identity flag zero; flag one supplies identity and omits its matrix.
 /// ```
 pub(crate) mod marked_sphere_local_frame {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 129;
     /// Offset of `identity` (`u8`). Spec §3.1.
     pub(crate) const IDENTITY: usize = 0;
     /// Offset of `matrix` (`f64[16]`, little-endian). Spec §3.1.

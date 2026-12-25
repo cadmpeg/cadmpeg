@@ -48,6 +48,7 @@ use cadmpeg_ir::transform::Transform;
 use crate::design::sketch_curve::ReadEntity;
 use crate::design::stored::{StoredParameter, StoredValue};
 
+use super::attached_geometry::{self, AttachedGeometry};
 use super::text_outlines::{Outline, TextOutlines};
 use super::Source;
 use crate::design::{
@@ -56,7 +57,14 @@ use crate::design::{
 use crate::loss::FreecadLossCode;
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 
+/// The `ExternalGeometryExtension` flags that the definition of an external
+/// geometry states.
+const EXTERNAL_GEOMETRY_READ_FLAGS: u64 = EXTERNAL_GEOMETRY_DEFINING_FLAG
+    | EXTERNAL_GEOMETRY_FROZEN_FLAG
+    | EXTERNAL_GEOMETRY_MISSING_FLAG;
+
 mod missing_fact;
+mod operand_shapes;
 mod perpendicular;
 
 /// The sketches of a document, read from their geometry, constraint, and
@@ -124,6 +132,10 @@ pub(crate) struct StoredConstraint {
     pub(crate) native_ref: Option<String>,
     /// An internal alignment of a helper to its parent.
     pub(crate) alignment: Option<StoredAlignment>,
+    /// The stored `InternalAlignmentType`.
+    pub(crate) alignment_type: Option<i64>,
+    /// The stored `InternalAlignmentIndex`.
+    pub(crate) alignment_index: Option<i64>,
 }
 
 /// An internal alignment, as the role it gives its helper or as the
@@ -198,6 +210,8 @@ pub(super) struct Scope<'a> {
     pub(super) grouped: &'a BTreeSet<Member>,
     /// The design containers of the document.
     pub(super) containers: &'a [Container],
+    /// The stored shapes, where an attachment of the document needs them.
+    pub(super) attached_geometry: Option<AttachedGeometry<'a>>,
 }
 
 /// What a link to an object of the document picks.
@@ -506,6 +520,21 @@ fn sketch(
                 NativeOption::Text(Dimension::Literal(property)),
             );
         }
+        // The definition states each flag that the decoder reads.
+        if let Some(flags) = scope
+            .stored
+            .externals
+            .get(&entity.id)
+            .and_then(|external| external.flags)
+            .filter(|flags| flags & !EXTERNAL_GEOMETRY_READ_FLAGS != 0)
+            .and_then(|flags| i64::try_from(flags).ok())
+        {
+            option(
+                &mut source_settings,
+                "external_geometry_flags",
+                NativeOption::Integer(Dimension::Literal(flags)),
+            );
+        }
         out.entities.push(SketchEntity {
             id: entity.id.clone(),
             sketch: record.id.clone(),
@@ -529,6 +558,9 @@ fn sketch(
             alignment_relation(alignment, &mut native_options)
         } else {
             let stated = relation(&view, constraint, &unlinked);
+            if constraint.code == Some(15) {
+                unread_alignment(constraint, &mut native_options);
+            }
             if stated.native {
                 let cause = missing_fact::missing_fact(&view, constraint);
                 losses.push(FreecadLossCode::DesignSketchRelationNative.note(format!(
@@ -759,6 +791,23 @@ fn alignment_relation(alignment: &StoredAlignment, native_options: &mut NativeOp
     }
 }
 
+/// States the type and the index of an internal alignment that gives its
+/// helper no role.
+fn unread_alignment(stored: &StoredConstraint, native_options: &mut NativeOptions) {
+    for (key, value) in [
+        ("alignment_type", stored.alignment_type),
+        ("alignment_index", stored.alignment_index),
+    ] {
+        if let Some(value) = value {
+            option(
+                native_options,
+                key,
+                NativeOption::Integer(Dimension::Literal(value)),
+            );
+        }
+    }
+}
+
 /// The end points of the line whose length or coordinate extent `stored`
 /// measures: `FreeCAD` measures between them (`Sketch.cpp`).
 fn ends_measured(
@@ -860,15 +909,22 @@ impl View<'_> {
         }
     }
 
+    /// Whether `operand` is the center position of a parabola: its vertex,
+    /// a point of the curve that does not bound it.
+    fn is_vertex(&self, operand: &StoredOperand) -> bool {
+        matches!(
+            &operand.target,
+            OperandTarget::Locus(SketchLocus::Center(id))
+                if matches!(self.curve(id), Some(PlanarCurve::Parabola { .. }))
+        )
+    }
+
     /// Whether `stored` names the center position of a parabola.
     fn names_vertex(&self, stored: &StoredConstraint) -> bool {
-        stored.operands.iter().any(|operand| {
-            matches!(
-                &operand.target,
-                OperandTarget::Locus(SketchLocus::Center(id))
-                    if matches!(self.curve(id), Some(PlanarCurve::Parabola { .. }))
-            )
-        })
+        stored
+            .operands
+            .iter()
+            .any(|operand| self.is_vertex(operand))
     }
 }
 
@@ -947,6 +1003,7 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
             value.map(|(_, parameter)| parameter),
             at_point,
         )
+        .filter(|(relation, _)| operand_shapes::fit(view, relation))
     });
     if let Some((relation, angle_at_point)) = typed {
         return Stated {
@@ -1066,6 +1123,23 @@ fn typed(
             contact: None,
         },
         (5, [first, second, ..]) => {
+            // A curve touches another at an end, at the vertex of a parabola,
+            // or along itself, not at its center.
+            if operands
+                .iter()
+                .take(2)
+                .any(|operand| operand.position == 3 && !view.is_vertex(operand))
+            {
+                return None;
+            }
+            // Two points of contact bound their curves, and a vertex does not.
+            if operands.len() == 2
+                && *first != 0
+                && *second != 0
+                && operands.iter().any(|operand| view.is_vertex(operand))
+            {
+                return None;
+            }
             if operands
                 .iter()
                 .filter_map(|operand| view.point(operand))
@@ -1524,13 +1598,8 @@ fn pick_link(
 
 pub(super) fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
     Picked {
-        target,
-        context: None,
         native,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(target)
     }
 }
 
@@ -1958,7 +2027,10 @@ pub(super) fn leading_offset<K: ConstructionKind>(
 /// - `ParallelPlane`: a `Whole` `Parallel` input that picks the XY plane of
 ///   the first reference's placement, and a `Whole` `Coincident` input that
 ///   picks the vertex;
-/// - `Folding`: a `Whole` `Fold` input that picks the four edges.
+/// - `Folding`: a `Whole` `Fold` input that picks the four edges;
+/// - `NormalToEdge` and `TangentPlane`: the inputs that the stored geometry
+///   and the stored frame prove (`attached_geometry::roles`). A reference
+///   with no design pick is a native pick there and keeps its role.
 ///
 /// Every other mode, and a reference these readings have no pick of, is one
 /// input with no role that picks each reference's shape (§5.9, Unread
@@ -1992,6 +2064,16 @@ fn support(
             selection,
         )
     };
+    let unproven = if attached_geometry::needs_geometry(mode) {
+        match attached_geometry::roles(scope, attached, links, mode)
+            .and_then(|roles| proven_inputs(scope, targets, attached, links, roles, losses))
+        {
+            Ok(inputs) => return inputs,
+            Err(reason) => Some(reason),
+        }
+    } else {
+        None
+    };
     // A reference with no design pick in a state the sketch reads makes the
     // support the native pick of each reference.
     let native = |losses: &mut Vec<LossNote>| {
@@ -2000,14 +2082,17 @@ fn support(
             attached
                 .code(FreecadLossCode::DesignSketchSupportUnread)
                 .note(format!(
-            "{} is attached to an object that no design pick restates in a state the {} reads; {}",
+            "{} is attached to an object that no design pick restates in a state the {} reads; {}{}",
             attached.label,
             attached.noun(),
             if native.is_some() {
                 "its support is the native pick of each reference"
             } else {
                 "its support is unread"
-            }
+            },
+            unproven.map_or_else(String::new, |reason| {
+                format!(", with no role in mode {mode} because {reason}")
+            })
         )),
         );
         vec![input(
@@ -2062,11 +2147,78 @@ fn support(
     let Some(selection) = picks(targets, feature, links, Reading::Shape) else {
         return native(losses);
     };
-    losses.push(attached.code(FreecadLossCode::DesignSketchSupportUnread).note(format!(
-        "{} is attached in mode {mode}, which no input role of its references states; its support input has no role",
-        attached.label
-    )));
+    losses.push(attached.code(FreecadLossCode::DesignSketchSupportUnread).note(match unproven {
+        Some(reason) => format!(
+            "{} is attached in mode {mode}, whose input roles are not proven because {reason}; its support input has no role",
+            attached.label
+        ),
+        None => format!(
+            "{} is attached in mode {mode}, which no input role of its references states; its support input has no role",
+            attached.label
+        ),
+    }));
     vec![input(None, selection)]
+}
+
+/// The inputs of the proven `roles` of the references `links`. A reference
+/// with no design pick in a state the object reads is its native pick, which
+/// is charged.
+fn proven_inputs(
+    scope: &Scope<'_>,
+    targets: &Targets,
+    attached: &Attached<'_>,
+    links: &[(String, Vec<String>)],
+    roles: Vec<attached_geometry::ProvenRole>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<ConstructionInput>, &'static str> {
+    let at = unlinked(targets, attached.feature);
+    let mut unpicked = Vec::new();
+    let mut selections = Vec::new();
+    for link in links {
+        let one = std::slice::from_ref(link);
+        let selection = match picks(targets, attached.feature, one, Reading::Shape) {
+            Some(selection) => selection,
+            None => {
+                let name = scope
+                    .by_object
+                    .get(link.0.as_str())
+                    .map_or(&link.0, |record| record.name());
+                unpicked.push(format!("{name}.{}", link.1.join(".")));
+                native_source(scope, one, &at).ok_or("a reference has no name")?
+            }
+        };
+        selections.push(selection);
+    }
+    let inputs = roles
+        .into_iter()
+        .map(|role| {
+            let selection = selections
+                .get(role.reference)
+                .ok_or("a role has no reference")?;
+            Ok(ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: role.relation,
+                }),
+                reference: Some(InputReference::Picks(selection.clone())),
+                value: role.value,
+                reversed: role.reversed,
+            })
+        })
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    if !unpicked.is_empty() {
+        losses.push(
+            attached
+                .code(FreecadLossCode::DesignSketchSupportUnread)
+                .note(format!(
+                    "{} is attached to {}, which no design pick restates in a state the {} reads; the input of that reference has its role and a native pick",
+                    attached.label,
+                    unpicked.join(", "),
+                    attached.noun()
+                )),
+        );
+    }
+    Ok(inputs)
 }
 
 /// Whether an expression binds the `AttachmentOffset` of `object` or a
@@ -2086,7 +2238,7 @@ fn binds_offset(scope: &Scope<'_>, object: &str) -> bool {
         })
 }
 
-/// The parameters that bind the components of an object's `AttachmentOffset`
+/// The parameters that hold the components of an object's `AttachmentOffset`
 /// (§5.9 After).
 #[derive(Debug, Default)]
 struct OffsetBindings {
@@ -2104,7 +2256,8 @@ struct OffsetBindings {
 /// `.z` bind the translations, `Rotation.Yaw`, `.Pitch`, and `.Roll` the
 /// rotations, and `Rotation.Angle` the rotation about the axis the property
 /// stores where that axis is X, Y, or Z and no other rotation component is
-/// bound. Every other bound component stays a literal, charged.
+/// bound. Every other bound component stays a literal, charged. A translation
+/// that no expression binds takes the parameter that holds it, if any.
 fn offset_bindings(
     scope: &Scope<'_>,
     attached: &Attached<'_>,
@@ -2187,6 +2340,12 @@ fn offset_bindings(
             }),
         }
     }
+    // A formula can name a component that no expression binds.
+    for (slot, component) in bindings.base.iter_mut().zip(["Base.x", "Base.y", "Base.z"]) {
+        if slot.is_none() {
+            *slot = parameter(component);
+        }
+    }
     bindings.about_axis = axis.is_some() && bindings.rotation.iter().any(Option::is_some);
     if !unbound.is_empty() {
         losses.push(attached.code(FreecadLossCode::DesignSketchOffsetUnbound).note(format!(
@@ -2252,7 +2411,7 @@ fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep>
 }
 
 /// The value of an `App::PropertyBool`.
-fn stored_bool(property: &PropertyRecord) -> Option<bool> {
+pub(super) fn stored_bool(property: &PropertyRecord) -> Option<bool> {
     match property.values() {
         [value] if value.tag == "Bool" => crate::native::parse_bool(value.attributes.get("value")?),
         _ => None,
@@ -2277,16 +2436,11 @@ fn option(options: &mut NativeOptions, key: &str, value: NativeOption) {
 /// A `Model` operand anchored at `at` whose one pick names `text`.
 fn model_operand(at: &Anchor, text: String) -> Operand<Planar> {
     let pick = NonBlankString::new(text).map(|text| Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_core::codec_id!("fcstd"),
             value: NativeNameValue::Text(text),
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     });
     Operand::Model(Box::new(Selection {
         at: at.clone(),

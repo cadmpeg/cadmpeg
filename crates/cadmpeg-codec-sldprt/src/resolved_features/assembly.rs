@@ -10,6 +10,7 @@ use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
 use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
@@ -564,6 +565,7 @@ fn type_scalars_from_archive(
         .texts
         .insert(lane.id.clone(), std::mem::take(&mut walk.texts));
     exact.insert_hole_scopes(&lane.id, std::mem::take(&mut walk.hole_scopes));
+    exact.insert_hole_targets(&lane.id, std::mem::take(&mut walk.hole_targets));
     exact.insert_face_details(
         &lane.id,
         std::mem::take(&mut walk.face_refs),
@@ -572,6 +574,7 @@ fn type_scalars_from_archive(
     );
     exact.insert_sweeps(&lane.id, std::mem::take(&mut walk.sweeps));
     exact.insert_threads(&lane.id, std::mem::take(&mut walk.threads));
+    exact.insert_thread_values(&lane.id, std::mem::take(&mut walk.thread_values));
     exact.insert_flat_faces(&lane.id, std::mem::take(&mut walk.flat_faces));
     exact.insert_contexts(&lane.id, std::mem::take(&mut walk.contexts));
     exact.insert_entities(&lane.id, std::mem::take(&mut walk.entities));
@@ -579,6 +582,7 @@ fn type_scalars_from_archive(
     exact.insert_reference_lists(&lane.id, std::mem::take(&mut walk.reference_lists));
     exact.insert_chamfers(&lane.id, std::mem::take(&mut walk.chamfers));
     exact.insert_mesh_sources(&lane.id, std::mem::take(&mut walk.mesh_sources));
+    exact.insert_displayed(&lane.id, std::mem::take(&mut walk.displayed));
     exact.insert_mirrors(&lane.id, std::mem::take(&mut walk.mirrors));
     exact.insert_combine_words(&lane.id, std::mem::take(&mut walk.combine_words));
     exact.insert_lines(&lane.id, std::mem::take(&mut walk.lines));
@@ -812,14 +816,7 @@ pub(crate) fn configuration_object_classes(
         let declarations = super::names::class_declarations(source.payload(), &parent)?;
         let names = super::names::object_names(ctx, source.payload(), &parent)?;
         for (object, class) in super::classes::declared_objects(&declarations, &names) {
-            classes
-                .entry(object)
-                .and_modify(|held| {
-                    if held.as_deref() != Some(class) {
-                        *held = None;
-                    }
-                })
-                .or_insert_with(|| Some(class.to_owned()));
+            insert_consistent(&mut classes, object, class.to_owned());
         }
     }
     Ok(classes

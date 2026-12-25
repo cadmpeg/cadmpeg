@@ -7,6 +7,7 @@ mod copy;
 mod curve;
 mod datum;
 mod dressup;
+mod edge_sizes;
 mod extrude;
 mod helical_sweep;
 mod hole;
@@ -313,6 +314,9 @@ pub(super) fn project(
         ReadOperation::Refine(source) => copy::refine(source, stating, losses),
         ReadOperation::Reverse(source) => copy::reverse(source, stating, losses),
         ReadOperation::Binder(read) => copy::binder(read, feature, stating, losses),
+        ReadOperation::Clone(read) => {
+            copy::clone(read.copy.as_ref().ok()?, feature, stating, losses)
+        }
         ReadOperation::Datum(read) => datum::state(read, stating, losses),
         ReadOperation::Extrude(read) => extrude::state(read, stating, losses),
         ReadOperation::Revolve(read) => revolve::state(read, stating, losses),
@@ -324,6 +328,8 @@ pub(super) fn project(
         ReadOperation::Hole(read) => hole::state(read, stating, losses),
         ReadOperation::Fillet(read) => dressup::fillet(read, stating, losses),
         ReadOperation::Chamfer(read) => dressup::chamfer(read, stating, losses),
+        ReadOperation::SizedFillet(read) => edge_sizes::fillet(read, stating, losses),
+        ReadOperation::SizedChamfer(read) => edge_sizes::chamfer(read, stating, losses),
         ReadOperation::Thickness(read) => dressup::thickness(read, stating, losses),
         ReadOperation::Draft(read) => dressup::draft(read, stating, losses),
         ReadOperation::Combine(read) => combine::combine(read, stating, losses),

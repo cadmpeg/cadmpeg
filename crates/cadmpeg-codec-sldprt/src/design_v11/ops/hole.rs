@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
@@ -23,7 +23,6 @@ use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
-use super::super::sketch::pick;
 use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
@@ -289,7 +288,9 @@ impl<'a> Reader<'a> {
             points += 1;
             let unused = entity.roles.is_empty();
             if unused {
-                free.push(Some(pick(PickTarget::SketchEntity(entity.id.clone()))));
+                free.push(Some(Picked::new(PickTarget::SketchEntity(
+                    entity.id.clone(),
+                ))));
             }
             let at = model_point(frame, point);
             let bored = bores
@@ -370,7 +371,9 @@ impl<'a> Reader<'a> {
             if !seen.insert(&entity.id) {
                 return None;
             }
-            selected.push(pick(PickTarget::SpatialSketchEntity(entity.id.clone())));
+            selected.push(Picked::new(PickTarget::SpatialSketchEntity(
+                entity.id.clone(),
+            )));
         }
         if selected.is_empty() {
             return None;
@@ -1014,16 +1017,26 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if let Some(thread) = thread.as_mut() {
         thread.standard = standard.take();
     }
-    let targets = context
-        .read
-        .objects
-        .hole_bodies
-        .get(&reader.record.id)
-        .and_then(|ids| scope_bodies(ids))
-        .map_or_else(
+    let ids = context.read.objects.hole_bodies.get(&reader.record.id);
+    let named = context.read.objects.hole_targets.get(&reader.record.id);
+    let named = named.and_then(|named| reader.body_picks(&named.iter().collect::<Vec<_>>()));
+    let targets = if let Some(bodies) = named {
+        // The identifiers are more than the bodies that the hole names, so they do not
+        // name the same selection.
+        let mut bodies = bodies;
+        let ids = ids.filter(|ids| !ids.is_empty());
+        let ids = ids.map(|ids| vec![super::body::local_ids(ids)]);
+        bodies.native = ids.and_then(|ids| ids.try_into().ok());
+        if bodies.native.is_some() {
+            reader.out.hole_body_ids.push(reader.feature.id.clone());
+        }
+        Targets::Selected(bodies)
+    } else {
+        ids.and_then(|ids| scope_bodies(ids)).map_or_else(
             || Targets::unread(Anchor::Input),
             |picks| Targets::Selected(reader.selection(picks)),
-        );
+        )
+    };
     FeatureOperation::Hole(Box::new(Hole {
         positions,
         start,
@@ -1086,7 +1099,7 @@ fn scope_bodies<O: MemberOrder>(ids: &[u32]) -> Option<Picks<O>> {
     }
     super::picks::named(ids.iter().map(|&id| {
         (!matches!(id, 0 | u32::MAX)).then(|| {
-            let mut picked = pick(PickTarget::Native { within: None });
+            let mut picked = Picked::new(PickTarget::Native { within: None });
             picked.native = Some(native(&[id]));
             picked
         })
@@ -1308,6 +1321,10 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if pitch.is_some() {
         reader.inferred("definition.operation.value.spec.pitch");
     }
+    let pitch = pitch.or_else(|| {
+        let stored = context.read.thread_pitch(reader.record)?;
+        PositiveLength::new(stored).map(Dimension::Literal)
+    });
     reader.unread(match (standard.is_some(), pitch.is_some()) {
         (false, false) => "the standard, the pitch and the hand of a thread",
         (false, true) => "the standard and the hand of a thread",

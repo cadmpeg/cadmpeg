@@ -12,11 +12,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-use crate::history_records::fast_map::FastMap;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
@@ -30,7 +29,7 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, HolePositions, RoundSide};
 use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
-use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, Rip, RipPath, SheetMetalKind};
 use cadmpeg_ir::design::ops::surface::{
     CircleMode, FaceReference, ImplicitSection, LineMode, PatchBounds, PatchEdge,
 };
@@ -49,7 +48,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
-    InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    parallel, InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProductDefinitionId, SurfaceId,
@@ -73,6 +72,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::unique_index;
 
 mod body_identity;
@@ -1537,14 +1537,7 @@ impl<'a> OperandSlots<'a> {
                     .into_iter()
                     .map(|(slot, face)| (slot, body_brep_source(face)))
                     .collect::<Vec<_>>();
-                datum_face_candidates
-                    .entry(key)
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(&named) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(named));
+                insert_consistent(&mut datum_face_candidates, key, named);
             }
         }
 
@@ -1646,14 +1639,7 @@ impl<'a> OperandSlots<'a> {
                     DesignGroupEntity::Edge => &mut group_edges,
                 };
                 let candidate = (vec![slot], selected.inferred);
-                target
-                    .entry(key)
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(&candidate) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(candidate));
+                insert_consistent(target, key, candidate);
             }
         }
 
@@ -2387,6 +2373,17 @@ impl OverlayTopoLayer {
                 .insert(face.id.as_str().to_owned(), face_topo_from(face));
         }
     }
+
+    fn merge(&mut self, other: Self) {
+        self.points.extend(other.points);
+        self.vertex_points.extend(other.vertex_points);
+        self.curves.extend(other.curves);
+        self.surfaces.extend(other.surfaces);
+        self.edges.extend(other.edges);
+        self.coedges.extend(other.coedges);
+        self.loops.extend(other.loops);
+        self.faces.extend(other.faces);
+    }
 }
 
 fn face_topo_from(face: &cadmpeg_ir::topology::Face) -> FaceTopo {
@@ -2890,15 +2887,15 @@ impl<'a> TopoIndex<'a> {
     fn face_oriented_plane(
         &self,
         face: &FaceId,
-    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
         let (InlineSurface::Plane(plane), sense) = self.face_surface(face)? else {
             return None;
         };
-        let normal = cadmpeg_ir::math::Vector3::from(*plane.frame().axis());
+        let normal = *plane.frame().axis();
         let outward = if sense == Sense::Forward {
             normal
         } else {
-            cadmpeg_ir::math::Vector3::new(-normal.x, -normal.y, -normal.z)
+            normal.reversed()
         };
         Some((plane.origin().get(), outward))
     }
@@ -3132,6 +3129,26 @@ impl<'a> ScopeStates<'a> {
         meta: ScopeMeta,
         shared_base: Option<&'a SharedBaseGeometry>,
     ) -> Option<Self> {
+        Self::build_with_workers(
+            geometry,
+            scopes,
+            evals,
+            scope_def,
+            meta,
+            shared_base,
+            cadmpeg_core::parallelism(),
+        )
+    }
+
+    fn build_with_workers(
+        geometry: &'a Topology,
+        scopes: &[cadmpeg_ir::design::scope::DesignScope],
+        evals: &[cadmpeg_ir::design::evaluation::Evaluation],
+        scope_def: &ProductDefinitionId,
+        meta: ScopeMeta,
+        shared_base: Option<&'a SharedBaseGeometry>,
+        workers: usize,
+    ) -> Option<Self> {
         if stores_no_state(scopes, evals, scope_def) {
             return None;
         }
@@ -3142,10 +3159,21 @@ impl<'a> ScopeStates<'a> {
             .collect();
 
         let mut pool = EntityPool::default();
-        let mut topo = TopoIndex::new(geometry, shared_base);
-        let reach = match shared_base {
-            Some(shared) => GeometryReach::Shared(&shared.reach),
-            None => GeometryReach::Borrowed(Box::new(BorrowedReach::from_topology(geometry))),
+        let (mut topo, reach) = match shared_base {
+            Some(shared) => (
+                TopoIndex::new(geometry, Some(shared)),
+                GeometryReach::Shared(&shared.reach),
+            ),
+            None => {
+                let parallel_base =
+                    workers > 1 && geometry.faces.len() + geometry.edges.len() >= 1024;
+                let (topo, reach) = crate::scoped::join(
+                    parallel_base,
+                    || TopoIndex::new(geometry, None),
+                    || BorrowedReach::from_topology(geometry),
+                );
+                (topo, GeometryReach::Borrowed(Box::new(reach)))
+            }
         };
         let mut extents = FastMap::default();
         let mut current_union = LiveState::default();
@@ -3164,9 +3192,32 @@ impl<'a> ScopeStates<'a> {
 
         // Resolve only the evaluations of `scope_def` needed by `Evaluated::State` targets,
         // moving single-use non-output intermediates instead of cloning their live state.
-        for eval in &scope_evals {
-            if let Some(content) = &eval.content {
-                topo.record_topology(&content.delta.records);
+        let eval_workers = if scope_evals.len() >= 32 {
+            workers.max(1)
+        } else {
+            1
+        };
+        if eval_workers > 1 {
+            let chunk_len = scope_evals.len().div_ceil(eval_workers).max(1);
+            let chunks: Vec<&[&cadmpeg_ir::design::evaluation::Evaluation]> =
+                scope_evals.chunks(chunk_len).collect();
+            let overlays = Schedule::at_once(eval_workers).map_owned(chunks, |chunk| {
+                let mut layer = OverlayTopoLayer::default();
+                for eval in chunk {
+                    if let Some(content) = &eval.content {
+                        layer.record_topology(&content.delta.records);
+                    }
+                }
+                layer
+            });
+            for layer in overlays {
+                topo.overlay.merge(layer);
+            }
+        } else {
+            for eval in &scope_evals {
+                if let Some(content) = &eval.content {
+                    topo.record_topology(&content.delta.records);
+                }
             }
         }
 
@@ -5199,7 +5250,6 @@ impl FeatureWalker<'_, '_> {
         };
         use cadmpeg_ir::design::dimension::Dimension;
         use cadmpeg_ir::math::portable::Portable;
-        use cadmpeg_ir::math::Vector3;
 
         if plane.resolved.is_none() || plane.inputs.len() != 1 {
             return false;
@@ -5241,8 +5291,10 @@ impl FeatureWalker<'_, '_> {
             return false;
         };
 
-        let expected_origin = expected_parent.origin().get();
-        let expected_normal = Vector3::from(*expected_parent.frame().axis());
+        let expected = (
+            expected_parent.origin().get(),
+            *expected_parent.frame().axis(),
+        );
         let sin_angular = self.angular_tolerance.portable_sin();
         let stored = self.states.of_feature(self.feature).anchored(&picks.at);
         let matched_entity = if stored.is_empty() {
@@ -5250,18 +5302,13 @@ impl FeatureWalker<'_, '_> {
         } else {
             let faces = self.datum_recipe_faces(&stored, record);
             let mut parents = faces.into_iter().flatten().filter(|face| {
-                self.states.topo.face_oriented_plane(face).is_some_and(
-                    |(face_origin, face_normal)| {
-                        let delta = Vector3::new(
-                            expected_origin.x - face_origin.x,
-                            expected_origin.y - face_origin.y,
-                            expected_origin.z - face_origin.z,
-                        );
-                        face_normal.dot(expected_normal) > 0.0
-                            && face_normal.cross(expected_normal).norm() <= sin_angular
-                            && delta.dot(face_normal).abs() <= self.linear_tolerance
-                    },
-                )
+                self.states
+                    .topo
+                    .face_oriented_plane(face)
+                    .and_then(|plane| parallel::planes(plane, expected, sin_angular))
+                    .is_some_and(|(sense, distance)| {
+                        sense == Sense::Forward && distance.abs() <= self.linear_tolerance
+                    })
             });
             parents
                 .next()
@@ -6196,11 +6243,40 @@ impl FeatureWalker<'_, '_> {
                         self.selection("kind.value.body", &mut convert.body, ExpectedKind::Body);
                         self.selection("kind.value.fixed", &mut convert.fixed, ExpectedKind::Face);
                     }
+                    SheetMetalKind::Rip(rip) => self.rip(rip),
+                    SheetMetalKind::CornerSeam { corners, .. } => {
+                        for (at, corner) in corners.iter_mut().enumerate() {
+                            for (side, edge) in corner.iter_mut().enumerate() {
+                                self.selection(
+                                    &format!("kind.value.corners.{at}.{side}"),
+                                    edge,
+                                    ExpectedKind::Edge,
+                                );
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 self.native_options(&mut sheet.native_options);
             }
             _ => {}
+        }
+    }
+
+    fn rip(&mut self, rip: &mut Rip) {
+        match rip {
+            Rip::Faces { faces } => {
+                self.selection("kind.value.faces", faces, ExpectedKind::Face);
+            }
+            Rip::Along {
+                path: RipPath::Line { face, from, to },
+                ..
+            } => {
+                self.selection("kind.value.path.face", face, ExpectedKind::Face);
+                self.construction("kind.value.path.from", from, ExpectedKind::Any);
+                self.construction("kind.value.path.to", to, ExpectedKind::Any);
+            }
+            Rip::Along { .. } => {}
         }
     }
 
@@ -6681,6 +6757,158 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
         if let Some(curve) = inline_curve {
             witness.curves.push(curve);
         }
+    }
+}
+
+#[cfg(test)]
+mod parallel_scope_states_tests {
+    use super::{PosKey, ScopeMeta, ScopeStates};
+    use cadmpeg_ir::design::container::Container;
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId};
+    use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::document::{CadIr, Topology};
+    use cadmpeg_ir::ids::{PointId, ProductDefinitionId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::Point;
+    use cadmpeg_ir::units::FinitePoint3;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
+        let scope_def = ProductDefinitionId::mint("f3d:doc:product-def#root").unwrap();
+        let container_id = ContainerId::mint("f3d:model:timeline#t-root").unwrap();
+        let feature_id = FeatureId::mint("f3d:model:feature#f0").unwrap();
+        let member = Member::Feature(feature_id);
+        let pos = Position::After(member.clone());
+
+        let mut ir = CadIr::empty();
+        let container: Container =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "kind": "ordered",
+                "value": {
+                    "id": container_id.as_str(),
+                    "kind": "timeline",
+                    "members": [member],
+                    "folders": [],
+                    "rollback": {"kind": "end"}
+                }
+            }))
+            .unwrap();
+        ir.design.containers.push(container);
+        ir.design.scopes.push(DesignScope {
+            definition: scope_def.clone(),
+            roots: vec![container_id.clone()],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+
+        let shared_pid = PointId::mint("f3d:brep:point#shared").unwrap();
+        let eval_count = 64_u32;
+        let mut prev_id: Option<EvaluationId> = None;
+        for i in 0..eval_count {
+            let eid = EvaluationId::mint(format!("f3d:eval:evaluation#{i}")).unwrap();
+            let mut records = Topology::default();
+            let unique_pid = PointId::mint(format!("f3d:brep:point#{i}")).unwrap();
+            records.points.push(Point::new(
+                unique_pid,
+                FinitePoint3::new(Point3::new(f64::from(i), 0.0, 0.0)).unwrap(),
+                None,
+            ));
+            // Overwrite the shared point across chunk boundaries to assert forward-order merge.
+            if i == 0 || i == 15 || i == 40 || i == eval_count - 1 {
+                records.points.push(Point::new(
+                    shared_pid.clone(),
+                    FinitePoint3::new(Point3::new(f64::from(i), 1.0, 2.0)).unwrap(),
+                    None,
+                ));
+            }
+            let base = match &prev_id {
+                None => StateBase::Empty,
+                Some(prev) => StateBase::Evaluation(prev.clone()),
+            };
+            let of = if i == eval_count - 1 {
+                Evaluated::State(pos.clone())
+            } else {
+                Evaluated::State(Position::Start(container_id.clone()))
+            };
+            ir.design.evaluations.push(Evaluation {
+                id: eid.clone(),
+                scope: scope_def.clone(),
+                of,
+                configuration: None,
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base,
+                    delta: StateDelta {
+                        records,
+                        ..StateDelta::default()
+                    },
+                }),
+                native_ref: None,
+            });
+            prev_id = Some(eid);
+        }
+
+        let meta_serial = ScopeMeta::collect(&ir, &scope_def).unwrap();
+        let serial = ScopeStates::build_with_workers(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
+            &scope_def,
+            meta_serial,
+            None,
+            1,
+        )
+        .unwrap();
+
+        let meta_par = ScopeMeta::collect(&ir, &scope_def).unwrap();
+        let parallel = ScopeStates::build_with_workers(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
+            &scope_def,
+            meta_par,
+            None,
+            8,
+        )
+        .unwrap();
+
+        let serial_pts: BTreeMap<_, _> = serial
+            .topo
+            .overlay
+            .points
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.get()))
+            .collect();
+        let parallel_pts: BTreeMap<_, _> = parallel
+            .topo
+            .overlay
+            .points
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.get()))
+            .collect();
+        assert_eq!(parallel_pts, serial_pts);
+        assert_eq!(
+            parallel
+                .topo
+                .point_pos("f3d:brep:point#shared")
+                .unwrap()
+                .get(),
+            Point3::new(f64::from(eval_count - 1), 1.0, 2.0)
+        );
+        assert_eq!(
+            parallel.evaluations.contains_key(&(PosKey::of(&pos), None)),
+            serial.evaluations.contains_key(&(PosKey::of(&pos), None))
+        );
+        assert_eq!(parallel.pool.faces.len(), serial.pool.faces.len());
     }
 }
 
