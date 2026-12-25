@@ -38,10 +38,10 @@ use crate::decode::analytic::carriers::{
     polygon_strictly_contains_polygon, valid_parameter_polygon,
 };
 use crate::decode::analytic::edges::{
-    exact_line_edge_parameter_range, full_periodic_conic_edge_parameter_range,
-    full_periodic_nurbs_edge_parameter_range, orient_line_edge_carrier,
-    orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
-    orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range,
+    full_periodic_conic_edge_parameter_range, full_periodic_nurbs_edge_parameter_range,
+    line_edge_parameter_range, orient_line_edge_carrier, orient_nonperiodic_conic_edge_carrier,
+    orient_nonperiodic_nurbs_edge_carrier, orient_periodic_conic_edge_carrier,
+    periodic_conic_edge_parameter_range,
 };
 use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
 use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
@@ -4568,7 +4568,7 @@ pub(in super::super) fn transfer_native_brep(
             } else {
                 let mut range = orient_nonperiodic_nurbs_edge_carrier(ctx, &mut geometry, points)?;
                 if range.is_none() {
-                    range = exact_line_edge_parameter_range(&geometry, points);
+                    range = line_edge_parameter_range(&mut geometry, points);
                 }
                 if range.is_none() {
                     range = orient_nonperiodic_conic_edge_carrier(&mut geometry, points);

@@ -14,10 +14,11 @@ use crate::brep::patch::{reversed_loop, winding};
 fn use_curve(
     index: &ModelIndex<'_>,
     use_: &PcurveUse,
+    sense: Sense,
     edge_range: Option<[f64; 2]>,
 ) -> Option<Nurbs<2>> {
     let pcurve = index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-    let range = use_range(use_, &pcurve.geometry, edge_range);
+    let range = use_range(use_, pcurve, sense, edge_range);
     pcurve_nurbs(&pcurve.geometry, range)
 }
 
@@ -40,20 +41,27 @@ pub(super) fn trim_loops_of(index: &ModelIndex<'_>, face: &Face) -> Option<Vec<V
         for coedge_id in ring.coedges() {
             let coedge = index.coedges(coedge_id.as_str(), StandardIndex)?;
             let edge = index.edges(coedge.edge.as_str(), StandardIndex)?;
-            let edge_range = edge.carrier.param_range().map(|range| {
-                if coedge.sense == Sense::Forward {
-                    [range[0], range[1]]
-                } else {
-                    [range[1], range[0]]
-                }
-            });
-            curves.push(use_curve(index, coedge.pcurves.first()?, edge_range)?);
+            let edge_range = edge
+                .carrier
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get);
+            curves.push(use_curve(
+                index,
+                coedge.pcurves.first()?,
+                coedge.sense,
+                edge_range,
+            )?);
             for pole in ring
                 .vertex_uses()
                 .iter()
                 .filter(|pole| pole.after == *coedge_id)
             {
-                curves.push(use_curve(index, pole.pcurves.first()?, None)?);
+                curves.push(use_curve(
+                    index,
+                    pole.pcurves.first()?,
+                    Sense::Forward,
+                    None,
+                )?);
             }
         }
         let counterclockwise = winding(&curves) > 0.0;

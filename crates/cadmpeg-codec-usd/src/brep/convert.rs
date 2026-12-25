@@ -190,7 +190,7 @@ fn axes(frame: &super::Frame) -> (V3, V3, V3, V3) {
 
 /// The NURBS form of analytic curve `curve` over `[start, end]`, with the
 /// map from its parameter.
-pub(crate) fn analytic_curve(
+fn analytic_curve(
     curve: &AnalyticCurve,
     start: f64,
     end: f64,

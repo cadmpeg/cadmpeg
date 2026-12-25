@@ -5,21 +5,19 @@
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::band_seam::BandSeam;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, LoopBoundary, Sense,
 };
 
 use super::{
-    chained, coedge_trace, evaluated, is_bare_ring, joint_tolerance, parameter_line, position,
-    Line, Trace, SAMPLES,
+    chained, coedge_trace, is_bare_ring, joint_tolerance, parameter_line, position, Line, Trace,
 };
 
 /// A seam edge that the writer adds to a band face: the face, the edge, and
@@ -163,38 +161,19 @@ pub(super) fn seam(
         return Ok(None);
     };
     let carried = SolvedCurveGeometry::Line(line);
-    let Some((start, rate)) = parameter_line(form, &carried, [0.0, length]) else {
+    let Some(outward) = parameter_line(form, &carried, [0.0, length]) else {
         return Ok(None);
     };
+    let carried = CurveGeometry::Solved(carried);
+    let admission = EvaluationAdmission::Write(ctx);
+    if !outward.follows(admission, index, surface, &carried, tolerance)? {
+        return Ok(None);
+    }
     let seam_trace = |coedge: &CoedgeId, sense: Sense| Line {
         coedge: coedge.clone(),
         sense,
-        from: 0.0,
-        to: length,
-        start,
-        rate,
+        image: outward,
     };
-    let outward = seam_trace(&forward, Sense::Forward);
-    for fraction in SAMPLES {
-        let uv = outward.at(length * fraction);
-        let on_line = Point3::new(
-            from.x + chord.x * fraction,
-            from.y + chord.y * fraction,
-            from.z + chord.z * fraction,
-        );
-        let Some(on_surface) = evaluated(surface_point(
-            EvaluationAdmission::Write(ctx),
-            surface,
-            uv.u,
-            uv.v,
-        ))?
-        else {
-            return Ok(None);
-        };
-        if on_line.distance(on_surface.get()) > tolerance {
-            return Ok(None);
-        }
-    }
     let (Ok(trace_a @ Trace::Line(_)), Ok(trace_b @ Trace::Line(_))) = (
         coedge_trace(ctx, index, surface, form, ring_a)?,
         coedge_trace(ctx, index, surface, form, ring_b)?,
@@ -203,7 +182,7 @@ pub(super) fn seam(
     };
     let traced = vec![
         trace_a,
-        Trace::Line(outward),
+        Trace::Line(seam_trace(&forward, Sense::Forward)),
         trace_b,
         Trace::Line(seam_trace(&reversed, Sense::Reversed)),
     ];
@@ -228,7 +207,7 @@ pub(super) fn seam(
             moved: ring_b.id.clone(),
             curve: Curve {
                 id: curve_id,
-                geometry: CurveGeometry::Solved(carried),
+                geometry: carried,
                 parameter_range: None,
                 source_object: None,
             },

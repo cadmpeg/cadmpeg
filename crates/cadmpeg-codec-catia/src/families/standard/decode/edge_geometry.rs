@@ -11,7 +11,9 @@ use cadmpeg_ir::geometry::section::{
     equal_cylinders, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
     CylinderSectionLimits,
 };
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::validate::geometry_consistency::edge_curve_misses;
 
 pub(super) mod arc_bounds;
 pub(super) mod cylindrical_arcs;
@@ -44,125 +46,8 @@ const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 /// Largest sine of the angle between two cylinder axes that count as parallel.
 const EPS_PARALLEL_AXES_SINE: f64 = 1.0e-5;
 
-const EDGE_ENDPOINT_EVALUATION_RESOLUTION: f64 = 5.684_341_886_080_802e-14;
-
-fn endpoint_magnitude(points: &[Point3]) -> f64 {
-    points
-        .iter()
-        .flat_map(|point| [point.x.abs(), point.y.abs(), point.z.abs()])
-        .fold(0.0, f64::max)
-}
-
-fn measured_curve_end(
-    ctx: &DecodeContext<'_>,
-    geometry: &CurveGeometry,
-    parameter: f64,
-) -> Result<Option<Point3>, CodecError> {
-    match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-        ctx, geometry, parameter,
-    ))? {
-        Ok(point) => Ok(Some(point.get())),
-        Err(failure) => Ok(failure.non_finite()?),
-    }
-}
-
 /// The largest vertex miss that an edge states as its tolerance.
 const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
-
-/// The ranged edges whose curve ends miss their vertices, and by how much.
-fn edge_curve_misses(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<(usize, f64)>, CodecError> {
-    let mut misses = Vec::new();
-    let mut vertex_by_id: HashMap<_, _, cadmpeg_ir::index::FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(
-            ir.geometry.vertices.len(),
-            cadmpeg_ir::index::FastBuildHasher::default(),
-        );
-    for vertex in &ir.geometry.vertices {
-        vertex_by_id.entry(&vertex.id).or_insert(vertex);
-    }
-    let mut point_by_id: HashMap<_, _, cadmpeg_ir::index::FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(
-            ir.geometry.points.len(),
-            cadmpeg_ir::index::FastBuildHasher::default(),
-        );
-    for point in &ir.geometry.points {
-        point_by_id.entry(&point.id).or_insert(point);
-    }
-    let mut curve_by_id: HashMap<_, _, cadmpeg_ir::index::FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(
-            ir.geometry.curves.len(),
-            cadmpeg_ir::index::FastBuildHasher::default(),
-        );
-    for curve in &ir.geometry.curves {
-        curve_by_id.entry(&curve.id).or_insert(curve);
-    }
-    let mut procedure_by_id: HashMap<_, _, cadmpeg_ir::index::FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(
-            ir.geometry.procedural_curves.len(),
-            cadmpeg_ir::index::FastBuildHasher::default(),
-        );
-    for procedure in &ir.geometry.procedural_curves {
-        procedure_by_id.entry(&procedure.id).or_insert(procedure);
-    }
-    for (index, edge) in ir.geometry.edges.iter().enumerate() {
-        let (Some(curve_id), Some(ends), Some(range)) =
-            (edge.curve(), edge.ends.as_ref(), edge.param_range())
-        else {
-            continue;
-        };
-        let Some(start_vertex) = vertex_by_id.get(&ends.start) else {
-            continue;
-        };
-        let Some(end_vertex) = vertex_by_id.get(&ends.end) else {
-            continue;
-        };
-        let Some(start_point) = point_by_id.get(&start_vertex.point) else {
-            continue;
-        };
-        let Some(end_point) = point_by_id.get(&end_vertex.point) else {
-            continue;
-        };
-        let start = start_point.position().get();
-        let end = end_point.position().get();
-        let start_tol = start_vertex.tolerance.map(PositiveLength::get);
-        let end_tol = end_vertex.tolerance.map(PositiveLength::get);
-        let Some(curve) = curve_by_id.get(curve_id) else {
-            continue;
-        };
-        let [start_t, end_t] = range.get();
-        let (Some(at_start), Some(at_end)) = (
-            measured_curve_end(ctx, &curve.geometry, start_t)?,
-            measured_curve_end(ctx, &curve.geometry, end_t)?,
-        ) else {
-            continue;
-        };
-        let linear = ir.tolerances.linear;
-        let edge_tol = edge.tolerance.map(PositiveLength::get);
-        let fit = match &curve.geometry {
-            CurveGeometry::Procedural { construction, .. } => procedure_by_id
-                .get(construction)
-                .and_then(|procedure| procedure.cache_fit_tolerance())
-                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-            CurveGeometry::Solved(_) => None,
-        };
-        let in_force = [edge_tol, start_tol, end_tol]
-            .into_iter()
-            .flatten()
-            .fold(linear.get(), f64::max);
-        let magnitude = endpoint_magnitude(&[at_start, at_end, start, end]);
-        let coincidence =
-            in_force + fit.unwrap_or(0.0) + EDGE_ENDPOINT_EVALUATION_RESOLUTION * magnitude;
-        let bound = coincidence.max(cadmpeg_ir::units::binding_allowance(
-            linear,
-            &[edge_tol, start_tol, end_tol, fit],
-        ));
-        let miss = at_start.distance(start).max(at_end.distance(end));
-        if !miss.is_finite() || miss > bound {
-            misses.push((index, miss));
-        }
-    }
-    Ok(misses)
-}
 
 /// Keeps the edges whose curve misses a stored vertex.
 ///
@@ -174,7 +59,7 @@ pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::Annotati
     annotations: &mut AnnotationBuilder<Storage>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<(), CodecError> {
-    let misses = edge_curve_misses(ctx, ir)?;
+    let misses = edge_curve_misses(ctx, &ModelIndex::new_model_only(ir))?;
     if misses.is_empty() {
         return Ok(());
     }
@@ -2467,10 +2352,10 @@ mod incidence_tests {
 mod edge_curve_miss_tests {
     use super::{attach_free_vertices, state_edge_curve_misses};
     use crate::families::FamilyEntityAdmission;
+    use crate::test_support::test_geometry::line_curve;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::analytic::LineCurve;
-    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::geometry::Curve;
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
@@ -2508,10 +2393,7 @@ mod edge_curve_miss_tests {
         ir.geometry.curves.push(Curve {
             id: curve.clone(),
             parameter_range: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
-                    .expect("line"),
-            )),
+            geometry: line_curve(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
             source_object: None,
         });
         ir.geometry.edges.push(Edge {

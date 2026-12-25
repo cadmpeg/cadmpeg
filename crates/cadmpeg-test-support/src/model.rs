@@ -2,11 +2,10 @@
 //! Records of a hand-built neutral model whose identities read
 //! `test:model:KIND#KEY`, and carriers for such a model.
 
-use cadmpeg_ir::geometry::analytic::CircleCurve;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId, IdentityError, PointId, VertexId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
@@ -101,52 +100,4 @@ pub fn bilinear_surface(u_domain: [f64; 2], side: f64) -> NurbsSurface {
 #[must_use]
 pub fn unit_square_surface() -> NurbsSurface {
     bilinear_surface([0.0, 1.0], 1.0)
-}
-
-/// The circle of radius 10 about `+z` whose parameter 0 lies at `(10, 0, 0)`.
-///
-/// # Panics
-///
-/// Panics if the circle is refused.
-pub fn radius_ten_circle() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            10.0,
-        )
-        .expect("circle"),
-    ))
-}
-
-/// The unit square `(0,0) (1,0) (1,1) (0,1)` as a degree-1 curve that
-/// returns to its first pole at the end of its knot domain `[0, 4]`.
-pub fn square_loop(periodic: bool) -> CurveGeometry {
-    square_path(periodic, Point3::new(0.0, 0.0, 0.0))
-}
-
-/// The square path from `(0,0)` through `(1,0) (1,1) (0,1)` to `last` over
-/// the knot domain `[0, 4]`.
-///
-/// # Panics
-///
-/// Panics if `last` is not finite.
-pub fn square_path(periodic: bool, last: Point3) -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-                Point3::new(0.0, 1.0, 0.0),
-                last,
-            ],
-            None,
-            periodic,
-        )
-        .expect("degree-1 path"),
-    ))
 }

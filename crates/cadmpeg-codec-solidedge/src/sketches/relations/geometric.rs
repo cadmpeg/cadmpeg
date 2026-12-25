@@ -9,12 +9,14 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
 use cadmpeg_ir::scalar::Length;
 
 use super::super::current_members::curve_ends;
+use super::dimensions::SavedGeometry;
 use super::{
-    aligned_to_x, constraint_id, constraint_id_indexed, make_constraint, point_position,
-    MemberOutcome, PointKind, RelationCtx,
+    aligned_to_x, constraint_id, constraint_id_indexed, point_position, MemberOutcome, PointKind,
+    RelationCtx,
 };
 use crate::layout::{
     fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, orientation_2d, pair_relation_2d,
@@ -146,13 +148,11 @@ fn project_orientation(
             b: None,
         }
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch orientation constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch orientation constraint",
         relation,
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -209,13 +209,11 @@ fn project_pair(
         PairKind::Collinear if is_line(ca) && is_line(cb) => SketchRelation::Collinear { a, b },
         _ => return Ok(MemberOutcome::Unread("unsupported operand type")),
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch pair constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch pair constraint",
         relation,
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -238,15 +236,13 @@ fn project_fix(
             rctx.missing_operand_reason(&[entity]),
         ));
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch fix constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch fix constraint",
         SketchRelation::Fixed {
             of: Operand::Entity(id.clone()),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -440,50 +436,33 @@ fn project_symmetric(
         }
         Err(reason) => return Ok(MemberOutcome::Unread(reason)),
     }
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch symmetric constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch symmetric constraint",
         SketchRelation::Symmetric {
             a: Operand::Entity(id_a.clone()),
             b: Operand::Entity(id_b.clone()),
             about: Operand::Entity(id_ax.clone()),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
 fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static str> {
-    let PlanarCurve::Arc { center, radius, .. } = arc else {
+    let PlanarCurve::Arc { center, .. } = arc else {
         return Err("unsupported operand type");
     };
-    let (ac, ar) = (center.get(), radius.get());
+    let ac = center.get();
     match curve {
-        PlanarCurve::Line { start, end } => {
-            let (a, b) = (start.get(), end.get());
-            let (dx, dy) = (b.u - a.u, b.v - a.v);
-            let len = dx.hypot(dy);
-            if len <= EPS_DIST_MM {
-                return Err("degenerate line operand");
-            }
-            let dist = ((ac.u - a.u) * -dy + (ac.v - a.v) * dx).abs() / len;
-            Ok((dist - ar).abs())
-        }
-        PlanarCurve::Circle {
-            center: cc,
-            radius: cr,
-        }
-        | PlanarCurve::Arc {
-            center: cc,
-            radius: cr,
-            ..
-        } => {
-            let cc = cc.get();
-            let cd = (cc.u - ac.u).hypot(cc.v - ac.v);
-            Ok((cd - (cr.get() + ar))
-                .abs()
-                .min((cd - (cr.get() - ar).abs()).abs()))
+        PlanarCurve::Line { .. } | PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => {
+            let curve = Shape::of_planar(curve).filter(
+                |shape| !matches!(shape, Shape::Line(line) if line.length <= Some(EPS_DIST_MM)),
+            );
+            curve
+                .zip(Shape::of_planar(arc))
+                .and_then(|(curve, arc)| curve.tangent(arc, &SavedGeometry))
+                .map(Residual::off)
+                .ok_or("degenerate line operand")
         }
         PlanarCurve::Ellipse {
             center: ec,
@@ -623,17 +602,15 @@ fn project_fillet(
         (id_a, id_arc.clone(), contact_a, 0_u32),
         (id_arc, id_b, contact_b, 1_u32),
     ] {
-        rctx.ctx
-            .charge_entities(1, "project Solid Edge sketch fillet tangent constraint")?;
-        rctx.out.constraints.push(make_constraint(
+        rctx.emit(
             constraint_id_indexed(rctx.source_profile, object.id, idx),
-            rctx.sketch.sketch.clone(),
+            "project Solid Edge sketch fillet tangent constraint",
             SketchRelation::Tangent {
                 a: Operand::Entity(id1),
                 b: Operand::Entity(id2),
                 contact,
             },
-        ));
+        )?;
     }
     Ok(MemberOutcome::Emitted)
 }
@@ -764,16 +741,14 @@ fn project_offset(
     let Some(length) = Length::new(first) else {
         return Ok(MemberOutcome::Unread("invalid offset distance"));
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch offset constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch offset constraint",
         SketchRelation::Offset(SketchOffset {
             pairs,
             distance: Dimension::Literal(length),
         }),
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
