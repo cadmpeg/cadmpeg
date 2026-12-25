@@ -1496,6 +1496,7 @@ fn typed_component_occurrence(
     at += 1;
     let placement = match frame.get(flag_at)? {
         1 if ordinal.get() == 1 => DesignComponentOccurrencePlacement::Base,
+        1 => DesignComponentOccurrencePlacement::Identity { ordinal },
         0 if class_tag != "256" || ordinal.get() > 1 => {
             if frame.len() < prefix_len + typed_matrix_tail::LEN {
                 return None;
@@ -2734,6 +2735,24 @@ mod tests {
             } else {
                 assert!(occurrence.transform().is_none());
             }
+        }
+    }
+
+    #[test]
+    fn a_later_typed_occurrence_with_the_identity_flag_is_placed_at_identity() {
+        for separated in [true, false] {
+            let mut frame = typed_fixed(separated, false);
+            frame[super::typed_prefix::OCCURRENCE_ORDINAL..][..4]
+                .copy_from_slice(&2_u32.to_le_bytes());
+            let occurrence = exact_component_occurrence(&frame, 0, "f3d:Design/BulkStream.dat")
+                .expect("later typed identity occurrence");
+            assert_eq!(occurrence.occurrence_ordinal(), 2);
+            assert_eq!(occurrence.owner_entity, 277);
+            assert!(occurrence.transform().is_none());
+            let wire = json::to_value(&occurrence).unwrap();
+            let restored: crate::records::feature::assembly_features::DesignComponentOccurrence =
+                json::from_value(wire).unwrap();
+            assert_eq!(restored, occurrence);
         }
     }
 
