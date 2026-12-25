@@ -49,6 +49,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::brep::{self, Brep};
 use crate::container::{self, BrepFacts, ContainerScan, KernelFraming};
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::materials;
 use crate::records::feature::scope_joint::ScopeJoint;
@@ -862,6 +863,19 @@ fn design_projection_gaps(
     Ok(gaps)
 }
 
+/// Charge `code` once for `records`, where there are any. `finding` is what the
+/// note says of them, after their count.
+fn push_named(
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    code: F3dLossCode,
+    records: &NamedRecords,
+    finding: &str,
+) {
+    if !records.is_empty() {
+        losses.push(code.note_records(records, finding));
+    }
+}
+
 fn refresh_parameter_unit_loss(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -1478,14 +1492,14 @@ fn model_brep_candidates<'s>(
 /// `.smt` entry that parses and produces geometry joins the merged graph;
 /// with more than one contributing entry, each graph is qualified by its
 /// entry basename. An entry that does not decode is given up alone; the
-/// result counts them.
+/// result names them.
 fn try_decode_text_model(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     given_up: &mut Vec<GivenUpPart>,
-) -> Result<Option<(BrepFacts, Brep, usize)>, CodecError> {
+) -> Result<Option<(BrepFacts, Brep, NamedRecords)>, CodecError> {
     let mut parts: Vec<(BrepFacts, Brep)> = Vec::new();
-    let mut undecoded = 0;
+    let mut undecoded = NamedRecords::default();
     for name in container::text_brep_names(scan) {
         let bytes = scan.entry_bytes(name)?;
         let framed = match scan.text_breps.get(name) {
@@ -1508,7 +1522,7 @@ fn try_decode_text_model(
             Err(error) => {
                 let cause = Cause::Unreadable.of(&error);
                 given_up.extend(scan.give_up_entry(ctx, name, cause, error)?);
-                undecoded += 1;
+                undecoded.push(name);
                 continue;
             }
         };
@@ -1722,17 +1736,21 @@ pub(crate) fn saved_free_edge_bodies_loss(
         .iter()
         .flat_map(|definition| &definition.bodies)
         .collect::<std::collections::BTreeSet<_>>();
-    let count = ir
+    let unowned = ir
         .geometry
         .bodies
         .iter()
         .filter(|body| {
             cadmpeg_asm::brep::emit::is_saved_free_edge_body(&body.id) && !owned.contains(&body.id)
         })
-        .count();
-    (count != 0).then(|| F3dLossCode::SavedFreeEdgeBodyUnowned.note(format!(
-        "{count} saved free-edge bodies have no product-definition owner; their component placement is not assigned."
-    )))
+        .map(|body| body.id.as_str())
+        .collect::<NamedRecords>();
+    (!unowned.is_empty()).then(|| {
+        F3dLossCode::SavedFreeEdgeBodyUnowned.note_records(
+            &unowned,
+            "saved free-edge bodies have no product-definition owner; their component placement is not assigned.",
+        )
+    })
 }
 
 /// Whether the Design streams name a body that can be in the current model: a
@@ -1821,7 +1839,7 @@ impl<'a> F3dDecodeSession<'a> {
         primary_model_brep: &BrepFacts,
         mut brep: Brep,
         body_visibilities: Vec<crate::records::bodies::BodyVisibility>,
-        undecoded_candidates: usize,
+        undecoded_candidates: &NamedRecords,
         session_state: DecodeSessionState,
     ) -> Result<(Self, SessionPath), CodecError> {
         let DecodeSessionState {
@@ -1836,7 +1854,7 @@ impl<'a> F3dDecodeSession<'a> {
         let replaced_subentity_tags = std::mem::take(&mut brep.replaced_subentity_tags);
         let mut untyped = std::collections::BTreeSet::new();
         let stats = &brep.asm.stats;
-        if undecoded_candidates != 0
+        if !undecoded_candidates.is_empty()
             || stats.missing_face_surfaces() != 0
             || stats.unknown_surface_faces() != 0
             || stats.procedural_curve_edges() != 0
@@ -1852,15 +1870,9 @@ impl<'a> F3dDecodeSession<'a> {
             geometry_losses(&brep),
         )?;
         report.losses.extend(model_selection_losses);
-        if undecoded_candidates != 0 {
-            push_loss_vec(
-                &mut report.losses,
-                F3dLossCode::BrepBlobUndecoded,
-                format_args!(
-                    "{undecoded_candidates} Design-referenced BREP blob(s) could not be decoded."
-                ),
-            );
-        }
+        report
+            .losses
+            .extend(undecoded_blobs_loss(undecoded_candidates));
         let design_body_bindings = crate::design::decode::body::decode_design_body_bindings(
             ctx,
             scan,
@@ -3604,7 +3616,7 @@ fn decode_scanned_document<'a>(
         let mut past_tags = Vec::new();
         let mut body_visibilities = Vec::new();
         let mut decoded_brep_count = 0usize;
-        let mut past_brep_count = 0usize;
+        let mut undecoded_candidates = NamedRecords::default();
         let all_body_visibility = match all_body_visibility {
             Some(vis) => vis,
             None => crate::design::decode::body::decode_all_body_visibility(scan)?,
@@ -3656,12 +3668,8 @@ fn decode_scanned_document<'a>(
                     let stream = stream?;
                     brep_given_up.extend(stream.given_up);
                     past_tags.extend(stream.past_tags);
-                    if stream.part.is_none()
-                        && !matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
-                        && names_past_bodies_only(&unbound_body_bindings, &candidate.name)
-                    {
-                        past_brep_count += 1;
-                    }
+                    let past = !matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
+                        && names_past_bodies_only(&unbound_body_bindings, &candidate.name);
                     if matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
                         || !matches!(brep_outcome, ModelBrepOutcome::Failed { .. })
                     {
@@ -3680,6 +3688,8 @@ fn decode_scanned_document<'a>(
                         body_visibilities.extend(stream.visibilities);
                         brep.append(part);
                         decoded_brep_count += 1;
+                    } else if !past {
+                        undecoded_candidates.push(&candidate.name);
                     }
                 }
                 Ok(())
@@ -3700,7 +3710,7 @@ fn decode_scanned_document<'a>(
                 primary_ref,
                 brep,
                 body_visibilities,
-                model_breps.len() - decoded_brep_count - past_brep_count,
+                &undecoded_candidates,
                 DecodeSessionState {
                     token,
                     admitted_entities,
@@ -3726,7 +3736,7 @@ fn decode_scanned_document<'a>(
             &text_facts,
             text_brep,
             Vec::new(),
-            undecoded,
+            &undecoded,
             DecodeSessionState {
                 token,
                 admitted_entities,
@@ -6188,12 +6198,15 @@ impl SelectedBreps {
             }
         };
         let blob_name = candidate.name.rsplit('/').next().unwrap_or(&candidate.name);
-        part.sketch_region_bodies_omitted = part.omit_sketch_region_bodies(
+        for body in part.omit_sketch_region_bodies(
             ctx,
             selected_body_keys
                 .get(blob_name)
                 .map_or(0, std::collections::HashSet::len),
-        )?;
+        )? {
+            part.sketch_region_bodies_omitted
+                .push(&format!("{blob_name}: {body}"));
+        }
         let reads_ordinals = match (
             selected_body_keys.get(blob_name),
             map_selectors.get(blob_name),
@@ -6206,7 +6219,7 @@ impl SelectedBreps {
         if reads_ordinals {
             part.ordinal_blobs.insert(blob_name.to_owned());
         }
-        let no_bodies = part.sketch_region_bodies_omitted != 0 && part.asm.bodies.is_empty();
+        let no_bodies = !part.sketch_region_bodies_omitted.is_empty() && part.asm.bodies.is_empty();
         let holds_geometry = !part.asm.surfaces.is_empty()
             || !part.asm.points.is_empty()
             || !part.asm.faces.is_empty();
@@ -6670,6 +6683,17 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote>
     Some(code.note(message))
 }
 
+/// The loss of the Design-referenced BREP `blobs` that the decoder does not
+/// read.
+fn undecoded_blobs_loss(blobs: &NamedRecords) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (!blobs.is_empty()).then(|| {
+        F3dLossCode::BrepBlobUndecoded.note_records(
+            blobs,
+            "Design-referenced BREP blob(s) could not be decoded.",
+        )
+    })
+}
+
 /// Loss report for a successful geometry decode.
 fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let s = &decoded.asm.stats;
@@ -6697,16 +6721,12 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             ),
         );
     }
-    if decoded.sketch_region_bodies_omitted > 0 {
-        push_loss_vec(
-            &mut losses,
-            F3dLossCode::SketchRegionBodyOmitted,
-            format_args!(
-                "{} sketch-region body record(s) of a keyless BREP blob are not model bodies and stay in the BREP stream.",
-                decoded.sketch_region_bodies_omitted
-            ),
-        );
-    }
+    push_named(
+        &mut losses,
+        F3dLossCode::SketchRegionBodyOmitted,
+        &decoded.sketch_region_bodies_omitted,
+        "sketch-region body record(s) of a keyless BREP blob are not model bodies and stay in the BREP stream.",
+    );
     for blob in &decoded.ordinal_blobs {
         push_loss_vec(
             &mut losses,

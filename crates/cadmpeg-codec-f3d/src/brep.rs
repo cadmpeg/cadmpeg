@@ -48,7 +48,7 @@ pub(crate) struct Brep {
     pub(crate) creation_timestamps: Vec<CreationTimestamp>,
     /// Sketch-region bodies removed from keyless blobs.
     #[serde(skip)]
-    pub(crate) sketch_region_bodies_omitted: usize,
+    pub(crate) sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords,
     /// Basenames of the blobs whose Design body maps name their bodies by
     /// ordinal.
     #[serde(skip)]
@@ -83,7 +83,7 @@ impl Brep {
             persistent_subentity_tags,
             replaced_subentity_tags: Vec::new(),
             creation_timestamps,
-            sketch_region_bodies_omitted: 0,
+            sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
             ordinal_blobs: BTreeSet::new(),
         })
     }
@@ -141,7 +141,8 @@ impl Brep {
 
     /// Append a disjoint, already-qualified BREP graph.
     pub(crate) fn append(&mut self, mut other: Self) {
-        self.sketch_region_bodies_omitted += other.sketch_region_bodies_omitted;
+        self.sketch_region_bodies_omitted
+            .append(&other.sketch_region_bodies_omitted);
         self.ordinal_blobs.append(&mut other.ordinal_blobs);
         self.asm.append(other.asm);
         macro_rules! append_derived {

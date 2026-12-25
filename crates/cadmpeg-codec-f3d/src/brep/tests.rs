@@ -465,7 +465,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 unix_microseconds: cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap(),
             },
         ],
-        sketch_region_bodies_omitted: 0,
+        sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
         ordinal_blobs: std::collections::BTreeSet::new(),
     };
 
@@ -960,7 +960,9 @@ fn sketch_region_brep(bodies: &[RegionBody], key: Option<u64>) -> Brep {
 fn sketch_regions_leave_a_keyless_blob_and_selectors_count_the_remaining_bodies() {
     let mut brep = sketch_region_brep(&[SKETCH_REGION, SOLID, SKETCH_REGION, SOLID], None);
     assert_eq!(
-        with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 2)).unwrap(),
+        with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 2))
+            .unwrap()
+            .len(),
         2
     );
     let ordinals = brep
@@ -1017,7 +1019,9 @@ fn only_a_keyless_body_with_fully_linked_edges_and_unattributed_faces_is_a_sketc
     for (case, spec) in near_misses.into_iter().enumerate() {
         let mut brep = sketch_region_brep(&[spec, SOLID], None);
         assert_eq!(
-            with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 1)).unwrap(),
+            with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 1))
+                .unwrap()
+                .len(),
             0,
             "{case}"
         );
@@ -1027,7 +1031,9 @@ fn only_a_keyless_body_with_fully_linked_edges_and_unattributed_faces_is_a_sketc
     // A stored body key selects by key, so the form has no effect.
     let mut keyed = sketch_region_brep(&[SKETCH_REGION, SOLID], Some(7));
     assert_eq!(
-        with_context(|ctx| keyed.omit_sketch_region_bodies(ctx, 1)).unwrap(),
+        with_context(|ctx| keyed.omit_sketch_region_bodies(ctx, 1))
+            .unwrap()
+            .len(),
         0
     );
     assert_eq!(keyed.asm.bodies.len(), 2);
@@ -1035,7 +1041,9 @@ fn only_a_keyless_body_with_fully_linked_edges_and_unattributed_faces_is_a_sketc
     for selector_count in [0, 2] {
         let mut unmatched = sketch_region_brep(&[SKETCH_REGION, SOLID], None);
         assert_eq!(
-            with_context(|ctx| unmatched.omit_sketch_region_bodies(ctx, selector_count)).unwrap(),
+            with_context(|ctx| unmatched.omit_sketch_region_bodies(ctx, selector_count))
+                .unwrap()
+                .len(),
             0,
             "{selector_count}"
         );
@@ -1078,7 +1086,9 @@ fn a_body_with_an_ordinary_lump_beside_a_sketch_region_is_a_model_body() {
 fn a_blob_of_only_sketch_regions_keeps_no_model_body() {
     let mut brep = sketch_region_brep(&[SKETCH_REGION], None);
     assert_eq!(
-        with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0)).unwrap(),
+        with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0))
+            .unwrap()
+            .len(),
         1
     );
     assert!(brep.asm.bodies.is_empty());

@@ -37,7 +37,7 @@ fn archive_registration_selects_the_family_and_unrecognized_forms_abstain() {
             crate::test_support::zip_fixture::with_scan(&source, |scan| {
                 let decoded = decode(ctx, scan).expect("native tails");
                 assert_eq!(decoded.records.len(), expected);
-                assert_eq!(decoded.unparsed, 0);
+                assert!(decoded.untyped_loss().is_none());
                 if let Some(record) = decoded.records.first() {
                     assert_eq!(record.first_references.len(), 0);
                     assert_eq!(record.second_references.len(), 1);
@@ -53,7 +53,19 @@ fn archive_registration_selects_the_family_and_unrecognized_forms_abstain() {
         crate::test_support::zip_fixture::with_scan(&source, |scan| {
             let decoded = decode(ctx, scan).expect("source-only tail");
             assert!(decoded.records.is_empty());
-            assert_eq!(decoded.unparsed, 1);
+            let loss = decoded.untyped_loss().expect("one untyped tail");
+            assert_eq!(
+                loss.code,
+                crate::loss::F3dLossCode::BodyReferenceTailUntyped.kind()
+            );
+            assert!(
+                loss.message.starts_with("1 ")
+                    && loss
+                        .message
+                        .contains(&format!("record {} of ", frame.entity_id)),
+                "{}",
+                loss.message
+            );
         });
     });
 }
@@ -72,7 +84,7 @@ fn a_braced_context_uuid_frames_the_tail() {
         crate::test_support::zip_fixture::with_scan(&source, |scan| {
             let decoded = decode(ctx, scan).expect("native tails");
             assert_eq!(decoded.records.len(), 1);
-            assert_eq!(decoded.unparsed, 0);
+            assert!(decoded.untyped_loss().is_none());
         });
     });
 }

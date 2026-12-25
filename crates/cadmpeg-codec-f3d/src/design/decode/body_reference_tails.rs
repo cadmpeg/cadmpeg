@@ -10,6 +10,7 @@ use crate::layout::body_reference_persistent_pair as persistent_pair;
 use crate::layout::body_reference_tail_prefix as fixed_prefix;
 use crate::layout::recipe_selection_v2_prefix as recipe_v2;
 use crate::layout::recipe_selection_v3_prefix as recipe_v3;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::body_reference_tail::{
     BodyTailReference, DesignBodyReferenceTail, DesignBodyReferenceTailWire,
@@ -26,11 +27,24 @@ const BASE_GUID: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 
 pub(crate) struct DecodedTails {
     pub(crate) records: Vec<DesignBodyReferenceTail>,
-    pub(crate) unparsed: usize,
+    /// The records without an admitted frame.
+    pub(crate) unparsed: NamedRecords,
     /// The body browser nodes that the second reference run of each tail
     /// names, for tails whose every second reference names one.
     pub(crate) nodes: Vec<TailBodyNodes>,
     pub(crate) given_up: Vec<crate::design::decode::record::GivenUpFrame>,
+}
+
+impl DecodedTails {
+    /// The loss of the records without an admitted frame.
+    pub(crate) fn untyped_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        (!self.unparsed.is_empty()).then(|| {
+            crate::loss::F3dLossCode::BodyReferenceTailUntyped.note_records(
+                &self.unparsed,
+                "whole-body reference tail(s) remain source-only because no complete standard reference-run frame was admitted.",
+            )
+        })
+    }
 }
 
 /// The body browser nodes that the second reference run of one body-reference
@@ -305,7 +319,7 @@ pub(crate) fn decode(
 ) -> Result<DecodedTails, CodecError> {
     let mut result = DecodedTails {
         records: Vec::new(),
-        unparsed: 0,
+        unparsed: NamedRecords::default(),
         nodes: Vec::new(),
         given_up: Vec::new(),
     };
@@ -342,7 +356,9 @@ pub(crate) fn decode(
             }
             for entity in kind.entities.values() {
                 let Some(frame) = by_entity.get(entity).copied() else {
-                    result.unparsed += 1;
+                    result
+                        .unparsed
+                        .push(&format!("record {entity} of {bulk_name}"));
                     continue;
                 };
                 let fields = root
@@ -352,7 +368,9 @@ pub(crate) fn decode(
                         tail::parse(view, bulk_name.starts_with("SimGenerativeModelSubtype/"))
                     });
                 let Some(fields) = fields else {
-                    result.unparsed += 1;
+                    result
+                        .unparsed
+                        .push(&format!("record {entity} of {bulk_name}"));
                     continue;
                 };
                 let second_body_nodes = local_targets(root, fields.second)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The losses that the counts and the edges of a decoded BREP charge.
 
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 
 /// The losses of `brep` beyond the losses of an empty BREP.
@@ -147,4 +148,15 @@ fn a_face_without_a_loop_on_an_unbounded_surface_is_one_loss_per_face() {
             assert!(loss.message.contains(part), "{}", loss.message);
         }
     }
+}
+
+#[test]
+fn an_undecoded_brep_blob_is_named() {
+    assert!(super::super::undecoded_blobs_loss(&NamedRecords::default()).is_none());
+    let blob = "FusionAssetName[Active]/Breps.BlobParts/BREP.second.smb";
+    let loss = super::super::undecoded_blobs_loss(&NamedRecords::from_iter([blob]))
+        .expect("one undecoded blob");
+    assert_eq!(loss.code, F3dLossCode::BrepBlobUndecoded.kind());
+    assert!(loss.message.starts_with("1 "), "{}", loss.message);
+    assert!(loss.message.contains(blob), "{}", loss.message);
 }
