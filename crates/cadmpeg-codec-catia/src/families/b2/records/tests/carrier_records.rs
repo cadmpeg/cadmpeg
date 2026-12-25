@@ -456,8 +456,6 @@ fn b2_offset_support_parser_rejects_nonincreasing_domains() {
     assert!(crate::families::b2::records::b2_offset_supports(&construction).is_empty());
 }
 
-/// The offset domain is two increasing intervals, so a record cannot hold a
-/// non-increasing domain and the binding does not test for one.
 #[test]
 fn an_offset_support_holds_only_increasing_domains_and_binds_them() {
     use cadmpeg_ir::topology::IncreasingParameterInterval;

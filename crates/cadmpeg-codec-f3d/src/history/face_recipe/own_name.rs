@@ -16,7 +16,6 @@ use crate::records::dimensions::DesignRecipeReference;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::face::DesignFaceOperand;
 
-/// A persistent name of the recipe's own face.
 struct OwnName<'a> {
     token_offset: u64,
     token: &'a str,
@@ -25,7 +24,6 @@ struct OwnName<'a> {
     design_references: Vec<i64>,
 }
 
-/// What a face that carries a name of the recipe's own face agrees with.
 struct NamedFace {
     slot: i64,
     /// The recipe nodes that bind an edge of the face.
@@ -35,8 +33,6 @@ struct NamedFace {
 }
 
 impl NamedFace {
-    /// Whether this face agrees with everything that `other` agrees with, and
-    /// with more.
     fn outranks(&self, other: &Self) -> bool {
         self.nodes.is_superset(&other.nodes)
             && self.names.is_superset(&other.names)
@@ -44,8 +40,6 @@ impl NamedFace {
     }
 }
 
-/// The first prefix operand of a counted recipe, which names the recipe's own
-/// face.
 struct OwnOperand<'a> {
     references: Vec<&'a DesignRecipeReference>,
     /// By node, the prefix operand that names the face across its edge.
@@ -53,8 +47,6 @@ struct OwnOperand<'a> {
 }
 
 impl<'a> OwnOperand<'a> {
-    /// The first prefix operand of `operand`, where its prefix is standard and
-    /// every node counts that operand as one of its two faces.
     fn read(operand: &'a DesignFaceOperand) -> Option<Self> {
         if !is_standard_recipe_reference_frame(&operand.recipe_prefix_bytes) {
             return None;
@@ -77,7 +69,6 @@ impl<'a> OwnOperand<'a> {
         Some(Self { references, across })
     }
 
-    /// The faces that carry a name of the operand.
     fn faces(&self) -> impl Iterator<Item = &'a cadmpeg_ir::ids::FaceId> + '_ {
         self.references
             .iter()
@@ -86,8 +77,6 @@ impl<'a> OwnOperand<'a> {
     }
 }
 
-/// The faces of `topology` that carry a name of the own face of the recipe of
-/// `operand`.
 pub(in crate::history) fn named_faces(
     operand: &DesignFaceOperand,
     topology: &AsmHistoricalTopology,
@@ -161,8 +150,6 @@ fn sole_leading(faces: &[NamedFace], admits: impl Fn(i64) -> bool) -> Option<i64
     leading.next().filter(|_| leading.next().is_none())
 }
 
-/// The names of `names` that the tag groups of each face of `faces`
-/// repeat in full.
 fn carried_names(
     faces: &BTreeSet<i64>,
     names: &[OwnName<'_>],
@@ -232,7 +219,6 @@ fn rank_named_faces(mut faces: Vec<NamedFace>) -> Option<(NamedFace, Vec<NamedFa
     (unique && !(best.nodes.is_empty() && best.names.is_empty())).then_some((best, faces))
 }
 
-/// By node, the faces that the prefix operand across its edge names.
 fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [BTreeSet<i64>]) -> Vec<&'a BTreeSet<i64>> {
     own.across
         .iter()
@@ -241,12 +227,6 @@ fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [BTreeSet<i64>]) -> Vec<&'a
 }
 
 impl FaceRecipeIndex {
-    /// The one face of `topology` that the first prefix operand of `operand`
-    /// names, where every node counts that operand as one of its two faces.
-    ///
-    /// Of several named faces, the one that outranks every other is selected.
-    /// A face that no node binds an edge of, and that repeats no stored name in
-    /// full, is not selected.
     pub(in crate::history) fn resolve_own_name(
         &self,
         operand: &DesignFaceOperand,
@@ -270,8 +250,6 @@ impl FaceRecipeIndex {
         Ok(sole_leading(&faces, admits))
     }
 
-    /// The face of [`Self::resolve_own_name`], or, where the operation deletes
-    /// the faces `deleted` and keeps it, the one of `deleted` that repeats the
     /// same stored names in full. Several such faces select none. Where no
     /// named face outranks every other, it is the one of `deleted` that no
     /// other outranks.
@@ -334,8 +312,6 @@ impl FaceRecipeIndex {
         Ok(faces)
     }
 
-    /// The faces of `named`, faces that carry a name of the own face of the
-    /// recipe of `operand`, that the most nodes bind an edge of.
     pub(in crate::history) fn closest_named_faces(
         &self,
         operand: &DesignFaceOperand,
@@ -362,8 +338,6 @@ impl FaceRecipeIndex {
         Ok(closest)
     }
 
-    /// The nodes whose other face, one of `neighbors`, shares an edge with
-    /// `face`.
     fn bound_nodes(
         &self,
         face: i64,

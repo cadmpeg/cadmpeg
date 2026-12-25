@@ -12,8 +12,6 @@ use crate::test_support::local_reference;
 use crate::xref_compose::operation_pose::{bind, bind_source_roots, project, RootComponent};
 use cadmpeg_ir::products::Occurrence;
 
-/// An operation table through its placement path, with `prefix` zero bytes
-/// before the path count.
 fn table_head(prefix: usize, path: &[u64]) -> Vec<u8> {
     let mut body = 3_u32.to_le_bytes().to_vec();
     body.extend(b"318");
@@ -100,7 +98,6 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
         transform: Some(pose.matrix.try_into().unwrap()),
     });
     assert!(reference_matches(&reference));
-    // The other versions read another grammar.
     for version in [0, 1, 2, 3, 5] {
         let mut table = OperationTables::default();
         register(&ctx, &mut table, stream, &body, Some(version)).unwrap();
@@ -110,7 +107,6 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
     for end in 0..body.len() {
         assert!(parse(&body[..end]).is_none(), "truncated at {end}");
     }
-    // The field marker is 2 and its count is 1.
     assert!(parse(&path_ordinal_frame(&[10], 2, &[1, 2])).is_none());
     assert!(parse(&path_ordinal_frame(&[10], 0, &[])).is_none());
     let mut marker = body.clone();
@@ -118,7 +114,6 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
     assert_eq!(marker[marker_at], 2);
     marker[marker_at] = 3;
     assert!(parse(&marker).is_none());
-    // The ordinal value does not select the grammar.
     assert_eq!(
         parse(&path_ordinal_frame(&[10], 1, &[7])).map(|pose| pose.path_ordinal),
         Some(Some(7))
@@ -128,13 +123,11 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
         parse(&path_ordinal_frame(&[10], 1, &[7])).map(|pose| pose.target_record_index),
         Some(10)
     );
-    // Three-reference version 4 paths parse cleanly.
     let three = path_ordinal_frame(&[12, 10, 11], 3, &[1, 2, 3]);
     let parsed_three = parse(&three).expect("three-ref path ordinal table");
     assert_eq!(parsed_three.target_record_index, 11);
     assert_eq!(parsed_three.path_record_indices, vec![12, 10, 11]);
     assert_eq!(parsed_three.path_ordinal, Some(1));
-    // Empty paths and null placements stay native.
     for refused in [
         path_ordinal_frame(&[], 0, &[]),
         path_ordinal_frame(&[0], 1, &[1]),
@@ -178,14 +171,12 @@ fn version_4_table_can_store_a_cross_segment_reference_after_its_ordinals() {
     for end in 0..body.len() {
         assert!(parse(&body[..end]).is_none(), "truncated at {end}");
     }
-    // The component reference stays local, and one such reference is read.
     let mut without = body.clone();
     without.drain(component_at + crossing.len()..component_at + crossing.len() + component.len());
     assert!(parse(&without).is_none());
     let mut twice = body;
     twice.splice(component_at..component_at, crossing.iter().copied());
     assert!(parse(&twice).is_none());
-    // A table without the path-ordinal field stores no such reference.
     let mut unmarked = frame(6, true);
     let component_at = 15 + 4 + 6 + 4 + 4 + local_reference(10).len();
     unmarked.splice(component_at..component_at, crossing);
@@ -233,7 +224,6 @@ fn a_table_without_entries_states_no_pose_and_no_loss() {
         assert!(table.poses.is_empty());
         assert_eq!(table.native, 0, "version {version}");
         assert!(parse(&body).is_none());
-        // A cursor that names an entry of an empty run stays native.
         let mut named = body.clone();
         let cursor_at = named.len() - 8;
         named[cursor_at..cursor_at + 4].copy_from_slice(&0_u32.to_le_bytes());
@@ -315,8 +305,6 @@ fn a_version_4_table_that_fits_neither_layout_stays_native() {
             assert!(native(&longer), "{extra} bytes too long");
         }
     }
-    // Bytes between the path and the component reference that are not the
-    // path-ordinal field.
     let component_at = 15 + 4 + 6 + 4 + 4 + local_reference(10).len();
     for inserted in [
         &[0][..],
@@ -877,10 +865,6 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
     let mut own_rows = IDENTITY_ROWS;
     own_rows[0][3] = 6.0;
     let below = Some(12);
-    // The owner chains of own paths, whether an own path names the placement
-    // alone, the owner that holds occurrence 10, the entity that its placement
-    // states, whether it stands at the pose of its own path, the path of the
-    // one table, and whether the table poses it.
     for (chains, alone, holder, stated, posed, path, applies) in [
         (&[][..], false, below, None, false, &[10][..], false),
         (&[13], false, below, None, false, &[10], false),
@@ -889,12 +873,10 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         (&[12], false, below, None, false, &[10], false),
         (&[], true, below, None, false, &[10], false),
         (&[], true, below, None, false, &[12, 10], true),
-        // At the document root. Entity 50 is the root component.
         (&[], true, None, Some(50), false, &[10], false),
         (&[12], false, None, Some(50), true, &[10], true),
         (&[12], false, None, Some(51), true, &[10], false),
         (&[12], false, None, None, true, &[10], false),
-        // No path is selected among these, and the placement matrix stays.
         (&[12], true, None, None, false, &[10], true),
         (&[12], true, None, None, true, &[10], true),
         (&[12, 13], false, None, Some(51), false, &[10], true),
@@ -978,7 +960,6 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         .unwrap();
         assert_eq!(bound.contains_key(&records[0].id), applies, "{case}");
         let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
-        // The path of the table omits the containing occurrence.
         let refused = if holder.is_some() && path == [10] {
             F3dLossCode::OperationPoseSuperseded.kind()
         } else {
@@ -1132,7 +1113,6 @@ fn direct_table_targets_follow_the_zero_run_of_each_version() {
         direct_table_targets([(4, four.as_slice())]),
         std::collections::HashSet::from([10])
     );
-    // Version 4 can omit the path-ordinal field, which no earlier version stores.
     assert_eq!(
         direct_table_targets([(4, six.as_slice())]),
         std::collections::HashSet::from([10])
@@ -1250,9 +1230,6 @@ fn version_0_to_3_multi_reference_paths_pose_occurrences_and_drop_removed_tails(
     assert!((ir.model.occurrences[0].transform.unwrap().rows()[0][3] + 15.0).abs() < 1e-9);
 }
 
-/// A containing chain, outermost first: the record index of each occurrence and its
-/// stored placement in millimetres. The operation table of the last one has the version
-/// `version` and `world` (centimetres) as its final matrix.
 fn project_chain(
     chain: &[(u64, [[f64; 4]; 3])],
     version: u32,
@@ -1261,7 +1238,6 @@ fn project_chain(
     project_table(chain, version, 2, [1, 0], world)
 }
 
-/// A table with `entries` equal entries, the last with `final_flags`.
 fn entry_frame(
     version: u32,
     path: &[u64],
@@ -1322,7 +1298,6 @@ fn project_table(
             *row = *stored;
             row[3] /= 10.0;
         }
-        // The record stores a proper transform; a mirrored placement has none.
         reference.transform = centimetres.try_into().ok();
         let mut occurrence = template.clone();
         occurrence.id = format!("f3d:model:occurrence#{at}").try_into().unwrap();
@@ -1382,7 +1357,6 @@ fn frame_assumed(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
         .count()
 }
 
-/// A quarter turn about Z, then a translation of (100, 0, 0) mm.
 const TURNED: [[f64; 4]; 3] = [
     [0.0, -1.0, 0.0, 100.0],
     [1.0, 0.0, 0.0, 0.0],
@@ -1393,7 +1367,6 @@ const fn shifted(x: f64, y: f64, z: f64) -> [[f64; 4]; 3] {
     [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]]
 }
 
-/// `TURNED` takes the point (0, 30, 0) to (70, 0, 0).
 const TURNED_30: [[f64; 4]; 4] = [
     [0.0, -1.0, 0.0, 7.0],
     [1.0, 0.0, 0.0, 0.0],
@@ -1417,7 +1390,6 @@ fn a_nested_occurrence_keeps_its_placement_when_the_outer_occurrence_moves() {
 
 #[test]
 fn a_three_reference_path_gives_a_pose_in_the_root_component_frame() {
-    // (0, 30, 0) + (0, 0, 7) under the quarter turn is (70, 0, 7).
     let mut world = TURNED_30;
     world[2][3] = 0.7;
     let (placed, losses) = project_chain(
@@ -1437,10 +1409,7 @@ fn a_three_reference_path_gives_a_pose_in_the_root_component_frame() {
 
 #[test]
 fn a_nested_pose_that_the_stored_placement_does_not_confirm_charges_an_unsettled_frame() {
-    // World (70, 0, 0) under the quarter turn stands at (0, 30, 0) in the outer
-    // occurrence, whose component stores (0, 5, 0).
     let moved = [(12, TURNED), (10, shifted(0.0, 5.0, 0.0))];
-    // The table repeats the stored placement of an occurrence whose outer one moved.
     let repeated = [
         (12, shifted(100.0, 0.0, 0.0)),
         (10, shifted(0.0, 30.0, 0.0)),
@@ -1455,8 +1424,6 @@ fn a_nested_pose_that_the_stored_placement_does_not_confirm_charges_an_unsettled
         assert_rows(placed[1], shifted(-100.0, 30.0, 0.0));
         assert_eq!(frame_assumed(&losses), charged, "version {version}");
     }
-    // Both frames are the same while the outer occurrence stands at identity, and a
-    // one-reference path names no containing occurrence.
     for chain in [
         &[(12, shifted(0.0, 0.0, 0.0)), (10, shifted(0.0, 5.0, 0.0))][..],
         &[(10, shifted(0.0, 5.0, 0.0))],
@@ -1492,8 +1459,6 @@ fn an_unsettled_table_form_keeps_its_losses() {
         (4, 4, 1, [1, 0], false, true),
         (4, 2, 2, [0, 0], false, true),
     ] {
-        // The stored placement (0, 5, 0) of the last occurrence differs from the one
-        // that the pose gives.
         let mut chain = vec![(12, TURNED)];
         chain.extend(
             (13..)
@@ -1538,8 +1503,6 @@ fn a_version_4_table_without_a_cross_segment_reference_has_no_settled_form() {
 
 #[test]
 fn a_mirrored_outer_occurrence_gives_its_mirrored_inner_placement() {
-    // The outer placement takes x to 100 - x and the inner one takes x to -x, so the
-    // inner occurrence stands unmirrored at (100, 30, 0).
     let mirror = |x: f64, y: f64| {
         [
             [-1.0, 0.0, 0.0, x],
@@ -1575,7 +1538,6 @@ fn a_partial_path_under_a_component_placed_twice_keeps_the_stored_pose() {
             .carrier_record_index = record;
         references.push(reference);
     }
-    // Two instances of 11 > 10, one below 12 and one below 13.
     ir.model.occurrences = [
         (0, 0.0),
         (0, 0.0),

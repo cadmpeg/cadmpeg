@@ -20,8 +20,6 @@ use crate::design::selection::{Anchor, PickContext, Picked};
 use crate::hash::finite_json::{admission::CanonicalAdmission, write_serde_json, Structs};
 use crate::process::state::ProcessStateOf;
 
-/// Where in a record a value sits: its field names, map keys, and indices,
-/// as a JSON pointer.
 pub(super) type At = String;
 
 /// A `Choice` (part 7).
@@ -31,27 +29,17 @@ pub(super) struct ChoiceSite {
     pub(super) parameters: Vec<String>,
 }
 
-/// The values one record holds that the process rules check.
 #[derive(Default)]
 pub(super) struct Found {
     pub(super) choices: Vec<ChoiceSite>,
-    /// Every `ParamRef`: a process dimension's binding and an expression's
-    /// reference.
     pub(super) references: Vec<(At, ParamRef)>,
-    /// The `workpiece` of every `WorkpieceSelection`,
-    /// `ProcessConstruction`, and `ProfileGeometry`.
     pub(super) workpieces: Vec<(At, Option<u64>)>,
-    /// Every `WorkpieceSelection` with no `workpiece`.
     pub(super) unplaced: Vec<At>,
-    /// The anchor of every selection.
     pub(super) anchors: Vec<(At, Anchor)>,
-    /// The context of every pick.
     pub(super) contexts: Vec<(At, PickContext)>,
-    /// Every pick.
     pub(super) picks: Vec<(At, Picked)>,
 }
 
-/// Match strict JSON pointer ancestors, nearest first. Escaped keys contain no slash.
 pub(super) fn enclosing<'a, T>(rows: &'a [(At, T)]) -> impl Fn(&str) -> Option<&'a T> {
     let by_path = rows
         .iter()
@@ -64,7 +52,6 @@ pub(super) fn enclosing<'a, T>(rows: &'a [(At, T)]) -> impl Fn(&str) -> Option<&
 }
 
 impl Found {
-    /// Each pick that a selection holds, with that selection's anchor.
     pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&str, &Anchor, &Picked)> {
         let anchors = enclosing(&self.anchors);
         self.picks.iter().filter_map(move |(at, pick)| {
@@ -73,24 +60,18 @@ impl Found {
         })
     }
 
-    /// Whether the record holds a selection or a construction that picks.
     pub(super) fn holds_selection(&self) -> bool {
         !self.anchors.is_empty() || !self.workpieces.is_empty()
     }
 }
 
-/// One process record and what it holds.
 pub(super) struct Walked<'a> {
-    /// The record's arena.
     pub(super) arena: &'static str,
     pub(super) id: &'a str,
-    /// The record its selections and paths resolve from: the record itself,
-    /// a toolpath's or a state's operation or setup, or a parameter's owner.
     pub(super) owner: OwnerKey<'a>,
     pub(super) found: Found,
 }
 
-/// Walks every process record.
 pub(super) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> {
     let process = &records.ir.process;
     let mut walked = Vec::new();
@@ -154,12 +135,9 @@ pub(super) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> 
     walked
 }
 
-/// Walks `record` and returns what it holds.
 pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Found {
     let reader = RefCell::new(Reader::default());
     let structs: &dyn Structs = &reader;
-    // The reader has no failing path; a type whose own `Serialize` fails is
-    // reported by the document's serialization.
     match write_serde_json(
         CanonicalAdmission::unlimited(),
         Some(structs),
@@ -171,7 +149,6 @@ pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Found {
     reader.into_inner().found
 }
 
-/// What a struct of a recognised name captures from its JSON members.
 enum Capture {
     Choice,
     ParamRef,
@@ -253,7 +230,6 @@ impl Capture {
     }
 }
 
-/// A capturing struct whose JSON text is being written.
 struct Open {
     capture: Capture,
     at: At,
@@ -261,14 +237,11 @@ struct Open {
     start: usize,
 }
 
-/// An open JSON container and the member being written in it.
 enum Container {
     Array { index: usize },
     Object { key: Vec<u8>, expects_key: bool },
 }
 
-/// Reads one record's JSON text as it is written, with the structs that
-/// write it.
 #[derive(Default)]
 struct Reader {
     containers: Vec<Container>,
@@ -338,7 +311,6 @@ impl Reader {
         self.containers.push(container);
     }
 
-    /// The JSON pointer of the value about to be written.
     fn at(&self) -> At {
         let mut at = String::new();
         for container in &self.containers {
@@ -380,7 +352,6 @@ impl Reader {
     }
 }
 
-/// The text of an object key, from the bytes between its quotes.
 fn key_text(raw: &[u8]) -> String {
     if !raw.contains(&b'\\') {
         return String::from_utf8_lossy(raw).into_owned();
@@ -402,7 +373,6 @@ impl Structs for RefCell<Reader> {
     }
 }
 
-/// Feeds the written JSON text to a [`Reader`].
 struct Sink<'a>(&'a RefCell<Reader>);
 
 impl std::io::Write for Sink<'_> {

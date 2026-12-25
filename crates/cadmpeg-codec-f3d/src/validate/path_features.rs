@@ -25,19 +25,11 @@ pub(super) fn is_path_seed_group(
         && group.frame.trailing_records().len() == 1
 }
 
-/// Validate the operand-group roles of path-feature scopes. The groups are
-/// design-intent records, so a document without them has nothing to check.
-/// An unclosed group stands for at most one group of unknown role and
-/// satisfies a list entry or target that names it. A scope with unclosed
-/// groups passes when its closed groups fit its construction and the distinct
-/// unclosed groups that no entry or target names cover the missing groups.
 pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<Finding>) {
     if !ctx.holds_design_intent() {
         return;
     }
     let native = ctx.native;
-    // A Pipe construction's complete group relation is admitted with the
-    // native records; Intersect has no assigned role sequence.
     for scope in native.design_parameter_scopes.iter().filter(|scope| {
         scope.has_path_construction()
             && scope.kind() != records::feature::scope::DesignFeatureKind::Pipe
@@ -268,14 +260,8 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
     }
 }
 
-/// The path-group counts of a Sweep with one profile group and no closed
-/// guide-surface group.
 const SWEEP_GUIDELESS_PATH_COUNTS: [usize; 2] = [1, 2];
 
-/// Whether closed groups, given as `(closed, expected)` counts per role, can
-/// complete to `expected_total` groups with `unclosed` free members that each
-/// stand for at most one group: no role exceeds its expected count, every
-/// closed group has a counted role, and the free members cover the shortfall.
 fn roles_fit_with_unclosed(
     counts: &[(usize, usize)],
     closed_total: usize,
@@ -288,9 +274,6 @@ fn roles_fit_with_unclosed(
         && closed_total + unclosed >= expected_total
 }
 
-/// The fewest bytes from a Loft result operation to its rail-list trailer:
-/// the operation to the scope body, the body head, two null references, and
-/// the rail count.
 const LOFT_TRAILER_MIN_DISTANCE: usize = {
     use crate::layout::{
         compact_loft_operation_prefix as compact, standard_loft_operation_prefix as standard,
@@ -305,9 +288,6 @@ const LOFT_TRAILER_MIN_DISTANCE: usize = {
     body + crate::layout::loft_scope_body_head::LEN + 2 + 4
 };
 
-/// Whether the closed and solid flags of a Loft construction are both absent,
-/// or both present as adjacent bytes of the scope body after the body head
-/// of a listed standard or compact Loft.
 fn loft_flags_hold(
     scope: &records::feature::scope::DesignParameterScope,
     construction: &records::feature::path_features::DesignLoftConstruction,
@@ -328,8 +308,6 @@ fn loft_flags_hold(
     }
 }
 
-/// Whether the tangent-edge merge flag of a Loft construction is absent, or the
-/// last of the four flag bytes before the result operation.
 fn loft_merge_flag_holds(
     scope: &records::feature::scope::DesignParameterScope,
     construction: &records::feature::path_features::DesignLoftConstruction,
@@ -340,9 +318,6 @@ fn loft_merge_flag_holds(
     })
 }
 
-/// Whether the condition words of the Loft ends lie between the result
-/// operation and the reference table, the last section's before the first
-/// section's, and the scope lists their owners.
 fn loft_conditions_hold(
     scope: &records::feature::scope::DesignParameterScope,
     construction: &records::feature::path_features::DesignLoftConstruction,
@@ -367,8 +342,6 @@ fn loft_conditions_hold(
         })
 }
 
-/// Whether the solid flag of a Sweep construction is absent, or a byte of the
-/// body of a compact or standard scope.
 fn sweep_flag_holds(
     scope: &records::feature::scope::DesignParameterScope,
     operation_offset: u64,
@@ -384,9 +357,6 @@ fn sweep_flag_holds(
     })
 }
 
-/// Whether one body form of a Sweep scope with `lanes` scalar lanes stores both
-/// the solid flag and the orientation of the construction at their offsets, and
-/// a profile scaling belongs to a six-lane Sweep with a guide rail.
 fn sweep_controls_hold(
     operation_offset: u64,
     lanes: usize,

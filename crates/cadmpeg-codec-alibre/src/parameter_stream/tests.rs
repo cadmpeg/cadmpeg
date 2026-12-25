@@ -12,8 +12,6 @@ use crate::loss::AlibreLossCode;
 use crate::part21::Value;
 use crate::AlibreCodec;
 
-/// Calls `check` with the parameter stream of each part under `corpus/alibre`
-/// and the parameters its decode states.
 fn each_part(
     only: Option<&str>,
     mut check: impl FnMut(&str, &[u8], &[DesignParameter], bool),
@@ -70,8 +68,6 @@ fn each_entry_of_each_corpus_part_is_a_decoded_parameter() {
     assert_eq!((parts, entries), (28, 63));
 }
 
-/// The box holds one length, `D1`, of 1 cm. A stream that states another
-/// value, unit, name, or layout is not carried.
 #[test]
 fn a_stream_that_differs_from_the_model_is_not_carried() {
     let parts = each_part(Some("box.AD_PRT"), |_, stream, parameters, _| {
@@ -79,8 +75,6 @@ fn a_stream_that_differs_from_the_model_is_not_carried() {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].name, "D1");
         assert_eq!(parsed[0].value, Stored::Length(10.0));
-        // Offsets: the count, the entry `00 02 "D1" <unit>`, the number of
-        // value sets, a zero word, and the value.
         for (offset, byte) in [(6, b'X'), (8, 3), (12, 2), (16, 1), (27, 0x40)] {
             let mut changed = stream.to_vec();
             changed[offset] = byte;
@@ -97,8 +91,6 @@ fn a_stream_that_differs_from_the_model_is_not_carried() {
             parameters
         ));
         assert!(!is_carried(View::over_retained(stream), &[]));
-        // A stored value that is infinite, or finite but infinite once
-        // converted to millimetres, is not the model's value.
         assert_eq!(stream[20..28], 1.0f64.to_le_bytes());
         for stored in [f64::INFINITY, f64::NEG_INFINITY, 1e308] {
             let mut changed = stream.to_vec();
@@ -112,8 +104,6 @@ fn a_stream_that_differs_from_the_model_is_not_carried() {
     assert_eq!(parts, 1);
 }
 
-/// The entries of `smp_box`, which holds a length, an integer, and a unitless
-/// real, and of `varfillet_revolve`, which holds an angle, in stream order.
 #[test]
 fn the_entries_keep_the_stream_order_and_the_type_of_each_unit_code() {
     let length = |name, value| Entry {
@@ -159,7 +149,6 @@ fn the_entries_keep_the_stream_order_and_the_type_of_each_unit_code() {
     assert_eq!(parts, 1);
 }
 
-/// `P10a` and `P10b` hold no parameter: a count of 0 and the two integers.
 #[test]
 fn a_part_without_parameters_holds_the_two_integers_alone() {
     for file in ["P10a.AD_PRT", "P10b.AD_PRT"] {
@@ -176,8 +165,6 @@ fn a_part_without_parameters_holds_the_two_integers_alone() {
     }
 }
 
-/// The unit code of an entry is attribute 5 of the parameter record with the
-/// same name.
 #[test]
 fn a_unit_code_is_the_one_of_the_parameter_record() {
     let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/alibre");

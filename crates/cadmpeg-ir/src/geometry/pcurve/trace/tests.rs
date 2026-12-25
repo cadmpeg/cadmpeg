@@ -53,9 +53,6 @@ fn a_hermite_span_reproduces_a_cubic() {
     }
 }
 
-/// A node between two Hermite spans keeps a double knot and drops its own
-/// point, which the neighbouring control points imply; a node beside a
-/// straight span keeps a triple knot and its point.
 #[test]
 fn spline_knots_keep_tangent_continuity_only_between_hermite_spans() {
     let nodes = [
@@ -106,8 +103,6 @@ const LIMITS: TraceLimits = TraceLimits {
     nodes: 1000,
 };
 
-/// The trace of `v = f(u)` over `[0, 1]`, whose curve lies `off` above its
-/// surface.
 fn graph(f: fn(f64) -> f64, slopes: [f64; 2], off: f64, limits: TraceLimits) -> Trace {
     let ends = [
         node(0.0, [0.0, f(0.0)], Some([1.0, slopes[0]])),
@@ -129,7 +124,6 @@ fn graph(f: fn(f64) -> f64, slopes: [f64; 2], off: f64, limits: TraceLimits) -> 
     .unwrap()
 }
 
-/// The error of the first span is odd about its middle, where it vanishes.
 #[test]
 fn an_error_that_vanishes_at_the_middle_divides_a_span() {
     let odd = |t: f64| (t - 0.5).powi(5);

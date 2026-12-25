@@ -218,8 +218,6 @@ fn only_retained_native_edge_treatments_receive_the_empty_item_loss() {
     assert_eq!(losses.len(), 1);
 }
 
-/// A fillet that projects as an operation, with a second edge set whose items
-/// store `second` index-reference lists.
 fn projected_two_set_fillet(
     ctx: &DecodeContext<'_>,
     first: &[&[u32]],
@@ -298,7 +296,6 @@ fn a_projected_fillet_with_only_listed_edge_sets_reports_no_omission_note() {
     assert_eq!(omission_notes(&inventory, feature), 0);
 }
 
-/// Replaces the selection of the first fillet group with a resolved one.
 fn resolve_first_group(feature: &mut FeatureRead) {
     let Some(Operation::Fillet { sets }) = &mut feature.operation else {
         panic!("fillet")

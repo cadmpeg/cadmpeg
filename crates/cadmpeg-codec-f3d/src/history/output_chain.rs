@@ -12,8 +12,6 @@ pub(super) struct OutputChain {
     transient: BTreeSet<i64>,
 }
 
-/// Body slots whose first change in the interval is an insertion and whose
-/// last change is a deletion.
 fn transient_bodies<'a>(
     oldest_first: impl Iterator<Item = &'a AsmHistoricalEntityDelta>,
 ) -> BTreeSet<i64> {

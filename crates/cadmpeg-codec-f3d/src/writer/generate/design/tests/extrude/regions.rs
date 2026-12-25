@@ -29,15 +29,12 @@ fn circle(center: (f64, f64), radius: f64) -> PlanarCurve {
     }
 }
 
-/// [`square`] and a circle apart from it.
 fn two_regions() -> Source {
     let mut sketch = square();
     sketch.entity("apart", circle((3.0 * SIDE, 0.0), SIDE / 2.0), &[]);
     sketch
 }
 
-/// [`square`] and a line across its middle, from the middle of `l1` to the
-/// middle of `l3`.
 fn divided() -> Source {
     let mut sketch = square();
     sketch.entity(
@@ -87,7 +84,6 @@ fn picks(targets: Vec<PickTarget>) -> Picks<cadmpeg_ir::design::selection::Order
     )
 }
 
-/// Lets each extrude of `ir` pick `targets`.
 fn select(ir: &mut CadIr, targets: &[PickTarget]) {
     for feature in &mut ir.design.features {
         if let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation {
@@ -102,8 +98,6 @@ fn selecting(sketch: Source, targets: &[PickTarget]) -> CadIr {
     ir
 }
 
-/// The number of curves of the loops of the profile of each decoded
-/// extrude: exterior, then holes.
 fn decoded_loops(decoded: &CadIr) -> Vec<Vec<Vec<usize>>> {
     decoded
         .design
@@ -134,8 +128,6 @@ fn decoded_loops(decoded: &CadIr) -> Vec<Vec<Vec<usize>>> {
         .collect()
 }
 
-/// Asserts that the design writes the extrude with the square as its
-/// profile.
 fn writes_the_square(ir: &CadIr) {
     let (report, decoded) = write(ir);
     assert_eq!(
@@ -147,7 +139,6 @@ fn writes_the_square(ir: &CadIr) {
     assert_eq!(decoded_loops(&decoded), [vec![vec![4]]]);
 }
 
-/// Asserts that the design charges the extrude with `reason`.
 fn charges(ir: &CadIr, reason: &str) {
     let (report, decoded) = write(ir);
     assert!(!kinds(&decoded).contains(&"extrude"));
@@ -250,8 +241,6 @@ fn a_region_that_other_curves_divide_is_charged() {
 
 #[test]
 fn a_picked_loop_is_no_hole_of_the_region_it_stands_in() {
-    // A circle in the square is a hole of the sketch's region and the whole
-    // of a picked region.
     let mut sketch = square();
     sketch.entity("inner", circle((SIDE / 2.0, SIDE / 2.0), 1.0), &[]);
     charges(
@@ -300,7 +289,6 @@ fn line(start: (f64, f64), end: (f64, f64)) -> PlanarCurve {
     }
 }
 
-/// A parabola about `center` that `regions` does not read.
 fn parabola(center: (f64, f64)) -> PlanarCurve {
     PlanarCurve::Parabola {
         vertex: point2(center.0, center.1),
@@ -310,7 +298,6 @@ fn parabola(center: (f64, f64)) -> PlanarCurve {
     }
 }
 
-/// An ellipse about `center` within a tenth of the square's side.
 fn ellipse(center: (f64, f64)) -> PlanarCurve {
     PlanarCurve::Ellipse {
         center: point2(center.0, center.1),
@@ -324,7 +311,6 @@ fn ellipse(center: (f64, f64)) -> PlanarCurve {
 fn a_picked_region_is_written_whatever_curve_its_sketch_does_not_write() {
     const UNREAD: &str = "the sketch holds a curve whose crossings are not read";
     let whole = [PickTarget::Sketch(sketch_id("profile"))];
-    // An unread curve beside the square and inside it.
     for center in [(3.0 * SIDE, 0.0), (SIDE / 2.0, SIDE / 2.0)] {
         let drawn = || {
             let mut sketch = square();
@@ -335,8 +321,6 @@ fn a_picked_region_is_written_whatever_curve_its_sketch_does_not_write() {
         writes_the_square(&selecting(drawn(), &entities(&LINES)));
         charges(&selecting(drawn(), &whole), UNREAD);
     }
-    // An ellipse is not written by F3D, so a picked region beside it writes the
-    // square while one inside it is divided, as for a circle.
     let beside = || {
         let mut sketch = square();
         sketch.entity("ellipse", ellipse((3.0 * SIDE, 0.0)), &[]);
@@ -400,14 +384,12 @@ fn an_open_curve_inside_the_region_is_named_as_no_entry_of_its_loops() {
         ]
     };
     for target in targets() {
-        // Clear of the boundary, and from a corner of it.
         assert!(noted(
             (0.2 * SIDE, 0.5 * SIDE),
             (0.8 * SIDE, 0.5 * SIDE),
             target.clone()
         ));
         assert!(noted((0.0, 0.0), (0.5 * SIDE, 0.5 * SIDE), target.clone()));
-        // Outside the region.
         assert!(!noted((2.0 * SIDE, 0.0), (3.0 * SIDE, 0.0), target));
     }
 }

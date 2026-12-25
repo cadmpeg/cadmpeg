@@ -38,8 +38,6 @@ fn group(members: &[u32]) -> DesignConstructionOperandGroup {
     json::from_value(wire).unwrap()
 }
 
-/// The member `record` of [`group`], whose recipe has the names of face 100
-/// and an earlier boundary of it.
 fn member(record: u32, ordinal: u32) -> DesignFaceOperand {
     let recipe = changed_boundary_operand();
     let mut member = bounded_face_member(100, record, ordinal);
@@ -51,7 +49,6 @@ fn member(record: u32, ordinal: u32) -> DesignFaceOperand {
     member
 }
 
-/// An operation between two topologies.
 struct Case {
     preceding: AsmHistoricalTopology,
     current: AsmHistoricalTopology,
@@ -64,7 +61,6 @@ struct Case {
 }
 
 impl Case {
-    /// The Join from the profile plane that deletes each face of `preceding`.
     fn of(preceding: AsmHistoricalTopology) -> Self {
         Self {
             preceding,
@@ -76,7 +72,6 @@ impl Case {
         }
     }
 
-    /// The operation that deletes `deleted` of the faces of `preceding`.
     fn deleting(preceding: AsmHistoricalTopology, deleted: &[i64]) -> Self {
         let mut current = preceding.clone();
         current.faces.retain(|face| !deleted.contains(face));
@@ -87,7 +82,6 @@ impl Case {
     }
 }
 
-/// The states 1 and 2 before and after the operation of `case`.
 fn history(case: Case) -> AsmHistory {
     let state = |state_id: i64, topology, next_ref| {
         let state = AsmDeltaState {
@@ -120,7 +114,6 @@ fn history(case: Case) -> AsmHistory {
     )
 }
 
-/// `topology` with each face of `faces` on the plane at its height.
 fn on_planes(mut topology: AsmHistoricalTopology, faces: &[(i64, f64)]) -> AsmHistoricalTopology {
     for &(face, height) in faces {
         let surface = face + 800;
@@ -137,7 +130,6 @@ fn on_planes(mut topology: AsmHistoricalTopology, faces: &[(i64, f64)]) -> AsmHi
     topology
 }
 
-/// The tetrahedron with face 100 on a plane.
 fn planar() -> AsmHistoricalTopology {
     on_planes(tetrahedron_topology(), &[(100, 0.0)])
 }
@@ -150,8 +142,6 @@ struct Bound {
     losses: Vec<LossNote>,
 }
 
-/// The profile of an Extrude of the group of `operands` with the operation of
-/// `case`, beside a note that keeps the group native and one of another group.
 fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
     let records = operands
         .iter()
@@ -293,7 +283,6 @@ fn a_face_that_two_members_name_or_that_has_no_plane_is_not_selected() {
 
 #[test]
 fn of_the_pieces_of_a_split_face_the_one_that_a_join_or_a_cut_deletes_is_selected() {
-    // Faces 100, 101 and 103 repeat the stored name; face 100 binds more nodes.
     let pieces = [100, 101, 103];
     let mut topology = on_planes(tetrahedron_topology(), &pieces.map(|face| (face, 0.0)));
     topology.persistent_subentity_tags = pieces

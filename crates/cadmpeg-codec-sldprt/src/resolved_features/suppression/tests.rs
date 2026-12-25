@@ -12,8 +12,6 @@ enum Form {
     Short,
 }
 
-/// A named object `id` with the header `form` and a block whose input list
-/// is `inputs` (count and bytes) and whose suppression field is `flag`.
 fn object(form: Form, id: u32, inputs: (u16, &[u8]), flag: u16) -> Vec<u8> {
     let mut bytes = vec![0x04, 0x80, 0xff, 0xfe, 0xff, 2];
     for unit in "F1".encode_utf16() {
@@ -39,7 +37,6 @@ fn object(form: Form, id: u32, inputs: (u16, &[u8]), flag: u16) -> Vec<u8> {
     bytes
 }
 
-/// A lane of `objects`, each a named object with its identifier.
 fn lane(objects: &[(u32, Vec<u8>)]) -> FeatureInputLane {
     let mut payload = vec![7; 10];
     let mut names = Vec::new();
@@ -135,11 +132,8 @@ fn a_later_read_flag_replaces_an_unread_one() {
     assert_eq!(flags(&lane, None).get(&9), Some(&Flag::Suppressed));
 }
 
-/// The bytes from a block's flag field to the end of `object`'s bytes.
 const FLAG_TO_END: usize = 55;
 
-/// A lane of one object `9` whose input `0x8005` is written in place, with
-/// the flag `flag`, and the offset of its flag field.
 fn in_place(flag: u16) -> (FeatureInputLane, usize) {
     let bytes = object(Form::String, 9, (1, &[0x05, 0x80, 0x00, 0x00]), flag);
     let lane = lane(&[(9, bytes)]);

@@ -10,7 +10,6 @@ const NOT_APART: &str =
 const MIDDLE: &str = "the third point lies over the middle of the feet";
 const NOT_MIDDLE: &str = "the third point does not lie over the middle of the feet";
 
-/// The points of the depth `D1` of `box`: 10 mm along x.
 const BOX: [[f64; 2]; 3] = [[0.0, 10.0], [10.0, 10.0], [5.0, 20.0]];
 
 #[test]
@@ -48,8 +47,6 @@ fn what_is_not_read_is_not_compared() {
     assert!(describe(&BOX, Some([1.0, 0.0]), None).starts_with("the parameter is no length"));
 }
 
-/// The deviations of a dimension of 10 mm whose measurement states `value`
-/// centimetres and whose tolerance record holds `tolerance`.
 fn deviations(value: &str, tolerance: &str, length: Option<f64>) -> Vec<String> {
     let text = format!(
         "DATA;#1=LINEARDIMENSION($,$,$,#2);\
@@ -76,7 +73,6 @@ const NO_TOLERANCE: &str = "0.,0.,0,'','','','',0";
 fn a_measurement_that_repeats_the_parameter_states_nothing_further() {
     let none: [String; 0] = [];
     assert_eq!(deviations("1.", NO_TOLERANCE, Some(10.0)), none);
-    // A value is not compared with a parameter that is no length.
     assert_eq!(deviations("2.", NO_TOLERANCE, None), none);
 }
 

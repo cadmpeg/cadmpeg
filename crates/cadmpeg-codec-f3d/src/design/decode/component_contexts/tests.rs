@@ -17,7 +17,6 @@ fn reference(out: &mut Vec<u8>, target: u64, inline_type: Option<&str>) {
     out.extend_from_slice(&[0, 0]);
 }
 
-/// A definition record with one context for each entry of `anchors`.
 fn definition(anchors: &[(u64, Option<&str>)]) -> Vec<u8> {
     let mut record = vec![0; 21];
     for &(target, inline_type) in anchors {

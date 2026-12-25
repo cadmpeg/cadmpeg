@@ -28,8 +28,6 @@ fn line(origin: Point3) -> CurveGeometry {
     )))
 }
 
-/// Add an uncached constant-radius blend of `radius` on `supports` along
-/// the spine `spine`, and return its surface.
 fn add_blend(
     brep: &mut ProjectedBrep,
     name: &str,
@@ -80,8 +78,6 @@ fn add_blend(
     surface
 }
 
-/// The floor `z = 0`, the wall `y = 0`, a unit blend between them along x,
-/// and the support pair of the wall and that blend.
 fn wall_and_corner_pair() -> (ProjectedBrep, [SurfaceId; 2], SurfaceId) {
     let floor = plane("floor", Vector3::new(0.0, 0.0, 1.0));
     let wall = plane("wall", Vector3::new(0.0, 1.0, 0.0));

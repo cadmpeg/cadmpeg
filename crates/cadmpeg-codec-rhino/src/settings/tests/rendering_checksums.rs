@@ -149,7 +149,6 @@ fn complete_object_rendering_reports_nested_crc_without_losing_geometry_or_sourc
         ] {
             let rendering = rendering(archive, true, corrupt);
             let attributes_body = tagged_attributes(&[(5, rendering.clone())], 0);
-            // Packed version, UUID, layer index and rendering item tag precede the child.
             let rendering_start = 1 + 16 + 4 + 1;
             let attributes = crc_chunk_excluding(
                 archive,

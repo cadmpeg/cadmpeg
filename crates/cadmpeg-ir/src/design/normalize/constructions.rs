@@ -31,7 +31,6 @@ use crate::geometry::{CurveGeometry, InlineCurve, SolvedCurveGeometry};
 use crate::process::state::ProcessState;
 use crate::topology::EdgeCarrier;
 
-/// Construction lookup facts queried during the normalizing walk.
 pub(super) trait ConstructionFacts {
     /// Whether a pick is known to pick a plane.
     fn picks_plane(&self, pick: &Picked) -> bool;
@@ -40,8 +39,6 @@ pub(super) trait ConstructionFacts {
     fn picks_straight_or_circular(&self, pick: &Picked) -> bool;
 }
 
-/// Lazily built index of curve carriers and edge carriers across the current
-/// geometry and stored evaluation/process deltas.
 struct CarrierIndex<'a> {
     curves: HashMap<&'a str, bool>,
     edges: HashMap<&'a str, Vec<Option<&'a str>>>,
@@ -88,8 +85,6 @@ impl<'a> CarrierIndex<'a> {
     }
 }
 
-/// What the construction rules read of the records a pick names, gathered
-/// before the walk changes any record.
 pub(super) struct Facts<'a> {
     /// The datum features whose element is a plane.
     planar_datums: HashSet<String>,
@@ -157,7 +152,6 @@ impl<'a> Facts<'a> {
 }
 
 impl ConstructionFacts for Facts<'_> {
-    /// Whether a pick is known to pick a plane.
     fn picks_plane(&self, pick: &Picked) -> bool {
         match &pick.target {
             PickTarget::Datum {
@@ -177,10 +171,6 @@ impl ConstructionFacts for Facts<'_> {
         }
     }
 
-    /// Whether the document states the one curve a pick picks as a line
-    /// segment, a circle, or a circular arc: a sketch entity's curve, or the
-    /// curves its witness and its resolved entities state, at least one of
-    /// them and each a line or a circle.
     fn picks_straight_or_circular(&self, pick: &Picked) -> bool {
         match &pick.target {
             PickTarget::SketchEntity(entity) => {
@@ -258,7 +248,6 @@ const fn spatial_straight_or_circular(curve: &SpatialCurve) -> bool {
     )
 }
 
-/// Puts one construction's inputs and steps into their one spelling.
 pub(super) fn normalize<K: ConstructionKind>(
     construction: &mut Construction<K>,
     facts: &dyn ConstructionFacts,
@@ -271,7 +260,6 @@ pub(super) fn normalize<K: ConstructionKind>(
     }
 }
 
-/// States a `ParameterRatio` value as the `Ratio` it agrees with.
 fn arc_length_ratio(input: &mut ConstructionInput, facts: &dyn ConstructionFacts) {
     let at_parameter = input
         .role
@@ -297,8 +285,6 @@ fn arc_length_ratio(input: &mut ConstructionInput, facts: &dyn ConstructionFacts
     }
 }
 
-/// Moves a leading translation along Z into the one `Coincident` input of
-/// the whole on a planar reference, which becomes an `Offset` input.
 fn leading_offset<K: ConstructionKind>(
     construction: &mut Construction<K>,
     facts: &dyn ConstructionFacts,

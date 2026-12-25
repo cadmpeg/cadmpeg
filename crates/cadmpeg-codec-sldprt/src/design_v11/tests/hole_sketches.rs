@@ -9,7 +9,6 @@ use super::hole_start::{hole_case_setup, hole_name_record, project_hole_position
 use super::timeline_feature;
 use crate::test_support::hops::EdgeLane;
 
-/// The bore of `hole`.
 fn bore(hole: &Hole) -> &Bore {
     let HoleShape::Bore(bore) = &hole.shape else {
         panic!("expected bore")
@@ -17,10 +16,6 @@ fn bore(hole: &Hole) -> &Bore {
     bore
 }
 
-/// The first pick of the positions of `Hole1`, and whether its bore states a
-/// diameter, in a part whose history is `keywords`, whose features are
-/// `features` in history order, and whose position reference names the sketch
-/// `named`.
 fn positioned_hole(keywords: &str, features: &[&str], named: &str) -> (Option<PickTarget>, bool) {
     let classes: Vec<(&str, &str, u32)> = (10..)
         .zip(features)

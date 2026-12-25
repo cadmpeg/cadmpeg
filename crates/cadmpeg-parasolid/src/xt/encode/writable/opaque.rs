@@ -62,9 +62,6 @@ pub struct OpaqueOmission {
     pub omitted_pcurve_uses: usize,
 }
 
-/// The surfaces and curves that rest on an opaque carrier: the opaque
-/// carriers, and each cacheless procedural carrier where no record states the
-/// construction or a carrier that it names.
 struct OpaqueCarriers<'a> {
     surfaces: BTreeSet<&'a SurfaceId>,
     curves: BTreeSet<&'a CurveId>,
@@ -109,7 +106,6 @@ impl<'a> OpaqueCarriers<'a> {
             .collect();
         let mut surface_constructions = BTreeSet::new();
         let mut curve_constructions = BTreeSet::new();
-        // Every carrier with no record, also one that is not opaque.
         let mut unstated: BTreeSet<CarrierId<'_>> = model
             .surfaces
             .iter()
@@ -182,10 +178,6 @@ impl<'a> OpaqueCarriers<'a> {
     }
 }
 
-/// `ir` with each curve whose construction names a surface of `surfaces`
-/// stated as its solved cache, and without the constructions that name a
-/// carrier of `surfaces` or `curves` and that no carrier references. Return
-/// the curves stated as their caches.
 fn detached_constructions(
     ir: &mut CadIr,
     surfaces: &BTreeSet<SurfaceId>,
@@ -275,8 +267,6 @@ fn detached_constructions(
     reduced
 }
 
-/// The support surfaces that a surface-curve or intersection construction
-/// names.
 pub(super) fn curve_supports(definition: &ProceduralCurveDefinition) -> Vec<&SurfaceId> {
     let context = match definition {
         ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
@@ -290,23 +280,13 @@ pub(super) fn curve_supports(definition: &ProceduralCurveDefinition) -> Vec<&Sur
         .collect()
 }
 
-/// A model with the topology over opaque carriers omitted or restated.
 pub(super) struct OpaqueRewrite<'a> {
-    /// The rewritten model.
     pub(super) ir: Cow<'a, CadIr>,
-    /// The omitted and restated topology.
     pub(super) omission: OpaqueOmission,
-    /// The cacheless procedural carriers that no record states.
     pub(super) derived: Vec<OmittedCarrier>,
-    /// The procedural curves on an opaque support stated as their caches.
     pub(super) reduced: Vec<ReducedProcedural>,
 }
 
-/// `ir` without the faces whose surface rests on an opaque carrier, with no
-/// curve on the edges whose curve rests on one, and without the cacheless
-/// procedural carriers that rest on one; the omitted and restated topology,
-/// and those procedural carriers. The opaque carriers stay for the
-/// unreferenced-carrier pass.
 pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
     let (faces, edges, surfaces, curves, surface_constructions, curve_constructions, derived) = {
         let opaque = OpaqueCarriers::new(&ir);
@@ -451,13 +431,6 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
     }
 }
 
-/// Take the faces on `surfaces` out of `ir` with their loops and coedges, the
-/// edges, vertices, and parameter-space curves of those that no remaining
-/// topology uses, and the shells, regions, and bodies left empty. Each opened
-/// shell is split into its connected faces, since an XT SHELL is a connected
-/// set of faces. Return the solid bodies stated as sheet bodies, the omitted
-/// bodies, and the counts of the omitted edges, vertices, and parameter-space
-/// curve uses.
 fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission {
     let model = &mut ir.geometry;
     let left_out = leave_out(model, |face| surfaces.contains(&face.surface), |_| false);
@@ -553,7 +526,6 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
     }
 }
 
-/// The parameter-space curves that `coedges` and the vertices of `loops` use.
 fn pcurves<'a>(coedges: &'a [Coedge], loops: &'a [Loop]) -> impl Iterator<Item = &'a PcurveId> {
     coedges
         .iter()

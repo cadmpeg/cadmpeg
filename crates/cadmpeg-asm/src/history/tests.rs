@@ -491,8 +491,6 @@ fn record_bytes(name: &str) -> Vec<u8> {
     out
 }
 
-/// A `BinaryFile8` stream with an empty history partition flag, and the
-/// `(offset, length)` of each record after the header.
 fn stream(names: &[&str]) -> (Vec<u8>, Vec<(usize, usize)>) {
     let mut bytes = b"ASM BinaryFile8".to_vec();
     bytes.resize(crate::layout::asmheader_binaryfile8::LEN, 0);
@@ -521,7 +519,6 @@ fn archive(
     })?
 }
 
-/// Two active records, then archived records with revisions 2 and 3.
 fn archived_fixture() -> (Vec<u8>, Vec<(usize, usize)>) {
     stream(&["face", "edge", "loop", "coedge"])
 }
@@ -714,7 +711,6 @@ fn archive_refuses_a_repeated_revision_id() {
     assert!(archive(&states, &bytes).unwrap().is_none());
 }
 
-/// A `delta_state` record with the given header integers and one board.
 fn delta_state(width: RefWidth, header: [i64; 8], changes: &[(i64, i64)]) -> Vec<u8> {
     let mut out = vec![0x0d, 0x0b];
     out.extend_from_slice(b"delta_state");
@@ -936,7 +932,6 @@ fn old_ref_names_the_old_entity_of_update_and_delete_only() {
 
 #[test]
 fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
-    // Exercise dense 0..active_count slots plus overflow/deleted slots and i64::MIN sentinel.
     let mut sv = SlotVersions::new(4);
     assert_eq!(sv.len(), 4);
     assert!(!sv.is_empty());
@@ -957,9 +952,6 @@ fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
 
     for width in BOTH_WIDTHS {
         let mut bytes = record_bytes("face");
-        // Head (node 0, state 10) -> previous (-1), next (1).
-        // Changes from node 0: Update(old=100, new=0), Delete(old=101), Insert(new=2).
-        // Wait: in forward bulletin board -> undo: Insert(2) deletes 2, Update(100->0) restores 0->100, Delete(101) inserts 101->101.
         bytes.extend(&delta_state(
             width,
             [10, 1, 0, -1, 1, 0, -1, 0],
@@ -976,7 +968,6 @@ fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
             panic!("expected framed chain");
         };
         let views = chain.views(&bytes);
-        // Contiguous archived_ids [101, 102] vs non-contiguous [100, 101, 201, 202].
         for archived_ids in [vec![100, 101, 201, 202], vec![101]] {
             let mut walk_steps = Vec::new();
             let walk_done = walk_entity_versions(&views, 3, &archived_ids, |idx, map| {
@@ -996,7 +987,6 @@ fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
             assert_eq!(stepped, walk_steps);
         }
 
-        // Broken chain -> incomplete walk matches on both paths.
         let truncated = &views[..2];
         let mut walker = EntityVersionWalker::new(truncated, 3, &[100, 101, 201, 202]);
         while walker.next_step().is_some() {}

@@ -66,13 +66,10 @@ impl SurfaceCurveFamily {
     }
 }
 
-/// The solved-curve bounds of a cache-first form on the reversed parameter.
 pub(super) fn reverse_cache_first_form(form: &mut CacheFirstCurveForm<FiniteReal>) {
     reverse_solved_bounds(&mut form.solved_range, &mut form.cache);
 }
 
-/// The solved-curve interval endpoints and the form-2 parameter interval of
-/// a cache-first layout on the reversed parameter.
 fn reverse_solved_bounds(
     solved_range: &mut [Option<FiniteReal>; 2],
     cache: &mut RevisionCacheForm<CacheFirstCurveParameterization<FiniteReal>>,

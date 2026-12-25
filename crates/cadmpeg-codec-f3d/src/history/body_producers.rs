@@ -34,8 +34,6 @@ fn unique_one<T: Copy>(entry: Option<&OneOrMany<T>>) -> Option<T> {
     }
 }
 
-/// Precomputed indexes for repeated [`BodyProducerIndex::read`] queries in one
-/// ownership pass.
 pub(super) struct BodyProducerIndex<'a> {
     histories_by_id: FastMap<&'a str, &'a AsmHistory>,
     oldest_first: FastMap<&'a str, Vec<&'a AsmDeltaState>>,
@@ -406,14 +404,6 @@ impl<'a> BodyProducerIndex<'a> {
     }
 }
 
-/// The scopes of the features that produce the bodies that `scope` names.
-///
-/// The state of the history of `scope` that inserts a body produces it, and so
-/// does the last state before the result of `scope` that inserts or updates
-/// it. A `Combine` takes a body as that last state left it. It names a tool of
-/// another history by the scope that creates the tool. A pattern or a removal
-/// of a body that its history does not insert takes the one state of any
-/// history that inserts it.
 #[cfg(test)]
 pub(crate) fn read<'a>(
     native: &'a F3dNative,
@@ -476,7 +466,6 @@ pub(crate) fn read<'a>(
     produced
 }
 
-/// The scope of `stream` that the browser node of a body names as its creator.
 #[cfg(test)]
 fn creator<'a>(
     native: &'a F3dNative,
@@ -489,9 +478,6 @@ fn creator<'a>(
         .find(|scope| scope.record_index == record && native_stream(&scope.id) == stream)
 }
 
-/// The bodies that `scope` names: those that its operands resolve, the one
-/// body that a `Move` or a `Combine` revises, and those that the browser nodes
-/// or the recipe families of a `Combine` name.
 #[cfg(test)]
 fn slots(
     native: &F3dNative,
@@ -560,7 +546,6 @@ fn slots(
     slots
 }
 
-/// The one surviving body inserted by the feature interval.
 fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Option<i64> {
     let chain = previous.and_then(|previous| {
         super::output_chain::OutputChain::resolve(
@@ -599,7 +584,6 @@ fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Opti
     }
 }
 
-/// The one state of `histories` that inserts the body `slot`.
 #[cfg(test)]
 fn inserter<'a>(histories: impl IntoIterator<Item = &'a AsmHistory>, slot: i64) -> Option<i64> {
     let mut states = histories
@@ -610,8 +594,6 @@ fn inserter<'a>(histories: impl IntoIterator<Item = &'a AsmHistory>, slot: i64) 
     states.next().is_none().then_some(state.state_id)
 }
 
-/// The last state before the interval of `scope` that inserts or updates the
-/// body `slot`.
 #[cfg(test)]
 fn last_writer(history: &AsmHistory, scope: &DesignParameterScope, slot: i64) -> Option<i64> {
     let result = scope.history_state_id()?;
@@ -655,7 +637,6 @@ fn scope_owns_state(scope: &DesignParameterScope, history: &AsmHistory, state: i
         .is_some_and(|chain| chain.states.contains(&state))
 }
 
-/// The one scope whose stored interval owns `state` of `history`.
 #[cfg(test)]
 fn state_scope<'a>(
     native: &'a F3dNative,

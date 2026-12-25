@@ -20,14 +20,11 @@ use crate::history_records::{
 };
 use crate::loss::F3dLossCode;
 
-/// Reserve work for state chains and cached body lookups.
 // resource-cap: MAX_HISTORY_TAIL_WORK = 4
 const MAX_HISTORY_TAIL_WORK: usize = 1 << 21;
-/// Bound total closure construction and interval proofs in one pass.
 // resource-cap: MAX_HISTORY_TAIL_TOTAL_WORK = 4
 const MAX_HISTORY_TAIL_TOTAL_WORK: usize = 1 << 28;
 
-/// Reserve closure walks and record comparisons for both touch modes.
 fn tail_work_limit(slots: usize, ceiling: usize) -> usize {
     slots
         .checked_mul(16)
@@ -112,16 +109,12 @@ enum TailStart {
     Repeated(i64),
 }
 
-/// Bodies that change after their last feature, or of which that is not known.
 #[derive(Debug, Default)]
 pub(crate) struct BodyHistoryTails {
     pub(crate) tails: Vec<BodyHistoryTail>,
-    /// Bodies no decoded history holds, with the last feature that outputs each.
     pub(crate) unread: Vec<(BodyId, FeatureId)>,
 }
 
-/// An unsuppressed feature of a timeline, with the bodies that it makes or
-/// changes.
 pub(crate) struct Change<'a> {
     pub(crate) feature: &'a FeatureId,
     pub(crate) ordinal: u64,
@@ -315,10 +308,6 @@ fn collect_with_work(
     BodyHistoryTails { tails, unread }
 }
 
-/// Evaluate each unique transition required by `group_jobs` once across
-/// state-ordered parallel chunks, stepping one local `(prev, curr)` topology
-/// pair forward per chunk. Returns `None` if work is exhausted so the caller
-/// falls back to the exact serial walk.
 fn precompute_touch_cache<'h>(
     changes: &[Change<'_>],
     history_index: usize,
@@ -710,9 +699,6 @@ fn eval_job<'h>(
         ));
     }
     if current == head.state_id {
-        // A final state that a feature places proves nothing about the
-        // states before it: another body's feature can change this body
-        // between two of its own features.
         if let Some(slot) = super::body_closures::stable_ref(body.as_str()) {
             if let Some((start, end, previous)) = interior_gap(
                 changes,
@@ -759,7 +745,6 @@ fn eval_job<'h>(
     None
 }
 
-/// The cached touch result of each delta state and touch mode.
 type TouchCache = FastMap<(*const AsmDeltaState, bool), CachedStateTouch>;
 
 struct GapContext<'a, 'b, 'h> {
@@ -768,10 +753,6 @@ struct GapContext<'a, 'b, 'h> {
     revisions: &'a mut Option<Revisions<'h>>,
 }
 
-/// The first state of `body`'s history that changes the body, that no
-/// projected feature outputting the body places, and that a state placed by
-/// such a feature follows. Returns the nearest earlier placed state, the
-/// state, and the feature that places the earlier state.
 fn interior_gap<'h>(
     changes: &[Change<'_>],
     (history_index, history): (usize, &'h AsmHistory),
@@ -1507,7 +1488,6 @@ fn sorted_rows_equal<T: PartialEq>(
     true
 }
 
-/// Two states of a history, with the closure indexes of their topologies.
 struct StatePair<'s> {
     before: &'s AsmDeltaState,
     after: &'s AsmDeltaState,
@@ -1753,9 +1733,6 @@ fn attribute_only(
         .all(|record| record.is_some_and(|record| record.attribute))
 }
 
-/// The record revision of each slot after a state of one history, replayed
-/// oldest first. A request for a state older than the last one replays from
-/// the oldest state.
 struct Revisions<'h> {
     history: &'h AsmHistory,
     ranks: FastMap<*const AsmDeltaState, usize>,
@@ -1764,8 +1741,6 @@ struct Revisions<'h> {
     versions: FastMap<i64, i64>,
 }
 
-/// The record revision of each slot after one state: the revisions after an
-/// earlier state, and the transition from that state to this one.
 #[derive(Clone, Copy)]
 struct StateRevisions<'r> {
     versions: &'r FastMap<i64, i64>,
@@ -1806,8 +1781,6 @@ impl<'h> Revisions<'h> {
         }
     }
 
-    /// The revisions after `state`. `None` when `state` is not in the chain,
-    /// a state up to it has no transition, or `work` runs out.
     fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<&FastMap<i64, i64>> {
         let rank = *self.ranks.get(&std::ptr::from_ref(state))?;
         if self.applied > rank + 1 {
@@ -1836,8 +1809,6 @@ impl<'h> Revisions<'h> {
         Some(&self.versions)
     }
 
-    /// The revisions after `before` and after `after`, the next state. `None`
-    /// when `after` does not follow `before`, and where [`Self::at`] gives none.
     fn pair<'r>(
         &'r mut self,
         before: &AsmDeltaState,

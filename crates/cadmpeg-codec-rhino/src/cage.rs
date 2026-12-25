@@ -387,8 +387,6 @@ mod tests {
         );
     }
 
-    /// Decodes `body` as the anonymous record of a version 5 cage, at ten
-    /// millimeters per unit and as a version 8 archive.
     fn decode_cage_body(body: &[u8]) -> Result<super::Cage, GeometryError> {
         let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, body);
         crate::decode::with_expand_bytes(&bytes, |expand| {
@@ -447,8 +445,6 @@ mod tests {
 
     #[test]
     fn truncating_the_control_net_is_rejected_at_the_record_boundary() {
-        // Drop the final control-point tuple so the count-framed control loop
-        // runs past the record body's proven window.
         let mut body = rational_cage_body();
         body.truncate(body.len() - 32);
         let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);

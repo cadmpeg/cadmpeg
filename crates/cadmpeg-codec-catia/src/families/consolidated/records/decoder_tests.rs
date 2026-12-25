@@ -1009,8 +1009,6 @@ fn endpoint_cycle_requires_connected_incidence() {
     ]));
 }
 
-/// A compact edge and two vertex records followed by `tail`, with the offsets
-/// of the two vertices.
 fn compact_walk_stream(tail: &[u8]) -> (Vec<u8>, [usize; 2]) {
     let first_edge = [
         0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x20, 0x03, 0x07, 0x06, 0x30, 0x06, 0x31, 0x21,

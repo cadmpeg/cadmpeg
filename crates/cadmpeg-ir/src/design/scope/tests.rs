@@ -89,9 +89,6 @@ fn unproduced_participates_in_the_document_content_digest_and_census() {
     );
 }
 
-/// A document with one scope for each of `definitions`, in that order, of
-/// which the first field tells whether the definition is a root definition
-/// and the second whether an occurrence places it.
 fn document(definitions: &[(bool, bool)]) -> crate::CadIr {
     let mut document = crate::CadIr::empty();
     for (at, (root, placed)) in definitions.iter().enumerate() {

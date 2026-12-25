@@ -40,7 +40,6 @@ fn link(fields: &[u8]) -> Option<(u32, usize)> {
 
 #[test]
 fn a_b_curve_takes_its_descriptor_from_its_nurbs_pointer() {
-    // The node identifier's low half and the owner both name descriptor 90.
     let mut fields = be16s(&[1, 90, 12, 13, 1]);
     fields.push(b'+');
     fields.extend(be16s(&[40, 1]));
@@ -55,7 +54,6 @@ fn a_b_curve_takes_its_descriptor_from_its_nurbs_pointer() {
 
 #[test]
 fn a_wide_pointer_shifts_the_sense_byte_and_the_nurbs_pointer() {
-    // The owner names descriptor 90, which the search would take.
     let mut fields = be16s(&[1, 90, 0xfffe, 2, 12, 1]);
     fields.push(b'-');
     fields.extend(be16s(&[40, 1]));
@@ -64,8 +62,6 @@ fn a_wide_pointer_shifts_the_sense_byte_and_the_nurbs_pointer() {
 
 #[test]
 fn a_tripled_b_curve_takes_its_nurbs_cell_after_its_sense_byte() {
-    // The fourth cell's low byte reads as a sense byte at +16, and the
-    // two bytes at +17 name descriptor 256.
     let mut fields = Vec::new();
     for pointer in [1_u16, 12, 13, 0x2b, 1] {
         fields.extend(pointer.to_be_bytes());
@@ -78,8 +74,6 @@ fn a_tripled_b_curve_takes_its_nurbs_cell_after_its_sense_byte() {
 
 #[test]
 fn a_framed_b_curve_whose_nurbs_pointer_names_no_descriptor_links_none() {
-    // The pointers `00 01 00 12` hold `01 00`, descriptor 256, across two
-    // fields; the NURBS pointer 77 names no descriptor.
     let mut fields = be16s(&[1, 18, 13, 14, 1]);
     fields.push(b'+');
     fields.extend(be16s(&[77, 1]));
@@ -127,9 +121,6 @@ fn patch_shape_counts_do_not_narrow_to_the_native_multiplicity_width() {
     assert_eq!(multiplicities, [count, 1]);
 }
 
-/// A rational pole whose coordinate times its weight overflows declines
-/// the patch, where its homogeneous coordinate was written as an
-/// infinity.
 #[test]
 fn a_pole_whose_weighted_coordinate_overflows_declines_the_patch() {
     let point = FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0e300, 0.0, 0.0)).unwrap();
@@ -167,8 +158,6 @@ fn missing_surface_knot_arrays_decline_the_patch() {
     );
 }
 
-/// A second array with the pole attribute of the curve comes first and holds
-/// the poles of another curve.
 #[test]
 fn a_curve_patch_goes_into_the_pole_array_that_holds_the_curve() {
     let curve = |height: f64, end: f64| {

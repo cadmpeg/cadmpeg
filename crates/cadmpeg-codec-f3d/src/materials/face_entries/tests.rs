@@ -9,7 +9,6 @@ const TYPED: FaceEntry = FaceEntry {
     ..FaceEntry::new(VISUAL)
 };
 
-/// The numbers of settled, assumed, and unread entries.
 fn counts(bytes: &[u8]) -> (usize, usize, usize) {
     let entries = face_entries(bytes, Some(16));
     (
@@ -68,8 +67,6 @@ fn an_entry_references_the_protein_asset_manager() {
     }
 }
 
-/// A face GUID, bytes that are no colour, and a reference to any record can
-/// stand in another structure.
 #[test]
 fn a_reference_without_a_type_or_a_colour_is_no_entry() {
     let entry = FaceEntry {
@@ -83,7 +80,6 @@ fn a_reference_without_a_type_or_a_colour_is_no_entry() {
     assert_eq!(counts(&bytes[..bytes.len() - 1]), (0, 0, 0));
 }
 
-/// The face GUID, the colour, and the reference identify an entry.
 #[test]
 fn an_entry_that_ends_after_its_reference_is_unread() {
     let typed_head = 76 + 4 * 4 + 51;

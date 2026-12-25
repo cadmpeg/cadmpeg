@@ -36,8 +36,6 @@ fn named(rank: u8, name: &[u8], value: &[u8]) -> Vec<u8> {
     [&[0xe0, rank][..], name, &[0], value].concat()
 }
 
-/// The prototype row, positional rows that carry opaque numeric images, and the
-/// physical `Xsections` terminal.
 fn source_array() -> SourceArray {
     let mut bytes = b"crv_array\0\xf2\xf8".to_vec();
     bytes.push(u8::try_from(ROW_COUNT + 1).expect("one-byte count"));

@@ -11,7 +11,6 @@ pub(super) fn frame(placement: SketchPlacement) -> Option<FrameValue> {
     FrameValue::from_normal_and_u_axis(origin, normal, u_axis)
 }
 
-/// The ends of the curve of `geometry`, where it has two.
 pub(super) fn ends(geometry: &SketchGeometry) -> Option<[[f64; 2]; 2]> {
     Some(geometry.ends()?.map(<[f64; 2]>::from))
 }

@@ -66,8 +66,6 @@ pub fn format_rows(inputs: &InputCatalog) -> Vec<FormatRow> {
         .map(|descriptor| {
             let id = descriptor.format_id();
             FormatRow {
-                // Every input descriptor is readable. CADIR carries no codec
-                // because the neutral document is parsed, not decoded.
                 id,
                 extensions: descriptor.extensions(),
             }

@@ -22,14 +22,12 @@ const SCALE: DesignScale = DesignScale {
     updates_per_state: 2,
 };
 
-/// State ids count down from the head, so state 3 links to state 2.
 const HISTORY_BOUND: ComponentInsertEnvelope = ComponentInsertEnvelope {
     translation_cm: [1.0, 2.0, 3.0],
     history_state_id: 3,
     previous_history_state_id: 2,
 };
 
-/// A later envelope whose state pair is absent from the history.
 const UNBOUND: ComponentInsertEnvelope = ComponentInsertEnvelope {
     translation_cm: [4.0, 5.0, 6.0],
     history_state_id: 1_000,
@@ -41,7 +39,6 @@ struct Decoded {
     retained_bytes: u64,
 }
 
-/// A document that holds one geometry BREP beside the given Design streams.
 fn module_document(bulk: &[u8], meta: &[u8]) -> Vec<u8> {
     f3d_with_breps_and_design(
         &[(
@@ -86,7 +83,6 @@ fn decode(bytes: &[u8], max_retained_bytes: u64) -> Result<Decoded, String> {
     })
 }
 
-/// Decode under the desktop allowance, where history binding fits.
 fn decode_bound(bytes: &[u8]) -> Decoded {
     let bound = decode(bytes, DecodePolicy::desktop().limits.max_retained_bytes)
         .unwrap_or_else(|error| panic!("the design decodes under the desktop allowance: {error}"));
@@ -94,8 +90,6 @@ fn decode_bound(bytes: &[u8]) -> Decoded {
     bound
 }
 
-/// Decode under each `step / steps` fraction of `full_charge` below it, one
-/// decode per item taken.
 fn below_full_charge(
     bytes: &[u8],
     full_charge: u64,
@@ -146,8 +140,6 @@ fn an_allowance_that_skips_history_binding_keeps_the_placements() {
     let bound = decode_bound(&bytes);
     let mut outcomes = Vec::new();
     let mut skipped = None;
-    // Search down from the full charge, where an allowance first falls short
-    // of the binding estimate.
     for (allowance, outcome) in below_full_charge(&bytes, bound.retained_bytes * 2, 128).rev() {
         match outcome {
             Ok(decoded) if binding_skipped(&decoded.result) => {
@@ -259,8 +251,6 @@ fn unadmitted_membership_places_the_body_once_at_its_stored_frame() {
             .iter()
             .filter(|occurrence| occurrence.prototype == definition.id)
             .collect::<Vec<_>>();
-        // A model without occurrences stays flat; otherwise the definition
-        // has one identity occurrence in the root definition.
         if model.occurrences.is_empty() {
             assert!(stored.is_empty());
         } else {
@@ -403,8 +393,6 @@ fn no_physical_model_requires_every_body_map_pair_to_be_history_only() {
     const BLOB: &str = "BREP.module.smbh";
     const NO_PHYSICAL_MODEL: &str = "No physical model BREP was selected";
     const EMPTY_SELECTION: &str = "the selected model has no surfaces";
-    // A live selector that names no body leaves the blob empty, so the reported
-    // outcome depends on the pair predicate alone.
     for (pairs, listed, expected, absent) in [
         (
             &[(99, 350, Some(false)), (42, 351, Some(true))][..],
@@ -592,9 +580,7 @@ fn a_body_that_the_consumed_run_omits_reports_its_assumed_end() {
     };
     for (container, run, listed, bodies, assumed) in [
         (Container::Lists(&[]), Some(&[][..]), true, 0, true),
-        // No timeline lists the scope, so it ends the body at no item.
         (Container::Lists(&[]), Some(&[][..]), false, 0, false),
-        // The run names the body, or does not read.
         (
             Container::Lists(&[]),
             Some(&[BODY_CONSUMER_NODE][..]),
@@ -603,7 +589,6 @@ fn a_body_that_the_consumed_run_omits_reports_its_assumed_end() {
             false,
         ),
         (Container::Lists(&[]), None, true, 0, false),
-        // A body in the current model ends at no item.
         (Container::Lists(&[350]), Some(&[][..]), true, 1, false),
     ] {
         let (bulk, meta) = history_only_pairs_with_consumer(

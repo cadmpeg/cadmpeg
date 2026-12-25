@@ -53,13 +53,9 @@ use records::{
     SIZE_RELATION, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
 };
 
-/// Internal centimetres per neutral millimetre.
 const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
-/// Byte length of the trailing item, context, key, and flag fields of an edge
-/// selector.
 const EDGE_SELECTOR_TAIL_LEN: usize = 13;
 
-/// Segment major versions whose annotation records follow this grammar.
 pub(crate) const fn version_supported(version: u8) -> bool {
     matches!(version, 25 | 28)
 }
@@ -71,8 +67,6 @@ pub(crate) struct Inputs<'a> {
     pub(crate) properties: &'a [PmDcFeatureProperty],
 }
 
-/// A feature label of one segment: the record that it labels, its name, and
-/// its participants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Label {
     owner: u32,
@@ -80,7 +74,6 @@ struct Label {
     participants: Vec<u32>,
 }
 
-/// The face collections and face items of one segment.
 #[derive(Debug, Default)]
 struct Selections {
     /// Face collection to its face items.
@@ -89,8 +82,6 @@ struct Selections {
     face_items: HashMap<u32, Vec<u32>>,
 }
 
-/// Per-segment indexes from intents to selectors, and the records that
-/// failed their grammar.
 #[derive(Default)]
 struct Joins {
     items: HashMap<u32, Vec<u32>>,
@@ -105,8 +96,6 @@ struct Joins {
     malformed: Vec<(u32, &'static str)>,
 }
 
-/// The ordinal that a qualified reference at `offset` of a payload names, when
-/// it names a record of one of `types`.
 fn reference_at(
     segment: &Segment<'_>,
     payload: View<'_>,
@@ -249,9 +238,6 @@ impl Joins {
         }
     }
 
-    /// The selectors that name a selection item directly or through its
-    /// stored geometry, or `None` when a selector of the item failed its
-    /// grammar.
     fn item_selectors(&self, item: u32) -> Option<Vec<&Selector>> {
         if self.failed_items.contains(&item) {
             return None;
@@ -268,7 +254,6 @@ impl Joins {
     }
 }
 
-/// The joins of one segment that an annotation projection reads.
 struct Scope<'s, 'a, 'm> {
     segment: &'s Segment<'a>,
     joins: &'s Joins,
@@ -285,8 +270,6 @@ struct Scope<'s, 'a, 'm> {
     names: &'s BodyNames<'m>,
 }
 
-/// An annotation record outside the established grammar, and the
-/// annotation that it takes out of the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Malformed {
     pub(crate) segment_token: String,
@@ -295,8 +278,6 @@ pub(crate) struct Malformed {
     pub(crate) annotation: Option<PmiId>,
 }
 
-/// An annotation whose value needs a parameter record that carries no decoded
-/// parameter. The annotation leaves the document with that record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NeedsParameter {
     pub(crate) segment_token: String,
@@ -320,8 +301,6 @@ struct Outcome {
 }
 
 impl Outcome {
-    /// Records that record `ordinal` of `segment` is outside the grammar,
-    /// and the annotation `annotation` it takes out of the document.
     fn refuse(
         &mut self,
         segment: &Segment<'_>,
@@ -338,14 +317,8 @@ impl Outcome {
     }
 }
 
-/// The losses of a projection, the annotation records outside the
-/// established grammar, and the annotations whose value needs a parameter
-/// that is not decoded.
 pub(crate) type Projected = (Vec<LossNote>, Vec<Malformed>, Vec<NeedsParameter>);
 
-/// Projects the part annotations into `ir`. Returns the losses, the
-/// annotation records outside the established grammar, and the dimensions
-/// whose nominal parameter is not decoded.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inputs: &Inputs<'_>,
@@ -698,7 +671,6 @@ fn annotation_id(segment: &Segment<'_>, owner: u32) -> Result<PmiId, CodecError>
         .map_err(|_| CodecError::malformed("invalid Inventor annotation identity"))
 }
 
-/// The distinct targets of the intents of an owner.
 fn targets(scope: &Scope<'_, '_, '_>, intents: &[u32], outcome: &mut Outcome) -> Vec<PmiTarget> {
     let mut targets = Vec::new();
     for intent in intents {
@@ -720,8 +692,6 @@ fn targets(scope: &Scope<'_, '_, '_>, intents: &[u32], outcome: &mut Outcome) ->
     targets
 }
 
-/// The faces or edges that the selectors of an intent name, one for each
-/// selection item. `None` marks an unresolved item.
 fn intent_targets(scope: &Scope<'_, '_, '_>, intent: u32) -> Vec<Option<PmiTarget>> {
     scope
         .joins
@@ -736,7 +706,6 @@ fn intent_targets(scope: &Scope<'_, '_, '_>, intent: u32) -> Vec<Option<PmiTarge
         .collect()
 }
 
-/// The target that every selector selects, when they agree.
 fn agreed_target(scope: &Scope<'_, '_, '_>, selectors: &[&Selector]) -> Option<PmiTarget> {
     let mut found: Option<PmiTarget> = None;
     for selector in selectors {
@@ -788,8 +757,6 @@ fn name_entity<'m>(
     scope.names.select(&name, kind)
 }
 
-/// The targets of a frame or datum owner: those of its intent, or else the
-/// faces of the tolerance feature that lists it.
 fn owner_targets(
     scope: &Scope<'_, '_, '_>,
     owner: u32,
@@ -809,7 +776,6 @@ fn owner_targets(
     found
 }
 
-/// The faces of a tolerance feature and of its member tolerance features.
 fn feature_faces(
     scope: &Scope<'_, '_, '_>,
     feature: u32,
@@ -875,8 +841,6 @@ fn feature_faces(
     faces
 }
 
-/// The faces that the face selectors listed by a face item select, or
-/// `None` when a listed selector is missing, malformed, or selects nothing.
 fn face_item_faces(scope: &Scope<'_, '_, '_>, item: u32) -> Option<Vec<PmiTarget>> {
     let sources = scope.selections.face_items.get(&item)?;
     let mut faces = Vec::new();
@@ -895,7 +859,6 @@ fn face_item_faces(scope: &Scope<'_, '_, '_>, item: u32) -> Option<Vec<PmiTarget
     Some(faces)
 }
 
-/// The tolerance of a value record.
 struct Tolerance {
     stated: Option<DimensionTolerance>,
     /// The tolerance form is one of the established codes.
@@ -905,10 +868,6 @@ struct Tolerance {
     kept: Option<(FiniteReal, FiniteReal)>,
 }
 
-/// A value record's tolerance: symmetric, deviation, and limit forms are
-/// displays of one pair of deviations (the form stays `inventor:tol_type`);
-/// form 2 holds a designation beside its stored deviations, and form 4 is a
-/// maximum. Two equal deviations are no tolerance.
 fn tolerance(value: &Value, scale: f64) -> Tolerance {
     let at = |internal: f64| FiniteReal::new(internal * scale);
     let stored = |lower: f64, upper: f64| at(lower).zip(at(upper));
@@ -959,8 +918,6 @@ fn tolerance(value: &Value, scale: f64) -> Tolerance {
     }
 }
 
-/// The designations a record stores: the first stored, the hole slot before
-/// the shaft slot, is the dimension's own, and the other is its mate.
 fn fit(hole: &str, shaft: &str) -> Option<(LimitsAndFits, Option<LimitsAndFits>)> {
     let hole = (!hole.is_empty()).then(|| designation(hole, FitZone::Hole));
     let shaft = (!shaft.is_empty()).then(|| designation(shaft, FitZone::Shaft));
@@ -995,8 +952,6 @@ fn designation(class: &str, zone: FitZone) -> Option<LimitsAndFits> {
     })
 }
 
-/// The datum annotations of a segment, and the datum annotation of each
-/// datum feature.
 fn datums(
     ctx: &DecodeContext<'_>,
     scope: &Scope<'_, '_, '_>,
@@ -1075,7 +1030,6 @@ fn datums(
     Ok((annotations, ids))
 }
 
-/// The identity of the datum system of the frame owner `owner_ordinal`.
 fn datum_system_id(segment: &Segment<'_>, owner_ordinal: u32) -> Result<PmiId, CodecError> {
     PmiId::try_from(format!(
         "inventor:annotation:pmi#{}-{owner_ordinal}-datums",
@@ -1100,7 +1054,6 @@ fn characteristic(code: u32) -> Option<GeometricToleranceKind> {
     })
 }
 
-/// A geometric tolerance and its datum system from a frame owner.
 fn frame(
     scope: &Scope<'_, '_, '_>,
     datum_ids: &HashMap<u32, PmiId>,
