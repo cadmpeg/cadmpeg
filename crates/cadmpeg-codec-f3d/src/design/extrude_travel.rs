@@ -179,8 +179,9 @@ pub(crate) struct LimitGroups<'a> {
     pub(crate) start: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) ends: Vec<&'a DesignConstructionOperandGroup>,
     /// Whether a selected-face start stores no start group: the one group that
-    /// can select its faces belongs to the first side (DR-322), and no group
-    /// that does not close can be the start group.
+    /// can select its faces belongs to the first side, or the one group of a
+    /// new body with a distance is its profile (DR-322), and no group that does
+    /// not close can be the start group.
     pub(crate) start_absent: bool,
 }
 
@@ -287,6 +288,13 @@ impl<'a> LimitGroups<'a> {
                         .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
                         .count()
                         == 1
+                }
+                Some(DesignExtrudeExtent::OneSidedDistance) => {
+                    let mut roles = groups.map(DesignConstructionOperandGroup::role);
+                    prologue.operation() == DesignExtrudeOperation::NewBody
+                        && scope.unclosed_construction_operand_groups.is_empty()
+                        && roles.next() == Some(DesignOperandRole::PROFILE)
+                        && roles.next().is_none()
                 }
                 _ => false,
             };
