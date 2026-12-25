@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::super::graph::{
-    B5Face, B5Graph, B5IncidenceLane, B5LogicalVertex, B5Loop, B5ParameterIncidence, B5Pcurve,
-    B5PcurveParameterization, B5Surface,
+    B5Face, B5Graph, B5IncidenceLane, B5LogicalVertex, B5Loop, B5OpaquePcurve,
+    B5ParameterIncidence, B5Pcurve, B5PcurveParameterization, B5SphereGreatCirclePcurve, B5Surface,
 };
 use super::super::surfaces::{rational_arc, revolve_nurbs};
 use crate::families::b5::graph::vertex_refs::B5VertexRef;
@@ -248,4 +248,128 @@ fn exact_revolution_builders_reject_unbounded_subdivision_counts() {
         &mut crate::nurbs::LaneRefusals::new(),
     )
     .is_none());
+}
+
+#[test]
+fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
+    let chart_scale = 8.0;
+    let radius = 5.0;
+    let sphere = B5Surface::Sphere {
+        center: crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
+        frame: crate::test_support::test_b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        direction_y: crate::test_support::test_b5::unit([0.0, 1.0, 0.0]),
+        radius: crate::test_support::test_b5::positive_length(radius),
+        azimuth_range: crate::test_support::test_b5::increasing([0.0, std::f64::consts::TAU]),
+        latitude_range: crate::test_support::test_b5::increasing([
+            -std::f64::consts::FRAC_PI_2,
+            std::f64::consts::FRAC_PI_2,
+        ]),
+        construction_radius: crate::test_support::test_b5::positive_length(chart_scale),
+        chart_origin: crate::test_support::test_b5::finite(0.0),
+    };
+    let make_pcurve = |object_id, bounds, shift, direction| B5OpaquePcurve {
+        object_id,
+        surface: 2,
+        class: 0x1d,
+        payload: Vec::new(),
+        sphere_great_circle: Some(B5SphereGreatCirclePcurve {
+            u_bounds: crate::test_support::test_b5::increasing(bounds),
+            v_bounds: crate::test_support::test_b5::finite_pair([
+                0.0,
+                std::f64::consts::TAU * chart_scale,
+            ]),
+            chart_shift: crate::test_support::test_b5::finite(shift),
+            direction: crate::test_support::test_b5::finite(direction),
+            chart_scale: crate::test_support::test_b5::positive(chart_scale),
+            slope: crate::test_support::test_b5::finite(0.0),
+            phase: crate::test_support::test_b5::finite(0.0),
+            reflected: None,
+        }),
+    };
+    let mut members = test_loop_members(&[4, 8, 9], &[5, 6, 7]);
+    members[0].controls[2] = -1;
+    members[2].controls[2] = -1;
+    let point_at = |angle: f64| {
+        crate::test_support::test_b5::point([radius * angle.cos(), radius * angle.sin(), 0.0])
+    };
+    let graph = B5Graph {
+        complete: true,
+        faces: vec![B5Face {
+            object_id: 1,
+            surface: 2,
+            loops: vec![3],
+            terminal_control: None,
+        }],
+        face_records: BTreeMap::new(),
+        loops: BTreeMap::from([(
+            3,
+            B5Loop {
+                object_id: 3,
+                members,
+                metadata: test_loop_metadata(),
+                surface: 2,
+            },
+        )]),
+        pcurves: BTreeMap::new(),
+        opaque_pcurves: BTreeMap::from([
+            (4, make_pcurve(4, [8.0, 16.0], 24.0, -1.0)),
+            (8, make_pcurve(8, [16.0, 24.0], 0.0, 1.0)),
+            (9, make_pcurve(9, [8.0, 24.0], 0.0, 1.0)),
+        ]),
+        implicit_pcurves: BTreeMap::new(),
+        surfaces: BTreeMap::from([(2, sphere)]),
+        surface_aliases: BTreeMap::new(),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
+        offset_surfaces: BTreeMap::new(),
+        extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
+        supported_surfaces: BTreeMap::new(),
+        parameter_incidences: BTreeMap::new(),
+        edges: BTreeMap::new(),
+        vertex_incidence_links: BTreeMap::new(),
+        vertices: crate::families::b5::graph::vertex_refs::B5Vertices::try_new(
+            vec![point_at(1.0), point_at(2.0), point_at(3.0)],
+            Vec::new(),
+            BTreeMap::from([
+                (5, [B5VertexRef::Raw(0), B5VertexRef::Raw(1)]),
+                (6, [B5VertexRef::Raw(1), B5VertexRef::Raw(2)]),
+                (7, [B5VertexRef::Raw(2), B5VertexRef::Raw(0)]),
+            ]),
+        )
+        .expect("valid vertex bindings"),
+        edge_parameter_incidences: BTreeMap::new(),
+        vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+    };
+    let payload = UnknownId::mint("catia:test:unknown#catia:test-payload".to_string())
+        .expect("identity grammar");
+    let mut ir = CadIr::empty();
+    crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        assert!(transfer(
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &graph,
+            &payload,
+            &mut crate::nurbs::LaneRefusals::new(),
+            &mut admission,
+        )
+        .expect("transfer the B5 topology"));
+    });
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate neutral model");
+    let geometry_errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| {
+            matches!(
+                finding.rule.as_str(),
+                "geometry_consistency.pcurve-interval-runs-against-coedge"
+                    | "geometry_consistency.pcurve-mapped-through-face-surface-misses"
+            )
+        })
+        .map(|finding| (finding.rule.as_str(), finding.entity.as_deref()))
+        .collect();
+    assert_eq!(geometry_errors, Vec::<(&str, Option<&str>)>::new());
 }

@@ -5,6 +5,7 @@
 pub mod arc;
 /// Homogeneous Bezier extraction and boundary certificates.
 pub mod bezier;
+mod border;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
 /// Crossings, direction, and area of planar curves.
@@ -30,6 +31,31 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// The knots of the spline of degree one that has its poles at `parameters`:
+/// the parameters with both ends doubled.
+#[must_use]
+pub fn linear_knots(parameters: impl IntoIterator<Item = f64>) -> Vec<f64> {
+    let parameters = parameters.into_iter();
+    let mut knots = Vec::with_capacity(parameters.size_hint().0 + 2);
+    for parameter in parameters {
+        if knots.is_empty() {
+            knots.push(parameter);
+        }
+        knots.push(parameter);
+    }
+    if let Some(&last) = knots.last() {
+        knots.push(last);
+    }
+    knots
+}
+
+/// The [`linear_knots`] of `count` poles at their indexes.
+#[must_use]
+pub fn index_knots(count: usize) -> Vec<f64> {
+    let next = |index: &f64| Some(index + 1.0);
+    linear_knots(std::iter::successors(Some(0.0), next).take(count))
+}
 
 #[inline]
 pub(super) fn is_negative_zero(value: f64) -> bool {
