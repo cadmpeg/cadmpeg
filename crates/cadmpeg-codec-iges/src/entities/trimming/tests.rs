@@ -625,7 +625,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
         )),
         source_object: None,
     });
-    let candidates = vec![
+    let candidates = [
         Edge {
             id: EdgeId::mint("test:model:edge#wrong-occurrence").expect("identity grammar"),
             carrier: cadmpeg_ir::topology::EdgeCarrier::new(
