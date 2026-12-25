@@ -23,6 +23,51 @@ const BMP_HEADER_LEN: usize = 54;
 const MAX_IMAGE_DIM: u32 = 16_384;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ImageDataError {
+    ShortHeader,
+    UnsupportedVersion(u16),
+    PopulatedV5Unsupported,
+    TruncatedEntry(&'static str),
+    EmptyPath,
+    NonPrintableAsciiPath,
+    InvalidDimensions { width: u32, height: u32 },
+    UnsupportedChannels(u32),
+    NonZeroFlags(u32),
+    PixelCountOverflow,
+    TruncatedPixels,
+}
+
+impl std::fmt::Display for ImageDataError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ShortHeader => {
+                f.write_str("the stream is shorter than its 2-byte version header")
+            }
+            Self::UnsupportedVersion(version) => {
+                write!(f, "image table version {version} is not recognized")
+            }
+            Self::PopulatedV5Unsupported => {
+                f.write_str("populated version 5 image tables are not decoded")
+            }
+            Self::TruncatedEntry(part) => write!(f, "an image entry is truncated in its {part}"),
+            Self::EmptyPath => f.write_str("an image entry states an empty path"),
+            Self::NonPrintableAsciiPath => {
+                f.write_str("an image entry path is not printable ASCII")
+            }
+            Self::InvalidDimensions { width, height } => {
+                write!(f, "image dimensions {width}x{height} are out of range")
+            }
+            Self::UnsupportedChannels(channels) => {
+                write!(f, "image channel count {channels} is not 3")
+            }
+            Self::NonZeroFlags(flags) => write!(f, "image flags {flags:#x} are not zero"),
+            Self::PixelCountOverflow => f.write_str("image pixel byte count overflows"),
+            Self::TruncatedPixels => f.write_str("image pixel data exceeds the stream"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RawImage<'a> {
     pub(crate) path: String,
     pub(crate) width: u32,
@@ -52,7 +97,7 @@ pub(crate) fn project(
         };
         let images = match parse(payload) {
             Ok(images) => images,
-            Err(reason) => return Ok(Err(reason)),
+            Err(error) => return Ok(Err(error.to_string())),
         };
         if images.is_empty() {
             return Ok(Ok(()));
@@ -87,80 +132,78 @@ pub(crate) fn project(
     Ok(())
 }
 
-pub(crate) fn parse(payload: View<'_>) -> Result<Vec<RawImage<'_>>, String> {
+pub(crate) fn parse(payload: View<'_>) -> Result<Vec<RawImage<'_>>, ImageDataError> {
     let mut cursor = payload;
     let Ok(version) = cursor.req_u16_le() else {
-        return Err("the stream is shorter than its 2-byte version header".to_owned());
+        return Err(ImageDataError::ShortHeader);
     };
     if !matches!(
         version,
         VERSION_LEGACY_V2 | VERSION_LEGACY_V3 | VERSION_MODERN_V5
     ) {
-        return Err(format!("image table version {version} is not recognized"));
+        return Err(ImageDataError::UnsupportedVersion(version));
     }
     if cursor.unread().is_empty() {
         return Ok(Vec::new());
     }
     if version == VERSION_MODERN_V5 {
-        return Err("populated version 5 image tables are not decoded".to_owned());
+        return Err(ImageDataError::PopulatedV5Unsupported);
     }
     let mut images = Vec::new();
     while !cursor.unread().is_empty() {
         let Ok(name_len) = cursor.req_u8() else {
-            return Err("an image entry is truncated before its path length".to_owned());
+            return Err(ImageDataError::TruncatedEntry("path length"));
         };
         if name_len == 0 {
-            return Err("an image entry states an empty path".to_owned());
+            return Err(ImageDataError::EmptyPath);
         }
         let Ok(name_raw) = cursor.req_take(usize::from(name_len)) else {
-            return Err("an image entry path exceeds the stream".to_owned());
+            return Err(ImageDataError::TruncatedEntry("path"));
         };
         if !name_raw
             .iter()
             .all(|byte| byte.is_ascii() && !byte.is_ascii_control())
         {
-            return Err("an image entry path is not printable ASCII".to_owned());
+            return Err(ImageDataError::NonPrintableAsciiPath);
         }
         let Ok(path) = std::str::from_utf8(name_raw) else {
-            return Err("an image entry path is not UTF-8".to_owned());
+            return Err(ImageDataError::NonPrintableAsciiPath);
         };
         let Ok(width) = cursor.req_u32_le() else {
-            return Err("an image entry is truncated in its header".to_owned());
+            return Err(ImageDataError::TruncatedEntry("header"));
         };
         let Ok(height) = cursor.req_u32_le() else {
-            return Err("an image entry is truncated in its header".to_owned());
+            return Err(ImageDataError::TruncatedEntry("header"));
         };
         let Ok(channels) = cursor.req_u32_le() else {
-            return Err("an image entry is truncated in its header".to_owned());
+            return Err(ImageDataError::TruncatedEntry("header"));
         };
         if width == 0 || height == 0 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM {
-            return Err(format!(
-                "image dimensions {width}x{height} are out of range"
-            ));
+            return Err(ImageDataError::InvalidDimensions { width, height });
         }
         if channels != RGB_CHANNELS {
-            return Err(format!("image channel count {channels} is not 3"));
+            return Err(ImageDataError::UnsupportedChannels(channels));
         }
         let Ok(_avg_rgb) = cursor.req_take(3) else {
-            return Err("an image entry is truncated in its average colour".to_owned());
+            return Err(ImageDataError::TruncatedEntry("average colour"));
         };
         let Ok(flags) = cursor.req_u32_le() else {
-            return Err("an image entry is truncated in its flags".to_owned());
+            return Err(ImageDataError::TruncatedEntry("flags"));
         };
         if flags != 0 {
-            return Err(format!("image flags {flags:#x} are not zero"));
+            return Err(ImageDataError::NonZeroFlags(flags));
         }
         let Some(pixel_bytes) = u64::from(width)
             .checked_mul(u64::from(height))
             .and_then(|pixels| pixels.checked_mul(u64::from(channels)))
         else {
-            return Err("image pixel byte count overflows".to_owned());
+            return Err(ImageDataError::PixelCountOverflow);
         };
         let Some(counted) = cursor.counted(pixel_bytes, 1) else {
-            return Err("image pixel data exceeds the stream".to_owned());
+            return Err(ImageDataError::TruncatedPixels);
         };
         let Ok(pixels) = cursor.req_take(counted.get()) else {
-            return Err("image pixel data exceeds the stream".to_owned());
+            return Err(ImageDataError::TruncatedPixels);
         };
         images.push(RawImage {
             path: path.to_owned(),
@@ -263,7 +306,7 @@ fn build_asset(index: usize, path: &str, bytes: Vec<u8>) -> Result<Asset, CodecE
 mod tests {
     use cadmpeg_core::decode::View;
 
-    use super::{bmp_size, encode_bmp24, parse};
+    use super::{bmp_size, encode_bmp24, parse, ImageDataError};
     use crate::preview;
 
     fn legacy_entry(path: &str, width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
@@ -285,7 +328,10 @@ mod tests {
             let bytes = version.to_le_bytes();
             assert_eq!(parse(View::over_retained(&bytes)), Ok(Vec::new()));
         }
-        assert!(parse(View::over_retained(&9_u16.to_le_bytes())).is_err());
+        assert_eq!(
+            parse(View::over_retained(&9_u16.to_le_bytes())),
+            Err(ImageDataError::UnsupportedVersion(9))
+        );
     }
 
     #[test]
@@ -313,6 +359,9 @@ mod tests {
     fn truncated_or_nonzero_flags_image_entry_is_refused() {
         let mut raw = 3_u16.to_le_bytes().to_vec();
         raw.extend_from_slice(&legacy_entry("a.tif", 1, 2, &[1, 2, 3]));
-        assert!(parse(View::over_retained(&raw)).is_err());
+        assert_eq!(
+            parse(View::over_retained(&raw)),
+            Err(ImageDataError::TruncatedPixels)
+        );
     }
 }

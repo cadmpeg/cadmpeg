@@ -12,6 +12,29 @@ pub(crate) const PMI_DRAFT_DB: &str = "PMIDraftDb";
 
 const HEADER_VERSION: u32 = 1;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PmiDraftError {
+    ShortHeader,
+    UnsupportedVersion(u32),
+    NonEmptyRecords(u32),
+    TrailingBytes,
+}
+
+impl std::fmt::Display for PmiDraftError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ShortHeader => f.write_str("the stream is shorter than the 8-byte header"),
+            Self::UnsupportedVersion(version) => {
+                write!(f, "header version {version} is not recognized")
+            }
+            Self::NonEmptyRecords(count) => write!(f, "{count} PMI record(s) are not decoded"),
+            Self::TrailingBytes => {
+                f.write_str("the stream holds trailing bytes after an empty header")
+            }
+        }
+    }
+}
+
 /// Checks an optional `PMIDraftDb` stream. An 8-byte header with version `1`
 /// and record count `0` holds no PMI records and is admitted without loss; any
 /// other content stays undecoded with `ironcad/scene.decode-pending`.
@@ -21,27 +44,27 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     container::spare_stream(ctx, snapshot, PMI_DRAFT_DB, losses, |stream| {
-        Ok(check(stream))
+        Ok(check(stream).map_err(|error| error.to_string()))
     })?;
     Ok(())
 }
 
-pub(crate) fn check(stream: View<'_>) -> Result<(), String> {
+pub(crate) fn check(stream: View<'_>) -> Result<(), PmiDraftError> {
     let mut cursor = stream;
     let Ok(version) = cursor.req_u32_le() else {
-        return Err("the stream is shorter than the 8-byte header".to_owned());
+        return Err(PmiDraftError::ShortHeader);
     };
     let Ok(count) = cursor.req_u32_le() else {
-        return Err("the stream is shorter than the 8-byte header".to_owned());
+        return Err(PmiDraftError::ShortHeader);
     };
     if version != HEADER_VERSION {
-        return Err(format!("header version {version} is not recognized"));
+        return Err(PmiDraftError::UnsupportedVersion(version));
     }
     if count != 0 {
-        return Err(format!("{count} PMI record(s) are not decoded"));
+        return Err(PmiDraftError::NonEmptyRecords(count));
     }
     if !cursor.unread().is_empty() {
-        return Err("the stream holds trailing bytes after an empty header".to_owned());
+        return Err(PmiDraftError::TrailingBytes);
     }
     Ok(())
 }
@@ -50,7 +73,7 @@ pub(crate) fn check(stream: View<'_>) -> Result<(), String> {
 mod tests {
     use cadmpeg_core::decode::View;
 
-    use super::check;
+    use super::{check, PmiDraftError};
 
     #[test]
     fn empty_v1_header_is_admitted() {
@@ -61,12 +84,21 @@ mod tests {
     #[test]
     fn nonzero_count_unknown_version_short_or_trailing_is_refused() {
         let nonzero = [1_u32.to_le_bytes(), 2_u32.to_le_bytes()].concat();
-        assert!(check(View::over_retained(&nonzero)).is_err());
+        assert_eq!(
+            check(View::over_retained(&nonzero)),
+            Err(PmiDraftError::NonEmptyRecords(2))
+        );
 
         let other_ver = [2_u32.to_le_bytes(), 0_u32.to_le_bytes()].concat();
-        assert!(check(View::over_retained(&other_ver)).is_err());
+        assert_eq!(
+            check(View::over_retained(&other_ver)),
+            Err(PmiDraftError::UnsupportedVersion(2))
+        );
 
-        assert!(check(View::over_retained(&[1, 0, 0, 0])).is_err());
+        assert_eq!(
+            check(View::over_retained(&[1, 0, 0, 0])),
+            Err(PmiDraftError::ShortHeader)
+        );
 
         let trailing = [
             1_u32.to_le_bytes(),
@@ -74,6 +106,9 @@ mod tests {
             0_u32.to_le_bytes(),
         ]
         .concat();
-        assert!(check(View::over_retained(&trailing)).is_err());
+        assert_eq!(
+            check(View::over_retained(&trailing)),
+            Err(PmiDraftError::TrailingBytes)
+        );
     }
 }
