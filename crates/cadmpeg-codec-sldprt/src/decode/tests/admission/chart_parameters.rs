@@ -224,3 +224,33 @@ fn a_chart_on_touching_supports_keeps_its_chords_and_reports_them() {
     assert!((parameters[parameters.len() - 1] - chords).abs() <= EPS_VALUE);
     assert!(assumes_chord_parameters(&decoded));
 }
+
+/// The chart on the torus stays as it is stored, so its chords cut off the
+/// arc. The vertices of the edge lie beside two of them.
+#[test]
+fn a_stored_chart_runs_through_the_vertices_of_its_edges() {
+    let mut parameters = vec![0.0];
+    for pair in ANGLES.windows(2) {
+        let chord = 2.0 * ((pair[1] - pair[0]) / 2.0).sin();
+        parameters.push(parameters[parameters.len() - 1] + chord);
+    }
+    let foot = |angle: f64| {
+        let at = ANGLES.iter().rposition(|start| *start <= angle).unwrap();
+        let [low, high] = [ANGLES[at], ANGLES[at + 1]];
+        let middle = angle - f64::midpoint(low, high);
+        parameters[at] + ((high - low) / 2.0).sin() + middle.sin()
+    };
+    let ends = [0.0, FRAC_PI_2].map(foot);
+    let decoded = decode_arc_edge(&ANGLES, ends, touching_torus);
+    let (curve, range) = arc_carrier(&decoded);
+    assert!(curve.geometry.procedural_construction().is_some());
+    let (knots, points) = chart_lanes(curve);
+    assert_eq!(points.len(), ANGLES.len() + 2);
+    let vertices = [[1000.0, 0.0], [0.0, 1000.0]].map(|[x, y]| Point3::new(x, y, 0.0));
+    for ((end, stated), vertex) in range.into_iter().zip(ends).zip(vertices) {
+        assert!((end - stated).abs() <= EPS_VALUE);
+        let node = knots.iter().position(|knot| *knot == end);
+        let node = node.expect("a node at the end of the edge");
+        assert!(points[node].distance(vertex) <= 1.0e-9);
+    }
+}

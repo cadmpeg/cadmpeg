@@ -81,6 +81,7 @@ use crate::xt::carrier::support_uv::{
     CompletionLedger, IntersectionCompletionSource, LaneAttemptLog, PendingExt11SupportUv,
     SerializedSupportUv, SupportUvCompletionScope, SupportUvLaneWork,
 };
+use crate::xt::emitted::carrier::run_charts_through_vertices;
 use crate::xt::emitted::project::BoundedChart;
 use crate::xt::give_up::{give_up_record, give_up_unread, PartStream, PendingParts};
 use crate::xt::graph::{ParsedStreams, StreamView};
@@ -3852,6 +3853,7 @@ fn finish_decode(
     };
     if !host.hooks.completes_boundaries() {
         complete_blend_boundaries(ctx, &mut decoded)?;
+        run_charts_through_vertices(&mut decoded.ir.geometry);
     }
     Ok(Ok(decoded))
 }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{ends_on_chart, CurveCarrier, IntersectionCarrier, IntersectionSupportData};
+use super::{
+    ends_on_chart, through_vertices, without_vertices, CurveCarrier, IntersectionCarrier,
+    IntersectionSupportData,
+};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
@@ -85,4 +88,64 @@ fn a_ring_past_the_seam_takes_one_rounded_turn() {
     assert_eq!(range, [5.0, to]);
     assert_eq!(poles.len(), 6);
     assert!(chart.bounded([point, point], [5.0, 45.1]).is_none());
+}
+
+fn square_chart() -> NurbsCurve {
+    match square().carrier.geometry {
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart)) => chart,
+        other => panic!("a solved spline: {other:?}"),
+    }
+}
+
+/// The curve bulges 0.5 mm out of the side of the square at parameter 4, and
+/// two edges end there.
+#[test]
+fn a_chart_runs_through_the_vertices_of_the_edges_that_share_it() {
+    let chart = square_chart();
+    let vertices = [
+        (4.0, Point3::new(4.0, -0.5, 0.0)),
+        (13.0, Point3::new(10.2, 3.0, 0.0)),
+        (4.0, Point3::new(4.0, -0.5, 0.0)),
+        (7.0, Point3::new(7.0, -0.4, 0.0)),
+    ];
+    let passed = through_vertices(&chart, &vertices, 0.6).expect("three more nodes");
+    assert_eq!(
+        passed.knots().as_slice(),
+        [0.0, 0.0, 4.0, 7.0, 10.0, 13.0, 20.0, 30.0, 40.0, 40.0]
+    );
+    let poles = passed.pole_rows().raw_points();
+    assert_eq!(
+        [poles[1], poles[2], poles[4]],
+        [vertices[0].1, vertices[3].1, vertices[1].1]
+    );
+    // The writer takes the same nodes out again.
+    let ends = [4.0, 7.0, 13.0, 20.0];
+    let stored = without_vertices(&passed, &ends[..3], 0.6);
+    assert_eq!(stored.first(), Some(&chart));
+    // An edge from a vertex to a point of the chart itself, which stays.
+    let one = through_vertices(&chart, &vertices[1..2], 0.6).expect("one more node");
+    assert_eq!(
+        without_vertices(&one, &ends[2..], 0.6),
+        std::slice::from_ref(&chart)
+    );
+    assert!(without_vertices(&chart, &[20.0], 0.6).is_empty());
+}
+
+#[test]
+fn a_chart_keeps_its_chord_beside_a_vertex_that_disagrees() {
+    let chart = square_chart();
+    let refused = |vertices: &[(f64, Point3)]| through_vertices(&chart, vertices, 0.6).is_none();
+    let on = Point3::new(4.0, -0.5, 0.0);
+    // Another place on the chord than the parameter states.
+    assert!(refused(&[(4.0, Point3::new(4.01, -0.5, 0.0))]));
+    // Farther from the chord than the chart is from its curve.
+    assert!(refused(&[(4.0, Point3::new(4.0, -0.7, 0.0))]));
+    // Already on the chart, at one of its points, and past its end.
+    assert!(refused(&[(4.0, Point3::new(4.0, 0.0, 0.0))]));
+    assert!(refused(&[(10.0, Point3::new(10.0, -0.5, 0.0))]));
+    assert!(refused(&[(41.0, Point3::new(0.5, -1.0, 0.0))]));
+    // Two vertices with one parameter.
+    assert!(refused(&[(4.0, on), (4.0, Point3::new(4.0, 0.5, 0.0))]));
+    assert!(!refused(&[(4.0, on)]));
+    assert!(!refused(&[(4.0, Point3::new(4.004, -0.5, 0.0))]));
 }

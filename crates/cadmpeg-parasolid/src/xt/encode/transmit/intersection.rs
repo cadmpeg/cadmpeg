@@ -7,7 +7,8 @@
 //! that state the chart endpoints as hard limits. A partition chart states no
 //! parameters: the reader takes them from the chords and the tangents of the
 //! supports (`parasolid.md` §6.3), and from the chords alone where it finds no
-//! tangent at an inner point. The cache knots must follow the rule that the
+//! tangent at an inner point. A point that the reader took from a vertex is no
+//! point of the chart: the edge states it. The cache knots must follow the rule that the
 //! reader applies to the written supports. The written base scale is the one
 //! whose rule reproduces each cache knot exactly, where one exists. The chart
 //! chordal error states the cache fit tolerance of the construction.
@@ -29,7 +30,7 @@
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -51,6 +52,7 @@ use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_POINT_CHART_GEOM
 use crate::xt::carrier::intersection::native_parameters::{chart_tangents, PointChart};
 use crate::xt::carrier::support_uv::{pcurve_holds_null_parameter, serialized_lane_transfers};
 use crate::xt::driver::MISSING_TOLERANCE;
+use crate::xt::emitted::carrier::without_vertices;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_ir::index::ModelIndex;
 
@@ -115,8 +117,11 @@ pub(in crate::xt::encode) struct ChartIndex<'a> {
     model: OnceCell<ModelIndex<'a>>,
     /// The work left for the chart tangents of the whole model.
     chart_work: WorkBudget,
-    /// Each chart that took of that work, with its steps.
-    steps: RefCell<BTreeMap<ProceduralCurveId, (PointChart, Steps)>>,
+    /// The charts of each construction that took of that work, with their
+    /// steps.
+    steps: RefCell<BTreeMap<ProceduralCurveId, Vec<(PointChart, Steps)>>>,
+    /// The parameters at which the edges on each construction end.
+    edge_ends: BTreeMap<&'a ProceduralCurveId, Vec<f64>>,
 }
 
 /// The parameter step of each chord of a chart. `None` when the work of the
@@ -132,6 +137,23 @@ impl<'a> ChartIndex<'a> {
     /// them.
     pub(in crate::xt::encode) fn evaluated_on(ir: &'a CadIr, evaluated: &'a CadIr) -> Self {
         let model = &ir.geometry;
+        let curves: BTreeMap<_, _> = model
+            .curves
+            .iter()
+            .map(|curve| (&curve.id, curve))
+            .collect();
+        let mut edge_ends = BTreeMap::<_, Vec<f64>>::new();
+        for edge in &model.edges {
+            let construction = edge
+                .curve()
+                .and_then(|curve| curves.get(curve)?.geometry.procedural_construction());
+            if let (Some(construction), Some(range)) = (construction, edge.param_range()) {
+                edge_ends
+                    .entry(construction)
+                    .or_default()
+                    .extend(range.get());
+            }
+        }
         Self {
             face_surfaces: model.faces.iter().map(|face| &face.surface).collect(),
             surfaces: model
@@ -139,11 +161,7 @@ impl<'a> ChartIndex<'a> {
                 .iter()
                 .map(|surface| (&surface.id, surface))
                 .collect(),
-            curves: model
-                .curves
-                .iter()
-                .map(|curve| (&curve.id, curve))
-                .collect(),
+            curves,
             procedural_curves: model
                 .procedural_curves
                 .iter()
@@ -158,6 +176,7 @@ impl<'a> ChartIndex<'a> {
             model: OnceCell::new(),
             chart_work: WorkBudget::new(MAX_POINT_CHART_GEOMETRY_WORK),
             steps: RefCell::default(),
+            edge_ends,
         }
     }
 
@@ -177,6 +196,9 @@ pub(in crate::xt::encode) enum BlendSupports {
     Admitted,
 }
 
+/// A chart that passes through the vertices of its edges is stated without
+/// them: the reader takes them from the edges again.
+///
 /// The charts share the work of the model in the order in which `index` is
 /// asked, and a chart takes it once: a model that keeps only the charts found
 /// here finds them all again in the same order.
@@ -186,10 +208,43 @@ pub(in crate::xt::encode) fn chart(
     blends: BlendSupports,
     context: &DecodeContext<'_>,
 ) -> Result<Option<Chart>, ResourceLimit> {
-    let Some((mut chart, parameters)) = unscaled_chart(index, geometry, blends) else {
+    let CurveGeometry::Procedural {
+        construction,
+        cache: Some(SolvedCurveGeometry::Nurbs(cache)),
+    } = geometry
+    else {
         return Ok(None);
     };
-    let Some(steps) = unit_steps(index, geometry, &chart, context)? else {
+    if let Some(chart) = stepped_chart(index, construction, cache, blends, context)? {
+        return Ok(Some(chart));
+    }
+    let (Some(ends), Some(tolerance)) = (
+        index.edge_ends.get(construction),
+        (index.procedural_curves.get(construction))
+            .and_then(|procedural| procedural.cache_fit_tolerance()),
+    ) else {
+        return Ok(None);
+    };
+    for stored in without_vertices(cache, ends, tolerance.get()) {
+        if let Some(chart) = stepped_chart(index, construction, &stored, blends, context)? {
+            return Ok(Some(chart));
+        }
+    }
+    Ok(None)
+}
+
+/// [`chart`] of the solved `cache` of `construction`, as it stands.
+fn stepped_chart(
+    index: &ChartIndex<'_>,
+    construction: &ProceduralCurveId,
+    cache: &NurbsCurve,
+    blends: BlendSupports,
+    context: &DecodeContext<'_>,
+) -> Result<Option<Chart>, ResourceLimit> {
+    let Some((mut chart, parameters)) = unscaled_chart(index, construction, cache, blends) else {
+        return Ok(None);
+    };
+    let Some(steps) = unit_steps(index, construction, &chart, context)? else {
         return Ok(None);
     };
     let span = parameters
@@ -212,7 +267,7 @@ pub(in crate::xt::encode) fn chart(
 /// at each inner point, else the chord in metres.
 fn unit_steps(
     index: &ChartIndex<'_>,
-    geometry: &CurveGeometry,
+    construction: &ProceduralCurveId,
     chart: &Chart,
     context: &DecodeContext<'_>,
 ) -> Result<Steps, ResourceLimit> {
@@ -223,11 +278,7 @@ fn unit_steps(
             .map(|pair| Point3::distance(pair[0], pair[1]) / 1000.0)
             .collect::<Vec<_>>()
     };
-    if let ([Some(first), Some(second)], 3.., Some(construction)) = (
-        &chart.supports,
-        chart.points.len(),
-        geometry.procedural_construction(),
-    ) {
+    if let ([Some(first), Some(second)], 3..) = (&chart.supports, chart.points.len()) {
         let points = chart
             .points
             .iter()
@@ -235,10 +286,12 @@ fn unit_steps(
             .collect::<Option<Vec<_>>>();
         if let Some(points) = points {
             let points = PointChart::new(points, chart.base_parameter, 1.0);
-            if let Some((known, steps)) = index.steps.borrow().get(construction) {
-                if *known == points {
-                    return Ok(steps.clone());
-                }
+            let known = index.steps.borrow().get(construction).and_then(|charts| {
+                let (_, steps) = charts.iter().find(|(known, _)| *known == points)?;
+                Some(steps.clone())
+            });
+            if let Some(steps) = known {
+                return Ok(steps);
             }
             if index.chart_work.exhausted() {
                 return Ok(None);
@@ -254,8 +307,12 @@ fn unit_steps(
                     .and_then(|tangents| points.unit_steps(&tangents))
                     .unwrap_or_else(chords)
             });
-            let known = (points, steps.clone());
-            index.steps.borrow_mut().insert(construction.clone(), known);
+            index
+                .steps
+                .borrow_mut()
+                .entry(construction.clone())
+                .or_default()
+                .push((points, steps.clone()));
             return Ok(steps);
         }
     }
@@ -266,16 +323,10 @@ fn unit_steps(
 /// of each of its points.
 fn unscaled_chart(
     index: &ChartIndex<'_>,
-    geometry: &CurveGeometry,
+    construction: &ProceduralCurveId,
+    cache: &NurbsCurve,
     blends: BlendSupports,
 ) -> Option<(Chart, Vec<f64>)> {
-    let CurveGeometry::Procedural {
-        construction,
-        cache: Some(SolvedCurveGeometry::Nurbs(cache)),
-    } = geometry
-    else {
-        return None;
-    };
     let procedural = *index.procedural_curves.get(construction)?;
     let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
         return None;

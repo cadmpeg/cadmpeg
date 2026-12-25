@@ -10,6 +10,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::EdgeCarrier;
 use cadmpeg_ir::units::FiniteVector;
 
 use super::chart;
@@ -707,4 +708,37 @@ fn a_conic_blend_support_reduces_the_intersection_and_names_the_edge() {
         writable.dropped_edge_intervals,
         [ir.geometry.edges[0].id.to_string()]
     );
+}
+
+/// A chart that runs through a vertex is written as its stored points, and the
+/// vertex stays with the edge that ends there.
+#[test]
+fn a_chart_is_written_without_the_vertices_of_its_edges() {
+    let angles = [-0.5_f64, -0.4, 0.1, 0.3, 0.9, 1.0];
+    let mut native = vec![0.25];
+    for pair in angles.windows(2) {
+        let step = 0.04 * ((pair[1] - pair[0]) / 2.0).tan() * 0.05_f64.cos();
+        native.push(native[native.len() - 1] + step);
+    }
+    // The foot of the point at angle 0.45 on the chord from 0.3 to 0.9.
+    let share = 0.5 + (-0.15_f64).sin() / (2.0 * 0.3_f64.sin());
+    let trimmed = share.mul_add(native[4] - native[3], native[3]);
+    let (mut through, mut parameters) = (angles.to_vec(), native.clone());
+    through.insert(4, 0.45);
+    parameters.insert(4, trimmed);
+    for (end, charted) in [(trimmed, true), (native[4], false)] {
+        let (mut ir, carrier) = round_intersection(&through, &parameters);
+        let edge = &mut ir.geometry.edges[0];
+        let curve = edge.carrier.curve().cloned();
+        edge.carrier = EdgeCarrier::new(curve.clone(), Some([native[0], end])).expect("a range");
+        let mut curves = ir.geometry.curves.iter_mut();
+        let stored = curves.find(|stored| Some(&stored.id) == curve.as_ref());
+        stored.expect("the curve of the edge").geometry = carrier.clone();
+        ir.geometry.procedural_curves[0]
+            .require_cache_fit_tolerance(
+                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(1.0).expect("admissible"),
+            )
+            .expect("an intersection holds a legacy cache");
+        assert_eq!(is_charted(&ir, &carrier), charted);
+    }
 }

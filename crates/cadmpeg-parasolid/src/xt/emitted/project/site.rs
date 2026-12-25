@@ -4334,6 +4334,8 @@ pub fn complete_boundaries(
     let blends = blends?;
     let derived = derived?;
     crate::xt::driver::complete_blend_boundaries(ctx, decode)?;
+    // Every pass that reads the stored charts is done.
+    crate::xt::emitted::carrier::run_charts_through_vertices(&mut decode.ir.geometry);
     Ok(BoundaryCompletion {
         refined,
         blends,
