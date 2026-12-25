@@ -47,15 +47,7 @@ pub(super) fn draft_surface_geometry(
     topology: &crate::history_records::AsmHistoricalTopology,
     face: i64,
 ) -> Option<DraftSurfaceGeometry> {
-    let mut bindings = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face)
-        .map(|binding| binding.carrier);
-    let carrier = bindings.next()?;
-    if bindings.next().is_some() {
-        return None;
-    }
+    let carrier = super::topology_rows::surface_of_face(topology, face)?;
     if let Some(plane) = topology
         .surface_planes
         .iter()

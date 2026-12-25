@@ -23,6 +23,7 @@ use crate::history_records::chain::CachedRecordArchive;
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
+use crate::records::bodies::by_entity::BodyRows;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_layout::sole;
 
@@ -60,15 +61,7 @@ pub(crate) fn derived_base_snapshots(
     {
         return Ok(());
     }
-    let mut by_suffix = std::collections::HashMap::new();
-    for binding in bindings {
-        if let Some(stream) = crate::ids::native_stream(binding.id()) {
-            by_suffix
-                .entry((stream, binding.entity_suffix))
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(binding));
-        }
-    }
+    let rows = BodyRows::new(bindings);
     let mut sources = Vec::new();
     let mut entries = Vec::new();
     let mut source_of_blob = HashMap::new();
@@ -80,10 +73,9 @@ pub(crate) fn derived_base_snapshots(
         let Some(stream) = crate::ids::native_stream(&scope.id) else {
             continue;
         };
-        let unique_binding = |suffix| by_suffix.get(&(stream, suffix)).copied().flatten();
         let (Some(_), Some(result)) = (
-            unique_binding(source.source_body.value),
-            unique_binding(source.result_body.value),
+            rows.row(stream, source.source_body.value),
+            rows.row(stream, source.result_body.value),
         ) else {
             continue;
         };

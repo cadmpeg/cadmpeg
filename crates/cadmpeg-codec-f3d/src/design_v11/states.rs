@@ -137,6 +137,7 @@ use crate::history::brep_source::is_history_of_blob;
 use crate::history::stored_states::{self, Blob, Read, Want};
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::loss::F3dLossCode;
+use crate::records::bodies::by_entity::BodyRows;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::derived_base;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -544,16 +545,19 @@ fn attempt(
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
-    let mut pairs = consumed::PairBodies::new();
-    for binding in &records.design_body_bindings {
-        let body = binding.body.as_ref().or_else(|| {
-            let key = (binding.blob_name().to_owned(), binding.asm_body_key);
-            head_consumed.get(&key).filter(|_| binding.history_only)
-        });
-        if let (Some(body), Some(stream)) = (body, crate::ids::native_stream(binding.id())) {
-            consumed::pair(&mut pairs, stream, binding.entity_suffix, body);
-        }
-    }
+    let pairs = BodyRows::new(&records.design_body_bindings)
+        .iter()
+        .filter_map(|((stream, suffix), row)| {
+            let body = match row {
+                Some(row) => Some(row.body.as_ref().or_else(|| {
+                    let key = (row.blob_name().to_owned(), row.asm_body_key);
+                    head_consumed.get(&key).filter(|_| row.history_only)
+                })?),
+                None => None,
+            };
+            Some(((stream.to_owned(), suffix), body.cloned()))
+        })
+        .collect::<consumed::PairBodies>();
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,
@@ -2910,7 +2914,6 @@ fn unheld(
     owner: Option<&ProductDefinitionId>,
     evaluations: &[Evaluation],
 ) -> Option<LossNote> {
-    let held = stated_bodies(evaluations);
     let unnamed = read
         .head_unnamed
         .iter()
@@ -2922,15 +2925,13 @@ fn unheld(
         .filter(|(_, consumer)| consumer.is_none())
         .filter_map(|(key, _)| read.head_consumed.get(key))
         .chain(unnamed)
-        .chain(key_lost)
-        .filter(|body| !held.contains(body))
-        .collect::<BTreeSet<_>>();
-    (!bodies.is_empty()).then(|| {
-        F3dLossCode::HistoryStateBodyOmitted.note(format!(
-            "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: the current geometry omits them, no timeline item consumes them, and no stated state holds them.",
-            join(bodies.into_iter().map(BodyId::as_str))
-        ))
-    })
+        .chain(key_lost);
+    omitted_from_head(
+        (definition, stream),
+        bodies,
+        evaluations,
+        "the current geometry omits them, no timeline item consumes them, and no stated state holds them",
+    )
 }
 
 /// The loss of the bodies of the head of the history `stream` that an item at
@@ -2944,17 +2945,34 @@ fn ended_unheld(
     read: &Read,
     evaluations: &[Evaluation],
 ) -> Option<LossNote> {
-    let held = stated_bodies(evaluations);
     let bodies = consumed
         .placed
         .iter()
         .filter(|(_, consumer)| consumer.is_some_and(|consumer| creating.contains(&consumer)))
-        .filter_map(|(key, _)| read.head_consumed.get(key))
+        .filter_map(|(key, _)| read.head_consumed.get(key));
+    omitted_from_head(
+        (definition, stream),
+        bodies,
+        evaluations,
+        "a component that a timeline item creates consumes them at that item, and no stated state holds them",
+    )
+}
+
+/// The loss, for `reason`, of those of `bodies` that no state of `evaluations`
+/// holds, if any.
+fn omitted_from_head<'b>(
+    (definition, stream): (&ProductDefinitionId, &str),
+    bodies: impl Iterator<Item = &'b BodyId>,
+    evaluations: &[Evaluation],
+    reason: &str,
+) -> Option<LossNote> {
+    let held = stated_bodies(evaluations);
+    let bodies = bodies
         .filter(|body| !held.contains(body))
         .collect::<BTreeSet<_>>();
     (!bodies.is_empty()).then(|| {
         F3dLossCode::HistoryStateBodyOmitted.note(format!(
-            "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: a component that a timeline item creates consumes them at that item, and no stated state holds them.",
+            "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: {reason}.",
             join(bodies.into_iter().map(BodyId::as_str))
         ))
     })

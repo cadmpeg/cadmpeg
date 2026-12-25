@@ -5,6 +5,7 @@ use super::body_closures::stable_ref;
 use super::face_resolution::effective_faces;
 use super::loop_index::LoopIndex;
 use super::topology_cache::TopologyQueryCache;
+use super::topology_rows::surface_of_face;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -326,16 +327,9 @@ pub(super) fn preceding_support_face_slots(
         let Some(result_face) = stable_ref(result_face.as_str()) else {
             continue;
         };
-        let mut result_bindings = result_topology
-            .face_surfaces
-            .iter()
-            .filter(|binding| binding.entity == result_face);
-        let Some(carrier) = result_bindings.next().map(|binding| binding.carrier) else {
+        let Some(carrier) = surface_of_face(result_topology, result_face) else {
             continue;
         };
-        if result_bindings.next().is_some() {
-            continue;
-        }
         let mut preceding_bindings = preceding_topology.face_surfaces.iter().filter(|binding| {
             binding.carrier == carrier && preceding_faces.contains(&binding.entity)
         });

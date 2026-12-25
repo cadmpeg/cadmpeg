@@ -222,16 +222,7 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
         .and_then(|planar| planar.sketch())
         .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
         .map(|sketch| sketch.frame);
-    let direction = frame
-        .zip(travel.sign())
-        .and_then(|(frame, sign)| frame.normal.get().scale(sign).unit());
-    let start = frame.and_then(|frame| match travel.start {
-        TravelStart::ProfilePlane => Some(frame.origin.get()),
-        TravelStart::Offset(offset) => {
-            Some(frame.origin.get().translated(frame.normal.get(), offset))
-        }
-        TravelStart::Faces { .. } | TravelStart::Unread => None,
-    });
+    let sweep = frame.and_then(|frame| travel.sweep(&frame));
     let mut end = |end: &'a TravelEnd, sole: bool| {
         if let TravelEnd::Faces { group, offset } = end {
             limits.push(Limit {
@@ -243,10 +234,12 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
                         distance,
                         profile_normal: frame
                             .and_then(|frame| UnitVector3::normalized(frame.normal.get())),
-                        travel: direction.filter(|_| sole),
+                        travel: sweep.map(|(direction, _)| direction).filter(|_| sole),
                     },
                 },
-                travel: start.zip(direction).filter(|_| sole),
+                travel: sweep
+                    .and_then(|(direction, start)| Some((start?, direction)))
+                    .filter(|_| sole),
                 start: false,
             });
         }

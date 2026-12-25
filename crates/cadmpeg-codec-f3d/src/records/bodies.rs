@@ -990,4 +990,5 @@ mod tests {
     }
 }
 
+pub(crate) mod by_entity;
 mod identity_rewrite;

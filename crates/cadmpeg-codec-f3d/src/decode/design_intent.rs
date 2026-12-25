@@ -1562,7 +1562,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 scopes_ref,
                 timelines,
                 &ordinals,
-                body_bindings_ref,
+                &crate::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
             );
             let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
                 &producers,

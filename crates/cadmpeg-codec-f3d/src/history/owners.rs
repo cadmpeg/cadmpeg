@@ -28,6 +28,7 @@ use crate::design::sketches::Sketches;
 use crate::design::stored_results;
 use crate::history::brep_source::historical_brep_source;
 use crate::history::scope_graph::{sole_component, ComponentHistoryNamespace, ScopeHistoryGraph};
+use crate::records::bodies::by_entity::BodyRows;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::{
@@ -379,46 +380,49 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
         .enumerate()
         .map(|(position, scope)| (scope.id.as_str(), position))
         .collect::<HashMap<_, _>>();
-    let mut features =
-        stored_results::read(scopes, timelines, &ordinals, &native.design_body_bindings)
-            .into_iter()
-            .map(|producer| {
-                let placed = placed.remove(producer.scope.id.as_str());
-                let outputs = producer
-                    .results
-                    .clone()
-                    .unwrap_or_else(|| producer.scope.output_bodies.clone());
-                let consumed = consumed_body(native, producer.scope)
-                    .filter(|consumed| outputs.iter().any(|body| body != *consumed))
-                    .cloned();
-                let recorded = if producer.results.is_some() || producer.history_bindings.is_some()
-                {
-                    outputs.clone()
-                } else {
-                    combine_results(native, producer.scope)
-                };
-                Owned {
-                    scope: positions[producer.scope.id.as_str()],
-                    id: producer.id,
-                    owner: None,
-                    outputs,
-                    sketch: placed.clone().filter(|sketch| planar.contains(sketch)),
-                    placed,
-                    partial: false,
-                    consumed,
-                    recorded,
-                    stated: false,
-                    changes_history: false,
-                }
-            })
-            .collect::<Vec<_>>();
+    let rows = BodyRows::new(&native.design_body_bindings);
+    let mut features = stored_results::read(scopes, timelines, &ordinals, &rows)
+        .into_iter()
+        .map(|producer| {
+            let placed = placed.remove(producer.scope.id.as_str());
+            let outputs = producer
+                .results
+                .clone()
+                .unwrap_or_else(|| producer.scope.output_bodies.clone());
+            let consumed = consumed_body(native, producer.scope)
+                .filter(|consumed| outputs.iter().any(|body| body != *consumed))
+                .cloned();
+            let recorded = if producer.results.is_some() || producer.history_bindings.is_some() {
+                outputs.clone()
+            } else {
+                combine_results(native, &rows, producer.scope)
+            };
+            Owned {
+                scope: positions[producer.scope.id.as_str()],
+                id: producer.id,
+                owner: None,
+                outputs,
+                sketch: placed.clone().filter(|sketch| planar.contains(sketch)),
+                placed,
+                partial: false,
+                consumed,
+                recorded,
+                stated: false,
+                changes_history: false,
+            }
+        })
+        .collect::<Vec<_>>();
     features.sort_by(|left, right| left.id.cmp(&right.id));
     features
 }
 
 /// The current bodies that the target node and the created-body nodes of a
 /// `Combine` scope name.
-fn combine_results(native: &F3dNative, scope: &DesignParameterScope) -> Vec<BodyId> {
+fn combine_results(
+    native: &F3dNative,
+    rows: &BodyRows<'_>,
+    scope: &DesignParameterScope,
+) -> Vec<BodyId> {
     let (Some(operation), Some(stream)) = (scope.combine_operation(), native_stream(&scope.id))
     else {
         return Vec::new();
@@ -427,7 +431,7 @@ fn combine_results(native: &F3dNative, scope: &DesignParameterScope) -> Vec<Body
         stored_results::bound_bodies(
             scope,
             std::iter::once(u64::from(node.body_entity_suffix)),
-            &native.design_body_bindings,
+            rows,
         )
     });
     let created = operation.created_body_nodes.iter().filter_map(|node| {

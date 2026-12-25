@@ -5,6 +5,7 @@
 //! The face recipe of a work plane or work axis that stores no history state
 //! of its own is read in the state that the feature before it leaves.
 
+use super::binding_histories::history_state_indexes;
 use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
@@ -26,14 +27,7 @@ mod tests;
 /// The history and state index of the one history state with `state_id`.
 pub(super) fn locate_state(histories: &[AsmHistory], state_id: i64) -> Option<(usize, usize)> {
     let (history, state) = unique_history_state(histories, state_id)?;
-    let history_index = histories
-        .iter()
-        .position(|candidate| std::ptr::eq(candidate, history))?;
-    let state_index = history
-        .states()
-        .iter()
-        .position(|candidate| std::ptr::eq(candidate, state))?;
-    Some((history_index, state_index))
+    history_state_indexes(histories, history, state)
 }
 
 /// The history-state identity that each scope of one of `kinds` reads: that of

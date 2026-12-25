@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reconcile planar Extrude termination recipes with their stored caps.
 
-use crate::design::sketches::{Sketch, SketchFrame};
+use crate::design::sketches::Sketch;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::design::face_resolve::FaceSelection;
@@ -202,17 +202,16 @@ fn reconciled(
         .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
         .map(|sketch| sketch.frame);
     let (selected, contradicting, capped_candidate) = sketch
-        .and_then(|SketchFrame { origin, normal, .. }| {
-            let sweep = normal.get().scale(travel.sign()?).unit()?;
-            let start = match &travel.start {
-                TravelStart::ProfilePlane => Some(origin.get()),
-                TravelStart::Offset(offset) => Some(origin.get().translated(normal.get(), *offset)),
-                TravelStart::Faces { offset, .. } => start_face.and_then(|slot| {
-                    let offset = along_face(&before, slot, *offset, sweep, input.angular_tolerance);
-                    Some(exact_plane(&before, slot)?.origin.translated(sweep, offset))
-                }),
-                TravelStart::Unread => None,
-            };
+        .and_then(|frame| {
+            let (sweep, start) = travel.sweep(&frame)?;
+            let start = start.or_else(|| {
+                let TravelStart::Faces { offset, .. } = &travel.start else {
+                    return None;
+                };
+                let slot = start_face?;
+                let offset = along_face(&before, slot, *offset, sweep, input.angular_tolerance);
+                Some(exact_plane(&before, slot)?.origin.translated(sweep, offset))
+            });
             let caps: Vec<_> = changed
                 .iter()
                 .filter_map(|slot| exact_plane(&after, *slot))
@@ -439,7 +438,7 @@ pub(super) fn exact_plane(
     if !topology.faces.contains(&slot) {
         return None;
     }
-    super::selection::unique_face_plane(topology, slot)
+    super::topology_rows::plane_of_face(topology, slot)
 }
 
 fn select_target(

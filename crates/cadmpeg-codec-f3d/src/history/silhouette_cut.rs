@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The plane that a solid-body `SilhouetteSplit` cuts by.
 
+use super::topology_rows::plane_of_face;
 use crate::history_records::states::{histories_of_scope, scope_state_pair};
 use crate::history_records::{
     AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
@@ -152,7 +153,7 @@ fn is_planar_cut(
         .collect::<BTreeSet<_>>();
     let planes = caps
         .iter()
-        .map(|face| face_plane(*face, after))
+        .map(|face| plane_of_face(after, *face))
         .collect::<Option<Vec<_>>>();
     let Some([first, others @ ..]) = planes.as_deref() else {
         return false;
@@ -286,19 +287,6 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
     };
     UnitVector3::normalized(along)
         .map_or(Outline::Unread, |along| Outline::Plane { through, along })
-}
-
-/// The plane of `face`, where its surface is a plane.
-fn face_plane(face: i64, topology: &AsmHistoricalTopology) -> Option<&AsmHistoricalPlane> {
-    let surface = topology
-        .face_surfaces
-        .iter()
-        .find(|binding| binding.entity == face)?
-        .carrier;
-    topology
-        .surface_planes
-        .iter()
-        .find(|plane| plane.surface == surface)
 }
 
 #[cfg(test)]

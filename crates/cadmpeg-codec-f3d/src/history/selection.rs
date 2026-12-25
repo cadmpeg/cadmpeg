@@ -4,7 +4,7 @@
 use super::body_closures::stable_ref;
 use super::brep_source::is_history_of_blob;
 use super::edge_operand_history::{design_axis, historical_edge_axis};
-use super::topology_rows::{sole_owners, unique_rows};
+use super::topology_rows::{plane_of_face, sole_owners, surface_of_face, unique_rows};
 use super::treatment_candidates::treatment_edge_candidates;
 use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
@@ -1227,7 +1227,8 @@ fn historical_pattern_identity_axis_candidates(
         return Vec::new();
     };
     match kind {
-        AsmHistoricalEntityKind::Face => historical_face_surface_axis(entity_ref, topology)
+        AsmHistoricalEntityKind::Face => surface_of_face(topology, entity_ref)
+            .and_then(|surface| historical_surface_axis(surface, topology))
             .into_iter()
             .collect::<Vec<_>>(),
         AsmHistoricalEntityKind::Surface => historical_surface_axis(entity_ref, topology)
@@ -1245,21 +1246,6 @@ fn historical_pattern_identity_axis_candidates(
             axes
         }
     }
-}
-
-fn historical_face_surface_axis(
-    face: i64,
-    topology: &AsmHistoricalTopology,
-) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
-    let mut bindings = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face);
-    let binding = bindings.next()?;
-    bindings
-        .next()
-        .is_none()
-        .then(|| historical_surface_axis(binding.carrier, topology))?
 }
 
 fn historical_surface_axis(
@@ -1998,32 +1984,11 @@ fn historical_mirror_plane_for_face_slot(
     historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
 }
 
-/// The plane of the one surface that the face at `face_slot` is bound to.
-pub(super) fn unique_face_plane(
-    topology: &AsmHistoricalTopology,
-    face_slot: i64,
-) -> Option<&AsmHistoricalPlane> {
-    let mut bindings = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face_slot);
-    let binding = bindings.next()?;
-    if bindings.next().is_some() {
-        return None;
-    }
-    let mut planes = topology
-        .surface_planes
-        .iter()
-        .filter(|plane| plane.surface == binding.carrier);
-    let plane = planes.next()?;
-    planes.next().is_none().then_some(plane)
-}
-
 fn historical_mirror_plane_for_face_slot_in_topology(
     face_slot: i64,
     topology: &AsmHistoricalTopology,
 ) -> Option<HistoricalMirrorPlane> {
-    let plane = unique_face_plane(topology, face_slot)?;
+    let plane = plane_of_face(topology, face_slot)?;
     Some(HistoricalMirrorPlane {
         origin: plane.origin,
         normal: plane.normal,
@@ -2177,18 +2142,11 @@ pub(super) fn historical_mirror_coedge_plane(
 
     let mut planes = Vec::new();
     for face in faces {
-        let mut surface_bindings = topology
-            .face_surfaces
-            .iter()
-            .filter(|binding| binding.entity == face);
-        let surface = surface_bindings.next()?;
-        if surface_bindings.next().is_some() {
-            return None;
-        }
+        let surface = surface_of_face(topology, face)?;
         let mut surface_planes = topology
             .surface_planes
             .iter()
-            .filter(|plane| plane.surface == surface.carrier);
+            .filter(|plane| plane.surface == surface);
         if let Some(plane) = surface_planes.next() {
             if surface_planes.next().is_some() {
                 return None;

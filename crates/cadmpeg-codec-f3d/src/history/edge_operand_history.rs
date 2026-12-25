@@ -15,6 +15,7 @@ use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::reference_edge::{side_one_common_edge, side_one_recipe_edge};
 use super::topology_cache::TopologyQueryCache;
+use super::topology_rows::surface_of_face;
 use super::treatment_candidates::{
     terminal_edge_recipe_faces, terminal_edge_recipe_reference_faces, treatment_radius_candidates,
 };
@@ -1260,14 +1261,7 @@ pub(super) fn historical_edge_axis(
         .context(edge)
         .incident_loops
         .into_iter()
-        .filter_map(|context| {
-            let mut bindings = topology
-                .face_surfaces
-                .iter()
-                .filter(|binding| binding.entity == context.face_slot);
-            let carrier = bindings.next()?.carrier;
-            bindings.next().is_none().then_some(carrier)
-        })
+        .filter_map(|context| surface_of_face(topology, context.face_slot))
     {
         support_surfaces.insert(carrier);
     }
