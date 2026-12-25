@@ -2,9 +2,10 @@
 
 use super::curves::curve_record_head;
 use crate::design::decode::sketch::{
-    decode_conic, SKETCH_CONIC_TYPE, SKETCH_CURVE_BASE_TYPE, TXT_TAG_OUTLINE_CURVE_TOKEN,
+    decode_conic, decode_unreferenced_conic, SKETCH_CONIC_TYPE, SKETCH_CURVE_BASE_TYPE,
+    TXT_TAG_OUTLINE_CURVE_TOKEN, UNREFERENCED_SKETCH_CONIC_VERSION,
 };
-use crate::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::math::Point3;
 
 fn conic_payload(rho: f64, degree: u32, weights: [f64; 3], last_knot: f64) -> Vec<u8> {
@@ -34,6 +35,95 @@ fn conic_payload(rho: f64, degree: u32, weights: [f64; 3], last_knot: f64) -> Ve
     payload.extend_from_slice(&0.0f64.to_le_bytes());
     payload.extend_from_slice(&last_knot.to_le_bytes());
     payload
+}
+
+/// The reference slots after the curve block: the first, second, and fourth
+/// name a point record, with an inline type GUID when `typed`.
+fn conic_slots(typed: bool) -> Vec<u8> {
+    let mut slots = Vec::new();
+    for target in [Some(332_u32), Some(330), None, Some(328), None] {
+        let Some(target) = target else {
+            slots.push(0);
+            continue;
+        };
+        slots.push(1);
+        slots.extend_from_slice(&u64::from(target).to_le_bytes());
+        if typed {
+            slots.extend_from_slice(&36_u32.to_le_bytes());
+            slots.extend_from_slice(b"C2CEDAE7-1716-47C1-B7B1-07B70081D0FB");
+        }
+        slots.extend_from_slice(&[0; 2]);
+    }
+    slots
+}
+
+/// A conic payload up to its nested members, without the reference after rho.
+fn unreferenced_payload(rho: f64, weights: [f64; 3], typed: bool) -> Vec<u8> {
+    let mut payload = conic_payload(rho, 2, weights, 4.5);
+    payload.drain(141..152);
+    payload.extend(conic_slots(typed));
+    payload
+}
+
+#[test]
+fn a_conic_without_the_reference_reads_the_same_curve() {
+    let referenced = decode_conic(&conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.5), 0)
+        .expect("conic parse")
+        .expect("conic geometry");
+    for typed in [false, true] {
+        let payload = unreferenced_payload(0.6, [1.0, 1.5, 1.0], typed);
+        assert_eq!(
+            decode_unreferenced_conic(&payload, 0)
+                .expect("conic parse")
+                .as_ref(),
+            Some(&referenced)
+        );
+        assert_eq!(decode_conic(&payload, 0).expect("conic parse"), None);
+    }
+}
+
+#[test]
+fn a_conic_without_the_reference_must_close_at_its_members_and_state_its_rho() {
+    let base = unreferenced_payload(0.6, [1.0, 1.5, 1.0], true);
+    let mut long = base.clone();
+    long.push(0);
+    let mut short = base.clone();
+    short.pop();
+    let mut unmarked = base;
+    let slots_at = unmarked.len() - conic_slots(true).len();
+    unmarked[slots_at] = 2;
+    let mut referenced = conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.5);
+    referenced.extend(conic_slots(true));
+    for payload in [
+        long,
+        short,
+        unmarked,
+        referenced,
+        unreferenced_payload(0.6, [1.0, 2.0, 1.0], true),
+        unreferenced_payload(0.6, [2.0, 1.5, 1.0], true),
+        unreferenced_payload(0.6, [1.0, 1.5, 2.0], true),
+    ] {
+        assert_eq!(
+            decode_unreferenced_conic(&payload, 0).expect("conic parse"),
+            None
+        );
+    }
+}
+
+#[test]
+fn a_conic_record_without_the_reference_reads_its_geometry_and_construction_flag() {
+    for (flag, construction) in [(0, false), (1, true)] {
+        let (bytes, mut meta) = conic_stream_with_tail(7, &conic_members(7, 0, 0, 0, flag, 1));
+        let nested_at = usize::try_from(meta.secondary_records[0].bulk_offset).unwrap();
+        let mut record = curve_record_head("256", 9, 9);
+        record.extend_from_slice(&unreferenced_payload(0.6, [1.0, 1.5, 1.0], true)[133..]);
+        meta.types[0].version = UNREFERENCED_SKETCH_CONIC_VERSION;
+        meta.secondary_records[0].bulk_offset = u64::try_from(record.len()).unwrap();
+        record.extend_from_slice(&bytes[nested_at..]);
+        let (curve, losses) = decode_conic_stream(&record, &meta);
+        assert_eq!(curve.construction, Some(construction));
+        assert!(losses.is_empty(), "{losses:?}");
+    }
 }
 
 #[test]
@@ -151,7 +241,7 @@ fn decode_conic_stream(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> (
-    crate::records::sketch_geometry::SketchCurveIdentity,
+    cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let mut losses = Vec::new();

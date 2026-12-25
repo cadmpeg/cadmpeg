@@ -7,8 +7,8 @@ use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::native::F3dNative;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     pcurve::{PcurveGeometry, PcurveMetadata},

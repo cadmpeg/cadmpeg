@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{Record, Token};
-use crate::history_records::archive::HistoricalRecordArchive;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::AsmHistoricalTransition;
 use cadmpeg_asm::history::content::{changes_attributes_only, same_content};
+use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTransition;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) trait SlotVersions {

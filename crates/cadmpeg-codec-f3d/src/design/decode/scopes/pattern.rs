@@ -7,8 +7,6 @@ use cadmpeg_core::decode::u64_from_index;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
-use crate::bytes::finite_reals_at;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
 };
@@ -16,19 +14,21 @@ use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::patterns;
-use crate::records::feature::patterns::DesignCircularPatternConstruction;
-use crate::records::feature::patterns::DesignRectangularPatternConstruction;
-use crate::records::feature::patterns::DesignRectangularPatternInstances;
-use crate::records::feature::patterns::RectangularPatternSearchCap;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::{bounded_len, View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::finite_reals_at;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::patterns;
+use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternConstruction;
+use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction;
+use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternInstances;
+use cadmpeg_f3d_native::records::feature::patterns::RectangularPatternSearchCap;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::FiniteReal;
 
 const EPS_SCOPES_EXACT_RECTANGULAR_PATTERN_INSTANCES_E8: f64 = 1.0e-8;
@@ -334,6 +334,7 @@ fn exact_pattern_direction_frame(
 ) -> Option<patterns::DesignRectangularPatternDirection> {
     use crate::layout::circular_pattern_axis_record as circular;
     use crate::layout::circular_pattern_linked_axis_record as linked_circular;
+    use crate::layout::circular_pattern_typed_linked_axis_record as typed_linked;
     use crate::layout::rectangular_pattern_compact_extent_direction_record as compact_extent;
     use crate::layout::rectangular_pattern_compact_spacing_direction_record as compact;
     use crate::layout::rectangular_pattern_direction_record as frame;
@@ -344,8 +345,15 @@ fn exact_pattern_direction_frame(
 
     let entity_kind = View::u32_le_at(bytes, start + frame::ENTITY_KIND)?;
     let length = paired_at.checked_sub(start)?;
-    let typed = length == typed_compact::LEN;
-    let length = if typed { compact::LEN } else { length };
+    let typed_links = circular_axis && length == typed_linked::LEN;
+    let typed = typed_links || length == typed_compact::LEN;
+    let length = if typed_links {
+        linked_extent::LEN
+    } else if typed {
+        compact::LEN
+    } else {
+        length
+    };
     let unflagged = || bytes.get(start + spacing::SPACING_FLAG) == Some(&0);
     let shift = match (length, entity_kind) {
         (spacing::LEN, 7 | 8 | 10) if unflagged() => 1,
@@ -374,18 +382,30 @@ fn exact_pattern_direction_frame(
     let linked_record = length == linked::LEN || linked_unflagged;
     let extent_form = length == compact_extent::LEN || linked_record;
     let widened = |plain: usize| {
-        let references = [
-            compact::SELECTION_REFERENCE,
-            compact::AUXILIARY_REFERENCE,
-            compact::INDEX_PLUS_TWO_REFERENCE,
-            compact::INDEX_PLUS_ONE_REFERENCE,
-            compact::SCOPE_REFERENCE,
-        ];
+        let references: &[usize] = if typed_links {
+            &[
+                linked_extent::SELECTION_REFERENCE,
+                linked_extent::SELECTION_LINK_ONE,
+                linked_extent::SELECTION_LINK_TWO,
+                linked_extent::AUXILIARY_REFERENCE,
+                linked_extent::INDEX_PLUS_TWO_REFERENCE,
+                linked_extent::INDEX_PLUS_ONE_REFERENCE,
+                linked_extent::SCOPE_REFERENCE,
+            ]
+        } else {
+            &[
+                compact::SELECTION_REFERENCE,
+                compact::AUXILIARY_REFERENCE,
+                compact::INDEX_PLUS_TWO_REFERENCE,
+                compact::INDEX_PLUS_ONE_REFERENCE,
+                compact::SCOPE_REFERENCE,
+            ]
+        };
         let before = references.iter().filter(|at| **at < plain).count();
-        let widening = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN;
+        let widening = cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN;
         start + plain + if typed { before * widening } else { 0 }
     };
-    let reference = |at| crate::bytes::local_reference_target(bytes, at, typed);
+    let reference = |at| cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed);
     let at = |offset| {
         widened(if circular_links && offset >= frame::AUXILIARY_COUNT {
             offset + (linked_circular::AUXILIARY_COUNT - frame::AUXILIARY_COUNT)
@@ -433,7 +453,7 @@ fn exact_pattern_direction_frame(
                 [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
             }
             .into_iter()
-            .any(|offset| marked_record_reference(bytes, start + offset).is_none())
+            .any(|offset| reference(widened(offset)).is_none())
         } else {
             bytes.get(at(frame::ZERO_RUN_2)..at(frame::AUXILIARY_COUNT)) != Some(&[0; 2])
         }
@@ -455,7 +475,7 @@ fn exact_pattern_direction_frame(
             if compact_spacing {
                 widened(compact::SEPARATOR_ZERO_RUN)
             } else if linked_unflagged {
-                start + linked_extent::SEPARATOR_ZERO_RUN
+                widened(linked_extent::SEPARATOR_ZERO_RUN)
             } else {
                 at(frame::SEPARATOR_ZERO_RUN)
             }..at(frame::INDEX_PLUS_ONE_REFERENCE),
@@ -514,14 +534,14 @@ impl PayloadForm {
 
     fn reference_len(self) -> usize {
         if self.typed {
-            crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
             PLAIN_REFERENCE_LEN
         }
     }
 
     fn reference(self, bytes: &[u8], at: usize) -> Option<u32> {
-        crate::bytes::local_reference_target(bytes, at, self.typed)
+        cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, self.typed)
     }
 
     fn widened(self, offset: usize, references: &[usize]) -> usize {
@@ -791,7 +811,7 @@ fn exact_rectangular_pattern_secondary_direction(
     scope: &DesignParameterScope,
     construction: &DesignRectangularPatternConstruction,
     directions: &[patterns::DesignRectangularPatternDirection],
-) -> Option<crate::records::identity::Located<[FiniteReal; 3]>> {
+) -> Option<cadmpeg_f3d_native::records::identity::Located<[FiniteReal; 3]>> {
     use crate::layout::rectangular_pattern_payload_prefix as prefix;
 
     let [direction] = directions else {
@@ -815,7 +835,7 @@ fn exact_rectangular_pattern_secondary_direction(
         cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(
             value.map(FiniteReal::get),
         ))?;
-        let candidate = crate::records::identity::Located {
+        let candidate = cadmpeg_f3d_native::records::identity::Located {
             value,
             offset: u64::try_from(at).ok()?,
         };
@@ -922,7 +942,9 @@ fn exact_rectangular_pattern_distribution(
         let is_browser_node = stream_types
             .get(u64::from(target))
             .is_some_and(|(type_guid, _)| {
-                type_guid.eq_ignore_ascii_case(crate::records::presentation::BROWSER_NODE_TYPE_GUID)
+                type_guid.eq_ignore_ascii_case(
+                    cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+                )
             });
         if !is_browser_node {
             untyped_body_references = untyped_body_references.checked_add(1)?;
@@ -1146,7 +1168,7 @@ fn exact_rectangular_pattern_instances(
         for (record_index, (value, offset)) in record_indices.into_iter().zip(run) {
             instances.push(patterns::DesignPatternInstance {
                 record_index,
-                transform: crate::records::identity::Located {
+                transform: cadmpeg_f3d_native::records::identity::Located {
                     value: *value,
                     offset: *offset,
                 },
@@ -1159,7 +1181,10 @@ fn exact_rectangular_pattern_instances(
     .unwrap_or(InstanceSearch::Unresolved)
 }
 
-type TransformCandidate = (crate::records::sketch_placement::SketchPlacementMatrix, u64);
+type TransformCandidate = (
+    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
+    u64,
+);
 
 fn exact_rigid_transform_candidates(
     bytes: &[u8],
@@ -1194,8 +1219,8 @@ fn exact_rigid_transform_candidates(
 }
 
 fn same_transform_basis(
-    left: &crate::records::sketch_placement::SketchPlacementMatrix,
-    right: &crate::records::sketch_placement::SketchPlacementMatrix,
+    left: &cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
+    right: &cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
 ) -> bool {
     (0..3).all(|row| {
         (0..3).all(|column| {
@@ -1205,8 +1230,8 @@ fn same_transform_basis(
 }
 
 fn translation_delta(
-    left: &crate::records::sketch_placement::SketchPlacementMatrix,
-    right: &crate::records::sketch_placement::SketchPlacementMatrix,
+    left: &cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
+    right: &cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
 ) -> [f64; 3] {
     [
         right[0][3] - left[0][3],
@@ -1219,7 +1244,7 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    parameter_owners: &[crate::records::parameters::DesignParameterOwner],
+    parameter_owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Result<Option<DesignCircularPatternConstruction>, CodecError> {
     let parsed = (|| {
         if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::CircularPattern) {
@@ -1693,7 +1718,7 @@ fn exact_circular_pattern_payload(
             }
             let form = PayloadForm {
                 older: false,
-                typed: crate::bytes::typed_local_reference_target(
+                typed: cadmpeg_f3d_native::bytes::typed_local_reference_target(
                     bytes,
                     start + prefix::ANGLE_OWNER,
                 )

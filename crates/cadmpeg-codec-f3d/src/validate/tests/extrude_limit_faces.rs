@@ -3,19 +3,23 @@
 
 use cadmpeg_core::serde_erase::json;
 
-use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
-use crate::records::feature::input_state::DesignInputEntity;
-use crate::records::feature::scope::DesignScopePayloadMut;
-use crate::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::{
+use crate::validate::parameter_scopes::extrude_limit_faces_hold;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeLimitFace, DesignOccurrencePlace,
+};
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignFeatureKind, DesignParameterScope,
+};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole, DesignGroupEntity,
 };
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
 };
-use crate::validate::parameter_scopes::extrude_limit_faces_hold;
 
 fn place(key: &str) -> DesignOccurrencePlace {
     DesignOccurrencePlace {
@@ -45,7 +49,8 @@ fn limit() -> DesignExtrudeLimitFace {
 
 fn hold(limits: Vec<DesignExtrudeLimitFace>, usage: DesignExtrudeFaceRole) -> bool {
     let mut scope =
-        DesignParameterScope::empty("f3d:test:scope#42", DesignFeatureKind::Extrude, 42);
+        DesignParameterScope::try_empty("f3d:test:scope#42", DesignFeatureKind::Extrude, 42)
+            .unwrap();
     let DesignScopePayloadMut::Extrude(payload) = scope.payload_mut() else {
         panic!("an Extrude scope");
     };

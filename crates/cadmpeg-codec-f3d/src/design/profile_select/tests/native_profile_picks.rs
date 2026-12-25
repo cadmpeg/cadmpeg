@@ -8,18 +8,18 @@ use super::super::{
 };
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
-use crate::ids::{native_stream, neutral_sketch_curve_id};
 use crate::record_ids::neutral_sketch_id;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignConstructionOperandRole,
-};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceSourceGroup;
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceSourceGroup;
 use cadmpeg_ir::design::ids::SketchId;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -48,20 +48,20 @@ impl Circles {
         for owner in (0..count).map(|ordinal| 172 + ordinal) {
             let placement = DesignSketchPlacement {
                 display_name: None,
-                frame: crate::records::sketch_placement::DesignSketchFrame::new(
+                frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
                     0,
-                    crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
                 )
                 .unwrap(),
                 id: format!("{STREAM}:placement#{owner}"),
                 scope_record_index: Some(7),
-                entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{owner}"))
+                entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!("0_{owner}"))
                     .unwrap(),
                 visibility: None,
-                class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("277".to_owned())
                     .unwrap(),
                 record_index: owner,
-                paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                     "277".to_owned(),
                 )
                 .unwrap(),
@@ -130,8 +130,8 @@ fn operands(
     incidence: [u32; 3],
 ) -> (
     Vec<u8>,
-    Vec<crate::records::decal::DesignRecordHeader>,
-    Vec<crate::records::entity_header::DesignEntityHeader>,
+    Vec<cadmpeg_f3d_native::records::decal::DesignRecordHeader>,
+    Vec<cadmpeg_f3d_native::records::entity_header::DesignEntityHeader>,
     Circles,
 ) {
     let (archive, _, headers, entities) =
@@ -150,7 +150,7 @@ fn section(ordinal: u32) -> DesignConstructionOperandGroup {
     group.id = format!("{STREAM}:construction-group#{}", record - 1);
     group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: record,
             offset: 0,
         }])
@@ -169,11 +169,12 @@ fn bind_loft(
 ) {
     let (archive, headers, entities, sketches) = operands(count, rings, incidence);
     let mut groups = (0..count).map(section).collect::<Vec<_>>();
-    let scopes = [DesignParameterScope::empty(
+    let scopes = [DesignParameterScope::try_empty(
         &format!("{STREAM}:scope#7"),
         DesignScopePayload::Loft(None),
         7,
-    )];
+    )
+    .unwrap()];
     let resolution = SketchProfileResolution {
         entities: &entities,
         ..sketches.resolution()

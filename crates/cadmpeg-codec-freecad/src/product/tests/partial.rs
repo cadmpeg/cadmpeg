@@ -633,7 +633,7 @@ fn a_member_list_give_up_names_eight_objects_and_counts_the_rest() {
             .losses
             .iter()
             .any(|loss| loss.message.ends_with(&format!(
-                "; the objects it lists ({named} and 2 more) are placed without the placement of \
+                "; the objects it lists ({named}, and 2 more) are placed without the placement of \
              fcstd:native:object#Holder; dropped=[]"
             ))),
         "{:?}",

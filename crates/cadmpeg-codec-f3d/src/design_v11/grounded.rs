@@ -18,10 +18,10 @@ use super::joint::{codec_name, native_name, Places};
 use super::records::Records;
 use super::timeline::{container_id, item_feature_id};
 use crate::design::components::paths::LocalOccurrencePaths;
-use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::PIN_TYPE_GUID;
 use crate::tree::operand_keys::OperandKeys;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::PIN_TYPE_GUID;
 
 const PINNED_OCCURRENCE: &str = "occurrence";
 

@@ -14,9 +14,11 @@ use crate::design_v11::body::tests::{
     Document, Stated,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::swept_selection::{DesignAxisSense, DesignSweptSelection};
 use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::swept_selection::{
+    DesignAxisSense, DesignSweptSelection,
+};
 
 fn revolution(stored: &serde_json::Value) -> DesignParameterScope {
     let stored = json::from_value(stored.clone()).unwrap();
@@ -45,7 +47,8 @@ fn turn() -> serde_json::Value {
     })
 }
 
-fn groups() -> [crate::records::topology::construction::DesignConstructionOperandGroup; 2] {
+fn groups(
+) -> [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup; 2] {
     [
         group(0, 100, &[101], DesignOperandRole::PROFILE),
         group(1, 110, &[111], DesignOperandRole::ROLE_0X21),

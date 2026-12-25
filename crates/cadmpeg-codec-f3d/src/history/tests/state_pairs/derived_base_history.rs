@@ -3,12 +3,14 @@
 //! scope.
 
 use crate::history::scope_histories::bind_scope_histories;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
-use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-use crate::records::feature::derived_base::{DesignDerivedBaseOwner, DesignDerivedBaseRun};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    DesignDerivedBaseOwner, DesignDerivedBaseRun,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -67,11 +69,12 @@ fn located<T>(value: T) -> Located<T> {
 }
 
 fn scope(record: u32, edit: impl FnOnce(&mut DesignParameterScope)) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         DesignFeatureKind::native("Derived Base Feature"),
         record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(3);

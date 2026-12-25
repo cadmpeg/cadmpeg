@@ -212,5 +212,41 @@ class DependentGoldens(harness.FixtureCase):
         results = harness.run_check(check, self.repo.context(rev="HEAD"))
         self.assertEqual(harness.statuses(results), ["PASS"])
 
+    def test_forwards_statuses_and_base_manifest_when_supported(self) -> None:
+        modern_scope = """
+def select(root, paths, base_lock=None, base_manifest=None, statuses=None):
+    assert statuses is not None
+    assert statuses["corpus/sat/new.sat"] == "A"
+    assert statuses["corpus/sat/untracked.sat"] == "A"
+    assert base_manifest == "base-manifest\\n"
+    return {"rust": True, "packages": ["cadmpeg-codec-sat"], "full": False}
+
+def readers(root, members):
+    return {}
+"""
+        self.repo.commit({
+            check.SCOPE: modern_scope,
+            "corpus/manifest.toml": "base-manifest\n",
+        })
+        self.repo.git("branch", "-f", "upstream")
+        self.repo.commit({
+            "corpus/sat/new.sat": "new\n",
+            "corpus/manifest.toml": "base-manifest\nadded\n",
+        })
+        self.repo.write({"corpus/sat/untracked.sat": "untracked\n"})
+        context = self.repo.context()
+        self.assertEqual(context.changed_statuses()["corpus/sat/new.sat"], "A")
+        self.assertEqual(context.changed_statuses()["corpus/sat/untracked.sat"], "A")
+        self.assertEqual(context.changed_statuses()["corpus/manifest.toml"], "M")
+        results = harness.run_check(check, context)
+        self.assertEqual(harness.statuses(results), ["PASS"])
+
+    def test_rev_with_older_select_signature_does_not_raise_type_error(self) -> None:
+        rev = self.repo.commit({"corpus/sat/box.sat": "new\n"})
+        results = harness.run_check(check, self.repo.context(rev=rev))
+        self.assertEqual(harness.statuses(results), ["WARN"])
+        self.assertIn("cadmpeg-codec-sat", results[0].details)
+
+
 if __name__ == "__main__":
     unittest.main()

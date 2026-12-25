@@ -6,12 +6,12 @@ use crate::design::sketches::{
 };
 
 use crate::design::feature_project::unique_feature_match;
-use crate::history_records::fast_map::FastSet;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
@@ -34,7 +34,7 @@ pub(crate) struct LoftGroups<'a> {
 }
 
 pub(crate) fn loft_groups<'a>(
-    construction: &crate::records::feature::path_features::DesignLoftConstruction,
+    construction: &cadmpeg_f3d_native::records::feature::path_features::DesignLoftConstruction,
     groups: &[&'a DesignConstructionOperandGroup],
     unclosed: &[u32],
 ) -> Result<LoftGroups<'a>, &'static str> {

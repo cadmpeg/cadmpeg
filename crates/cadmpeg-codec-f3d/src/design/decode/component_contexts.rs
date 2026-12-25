@@ -10,12 +10,14 @@ use cadmpeg_core::CodecError;
 
 use super::component_bodies::supported_container;
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames};
-use crate::bytes::{lp_utf16_bounded, take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::metastream::MetaStream;
-use crate::records::body_ownership::COMPONENT_GUID;
-use crate::records::mesh::DesignRelaxedGuidText;
-use crate::records::recipes::{DesignComponentBodyContext, DesignComponentNamingSpace};
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::recipes::{
+    DesignComponentBodyContext, DesignComponentNamingSpace,
+};
 
 const BODY_CONTEXT_TYPE_GUID: &str = "F9CB8717-EB86-47F2-AAA7-39E142C57A09";
 const LOCAL_REFERENCE_LENS: [usize; 2] = [11, TYPED_LOCAL_REFERENCE_LEN];
@@ -46,7 +48,7 @@ pub(crate) fn attach_body_contexts(
         }
         let components = entities(COMPONENT_GUID);
         let bytes = scan.entry_bytes(&entry.name)?;
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let mut containers = BTreeMap::new();
         let mut definitions = Vec::new();
         for frame in scan_design_primary_frames(scan, &entry.name, &meta)? {
@@ -69,7 +71,7 @@ pub(crate) fn attach_body_contexts(
             let extent = u64_from_index(start)..u64_from_index(end);
             for space in spaces.iter_mut().filter(|space| {
                 extent.contains(&space.byte_offset)
-                    && crate::ids::native_stream(&space.id) == Some(stream.as_str())
+                    && cadmpeg_f3d_native::ids::native_stream(&space.id) == Some(stream.as_str())
             }) {
                 space.body_context = Some(DesignComponentBodyContext {
                     uuid: uuid.clone(),

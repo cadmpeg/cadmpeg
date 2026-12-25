@@ -6,15 +6,15 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
 
-use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::tail_label;
 use crate::layout::named_parameter_scope_tail as tail;
 use crate::metastream::{primary_record_frames, MetaStream};
-use crate::records::body_ownership::roster::OWNER_GUID;
-use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
-use crate::records::feature::derived_base::CONTEXT_TYPE_GUID;
-use crate::records::feature::scope::DesignScopeTailFlags;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
+use cadmpeg_f3d_native::records::body_ownership::roster::OWNER_GUID;
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
+use cadmpeg_f3d_native::records::feature::derived_base::CONTEXT_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
 
 mod paste;
 mod pin;

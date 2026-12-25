@@ -8,15 +8,17 @@ use crate::layout::record_timestamp_table_prefix as table;
 use crate::metastream::{indexed_record_header_at, IndexedRecordOffsets, RawIndexedRecordHeader};
 #[cfg(test)]
 use crate::metastream::{indexed_record_offsets, IndexedRecordHeader};
-use crate::records::{
-    decal::DesignRecordHeader,
-    feature::deleted_members::{DesignDeletedMembers, DesignRecordTimestamp},
-    feature::scope::DesignParameterScope,
-    identity::Located,
-};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::{
+    decal::DesignRecordHeader,
+    feature::{
+        deleted_members::{DesignDeletedMembers, DesignRecordTimestamp},
+        scope::DesignParameterScope,
+    },
+    identity::Located,
+};
 
 pub(crate) fn mark_deleted_members(
     scan: &ContainerScan,
@@ -27,7 +29,7 @@ pub(crate) fn mark_deleted_members(
         .iter()
         .filter_map(|record| {
             Some((
-                crate::ids::native_stream(&record.id)?.to_owned(),
+                cadmpeg_f3d_native::ids::native_stream(&record.id)?.to_owned(),
                 record.record_index,
             ))
         })
@@ -40,14 +42,13 @@ pub(crate) fn mark_deleted_members(
             ContainerRole::Bulkstream,
         )
     }) {
-        let stream = crate::ids::native_scope(&stream_entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&stream_entry.name);
         let mut bytes = None;
         let mut records = None;
         let mut owner_tables = None;
-        for scope in scopes
-            .iter_mut()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
-        {
+        for scope in scopes.iter_mut().filter(|scope| {
+            cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+        }) {
             let absent = scope
                 .reference_members()
                 .values()
@@ -137,14 +138,14 @@ fn deleted_members(
     frame: std::ops::Range<usize>,
     absent: &[u32],
 ) -> Option<DesignDeletedMembers> {
-    let table_entry_offsets: crate::history_records::fast_map::FastSet<usize> =
+    let table_entry_offsets: cadmpeg_f3d_native::history_records::fast_map::FastSet<usize> =
         table.entries.iter().copied().collect();
-    let table_entry_values: crate::history_records::fast_map::FastSet<u32> = table
+    let table_entry_values: cadmpeg_f3d_native::history_records::fast_map::FastSet<u32> = table
         .entries
         .iter()
         .filter_map(|at| View::u32_le_at(bytes, *at))
         .collect();
-    let mut seen = crate::history_records::fast_map::FastSet::default();
+    let mut seen = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     let members = absent
         .iter()
         .copied()
@@ -173,7 +174,7 @@ fn deleted_members(
 #[derive(Debug, PartialEq)]
 pub(crate) struct TimestampTableEvidence {
     pub(crate) record_index: u32,
-    pub(crate) class_tag: crate::records::references::DesignClassTag,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(crate) entries: Vec<DesignRecordTimestamp>,
     pub(crate) owner: DesignRecordTimestamp,
 }

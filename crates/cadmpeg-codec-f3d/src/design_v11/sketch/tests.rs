@@ -45,8 +45,10 @@ use crate::design::sketches::{
     SpatialSketchGeometry,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchTextLayout};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::sketch_geometry::{
+    SketchCurveGeometry, SketchCurveIdentity, SketchTextLayout,
+};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 mod derivations;
@@ -128,11 +130,12 @@ fn coincident(locus: SketchLocus, on: &str) -> SketchConstraintDefinition {
 }
 
 static SCOPE: std::sync::LazyLock<DesignParameterScope> = std::sync::LazyLock::new(|| {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#20"),
         DesignFeatureKind::Sketch,
         20,
     )
+    .unwrap()
 });
 
 static PLACES: std::sync::LazyLock<(SketchId, SpatialSketchId)> = std::sync::LazyLock::new(|| {
@@ -160,11 +163,12 @@ fn sketch_feature() -> Stored<'static> {
 }
 
 fn work_point() -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#21"),
         DesignFeatureKind::WorkPoint,
         21,
     )
+    .unwrap()
 }
 
 fn length(key: &str, value: f64) -> Parameter {
@@ -767,7 +771,10 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
         record_index: if construction { 10 } else { 11 },
         owner_reference: Some(20),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "301".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
         geometry_offset: 0,
         entity_genesis: None,

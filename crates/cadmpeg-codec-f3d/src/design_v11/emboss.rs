@@ -11,8 +11,8 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::body::Source;
 use crate::loss::F3dLossCode;
-use crate::records::feature::emboss::DesignEmbossConstruction;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::feature::emboss::DesignEmbossConstruction;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
 fn group<'a>(
     record: Option<u32>,

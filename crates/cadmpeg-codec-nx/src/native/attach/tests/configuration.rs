@@ -301,6 +301,8 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         let sketch = attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
+            None,
+            None,
             &SketchSources {
                 point_uses: &[&point_use],
                 point_groups: std::slice::from_ref(&group),
@@ -313,13 +315,18 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             &stream,
         )
         .unwrap();
-        assert_eq!(sketch.entities[0].kind, SketchEntityKind::PointGroup);
+        assert_eq!(
+            sketch.entities[0].content,
+            crate::native::operation::SketchEntityContent::Native(SketchEntityKind::PointGroup)
+        );
 
         let mut rejected_annotations = AnnotationBuilder::new();
         let rejected_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
         assert!(attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
+            None,
+            None,
             &SketchSources {
                 point_uses: &[&point_use, &point_use],
                 point_groups: &[group],

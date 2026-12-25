@@ -606,7 +606,7 @@ fn a_frame_stores_its_text_and_prefix() {
     let expressions = native
         .design_parameters
         .iter()
-        .map(crate::records::parameters::DesignParameter::expression)
+        .map(cadmpeg_f3d_native::records::parameters::DesignParameter::expression)
         .collect::<BTreeSet<_>>();
     for frame in &frames {
         assert!(

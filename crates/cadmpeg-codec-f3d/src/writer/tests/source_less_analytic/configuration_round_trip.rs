@@ -157,7 +157,7 @@ fn every_table_shape_is_written_as_stated_with_no_charge() {
                     .find(|document| document.entry_name() == TABLE)
                     .unwrap()
                     .set_active_row(
-                        crate::records::configuration::DesignConfigurationActiveRow {
+                        cadmpeg_f3d_native::records::configuration::DesignConfigurationActiveRow {
                             record_index: ROOT_RECORD,
                             table_id: "1".into(),
                             row_id: "wide".into(),

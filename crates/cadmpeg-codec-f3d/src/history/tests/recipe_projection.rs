@@ -12,13 +12,13 @@
 
 use crate::history::discard_projection_caches;
 use crate::history::reference_edge::{side_one_common_edge, side_one_recipe_edge};
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
 
 fn recipe_side(
     header_value: i32,
     scalars: Vec<i32>,
-) -> crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
-    crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+) -> cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide {
+    cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide {
         header_value,
         scalars,
         payload_prefix: vec![0],
@@ -29,8 +29,8 @@ fn recipe_side(
 fn shared_edge_context(
     reference_ordinal: u32,
     shared_edge_slots: Vec<i64>,
-) -> crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
-    crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+    cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
         reference_ordinal,
         result_faces: Vec::new(),
         result_face_boundary_ids: Vec::new(),
@@ -68,7 +68,7 @@ fn projection_caches_end_after_history_consumers() {
             edges: vec![3].into(),
             ..Default::default()
         }),
-        vec![crate::history_records::AsmEntityVersion {
+        vec![cadmpeg_f3d_native::history_records::AsmEntityVersion {
             entity_ref: 3,
             record_ref: 4,
         }],
@@ -84,7 +84,7 @@ fn projection_caches_end_after_history_consumers() {
     let transition = histories[0].states()[0].transition.clone();
     assert_eq!(
         histories[0].entity_versions(&histories[0].states()[0]),
-        vec![crate::history_records::AsmEntityVersion {
+        vec![cadmpeg_f3d_native::history_records::AsmEntityVersion {
             entity_ref: 3,
             record_ref: 4
         }]
@@ -96,12 +96,12 @@ fn projection_caches_end_after_history_consumers() {
     assert!(histories[0].entity_versions(state).is_empty());
     assert_ne!(
         histories[0].topology_scope,
-        crate::history_records::AsmTopologyScope::Complete
+        cadmpeg_f3d_native::history_records::AsmTopologyScope::Complete
     );
     assert!(histories[0].topology(state).is_none());
     assert_eq!(state.transition, transition);
 
-    let mut native = crate::native::F3dNative {
+    let mut native = cadmpeg_f3d_native::native::F3dNative {
         asm_histories: histories.to_vec(),
         ..Default::default()
     };
@@ -112,7 +112,7 @@ fn projection_caches_end_after_history_consumers() {
             &mut namespace,
         )
         .expect("store native history");
-    native = crate::native::F3dNative::load_inner(
+    native = cadmpeg_f3d_native::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &namespace,
     )
@@ -124,7 +124,7 @@ fn projection_caches_end_after_history_consumers() {
 
 #[test]
 fn side_one_edge_uses_nonzero_references_and_ignores_second_side() {
-    let structure = crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+    let structure = cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
         root: 2,
         sides: vec![recipe_side(1, vec![0, 2]), recipe_side(3, vec![0, 0])],
     };
@@ -144,13 +144,14 @@ fn side_one_edge_uses_nonzero_references_and_ignores_second_side() {
         shared_edge_context(1, vec![40, 41]),
         shared_edge_context(2, vec![99]),
     ];
-    let selector = crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
-        selector: 0,
-        clauses: vec![None, None],
-        incidence_matching_edge_slots: vec![41],
+    let selector =
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
+            selector: 0,
+            clauses: vec![None, None],
+            incidence_matching_edge_slots: vec![41],
 
-        boundary_count_matching_edge_slots: Vec::new(),
-    };
+            boundary_count_matching_edge_slots: Vec::new(),
+        };
     assert_eq!(
         side_one_recipe_edge(
             Some(&structure),
@@ -177,7 +178,7 @@ fn side_one_single_face_boundary_resolves_without_incidence_candidates() {
         shared_edge_context(1, vec![31, 32]),
     ];
     let selectors = [
-        crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
             selector: 0,
             clauses: vec![None],
             incidence_matching_edge_slots: Vec::new(),
@@ -201,7 +202,7 @@ fn side_one_single_face_boundary_resolves_without_incidence_candidates() {
 
 #[test]
 fn side_one_common_edge_requires_one_shared_candidate_without_incidence_fallback() {
-    let structure = crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+    let structure = cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
         root: 2,
         sides: vec![recipe_side(0, vec![2, 1]), recipe_side(0, vec![1, 3])],
     };

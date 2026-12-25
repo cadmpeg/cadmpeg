@@ -2,8 +2,9 @@
 //! Validation of fillet radius groups, fillet sets, and fillet operand groups.
 
 use super::{design_stream, push_constant_finding, Ctx};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::{design, records};
+use crate::design;
+use cadmpeg_f3d_native::records;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
@@ -353,7 +354,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
         if !candidate.members().is_empty()
             && candidate.members().iter().all(|member| {
                 edges.contains(&(
-                    crate::ids::native_stream(&candidate.id),
+                    cadmpeg_f3d_native::ids::native_stream(&candidate.id),
                     key.1,
                     member.value,
                 ))
@@ -371,6 +372,25 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                 == Some(design::DesignFeatureFamily::Fillet)
         });
         if !is_fillet {
+            continue;
+        }
+        if let Some(list) = scope.and_then(|scope| scope.full_rounds()) {
+            let valid = list.round(group.record_index).is_none_or(|round| {
+                group.role() == DesignOperandRole::BODIES_A
+                    && group
+                        .members()
+                        .iter()
+                        .map(|member| member.value)
+                        .eq([round.selection.record_index])
+            });
+            if !valid {
+                push_constant_finding(
+                    findings,
+                    Check::NativeLinks,
+                    "Fusion Design Fillet full round does not match its operand group",
+                    Some(group.id.clone()),
+                );
+            }
             continue;
         }
         let key = (native_stream, group.scope_record_index);

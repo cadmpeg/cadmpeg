@@ -5,12 +5,12 @@ use crate::design::face_resolve::{
     extrude_target_plane_candidate, retain_face_operand_resolution, ExtrudeFaceResolution,
 };
 use crate::design::sketches::Sketch;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, extrude_selection::DesignOperandRole,
     face::DesignFaceOperand,
 };
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
@@ -347,11 +347,12 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
 }
 
 fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGroup; 2]) {
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:test:scope#12",
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         12,
-    );
+    )
+    .unwrap();
     let root: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:group#100",
         "scope_record_index": 12,
@@ -381,7 +382,7 @@ fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGr
     child.record_index = 101;
     child.scope_reference_ordinal = 1;
     child
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 200,
             offset: 1026,
         }])

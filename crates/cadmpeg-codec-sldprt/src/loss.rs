@@ -12,6 +12,7 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
@@ -491,6 +492,9 @@ pub(crate) enum SldprtLossCode {
     DesignPatternAxisFromCopies,
     DesignPlanarBoundaryDefiningPaths,
     DesignExtensionMethodAssumed,
+    /// Fillets of two distances whose sides the decoder takes from the order of
+    /// the distances.
+    DesignFilletDistanceSideAssumed,
     DesignScaleCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
@@ -966,6 +970,7 @@ impl SldprtLossCode {
             Self::DesignPatternAxisFromCopies => "design.pattern-axis-from-copies",
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
+            Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1352,6 +1357,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignExtensionMethodAssumed
+            | Self::DesignFilletDistanceSideAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1591,6 +1597,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignExtensionMethodAssumed
+            | Self::DesignFilletDistanceSideAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -1856,48 +1863,6 @@ impl SldprtLossCode {
     }
 }
 
-pub(crate) const NAMED_INSTANCES_PER_NOTE: usize = 8;
-
-#[derive(Debug, Default, Clone)]
-pub(crate) struct NamedCount {
-    count: usize,
-    named: Vec<String>,
-}
-
-impl NamedCount {
-    pub(crate) fn push(&mut self, name: &str) {
-        self.count += 1;
-        if self.named.len() < NAMED_INSTANCES_PER_NOTE {
-            self.named.push(name.to_owned());
-        }
-    }
-
-    pub(crate) fn append(&mut self, other: &mut Self) {
-        self.count += other.count;
-        let room = NAMED_INSTANCES_PER_NOTE - self.named.len().min(NAMED_INSTANCES_PER_NOTE);
-        self.named.extend(other.named.drain(..).take(room));
-        other.count = 0;
-    }
-
-    pub(crate) fn count(&self) -> usize {
-        self.count
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-}
-
-impl std::fmt::Display for NamedCount {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.named.join(", "))?;
-        if self.count > self.named.len() {
-            f.write_str(", ...")?;
-        }
-        Ok(())
-    }
-}
-
 pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
     let message = format!(
         "{record}; the carrier is not emitted and the entities that reference it fall back \
@@ -1906,19 +1871,9 @@ pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
     SldprtLossCode::GeometrySplineLanesUnpaired.note(message)
 }
 
-const NAMED_PER_NOTE: usize = 8;
-
-pub(crate) fn named<S: AsRef<str>>(names: &[S]) -> String {
-    let mut text = names
-        .iter()
-        .take(NAMED_PER_NOTE)
-        .map(|name| format!("`{}`", name.as_ref()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    if names.len() > NAMED_PER_NOTE {
-        text = format!("{text}, and {} more", names.len() - NAMED_PER_NOTE);
-    }
-    text
+/// `names`, each between backticks, as one loss message lists them.
+pub(crate) fn named<S: AsRef<str>>(names: &[S]) -> NamedCount {
+    NamedCount::of(names.iter().map(|name| format!("`{}`", name.as_ref())))
 }
 
 #[cfg(test)]
@@ -2309,6 +2264,7 @@ mod tests {
                 "design.pattern-axis-from-copies",
                 "design.planar-boundary-defining-paths",
                 "design.extension-method-assumed",
+                "design.fillet-distance-side-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

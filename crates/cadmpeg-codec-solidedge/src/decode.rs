@@ -651,7 +651,7 @@ impl Partitions {
             Part::at("solidedge", "partition", 0, bytes, [ArenaClass::Model])
                 .in_stream(stream_name.clone())
         };
-        let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
+        let source = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
             Ok(source) => source,
             Err(error) => {
                 let outcome = unopened(snapshot, entry, part, &error)?;

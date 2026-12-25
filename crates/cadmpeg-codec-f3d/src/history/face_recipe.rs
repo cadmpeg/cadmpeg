@@ -2,18 +2,18 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::{
+use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_core::matching;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalRow,
     AsmHistoricalTopology, PagedSlots, SharedVec,
 };
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::feature::scope_layout::sole;
-use crate::records::topology::face::{
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
-use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
-use cadmpeg_core::matching;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::ops::{Index, Range};
@@ -32,7 +32,8 @@ pub(super) fn bind_operation_operand<'a>(
     topology: &'a AsmHistoricalTopology,
     indices: &mut SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace
+    if operand.recipe_kind
+        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
         || !matches!(
             kind,
             DesignFeatureKind::MoveFace | DesignFeatureKind::OffsetFaces | DesignFeatureKind::Shell
@@ -922,6 +923,27 @@ impl FaceRecipeIndex {
         self.resolve_prepared_boundary(&self.prepare(operand, Lanes::PriorFeature)?, false)
     }
 
+    /// The one face whose complete boundary the nodes of `operand` bind when
+    /// each prefix operand also supplies the faces that its negative Design
+    /// references name. `None` for an operand without a negative reference.
+    pub(super) fn resolve_earlier_features(
+        &self,
+        operand: &DesignFaceOperand,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        if operand
+            .recipe_references
+            .iter()
+            .all(|reference| reference.design_reference >= 0)
+        {
+            return Ok(None);
+        }
+        let Some(recipe) = self.prepare(operand, Lanes::PriorFeature) else {
+            return Ok(None);
+        };
+        self.resolve_program(&recipe, false, work)
+    }
+
     pub(super) fn resolve_feature_side_lanes(
         &self,
         operand: &DesignFaceOperand,
@@ -976,7 +998,9 @@ impl FaceRecipeIndex {
         operand: &DesignFaceOperand,
     ) -> Option<(Vec<usize>, Vec<&DesignFaceRecipeStructure>)> {
         use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
-        if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
+        if operand.recipe_kind
+            != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
+        {
             return None;
         }
         let FaceRecipeProgramKind::Counted { header_value } =

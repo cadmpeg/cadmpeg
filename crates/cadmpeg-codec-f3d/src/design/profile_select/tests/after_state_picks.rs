@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
 use std::collections::HashMap;
@@ -134,11 +134,12 @@ fn bind_cap_pick(
         ),
         ..DesignExtrudeScope::default()
     });
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "synthetic:test:scope#cap-pick",
         DesignScopePayload::Extrude(payload),
         7,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 124;

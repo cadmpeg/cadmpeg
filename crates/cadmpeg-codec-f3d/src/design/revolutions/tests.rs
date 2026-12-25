@@ -12,21 +12,21 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
 use super::*;
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchGeometry};
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignRevolveTravel;
-use crate::records::identity::{DesignSecondaryIdentity, Located};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
-};
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::extrusion::{group, profile_group};
 use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveTravel;
+use cadmpeg_f3d_native::records::identity::{DesignSecondaryIdentity, Located};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
+};
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#12",
         DesignScopePayload::Revolve(Some(DesignRevolveConstruction {
             operation,
@@ -41,6 +41,7 @@ fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParam
         })),
         12,
     )
+    .unwrap()
 }
 
 fn axis_value(y: f64) -> AxisValue {
@@ -304,7 +305,7 @@ fn an_entity_selection_names_every_piece_of_a_split_curve() {
     split.curves[1].primary_id = split.curves[0].primary_id;
     for index in [0, 1] {
         split.entities[index] = SketchEntity::new(
-            crate::ids::neutral_sketch_record_id(
+            cadmpeg_f3d_native::ids::neutral_sketch_record_id(
                 &split.sketch.id,
                 split.curves[index].record_index,
             ),
@@ -326,7 +327,9 @@ fn a_negative_angle_reverses_an_assumed_side() {
     };
     let mut stored = *stored;
     stored.reversed = true;
-    scope = DesignParameterScope::empty(&scope.id, DesignScopePayload::Revolve(Some(stored)), 12);
+    scope =
+        DesignParameterScope::try_empty(&scope.id, DesignScopePayload::Revolve(Some(stored)), 12)
+            .unwrap();
     let sense = Some(DesignAxisSense::NamedCurves);
     let directed = |u| directed(&scope, drawn(&[u], &[1]), None);
     assert_eq!(directed(2.0), (Some(axis_value(1.0)), sense));

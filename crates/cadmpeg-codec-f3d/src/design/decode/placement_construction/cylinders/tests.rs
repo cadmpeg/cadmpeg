@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
 use crate::test_support::placement_construction::{placement, primitive_scope};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
 
 fn scope() -> DesignParameterScope {
     let primitive = json::from_value(cadmpeg_core::json!({
@@ -18,7 +18,7 @@ fn scope() -> DesignParameterScope {
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::CylinderPrimitive,
         vec![251, 255, 259, 262, 264],
-        crate::records::feature::primitives::DesignSolidPrimitive::Cylinder(primitive),
+        cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive::Cylinder(primitive),
     )
 }
 
@@ -47,8 +47,9 @@ fn named_cylinder_reports_unbound_placement() {
                 .note("")
                 .code
         );
-        let crate::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(cylinder)) =
-            scope.payload()
+        let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::CylinderPrimitive(
+            Some(cylinder),
+        ) = scope.payload()
         else {
             panic!("expected cylinder");
         };
@@ -72,8 +73,9 @@ fn named_cylinder_version_eight_reflection_keeps_dimensions_unplaced() {
         super::bind(std::slice::from_mut(&mut scope), &[placement]).len(),
         1
     );
-    let crate::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(cylinder)) =
-        scope.payload()
+    let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(
+        cylinder,
+    )) = scope.payload()
     else {
         panic!("expected cylinder");
     };
@@ -91,7 +93,7 @@ fn extended_cylinder_composes_the_explicit_same_stream_support_on_the_left() {
     decoy.record_index = 251;
     let mut foreign = support.clone();
     foreign.id = "f3d:Other/BulkStream.dat:design-placement-construction#0".into();
-    let local = crate::records::identity::Located {
+    let local = cadmpeg_f3d_native::records::identity::Located {
         value: [
             [0.0, -1.0, 0.0, 1.0],
             [1.0, 0.0, 0.0, 2.0],
@@ -107,9 +109,11 @@ fn extended_cylinder_composes_the_explicit_same_stream_support_on_the_left() {
         panic!("expected cylinder");
     };
     cylinder.construction = Some(
-        crate::records::feature::primitives::DesignCylinderConstruction {
+        cadmpeg_f3d_native::records::feature::primitives::DesignCylinderConstruction {
             placement_record_index: selected,
-            bodies: Some(crate::records::feature::primitives::DesignCylinderBodies::default()),
+            bodies: Some(
+                cadmpeg_f3d_native::records::feature::primitives::DesignCylinderBodies::default(),
+            ),
             local_frame: Some(local),
         },
     );
@@ -140,7 +144,11 @@ fn extended_cylinder_composes_the_explicit_same_stream_support_on_the_left() {
             [0.0, 0.0, 0.0, 1.0],
         ],
     );
-    let restored: DesignParameterScope = json::from_value(json::to_value(&scope).unwrap()).unwrap();
+    let restored: DesignParameterScope =
+        cadmpeg_f3d_native::native::parameter_scope_from_json_value(
+            cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap(),
+        )
+        .unwrap();
     assert_eq!(restored, scope);
 }
 
@@ -152,10 +160,10 @@ fn a_cylinder_whose_body_runs_do_not_read_keeps_its_placement_and_reports_them()
         panic!("expected cylinder");
     };
     cylinder.construction = Some(
-        crate::records::feature::primitives::DesignCylinderConstruction {
+        cadmpeg_f3d_native::records::feature::primitives::DesignCylinderConstruction {
             placement_record_index: u32::try_from(support.record_index).unwrap(),
             bodies: None,
-            local_frame: Some(crate::records::identity::Located {
+            local_frame: Some(cadmpeg_f3d_native::records::identity::Located {
                 value: [
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 0.0],

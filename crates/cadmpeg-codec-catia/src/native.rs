@@ -20,6 +20,7 @@ use cadmpeg_ir::units::FiniteVector;
 cadmpeg_core::named_optional_field!(deserialize_active<T>, T, "active");
 cadmpeg_core::named_optional_field!(deserialize_allocation_owner<T>, T, "allocation_owner");
 cadmpeg_core::named_optional_field!(deserialize_boundary_cycle<T>, T, "boundary_cycle");
+cadmpeg_core::named_optional_field!(deserialize_byte_offset<T>, T, "byte_offset");
 cadmpeg_core::named_optional_field!(
     deserialize_canonical_surface_tag<T>,
     T,
@@ -1662,13 +1663,19 @@ pub(crate) struct CatiaExternalReference {
     pub(crate) segment: String,
 }
 
-/// One exact JPEG preview from the outer summary-information segment.
+/// Metadata of one valid JPEG preview from the outer `CATPreview` stream.
+/// The encoded image bytes live once in `model.assets`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaPreviewImage {
     /// Globally unique preview identity.
     id: String,
-    /// JPEG SOI byte offset in the complete file.
-    byte_offset: u64,
+    /// JPEG SOI byte offset in the complete file, when the stream is contiguous.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_byte_offset"
+    )]
+    byte_offset: Option<u64>,
     /// Exact encoded length through JPEG EOI.
     byte_len: u64,
     /// Pixel width from the JPEG start-of-frame segment.
@@ -1677,8 +1684,6 @@ pub(crate) struct CatiaPreviewImage {
     height: u16,
     /// JPEG component count.
     components: u8,
-    /// Exact JPEG byte stream.
-    data: NativeBytes<Vec<u8>>,
 }
 
 /// One exact outer `01 00 04 00` alias-row core.
@@ -5261,6 +5266,7 @@ define_catia_arenas! {
         pub(crate) stored;
     },
     preview_images: CatiaPreviewImage {
+        /// Metadata of JPEG previews extracted from the outer `CATPreview` stream.
         pub(crate) stored;
     },
     sampled_parameter_maps: CatiaSampledParameterMap {
@@ -6355,7 +6361,7 @@ impl CatiaNative {
             let value = CatiaValueBlock::from_parts(block, catalog, object_graph);
             value_blocks.push(value);
         }
-        let preview_images = preview_views(&finjpl_segments);
+        let preview_images = preview_views(bytes, outer_directory.as_ref());
         let external_references = external_reference_views(&finjpl_segments);
         let consolidated_circles = consolidated_circles(bytes, consolidated_records);
         let consolidated_a5_charts = a5_chart::derive(bytes, consolidated_records)?;

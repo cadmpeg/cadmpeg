@@ -8,10 +8,10 @@ use crate::layout::{
     torus_shifted_prefix as shifted,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::primitives::{DesignTorusPosition, DesignTorusPrimitive};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::primitives::{DesignTorusPosition, DesignTorusPrimitive};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(super) fn decode(
     bytes: &[u8],

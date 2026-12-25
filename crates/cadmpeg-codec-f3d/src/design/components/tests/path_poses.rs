@@ -17,11 +17,11 @@ use super::{
     StreamComponents, STREAM,
 };
 use crate::loss::F3dLossCode;
-use crate::records::component_path::{
+use cadmpeg_f3d_native::records::component_path::{
     ComponentPathTransform, DesignComponentPath, DesignComponentPathElement,
     DesignComponentPathElementKind as Kind,
 };
-use crate::records::feature::assembly_features::DesignComponentOccurrencePlacement;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement;
 
 const TOLERANCE: f64 = 1e-9;
 const SUB_MODULE: u64 = 500;
@@ -121,7 +121,7 @@ fn instance(carriers: &[DesignComponentOccurrence], chain: &[u32]) -> Occurrence
         &by_record(carriers, *first).occurrence_guid,
     );
     for record in rest {
-        id = crate::ids::nested_occurrence_id(
+        id = cadmpeg_f3d_native::ids::nested_occurrence_id(
             &id,
             &crate::record_ids::neutral_component_occurrence_id(
                 &by_record(carriers, *record).occurrence_guid,
@@ -816,19 +816,19 @@ fn closing_paths_read_typed_local_references_of_known_types_only() {
 
 #[test]
 fn versioned_joint_relations_preserve_saved_occurrence_poses() {
-    use crate::records::feature::assembly::{
+    use cadmpeg_f3d_native::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
         DesignAssemblyOperandPath, DesignAssemblyOperandPathLink, DesignAssemblyOperandQualifier,
         DesignJointFrameSense,
     };
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::identity::Located;
     let (mut carriers, components) = nested_fixture();
     let mut saved = super::super::IDENTITY;
     saved[0][3] = 0.5;
-    carriers[0].current_pose = Some(crate::records::xref::XrefCurrentPose {
+    carriers[0].current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
         carrier_record_index: 900,
         frame_bytes: Vec::new().into(),
         transform: Some(saved.try_into().unwrap()),
@@ -863,7 +863,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
     let frames = [10, 20].map(|reference_record_index| DesignAssemblyOperandFrame {
         reference_record_index,
         reference_offset: 25,
-        transform: crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+        transform: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
         transform_offset: 36,
     });
     for (version, facing, legacy_five) in [
@@ -874,7 +874,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         (5, Some(DesignJointFrameSense::Opposed), false),
         (5, Some(DesignJointFrameSense::Opposed), true),
     ] {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#0"),
             if version == 1 {
                 DesignFeatureKind::AsBuilt
@@ -882,12 +882,15 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
                 DesignFeatureKind::Assemble
             },
             30,
-        );
+        )
+        .unwrap();
         if version == 1 {
             scope
                 .try_edit(|draft| {
                     draft.reference_members =
-                        crate::records::identity::ReferenceRun::unlocated(vec![10, 20]);
+                        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                            10, 20,
+                        ]);
                     draft.layout_fixture_references();
                     draft.layout_fixture_tail();
                 })
@@ -929,7 +932,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         {
             *slot = Some(alignment);
         }
-        let registration = crate::records::entity_header::SegmentType::try_new(
+        let registration = cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
             "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
             crate::design::test_support::design_type(
                 crate::design::decode::scopes::assembly_v3::TYPE_GUID,
@@ -1284,7 +1287,7 @@ fn project_with_scopes(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
     paths: &[DesignComponentPath],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
 ) -> super::super::LocalComponentProjection {
     let empty = BTreeSet::new();
     super::super::project_local_components(&super::super::LocalComponentSources {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+
 fn group(role: u64, member: u32, scope: u32) -> DesignConstructionOperandGroup {
     json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:group#20", "scope_record_index": scope,
@@ -15,6 +17,7 @@ fn group(role: u64, member: u32, scope: u32) -> DesignConstructionOperandGroup {
     .unwrap()
 }
 mod deleted_group;
+mod own_name;
 mod prior_feature;
 mod simple_recipe;
 

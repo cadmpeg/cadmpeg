@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::scopes::derived_instance::construction;
-use crate::records::feature::assembly_features::{
-    DesignComponentOccurrence, DesignDerivedInstanceConstruction,
-};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::optional_reference;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
+    DesignComponentOccurrence, DesignDerivedInstanceConstruction,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use std::collections::{BTreeMap, BTreeSet};
 const COMPONENT: &str = "11111111-2222-4333-8444-555555555555";
 const OCCURRENCE: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -118,23 +118,26 @@ fn flagged_fixture(
     }
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
     crate::test_support::lp_utf16(&mut bytes, "DerivedInstance");
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::DerivedInstance,
         900,
-    );
+    )
+    .unwrap();
     let stride = if typed { 51 } else { 11 };
     scope
         .try_edit(|draft| {
             draft.reference_count_offset = prefix_len;
-            draft.reference_members = crate::records::identity::ReferenceRun::located(
+            draft.reference_members = cadmpeg_f3d_native::records::identity::ReferenceRun::located(
                 relations
                     .iter()
                     .enumerate()
-                    .map(|(ordinal, value)| crate::records::identity::Located {
-                        value: *value,
-                        offset: prefix_len + 5 + stride * u64::try_from(ordinal).unwrap(),
-                    })
+                    .map(
+                        |(ordinal, value)| cadmpeg_f3d_native::records::identity::Located {
+                            value: *value,
+                            offset: prefix_len + 5 + stride * u64::try_from(ordinal).unwrap(),
+                        },
+                    )
                     .collect(),
             );
             draft.kind_offset = prefix_len + 12 + stride * u64::try_from(relations.len()).unwrap();
@@ -197,8 +200,8 @@ fn flagged_fixture(
         } else {
             "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
         };
-        occurrences.push(DesignComponentOccurrence::try_new(crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
-            id:format!("f3d:Design/BulkStream.dat:design-component-occurrence#{}",800+ordinal),class_tag:"734".to_owned().try_into().unwrap(),record_index:800+u32::try_from(ordinal).unwrap(),byte_offset:0,component_record_index:305,component_guid:COMPONENT.to_owned().try_into().unwrap(),occurrence_guid:key.to_owned().try_into().unwrap(),placement:crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Explicit {
+        occurrences.push(DesignComponentOccurrence::try_new(cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrenceDraft {
+            id:format!("f3d:Design/BulkStream.dat:design-component-occurrence#{}",800+ordinal),class_tag:"734".to_owned().try_into().unwrap(),record_index:800+u32::try_from(ordinal).unwrap(),byte_offset:0,component_record_index:305,component_guid:COMPONENT.to_owned().try_into().unwrap(),occurrence_guid:key.to_owned().try_into().unwrap(),placement:cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Explicit {
                 ordinal:std::num::NonZeroU32::MIN,transform:IDENTITY.try_into().unwrap(),
             },owner_entity:0,
         }).unwrap());
@@ -226,8 +229,9 @@ fn set_construction(
     scope: &mut DesignParameterScope,
     construction: DesignDerivedInstanceConstruction,
 ) {
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::DerivedInstance(
+        slot,
+    ) = scope.payload_mut()
     {
         *slot = Some(construction);
     }
@@ -258,7 +262,7 @@ fn a_reference_guid_budget_refusal_is_not_a_native_form_fallback() {
 }
 #[test]
 fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
     };
     let mut large = IDENTITY;

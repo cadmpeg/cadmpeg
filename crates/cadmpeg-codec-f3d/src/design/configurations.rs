@@ -6,13 +6,13 @@ use cadmpeg_core::container::ContainerRole;
 use crate::container::ContainerScan;
 use crate::design::parameters::Parameter;
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
-use crate::records::configuration::table::{
-    ColumnTarget, ConfigurationRow, ConfigurationTable, ConfiguredValue,
-};
-use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::configuration::table::{
+    ColumnTarget, ConfigurationRow, ConfigurationTable, ConfiguredValue,
+};
+use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterValue;
@@ -88,7 +88,7 @@ fn decode_configuration_document(
 
 fn attach_roots(
     documents: &mut [DesignConfiguration],
-    rows: Vec<crate::records::configuration::DesignConfigurationActiveRow>,
+    rows: Vec<cadmpeg_f3d_native::records::configuration::DesignConfigurationActiveRow>,
 ) -> Result<usize, CodecError> {
     if rows.len() > 1 {
         return Ok(rows.len());
@@ -121,9 +121,9 @@ pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -
 }
 
 pub(crate) struct ConfigurationTargets<'a> {
-    pub(crate) parameters: &'a [crate::records::parameters::DesignParameter],
-    pub(crate) owners: &'a [crate::records::parameters::DesignParameterOwner],
-    pub(crate) scopes: &'a [crate::records::feature::scope::DesignParameterScope],
+    pub(crate) parameters: &'a [cadmpeg_f3d_native::records::parameters::DesignParameter],
+    pub(crate) owners: &'a [cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
+    pub(crate) scopes: &'a [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     pub(crate) document: Option<&'a str>,
 }
 
@@ -139,20 +139,20 @@ fn unique<T, K: PartialEq>(
 impl<'a> ConfigurationTargets<'a> {
     fn holds(&self, id: &str) -> bool {
         self.document
-            .is_none_or(|document| crate::ids::document_prefix(id) == document)
+            .is_none_or(|document| cadmpeg_f3d_native::ids::document_prefix(id) == document)
     }
 
     fn parameter_in(
         &self,
         record_index: u32,
         stream: Option<&str>,
-    ) -> Option<&'a crate::records::parameters::DesignParameter> {
+    ) -> Option<&'a cadmpeg_f3d_native::records::parameters::DesignParameter> {
         unique(
             self.parameters.iter().filter(|parameter| {
                 parameter.record_index == record_index
                     && self.holds(&parameter.id)
                     && stream.is_none_or(|stream| {
-                        crate::ids::native_stream(&parameter.id) == Some(stream)
+                        cadmpeg_f3d_native::ids::native_stream(&parameter.id) == Some(stream)
                     })
             }),
             |parameter| crate::record_ids::neutral_parameter_id(parameter),
@@ -162,7 +162,7 @@ impl<'a> ConfigurationTargets<'a> {
     pub(crate) fn parameter(
         &self,
         target: &ColumnTarget,
-    ) -> Option<&'a crate::records::parameters::DesignParameter> {
+    ) -> Option<&'a cadmpeg_f3d_native::records::parameters::DesignParameter> {
         match target {
             ColumnTarget::Parameter(record) => self.parameter_in(*record, None),
             ColumnTarget::OwnedParameter(record) => {
@@ -172,14 +172,14 @@ impl<'a> ConfigurationTargets<'a> {
                         .filter(|owner| owner.record_index() == *record && self.holds(owner.id())),
                     |owner| {
                         (
-                            crate::ids::native_stream(owner.id()).map(str::to_owned),
+                            cadmpeg_f3d_native::ids::native_stream(owner.id()).map(str::to_owned),
                             owner.parameter_record_index(),
                         )
                     },
                 )?;
                 self.parameter_in(
                     owner.parameter_record_index(),
-                    Some(crate::ids::native_stream(owner.id())?),
+                    Some(cadmpeg_f3d_native::ids::native_stream(owner.id())?),
                 )
             }
             ColumnTarget::Property(_) | ColumnTarget::Feature(_) => None,
@@ -189,7 +189,7 @@ impl<'a> ConfigurationTargets<'a> {
     pub(crate) fn scope(
         &self,
         record_index: u32,
-    ) -> Option<&'a crate::records::feature::scope::DesignParameterScope> {
+    ) -> Option<&'a cadmpeg_f3d_native::records::feature::scope::DesignParameterScope> {
         unique(
             self.scopes
                 .iter()
@@ -448,12 +448,12 @@ fn read_row(
     targets: &impl ColumnRecords,
 ) -> Result<Configuration, CodecError> {
     let record = document.id();
-    let (namespace, _) = crate::ids::derived(
+    let (namespace, _) = cadmpeg_f3d_native::ids::derived(
         &record,
         cadmpeg_ir::identity_namespace!("f3d", "configuration", "variant"),
     );
     let mut configuration = Configuration {
-        id: crate::ids::configuration_id(&namespace, document.entry_name(), &row.id),
+        id: cadmpeg_f3d_native::ids::configuration_id(&namespace, document.entry_name(), &row.id),
         document: record,
         ordinal,
         active,
@@ -531,7 +531,7 @@ fn read_row(
 /// supplies the state of a feature whose records do not decide it and which is
 /// not of `producers` (f3d.md §1.2). Returns these states by feature.
 pub(crate) fn configure(
-    native: &mut crate::native::F3dNative,
+    native: &mut cadmpeg_f3d_native::native::F3dNative,
     producers: &HashSet<cadmpeg_ir::design::ids::FeatureId>,
 ) -> BTreeMap<cadmpeg_ir::design::ids::FeatureId, bool> {
     let mut configured = BTreeMap::new();

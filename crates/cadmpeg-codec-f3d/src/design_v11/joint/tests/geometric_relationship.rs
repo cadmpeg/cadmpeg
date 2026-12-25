@@ -20,15 +20,15 @@ use super::{carrier, definition, design, scope, Model, STREAM};
 use crate::design::parameters::{Owner, Parameter, Value};
 use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::geometric_relationship::{
+use crate::test_support::component_occurrence;
+use crate::tree::operand_keys::OperandKeys;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::{
     DesignGeometricConstraint, DesignGeometricForm, DesignGeometricOperand,
     DesignGeometricRelationship, DesignGeometricSide,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::test_support::component_occurrence;
-use crate::tree::operand_keys::OperandKeys;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 fn param_id(name: &str) -> ParameterId {
     ParameterId::mint(format!("f3d:design:parameter#{name}")).unwrap()
@@ -90,11 +90,12 @@ fn relationship_scope(
     ordinal: u32,
     payload: Option<DesignGeometricRelationship>,
 ) -> DesignParameterScope {
-    let mut s = DesignParameterScope::empty(
+    let mut s = DesignParameterScope::try_empty(
         &scope(ordinal),
         DesignFeatureKind::GeometricRelationship,
         ordinal,
-    );
+    )
+    .unwrap();
     let mut draft_payload = payload;
     s.try_edit(|draft| {
         draft.byte_offset = 0;
@@ -102,9 +103,10 @@ fn relationship_scope(
         draft.reference_count_offset = 9;
         draft.reference_members = ReferenceRun::unlocated(vec![1]);
         draft.paired_byte_offset = 600;
-        draft.payload = crate::records::feature::scope::DesignScopePayload::GeometricRelationship(
-            draft_payload.take(),
-        );
+        draft.payload =
+            cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::GeometricRelationship(
+                draft_payload.take(),
+            );
         draft.layout_fixture_references();
         draft.layout_fixture_tail();
     })
@@ -453,7 +455,8 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
         }),
     );
     let mut origin =
-        DesignParameterScope::empty(&scope(ORIGIN), DesignFeatureKind::JointOrigin, ORIGIN);
+        DesignParameterScope::try_empty(&scope(ORIGIN), DesignFeatureKind::JointOrigin, ORIGIN)
+            .unwrap();
     crate::design::test_support::name_scope_references(&mut origin, [111]);
     let (parameters, owners): (Vec<_>, Vec<_>) = [
         zero(110, "OffsetX", "0.00 mm", ORIGIN, 0),

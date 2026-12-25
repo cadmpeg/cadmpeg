@@ -2,15 +2,15 @@
 
 use super::run;
 use crate::design::decode::meta::StreamTypes;
-use crate::records::feature::assembly_features::{
+use crate::test_support::{indexed_header, lp_utf16, optional_reference};
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
-use crate::records::feature::patterns::DesignComponentPatternRun;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::mesh::DesignOccurrenceKey;
-use crate::test_support::{indexed_header, lp_utf16, optional_reference};
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::patterns::DesignComponentPatternRun;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 const SCOPE: u32 = 60;
 const PAYLOAD: u64 = 61;
@@ -74,11 +74,12 @@ impl Prologue<'_> {
             PAYLOAD,
             self.typed.then_some("EA0E146E-0000-4000-8000-000000000000"),
         );
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#0",
             DesignFeatureKind::RPattern,
             SCOPE,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.reference_count_offset = u64_from_index(bytes.len());

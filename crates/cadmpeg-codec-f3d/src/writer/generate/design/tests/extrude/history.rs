@@ -398,14 +398,16 @@ fn a_rolled_back_extrude_follows_the_marker_with_its_definition() {
 }
 
 fn with_a_native_design(mut ir: CadIr) -> CadIr {
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
     let mut native = crate::test_support::native_fixture::f3d_native_mut(&mut ir);
     native.design_record_headers = vec![DesignRecordHeader {
         id: "f3d:generated:record-header#1".into(),
         record_index: 584,
-        class_tag: crate::records::references::DesignClassTag::try_from("269".to_owned())
-            .expect("class tag"),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "269".to_owned(),
+        )
+        .expect("class tag"),
         byte_offset: 0,
     }];
     native.design_types = vec![SegmentType::try_new(
@@ -413,7 +415,7 @@ fn with_a_native_design(mut ir: CadIr) -> CadIr {
         SegmentTypeData {
             byte_offset: 0,
             module: "Fusion".to_owned(),
-            entities: crate::records::identity::ReferenceRun::unlocated(vec![1]),
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![1]),
             type_guid: "11111111-2222-3333-4444-555555555555"
                 .to_owned()
                 .try_into()
@@ -714,7 +716,7 @@ fn each_board_inserts_the_records_of_its_body(decoded: &CadIr, bytes: &[u8]) {
     assert!(native
         .asm_histories
         .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
+        .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::states)
         .all(|state| state.transition.is_none()));
     let histories = crate::test_support::design_facts::source_histories(bytes);
     let [history] = histories.as_slice() else {
@@ -731,7 +733,7 @@ fn each_board_inserts_the_records_of_its_body(decoded: &CadIr, bytes: &[u8]) {
             .expect("the state materializes")
             .clone()
     };
-    let slots = |topology: &crate::history_records::AsmHistoricalTopology| {
+    let slots = |topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology| {
         [
             &topology.bodies,
             &topology.regions,

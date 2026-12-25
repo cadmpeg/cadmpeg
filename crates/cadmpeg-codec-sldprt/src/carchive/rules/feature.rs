@@ -1194,8 +1194,8 @@ mod tests;
 
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, ThreadValues, WalkedMirror,
-    WalkedThread, WalkedThreadEnd, V,
+    bad, MarkOwner, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
+    WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -5783,10 +5783,14 @@ const FILLET_DIM_OBJECTS: usize = 4;
 pub(crate) fn fillet_dim(r: &mut Reader<'_>) -> Res<V> {
     let mut parts = Vec::new();
     loop {
+        let at = r.p;
         let part = r.ptr(None)?;
         let done = part
             .obj_class()
             .is_some_and(|c| FILLET_DIM_COMPONENTS.contains(&c));
+        if part.obj_class() == Some("moCompVertex_c") {
+            r.note_edge_radius(RadiusForm::Vertex, at, &part);
+        }
         parts.push(part);
         if done || !objat(r, r.p) {
             // A dimension with no component ends at its zero bytes.
@@ -5819,7 +5823,9 @@ const EDGE_PARAMS_ZEROS: usize = 66;
 
 pub(crate) fn edgeparams(r: &mut Reader<'_>) -> Res<V> {
     let dim = r.ptr(None)?;
+    let edge_at = r.p;
     let edge = r.ptr(None)?;
+    r.note_edge_radius(RadiusForm::Distance, edge_at, &edge);
     r.expect_zeros(EDGE_PARAMS_ZEROS, "edge parameters zero bytes")?;
     Ok(V::map([("dim", V::from(dim)), ("edge", V::from(edge))]))
 }
@@ -5828,7 +5834,7 @@ pub(crate) fn edgeradius(r: &mut Reader<'_>) -> Res<V> {
     let d = r.ptr(None)?;
     let edge_at = r.p;
     let edge = r.ptr(None)?;
-    r.note_edge_radius(edge_at, &edge);
+    r.note_edge_radius(RadiusForm::Edge, edge_at, &edge);
     if r.zeros(r.p, 66) {
         r.skip(66);
     } else if before_named_string(r)
@@ -6782,8 +6788,29 @@ fn empty_list_at(r: &Reader<'_>, at: usize) -> bool {
 /// `moSolidToSheetMetal_c`, `moCosmeticThread_c`: the feature, then a block
 /// that ends at the next named object.
 pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
+    if r.last_class()
+        .is_some_and(|class| &*class == "moSketchPattern_c")
+    {
+        let snapshot = r.snapshot();
+        if let Ok(value) = framedfeature_body(r, true) {
+            return Ok(value);
+        }
+        r.restore(snapshot);
+    }
+    framedfeature_body(r, false)
+}
+
+fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
-    let mut n = feature(r, &class)?;
+    let mut n = if seed_header {
+        let (count, _) = pattern::seed_head(r, &class)?;
+        r.layout_assumptions.push(
+            "sketch-driven pattern: assume the common feature-pattern seed-list header".to_owned(),
+        );
+        count
+    } else {
+        feature(r, &class)?
+    };
     let mut parts = Vec::new();
     if let Some(q) = FRAMED_IDENTITY_OWNERS
         .contains(&class.as_str())
