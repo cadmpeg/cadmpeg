@@ -9845,7 +9845,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | the indexed header and ten zero bytes |
 | 11 | 10 | `zero_run` | `bytes[10]` | little | spec | the indexed header and ten zero bytes |
-| 21 | 4 | `settings_count` | `u32` | little | spec | [u32 settings-reference count](../layouts/f3d.md) at offset 21 |
+| 21 | 4 | `settings_count` | `u32` | little | spec | [u32 settings-reference count](../../layouts/f3d.md) at offset 21 |
 
 ## `sheet_metal_rule_prefix`
 
@@ -12752,8 +12752,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 24 | `first_point` | `f64[3]` | little | spec | it [begins with two xyz f64 points](../layouts/f3d.md) |
-| 24 | 24 | `second_point` | `f64[3]` | little | spec | it [begins with two xyz f64 points](../layouts/f3d.md) |
+| 0 | 24 | `first_point` | `f64[3]` | little | spec | it [begins with two xyz f64 points](../../layouts/f3d.md) |
+| 24 | 24 | `second_point` | `f64[3]` | little | spec | it [begins with two xyz f64 points](../../layouts/f3d.md) |
 
 ## `dimension_annotation_absent_metadata`
 

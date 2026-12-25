@@ -542,24 +542,45 @@ fn transfers_application_saved_rotated_conics_and_profile_chain() {
 }
 
 #[test]
-fn rejects_malformed_sketch_record_counts() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="2">
+fn rejects_malformed_sketch_documents() {
+    let cases = [
+        (
+            "rejects_malformed_sketch_record_counts",
+            1,
+            r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="2">
 <Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry>
-</GeometryList></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let error = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect_err("count mismatch");
-    assert!(matches!(
-        error,
-        cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-    ));
+</GeometryList></Property>"#,
+        ),
+        (
+            "rejects_point_alias_for_geom_point",
+            1,
+            r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1">
+<Geometry type="Part::GeomPoint"><Point X="1.25" Y="-2.5"/></Geometry>
+</GeometryList></Property>"#,
+        ),
+        (
+            "rejects_malformed_constraint_operand_lists_element_ids",
+            2,
+            r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1"><Geometry type="Part::GeomPoint"><GeomPoint X="0" Y="0" Z="0"/></Geometry></GeometryList></Property>
+<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1"><Constrain Type="20" ElementIds="0 bad" ElementPositions="0 0"/></ConstraintList></Property>"#,
+        ),
+        (
+            "rejects_malformed_constraint_operand_lists",
+            2,
+            r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1"><Geometry type="Part::GeomPoint"><GeomPoint X="0" Y="0" Z="0"/></Geometry></GeometryList></Property>
+<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1"><Constrain Type="20" First="0" FirstPos="invalid"/></ConstraintList></Property>"#,
+        ),
+    ];
+    for (case, count, properties) in cases {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Sketch"><Properties Count="{count}">
+{properties}
+</Properties></Object></ObjectData></Document>"#
+        );
+        crate::test_support::test_archive::malformed_document_message(case, &document);
+    }
 }
 
 #[test]
@@ -782,27 +803,6 @@ fn dense_unconstrained_geometry_does_not_exhaust_profile_matching() {
 }
 
 #[test]
-fn rejects_point_alias_for_geom_point() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1">
-<Geometry type="Part::GeomPoint"><Point X="1.25" Y="-2.5"/></Geometry>
-</GeometryList></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let error = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect_err("unregistered point carrier");
-    assert!(matches!(
-        error,
-        cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-    ));
-}
-
-#[test]
 fn an_unreadable_sketch_placement_leaves_the_frame_unresolved_and_keeps_the_curves() {
     for placement in [
         r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0"/></Property>"#,
@@ -947,35 +947,6 @@ fn accepts_nonzero_sketch_quaternion_below_machine_epsilon() {
     assert!(x_axis.z < -1.0 + f64::EPSILON * 16.0);
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
-}
-
-#[test]
-fn rejects_malformed_constraint_operand_lists() {
-    for document in [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="2">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1"><Geometry type="Part::GeomPoint"><GeomPoint X="0" Y="0" Z="0"/></Geometry></GeometryList></Property>
-<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1"><Constrain Type="20" ElementIds="0 bad" ElementPositions="0 0"/></ConstraintList></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="2">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1"><Geometry type="Part::GeomPoint"><GeomPoint X="0" Y="0" Z="0"/></Geometry></GeometryList></Property>
-<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1"><Constrain Type="20" First="0" FirstPos="invalid"/></ConstraintList></Property>
-</Properties></Object></ObjectData></Document>"#,
-    ] {
-        let error = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect_err("malformed constraint operand list");
-        assert!(matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-        ));
-    }
 }
 
 #[test]

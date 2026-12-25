@@ -4,7 +4,7 @@
 use std::f64::consts::PI;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId};
@@ -74,28 +74,11 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
 }
 
 fn sphere(radius: f64) -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Sphere(
-        SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("sphere"),
-    )
+    cadmpeg_test_support::model::z_sphere(radius)
 }
 
 fn torus(radius: f64) -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Torus(
-        TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-            radius,
-        )
-        .expect("torus"),
-    )
+    cadmpeg_test_support::model::z_torus(4.0, radius)
 }
 
 const CIRCLE: [(f64, f64); 9] = [
