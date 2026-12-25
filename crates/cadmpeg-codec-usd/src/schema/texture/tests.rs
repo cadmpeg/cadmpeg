@@ -280,6 +280,28 @@ fn coordinate_nodes_of_materialx_compose_to_one_transform() {
     });
 }
 
+/// The unauthored second input of a product is 1 and that of a sum is 0. An
+/// input that another node drives has no constant value.
+#[test]
+fn a_coordinate_node_takes_the_unauthored_value_of_its_second_input() {
+    let image = "uniform token info:id = \"ND_image_color3\"";
+    for id in ["ND_multiply_vector2", "ND_add_vector2"] {
+        with_network(image, &node("Last", id, "in1", "Reader", ""), |texture| {
+            assert!(texture.mapped, "{id}");
+            assert_eq!(texture.coordinates.as_deref(), Some("st"));
+            assert_eq!(texture.transform, Transform2d::IDENTITY);
+        });
+        let driven = "float2 inputs:in2.connect = </M/Reader.outputs:out>";
+        with_network(
+            image,
+            &node("Last", id, "in1", "Reader", driven),
+            |texture| {
+                assert!(!texture.mapped, "{id}");
+            },
+        );
+    }
+}
+
 #[test]
 fn a_coordinate_node_that_is_not_read_leaves_the_mapping_in_part() {
     let nodes = node("Last", "ND_noise2d_vector2", "texcoord", "Reader", "");

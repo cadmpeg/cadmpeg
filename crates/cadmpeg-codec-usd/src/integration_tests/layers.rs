@@ -186,6 +186,23 @@ fn a_deleted_reference_to_an_unopened_layer_is_no_loss() {
     assert!(!over("delete references = @./gone.usda@"));
 }
 
+/// One asset path in layers of two folders names two files.
+#[test]
+fn a_deleted_reference_keeps_the_unopened_layer_of_another_folder() {
+    let base = "#usda 1.0\ndef Xform \"A\" (\n    references = @./gone.usda@\n)\n{\n}\n";
+    let kept = |asset: &str| {
+        let root = format!("#usda 1.0\n(\n    subLayers = [@./sub/base.usda@]\n)\nover \"A\" (\n    delete references = @{asset}@\n)\n{{\n}}\n");
+        let result = decode_with(&root, &Files(vec![("sub/base.usda", base.as_bytes())]));
+        assert!(!has_loss(
+            &result,
+            UsdLossCode::CompositionSublayersNotComposed
+        ));
+        has_loss(&result, UsdLossCode::CompositionExternalArc)
+    };
+    assert!(kept("./gone.usda"));
+    assert!(!kept("./sub/gone.usda"));
+}
+
 /// A local opinion of a sublayer is stronger than an arc of the root layer.
 #[test]
 fn an_arc_is_weaker_than_the_local_opinions_of_a_sublayer() {

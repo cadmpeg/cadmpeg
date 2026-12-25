@@ -3,11 +3,11 @@
 //!
 //! Each stage prim holds its sites: the prim and variant bodies that give it
 //! opinions, from strong to weak. The sites of one path in one layer stack
-//! are a node, and the arcs of a node come from its composed list operations. Arcs add sites from the layer stack of
-//! their layer, or from the layer stack of the layer that their asset
-//! names; arcs to layers that did not open stay as [`External`] arcs on the
-//! prim. Attribute and metadata lookups resolve the strongest opinion over
-//! the sites.
+//! are a node, and the arcs of a node come from its composed list
+//! operations. Arcs add sites from the layer stack of their layer, or from
+//! the layer stack of the layer that their asset names; arcs to layers that
+//! did not open stay as [`External`] arcs on the prim. Attribute and metadata
+//! lookups resolve the strongest opinion over the sites.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -546,18 +546,15 @@ fn apply_statements<T, K: Ord + ?Sized>(
         Some(ListOp::Append) => 3,
         Some(ListOp::Reorder) => 4,
     });
-    for (op, items) in statements {
+    for (op, mut items) in statements {
         match op {
             Some(ListOp::Add) => {
                 let held: BTreeSet<&K> = list.iter().map(&key).collect();
-                let absent: Vec<bool> =
-                    items.iter().map(|item| !held.contains(key(item))).collect();
-                let added = items.into_iter().zip(absent);
-                list.extend(added.filter_map(|(item, absent)| absent.then_some(item)));
+                items.retain(|item| !held.contains(key(item)));
+                list.extend(items);
             }
             Some(ListOp::Reorder) => {
-                let places: BTreeMap<&K, usize> = items.iter().map(&key).zip(0..).collect();
-                list.sort_by_key(|item| places.get(key(item)).copied().unwrap_or(usize::MAX));
+                *list = reorder(std::mem::take(list), items.iter().map(&key), &key);
             }
             None | Some(ListOp::Delete | ListOp::Prepend | ListOp::Append) => {
                 let stated: BTreeSet<&K> = items.iter().map(&key).collect();
@@ -652,19 +649,19 @@ struct Expansion<'l> {
 }
 
 /// The layer that a reference or payload names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum ArcLayer<'l> {
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum ArcLayer {
     /// The layer stack of the reference itself.
     Own,
     Opened(usize),
-    /// A layer that did not open, by its asset path.
-    Unopened(&'l str),
+    /// A layer that did not open, by its path from the input.
+    Unopened(String),
 }
 
 /// What two statements of one reference or payload share.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct ReferenceKey<'l> {
-    layer: ArcLayer<'l>,
+struct ReferenceKey {
+    layer: ArcLayer,
     prim_path: Option<String>,
     /// The bits of the time offset and scale.
     retiming: [u64; 2],
@@ -778,7 +775,7 @@ pub(crate) fn compose<'l>(
         }
     }
     if let Some(order) = root_order {
-        root_names = reorder(root_names, order);
+        root_names = reorder(root_names, order.iter().map(String::as_str), |name| *name);
     }
     for name in root_names {
         let path = format!("/{name}");
@@ -839,19 +836,29 @@ fn local_site<'l>(spec: &'l PrimSpec, path: &str, layer: usize) -> Site<'l> {
     }
 }
 
-/// `names` in the order a reorder list states (§5.2).
-fn reorder<'n>(names: Vec<&'n str>, order: &[String]) -> Vec<&'n str> {
-    if order.is_empty() {
-        return names;
+/// `list` in the order of a reorder statement (§4.2, §5.2). Each item that
+/// `order` names moves with the items behind it that `order` does not name,
+/// and the items before the first named one stay first. `key` gives the name
+/// of an item.
+fn reorder<'k, T, K: Ord + ?Sized + 'k>(
+    list: Vec<T>,
+    order: impl Iterator<Item = &'k K>,
+    key: impl Fn(&T) -> &K,
+) -> Vec<T> {
+    let mut places = BTreeMap::new();
+    for (name, place) in order.zip(1_usize..) {
+        places.entry(name).or_insert(place);
     }
-    let available: BTreeSet<_> = names.iter().copied().collect();
-    let listed: BTreeSet<_> = order.iter().map(String::as_str).collect();
-    let mut ordered: Vec<&'n str> = order
-        .iter()
-        .filter_map(|name| available.get(name.as_str()).copied())
+    let mut place = 0;
+    let mut placed: Vec<(usize, T)> = list
+        .into_iter()
+        .map(|item| {
+            place = places.get(key(&item)).copied().unwrap_or(place);
+            (place, item)
+        })
         .collect();
-    ordered.extend(names.into_iter().filter(|name| !listed.contains(*name)));
-    ordered
+    placed.sort_by_key(|(place, _)| *place);
+    placed.into_iter().map(|(_, item)| item).collect()
 }
 
 /// The nodes of the selected variants of `node`, one for each variant set, in
@@ -902,7 +909,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
 
     /// The references or payloads that field `key` of `node` states, each with
     /// its asset path.
-    fn references(&self, node: &[Site<'l>], key: &str) -> Vec<(ReferenceKey<'l>, Option<&'l str>)> {
+    fn references(&self, node: &[Site<'l>], key: &str) -> Vec<(ReferenceKey, Option<&'l str>)> {
         let statements = |site: &Site<'l>| {
             metadata_statements(site, key, |value| match value {
                 MetaValue::References(items) | MetaValue::Payloads(items) => items
@@ -919,14 +926,17 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         &self,
         site: &Site<'l>,
         reference: &'l Reference,
-    ) -> (ReferenceKey<'l>, Option<&'l str>) {
+    ) -> (ReferenceKey, Option<&'l str>) {
         let asset = reference.asset.as_deref();
         let layer = match asset {
             None => ArcLayer::Own,
-            Some(asset) => self
-                .layers
-                .resolve(site.layer, asset)
-                .map_or(ArcLayer::Unopened(asset), ArcLayer::Opened),
+            Some(asset) => self.layers.resolve(site.layer, asset).map_or_else(
+                || {
+                    let path = self.layers.path_from_input(Some(site.layer), asset);
+                    ArcLayer::Unopened(path.strip_prefix("./").unwrap_or(&path).to_owned())
+                },
+                ArcLayer::Opened,
+            ),
         };
         let prim_path = reference.prim_path.as_deref().map(|path| match layer {
             ArcLayer::Own => resolve_relative(&site.spec_path, path),
@@ -1072,10 +1082,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             }
         }
         let names = match order {
-            Some(order) => reorder(names.iter().map(String::as_str).collect(), order)
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+            Some(order) => reorder(names, order.iter().map(String::as_str), String::as_str),
             None => names,
         };
         names
@@ -1164,9 +1171,9 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                         });
                         (root, target)
                     }
-                    ArcLayer::Unopened(asset) => {
+                    ArcLayer::Unopened(_) => {
                         let arc = External {
-                            asset: asset.to_owned(),
+                            asset: asset.unwrap_or_default().to_owned(),
                             prim_path: reference.prim_path,
                             payload,
                         };

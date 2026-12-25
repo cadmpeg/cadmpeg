@@ -299,9 +299,25 @@ fn a_time_sampled_attribute_resolves_to_its_default_or_first_sample() {
 #[test]
 fn reorder_statements_order_children() {
     let paths = stage_paths(
-        "#usda 1.0\nreorder rootPrims = [\"B\"]\ndef \"A\"\n{\n    reorder nameChildren = [\"Z\", \"Y\"]\n    def \"Y\" {\n    }\n    def \"Z\" {\n    }\n}\ndef \"B\" {\n}\n",
+        "#usda 1.0\nreorder rootPrims = [\"B\", \"A\"]\ndef \"A\"\n{\n    reorder nameChildren = [\"Z\", \"Y\"]\n    def \"Y\" {\n    }\n    def \"Z\" {\n    }\n}\ndef \"B\" {\n}\n",
     );
     assert_eq!(paths, ["/B", "/A", "/A/Z", "/A/Y"]);
+}
+
+#[test]
+fn a_reorder_statement_keeps_an_unnamed_item_behind_its_predecessor() {
+    for (order, expected) in [
+        ("BA", "XBAY"),
+        ("AB", "XAYB"),
+        ("YX", "YBXA"),
+        ("BZB", "XAYB"),
+        ("", "XAYB"),
+    ] {
+        let order: Vec<String> = order.chars().map(String::from).collect();
+        let list: Vec<String> = "XAYB".chars().map(String::from).collect();
+        let ordered = super::reorder(list, order.iter().map(String::as_str), String::as_str);
+        assert_eq!(ordered.concat(), expected, "{order:?}");
+    }
 }
 
 /// The targets of relationship `r` of a prim that states `statements` over a
@@ -323,6 +339,8 @@ fn relationship_list_operations_apply_to_the_weaker_targets() {
         ("append rel r = </A>", "/B /C /A"),
         ("add rel r = [</A>, </D>]", "/A /B /C /D"),
         ("reorder rel r = [</C>, </A>]", "/C /A /B"),
+        ("reorder rel r = [</C>, </B>]", "/A /C /B"),
+        ("reorder rel r = [</A>, </C>]", "/A /B /C"),
         ("rel r = </D>", "/D"),
         ("rel r = None", ""),
         (

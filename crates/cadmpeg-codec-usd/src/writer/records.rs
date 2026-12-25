@@ -628,7 +628,8 @@ struct Exporter<'t, 'ir> {
     meshes: FaceMeshes,
     brep: Brep,
     vertices: BTreeMap<VertexId, usize>,
-    edges: BTreeMap<EdgeId, usize>,
+    /// The record of each edge, or `None` for an edge that is not written.
+    edges: BTreeMap<EdgeId, Option<usize>>,
     /// The IR parameter range of each written edge with a curve record,
     /// from the IR edge or derived from its vertices, and of each point edge
     /// whose IR edge states one.
@@ -859,7 +860,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     /// an IR edge with none gets one at the start of its closed curve.
     fn edge(&mut self, id: &EdgeId) -> Option<usize> {
         if let Some(index) = self.edges.get(id) {
-            return Some(*index);
+            return *index;
         }
         let edge = self.index.edges(id.as_str(), StandardIndex)?;
         let carrier = edge
@@ -883,6 +884,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 let Some(start) = start else {
                     self.unwritten.edges += 1;
                     self.brep.valid = false;
+                    self.edges.insert(id.clone(), None);
                     return None;
                 };
                 self.brep.vertices.push(start);
@@ -943,7 +945,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             ..record
         });
         let index = self.brep.edges.len() - 1;
-        self.edges.insert(id.clone(), index);
+        self.edges.insert(id.clone(), Some(index));
         Some(index)
     }
 

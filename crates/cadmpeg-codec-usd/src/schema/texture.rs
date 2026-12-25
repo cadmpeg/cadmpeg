@@ -296,10 +296,12 @@ pub(crate) fn connected(
 }
 
 /// The connected input of a node that adds or multiplies two vectors, with
-/// the value of the other input.
+/// the value of the other input, or `unauthored` where the node does not state
+/// that input.
 fn operand(
     stage: &Stage<'_>,
     node: &Prim<'_>,
+    unauthored: f64,
     issues: &mut Issues,
 ) -> Option<(&'static str, [f64; 2])> {
     let (connected, stated) = if source(stage, node, "inputs:in1").is_some() {
@@ -307,6 +309,9 @@ fn operand(
     } else {
         ("inputs:in2", "inputs:in1")
     };
+    if !node.has_attribute(stated) {
+        return Some((connected, [unauthored; 2]));
+    }
     Some((connected, reals(stage, node, stated, issues)?))
 }
 
@@ -333,12 +338,12 @@ fn transform(
             "inputs:in"
         }
         "ND_multiply_vector2" => {
-            let (input, scale) = operand(stage, node, issues)?;
+            let (input, scale) = operand(stage, node, 1.0, issues)?;
             transform.scale = scale;
             input
         }
         "ND_add_vector2" => {
-            let (input, translation) = operand(stage, node, issues)?;
+            let (input, translation) = operand(stage, node, 0.0, issues)?;
             transform.translation = translation;
             input
         }

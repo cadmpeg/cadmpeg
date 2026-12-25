@@ -190,7 +190,7 @@ A list-valued field holds a list operation. The forms are:
 | `append key = [ … ]` | put these items after the weaker items |
 | `delete key = [ … ]` | remove these items from the weaker items |
 | `add key = [ … ]` | add these items if absent (deprecated form of `append`) |
-| `reorder key = [ … ]` | order the weaker items by this list |
+| `reorder key = [ … ]` | order the weaker items by this list; each named item moves with the unnamed items behind it, and unnamed items before the first named one stay first |
 
 One field can have one statement of each list-op form in one specification. An explicit list replaces the weaker items and the other statements of its specification. Without one, the statements of a specification apply to the weaker items in the order delete, add, prepend, append, reorder. A prepended or appended item that the weaker items hold moves to its new place. With no weaker item, the effective list is the prepended items, then the added items, then the appended items.
 
@@ -306,7 +306,7 @@ order-stmt = "reorder" sep ( "nameChildren" | "properties" ) "=" name-list
 
 A child prim and a variant set statement end at a line end. A property and an order statement end at a line end or at `;`. A non-empty prim body therefore starts on a new line after `{`; an empty body `{ }` is valid on one line.
 
-`reorder nameChildren` and `reorder properties` state an order for child prims and properties. A name that the prim does not have is ignored. Unnamed children and properties follow the named ones in their authored order.
+`reorder nameChildren` and `reorder properties` state an order for child prims and properties. A name that the prim does not have is ignored. Each named child or property moves with the unnamed ones behind it, and unnamed ones before the first named one stay first.
 
 ### 5.3 Name order
 
