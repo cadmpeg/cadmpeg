@@ -8,10 +8,12 @@ use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::states::State;
 use super::EditError;
-use crate::design::evaluation::{Evaluation, EvaluationStatus};
+use crate::design::container::Container;
+use crate::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
 use crate::design::ids::{ConfigurationId, EvaluationId};
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Evaluated, Position};
+use crate::design::refs::{EntityRef, Evaluated, Member, Position};
+use crate::design::scope::DesignScope;
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain;
 use crate::document::Topology;
@@ -341,6 +343,52 @@ impl CadIr {
         }
         Ok(None)
     }
+
+    /// The current states of `scope` that show the result at one of
+    /// `positions` (§3.4, Features without their state), in stored order.
+    /// `positions` holds the position itself and those that a caller knows to
+    /// hold the same state. The status, the poses and the bodies of a state
+    /// are the caller's to test.
+    pub fn current_results_at<'a>(
+        &'a self,
+        scope: &'a DesignScope,
+        positions: &'a [Position],
+    ) -> impl Iterator<Item = CurrentResult<'a>> {
+        scope.current.iter().filter_map(move |state| {
+            if positions.contains(&state.at) {
+                return Some(CurrentResult::Stated(state));
+            }
+            let Position::After(Member::Container(built)) = &state.at else {
+                return None;
+            };
+            self.design
+                .containers
+                .iter()
+                .any(|container| {
+                    matches!(
+                        container,
+                        Container::Ordered { id, members, rollback: None, .. }
+                            if id == built
+                                && positions.iter().any(|position| matches!(
+                                    position,
+                                    Position::After(member) if members.contains(member)
+                                ))
+                    )
+                })
+                .then_some(CurrentResult::RollbackUnstated(state))
+        })
+    }
+}
+
+/// A current state that shows the result at a position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CurrentResult<'a> {
+    /// The document states that the state stands after the position.
+    Stated(&'a CurrentState),
+    /// The state of the ordered container that lists the position's member,
+    /// whose rollback the document does not state (§5.2). It is the result
+    /// after the last member only where the container is built to its end.
+    RollbackUnstated(&'a CurrentState),
 }
 
 #[cfg(test)]
