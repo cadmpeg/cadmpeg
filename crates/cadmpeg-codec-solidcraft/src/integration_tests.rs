@@ -791,6 +791,13 @@ fn components_occurrences_and_joints_form_the_product_structure() {
             .collect()
     };
     assert_eq!(ids("product_definitions"), ["0", "1", "5"]);
+    // A component can hold features and occurrences at once.
+    assert!(result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .all(|definition| definition.kind.is_none()));
     // Each placement is one occurrence, owned by the definition it sits in:
     // the design places the two leaves, and the leaf places the pin once.
     assert_eq!(ids("occurrences"), ["2", "3", "6"]);

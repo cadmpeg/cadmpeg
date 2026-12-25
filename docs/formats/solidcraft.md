@@ -257,7 +257,9 @@ not constrain. Two curves that index one point share it.
 ### 3.7 Components and joints
 
 The design is its root component, id 0. A `component` has an `id`, a `name`,
-and a `parent`, and is authored in its own frame. A feature, a sketch, and a
+and a `parent`, and is authored in its own frame. The design does not say
+whether a component is a part or an assembly, so its product definition has
+no kind. A feature, a sketch, and a
 model body belong to the component named by their `component` (0 when it is
 absent). An `occurrence` places a component inside the component its
 `parent` names: its `transform` is a column-major 4×4 matrix `m[column][row]`
