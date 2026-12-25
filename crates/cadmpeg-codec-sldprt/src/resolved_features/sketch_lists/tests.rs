@@ -4,6 +4,7 @@ use crate::test_support::sketch_records::coded_point_record;
 use crate::test_support::sketch_records::{sketch_record_head, spline_record};
 
 const EPS_TEST: f64 = 1.0e-12;
+const EPS_ELLIPSE_TEST: f64 = 1.0e-9;
 
 fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
     coded_point_record(out, 1, u, v)
@@ -367,4 +368,57 @@ fn a_line_with_a_short_head_is_no_helper_line() {
     assert_eq!(record_selector(&payload, 0), Some(5));
     assert_eq!(curve_fields(&payload, 0), Some(fields));
     assert_eq!(helper_line(&payload, 0), None);
+}
+
+/// Six point records and the record of an ellipse arc about the first, with
+/// the sense `sense`: the four ends of its axes, then a point on it.
+fn ellipse_sample(sense: i32, on: [f64; 2]) -> (Vec<u8>, [usize; 6], usize) {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 6);
+    let places = [
+        [0.01, 0.0],
+        [0.01, 0.002],
+        [0.015, 0.0],
+        [0.01, -0.002],
+        [0.005, 0.0],
+        on,
+    ];
+    let points = places.map(|[u, v]| point(&mut payload, u, v));
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let record = curve(&mut payload, 2, 5, sense, Some(0));
+    let axes = record + 64 + CENTER + 2;
+    for (index, axis) in [1_u16, 2, 3, 4].into_iter().enumerate() {
+        payload[axes + 2 * index..axes + 2 * index + 2].copy_from_slice(&axis.to_le_bytes());
+    }
+    (payload, points, record)
+}
+
+#[test]
+fn an_ellipse_record_names_its_center_and_the_ends_of_its_axes() {
+    let on = [0.01, 0.002];
+    for (sense, bounds) in [(1, [0.0, 0.5]), (-1, [0.5, 2.0])] {
+        let (payload, points, record) = ellipse_sample(sense, on);
+        let entity = read(&payload, record, &millimetres).unwrap().unwrap();
+        assert_eq!(entity.center, Some(points[0]));
+        let SketchGeometryDefinition::Ellipse {
+            radii,
+            bounds: read,
+            ..
+        } = entity.geometry.definition()
+        else {
+            panic!("an ellipse")
+        };
+        assert!((radii.major().get() - 5.0).abs() <= EPS_ELLIPSE_TEST);
+        assert!((radii.minor().get() - 2.0).abs() <= EPS_ELLIPSE_TEST);
+        let read = read
+            .expect("an arc")
+            .map(|bound| bound.get() / std::f64::consts::PI);
+        assert!(
+            (read[0] - bounds[0]).abs() <= EPS_ELLIPSE_TEST
+                && (read[1] - bounds[1]).abs() <= EPS_ELLIPSE_TEST
+        );
+    }
+    let (payload, _, record) = ellipse_sample(1, [0.01, 0.003]);
+    let off = read(&payload, record, &millimetres);
+    assert_eq!(off, Some(Err(ChordConflict::Ellipse)));
 }
