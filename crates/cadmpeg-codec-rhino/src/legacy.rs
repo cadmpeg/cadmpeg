@@ -2139,12 +2139,28 @@ fn wire_body_ids(key: &IdentityKey) -> WireBodyIds {
     }
 }
 
-/// Adds a body of one edge on `curve` to `ir`.
+/// A curve with the interval and the ends of its one edge.
+struct WireCurve {
+    curve: NurbsCurve,
+    range: cadmpeg_ir::topology::ParameterInterval,
+    ends: [FinitePoint3; 2],
+}
+
+impl WireCurve {
+    fn new(ctx: &DecodeContext<'_>, curve: NurbsCurve) -> Result<Self, CodecError> {
+        let range = cadmpeg_ir::topology::ParameterInterval::new(curve_domain(&curve)?)
+            .map_err(|_| CodecError::malformed("V1 curve domain is not finite and ordered"))?;
+        let ends = curve_ends(ctx, &curve)?;
+        Ok(Self { curve, range, ends })
+    }
+}
+
+/// Adds a body of one edge on `wire` to `ir`.
 fn push_wire_curve(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     key: &str,
-    curve: NurbsCurve,
+    wire: WireCurve,
 ) -> Result<(), CodecError> {
     ctx.charge_entities(9, "Rhino V1 curve topology")?;
     let entity = legacy_identity_key(key)?;
@@ -2173,17 +2189,13 @@ fn push_wire_curve(
             end,
         )
     });
-    let carrier =
-        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some(curve_domain(&curve)?))
-            .map_err(CodecError::malformed)?;
-    let positions = curve_ends(ctx, &curve)?;
     ir.geometry.curves.push(Curve {
         parameter_range: None,
-        id: curve_id,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        id: curve_id.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(wire.curve)),
         source_object: None,
     });
-    for ((vertex, point), position) in vertices.iter().zip(points).zip(positions) {
+    for ((vertex, point), position) in vertices.iter().zip(points).zip(wire.ends) {
         ir.geometry
             .points
             .push(Point::new(point.clone(), position, None));
@@ -2196,7 +2208,7 @@ fn push_wire_curve(
     let [start, end] = vertices;
     ir.geometry.edges.push(Edge {
         id: edge_id.clone(),
-        carrier,
+        carrier: cadmpeg_ir::topology::EdgeCarrier::Bounded(curve_id, wire.range),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
         tolerance: None,
     });
@@ -2230,7 +2242,7 @@ fn transfer_direct(
         ),
         V1DirectPayload::NurbsCurve(curve) => {
             let curve = preclass::curve(curve, scale, offset).map_err(geometry_error)?;
-            push_wire_curve(ctx, ir, key, curve)?;
+            push_wire_curve(ctx, ir, key, WireCurve::new(ctx, curve)?)?;
             Ok(Vec::new())
         }
         V1DirectPayload::NurbsSurface(surface) => {
@@ -2464,14 +2476,22 @@ pub(crate) fn decode_v1(
                 Err(error) => records.refuse(&chunk, "direct record", error)?,
             }
         } else if chunk.typecode == TCODE_LEGACY_CRV && !chunk.short() {
-            match legacy_curve_segments(data, chunk.body().clone(), scale) {
-                Ok(segments) => {
-                    for segment in segments {
+            // Every segment is admitted before the first one enters the model.
+            let wires =
+                legacy_curve_segments(data, chunk.body().clone(), scale).and_then(|segments| {
+                    segments
+                        .into_iter()
+                        .map(|curve| WireCurve::new(ctx, curve))
+                        .collect::<Result<Vec<_>, _>>()
+                });
+            match wires {
+                Ok(wires) => {
+                    for wire in wires {
                         push_wire_curve(
                             ctx,
                             &mut ir,
                             &format!("legacy-{decoded_curves:06}"),
-                            segment,
+                            wire,
                         )?;
                         decoded_curves += 1;
                     }
@@ -3371,6 +3391,27 @@ mod tests {
         )
     }
 
+    /// A V1 curve of the splines whose stuff `splines` holds.
+    fn legacy_curve_of(splines: &[Vec<u8>]) -> Vec<u8> {
+        let mut curve = vec![3, 0];
+        curve.extend(
+            u16::try_from(splines.len())
+                .expect("fixture value fits u16")
+                .to_le_bytes(),
+        );
+        curve.extend([0_u8; 48]);
+        for spline in splines {
+            curve.extend(legacy_chunk(
+                TCODE_LEGACY_SPL,
+                &legacy_chunk(TCODE_LEGACY_SPLSTUFF, spline),
+            ));
+        }
+        legacy_chunk(
+            TCODE_LEGACY_CRV,
+            &legacy_chunk(TCODE_LEGACY_CRVSTUFF, &curve),
+        )
+    }
+
     fn legacy_line_segment(from: [f64; 3], to: [f64; 3], dimension: u8) -> Vec<u8> {
         let mut spline = vec![dimension, 0, 2];
         spline.extend(2_u16.to_le_bytes());
@@ -3736,6 +3777,29 @@ mod tests {
         assert!(given_up[0]
             .message
             .contains(&format!("offset={short_offset}")));
+    }
+
+    #[test]
+    fn v1_curve_without_an_end_point_is_given_up_alone() {
+        let line = rational_line(1, [([0.0; 3], 1.0), ([1.0, 0.0, 0.0], 1.0)]);
+        // At the last parameter, the weight times the coordinate overflows.
+        let endless = rational_line(1, [([0.0; 3], 1.0), ([1.0e300, 0.0, 0.0], 1.0e300)]);
+        let mut data = archive(&[[1.0, 2.0, 3.0]]);
+        let offset = data.len();
+        data.extend(legacy_curve_of(&[line.clone(), endless]));
+        data.extend(legacy_curve_of(&[line]));
+
+        let decoded = decode_v1(&data).expect("the other records decode");
+        assert_eq!(decoded.ir.geometry.curves.len(), 1);
+        assert_eq!(decoded.ir.geometry.points.len(), 3);
+        let given_up = decoded
+            .body
+            .losses
+            .iter()
+            .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+            .collect::<Vec<_>>();
+        assert_eq!(given_up.len(), 1, "{given_up:?}");
+        assert!(given_up[0].message.contains(&format!("offset={offset}")));
     }
 
     #[test]
