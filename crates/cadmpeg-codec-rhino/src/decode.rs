@@ -5303,28 +5303,7 @@ fn region_shell_groups(
     components: &[usize],
 ) -> Result<ShellGrouping, crate::curves::GeometryError> {
     if raw.minor < 3 || raw.regions.is_empty() {
-        let mut face_groups =
-            ctx.alloc_filled(components.len(), 0usize, "Rhino Brep fallback face groups")?;
-        let mut groups = HashMap::new();
-        for (face, component) in components.iter().copied().enumerate() {
-            push_group_face(&mut groups, component, face);
-        }
-        let groups = ordered_group_faces(groups);
-        let mut shells = Vec::new();
-        for (group, (_component, faces)) in groups.into_iter().enumerate() {
-            for face in &faces {
-                face_groups[*face] = group;
-            }
-            shells.push(ShellGroup {
-                region: group,
-                faces,
-            });
-        }
-        return Ok(ShellGrouping {
-            face_groups,
-            shells,
-            fallback: false,
-        });
+        return Ok(component_shells(components, false));
     }
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep region face groups")?;
@@ -5342,18 +5321,18 @@ fn region_shell_groups(
             continue;
         };
         if *slot != usize::MAX {
-            return region_shell_groups_without_records(ctx, components);
+            return Ok(component_shells(components, true));
         }
         *slot = region;
     }
-    let mut grouped = HashMap::new();
+    let mut grouped = BTreeMap::<(usize, usize), Vec<usize>>::new();
     for (face, &region) in face_groups.iter().enumerate() {
         if region == usize::MAX {
-            return region_shell_groups_without_records(ctx, components);
+            return Ok(component_shells(components, true));
         }
-        push_group_face(&mut grouped, (region, components[face]), face);
+        let shell = grouped.entry((region, components[face])).or_default();
+        shell.push(face);
     }
-    let grouped = ordered_group_faces(grouped);
     let mut shells = Vec::new();
     for (group, ((region, _component), faces)) in grouped.into_iter().enumerate() {
         for face in &faces {
@@ -5368,48 +5347,18 @@ fn region_shell_groups(
     })
 }
 
-fn region_shell_groups_without_records(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    components: &[usize],
-) -> Result<ShellGrouping, crate::curves::GeometryError> {
-    let mut face_groups =
-        ctx.alloc_filled(components.len(), 0usize, "Rhino Brep incidence face groups")?;
-    let mut groups = HashMap::new();
-    for (face, component) in components.iter().copied().enumerate() {
-        push_group_face(&mut groups, component, face);
+/// One shell in a region of its own for each connected group of faces, where
+/// `components` gives the group of each face.
+fn component_shells(components: &[usize], fallback: bool) -> ShellGrouping {
+    ShellGrouping {
+        face_groups: components.to_vec(),
+        shells: disjoint_set::groups(components)
+            .into_iter()
+            .enumerate()
+            .map(|(region, faces)| ShellGroup { region, faces })
+            .collect(),
+        fallback,
     }
-    let groups = ordered_group_faces(groups);
-    let mut shells = Vec::new();
-    for (group, (_component, faces)) in groups.into_iter().enumerate() {
-        for face in &faces {
-            face_groups[*face] = group;
-        }
-        shells.push(ShellGroup {
-            region: group,
-            faces,
-        });
-    }
-    Ok(ShellGrouping {
-        face_groups,
-        shells,
-        fallback: true,
-    })
-}
-
-fn push_group_face<K: Eq + std::hash::Hash>(
-    groups: &mut HashMap<K, Vec<usize>>,
-    key: K,
-    face: usize,
-) {
-    let faces = groups.entry(key).or_default();
-
-    faces.push(face);
-}
-
-fn ordered_group_faces<K: Ord>(groups: HashMap<K, Vec<usize>>) -> Vec<(K, Vec<usize>)> {
-    let mut ordered: Vec<_> = groups.into_iter().collect();
-    ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-    ordered
 }
 
 fn append_curve_warnings<P: std::fmt::Display + Copy>(

@@ -2,13 +2,12 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::{
-    append_record_links, brep_free_vertex_indices, edge_param_range, edge_vertices,
-    face_components, face_sense, hatch_plane_transform, region_shell_groups,
-    region_shell_groups_without_records, scaled_tolerance, seal_for_test, set_exactness,
-    stage_brep, stage_extrusion_caps, transform_decoded_curve, transform_surface, with_expand,
-    with_expand_bytes, BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError,
-    CommittedExtrusionBoundary, DecodeContext, ObjectDisplay, ReferenceFailure, ReportBuckets,
-    ShellGrouping,
+    append_record_links, brep_free_vertex_indices, component_shells, edge_param_range,
+    edge_vertices, face_components, face_sense, hatch_plane_transform, region_shell_groups,
+    scaled_tolerance, seal_for_test, set_exactness, stage_brep, stage_extrusion_caps,
+    transform_decoded_curve, transform_surface, with_expand, with_expand_bytes, BrepDraft,
+    BrepTransferInput, BrepTransferKind, CandidateError, CommittedExtrusionBoundary, DecodeContext,
+    ObjectDisplay, ReferenceFailure, ReportBuckets, ShellGrouping,
 };
 use crate::chunks::ArchiveVersion;
 use crate::loss::Diagnostics;

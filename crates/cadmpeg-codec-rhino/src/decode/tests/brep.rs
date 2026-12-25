@@ -3,12 +3,11 @@
 use super::super::decode_pcurves;
 use super::ObjectDisplay;
 use super::{
-    append_line_payload, append_record_links, brep_free_vertex_indices, child, face_components,
-    line_nurbs, region_shell_groups_without_records, source_shaped_plane_brep, stage_brep,
-    with_expand_bytes, ArchiveVersion, Body, BodyKind, BrepDraft, BrepTransferInput,
-    BrepTransferKind, CadIr, Curve, CurveGeometry, MillimeterScale, NativeUnknownRecord,
-    PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SourceObjectAssociation, Surface,
-    UnknownId,
+    append_line_payload, append_record_links, brep_free_vertex_indices, child, component_shells,
+    face_components, line_nurbs, source_shaped_plane_brep, stage_brep, with_expand_bytes,
+    ArchiveVersion, Body, BodyKind, BrepDraft, BrepTransferInput, BrepTransferKind, CadIr, Curve,
+    CurveGeometry, MillimeterScale, NativeUnknownRecord, PcurveGeometry, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SourceObjectAssociation, Surface, UnknownId,
 };
 use crate::loss::RhinoLossCode;
 
@@ -680,10 +679,7 @@ fn failed_trim_pcurve_does_not_discard_brep_topology() {
 
 #[test]
 fn disconnected_incidence_produces_deterministic_shell_groups() {
-    let grouping = with_expand_bytes(&[], |expand| {
-        region_shell_groups_without_records(expand.ctx(), &[1, 0, 1, 0])
-            .expect("shell-group allocation")
-    });
+    let grouping = component_shells(&[1, 0, 1, 0], true);
     assert!(grouping.fallback);
     assert_eq!(grouping.face_groups, vec![1, 0, 1, 0]);
     assert_eq!(
