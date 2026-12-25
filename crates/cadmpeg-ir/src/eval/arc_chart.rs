@@ -104,19 +104,13 @@ fn covers(arc: &RationalArc, parameter: f64) -> bool {
 /// The arcs along both coordinates of a spline surface.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArcChart {
-    /// The interval of the source coordinate and that of the spline, where they
-    /// are not the same.
     rescaled: [Option<[[f64; 2]; 2]>; 2],
     arcs: [CoordinateArcs; 2],
 }
 
 struct SweptCoordinate {
-    /// The interval of the coordinate.
     runs: Option<[f64; 2]>,
-    /// The interval of the curve parameter or of the angle that `runs` maps to
-    /// in proportion.
     states: Option<[f64; 2]>,
-    /// Whether the values in `states` are radians along an arc.
     is_angle: bool,
 }
 
@@ -178,7 +172,6 @@ impl SweptCoordinate {
 
 #[derive(Clone, Copy)]
 struct Lane {
-    /// The smallest and the largest pole.
     ends: [f64; 2],
     /// The length of one radian along an arc. Otherwise the extent, or the
     /// smallest one that is not rounding.
@@ -351,14 +344,6 @@ impl ArcChart {
         })
     }
 
-    /// [`Self::restate`] for the part `range` of a curve of any kind.
-    ///
-    /// A spline keeps its knot domain, and a curve that keeps its form is not
-    /// bounded. Any other curve without a range has no image.
-    ///
-    /// # Errors
-    ///
-    /// Returns the resource refusal of `admission`.
     pub(crate) fn redraw(
         &self,
         admission: EvaluationAdmission<'_, '_>,

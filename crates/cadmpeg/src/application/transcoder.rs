@@ -91,10 +91,7 @@ const EDIT_WRITE_CODES: [&str; 3] = [
 
 #[derive(Debug, Clone)]
 pub(crate) struct TargetSelection {
-    /// Selected output format.
     format: Format,
-    /// Dialect token from `--to` or from the output extension, as a local id
-    /// or catalog alias.
     request: Option<String>,
 }
 
@@ -209,6 +206,7 @@ fn warn_on_extension_disagreement(named: Format, inferred: Option<Format>) {
     }
 }
 
+/// The reports `--reject-lossy` judges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum LossyScope {
     /// This invocation's decode, or the CADIR parse.
@@ -219,6 +217,7 @@ pub(crate) enum LossyScope {
     Any,
 }
 
+/// The severity floor `--reject-lossy` sets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub(crate) enum LossyFloor {
     /// Every entry.
@@ -296,12 +295,7 @@ impl StrictnessFlags {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DestinationPolicy {
-    /// Write to standard output.
-    Stdout {
-        /// Permit a binary format on standard output.
-        allow_binary: bool,
-    },
-    /// Write to a file.
+    Stdout { allow_binary: bool },
     File(FileDestination),
 }
 
@@ -412,22 +406,17 @@ pub(crate) struct PreparedConversion {
     pub(crate) validation: Validation,
     encoder: Box<dyn Encoder>,
     selection: TargetSelection,
-    /// The files that external assets of the document name.
     assets: loader::companions::Directory,
     destination: ResolvedDestination,
-    /// The spool of a CADIR payload.
     spool: Option<PayloadSpool>,
     write_strictness: Strictness,
     missing_states: MissingStateForm,
-    /// The session ceilings, which the write takes as the decode does.
     limits: ResourceLimits,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Validation {
-    /// The check ran to its end.
     Complete(ValidationReport),
-    /// A ceiling of the caller stopped the check; the message names it.
     Incomplete(String),
 }
 
@@ -714,15 +703,11 @@ pub(crate) struct ExportEmission {
 }
 
 pub(crate) enum EmittedArtifact {
-    /// The files written, in the plan's output order, and the CADIR sidecar
-    /// disposition.
     File {
         written: Vec<artifact_store::WrittenFile>,
         sidecar: SidecarPersistOutcome,
     },
-    /// Standard output with no sidecar requirement.
     Stdout,
-    /// CADIR on standard output, where the required sidecar cannot travel.
     StdoutWithoutSidecar,
 }
 

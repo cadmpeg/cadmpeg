@@ -57,8 +57,6 @@ struct MeasureContext<'a> {
     length_scale: f64,
     angle_scale: f64,
     losses: &'a mut Vec<LossNote>,
-    /// The measure that each completed record evaluated to under these
-    /// scales.
     measured: BTreeMap<u64, Option<PmiValue>>,
 }
 
@@ -935,9 +933,6 @@ fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> 
     true
 }
 
-/// State the deviations of a `PLUS_MINUS_TOLERANCE` on its dimension; `false`
-/// where the dimension already holds a tolerance they cannot join. Two equal
-/// deviations are no tolerance and stay native.
 fn state_deviations(annotation: &mut PmiAnnotation, stated: StatedTolerance) -> bool {
     if let Some(deviations) = stated.deviations(None) {
         return set_dimension_tolerance(
@@ -1023,12 +1018,6 @@ struct AdmittedDimension {
     source_settings: cadmpeg_ir::design::options::NativeOptions,
 }
 
-/// Admit a dimension of `kind` with its nominal, its limits, and its
-/// dimensional notes, refusing quantities that disagree with the kind.
-///
-/// Limits about a nominal are its deviations, displayed as limits
-/// (`step:tolerance_display`); limits with no nominal, and equal limits, state
-/// no deviations and stay native. [`state_theoretical`] states the `theoretical` note.
 fn admit_dimension(
     kind: &PmiDimensionKind,
     nominal: Option<PmiValue>,
@@ -1133,7 +1122,6 @@ fn mark_characteristic_representations(
 struct DimensionTargets {
     targets: Vec<InstanceTarget<PmiTarget>>,
     first_side: Option<NonZeroU32>,
-    /// Why `targets` do not divide into the sides that the source states.
     unstated: Option<SidesUnstated>,
 }
 
@@ -1141,9 +1129,7 @@ struct DimensionTargets {
 enum SidesUnstated {
     /// One aspect is both sides, which `dimensional_location` WR1 excludes.
     OneAspect,
-    /// An attribute is no reference.
     NoReference,
-    /// An attribute names a record that is no decoded aspect.
     NoAspect,
 }
 
@@ -1932,7 +1918,6 @@ fn modifier_values(
 struct CharacteristicValues {
     nominal: Option<PmiValue>,
     limits: Option<(PmiValue, PmiValue)>,
-    /// The source states a limit, which `limits` may not hold.
     limited: bool,
     modifiers: Vec<String>,
 }

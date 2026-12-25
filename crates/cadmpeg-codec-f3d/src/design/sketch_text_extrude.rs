@@ -20,11 +20,6 @@ pub(crate) struct SketchTextExtrudeCandidate {
     pub(crate) picks: Vec<SketchTextPick>,
 }
 
-/// Give each Extrude whose picks name Sketch texts of the operand's Sketch a
-/// profile of those text entities.
-///
-/// A candidate whose picks do not all name such a text keeps its profile. When
-/// it has several operands, it gets the unresolved group-composition loss.
 pub(crate) fn bind_sketch_text_extrude_profiles(
     extrusions: &mut [Extrusion<'_>],
     candidates: &[SketchTextExtrudeCandidate],

@@ -104,13 +104,8 @@ pub(crate) fn cone_stream() -> Stream {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlanarCarrier {
-    /// A plane record with native line pcurves.
     Plane,
-    /// A rational bilinear B-spline record equal to the plane over the face
-    /// bounds, with native line pcurves in its domain.
     RationalBspline,
-    /// A plane record with an embedded bilinear B-spline over `[0, 1]²`,
-    /// and only secondary line pcurves in the embedded domain.
     SecondaryPcurves,
 }
 

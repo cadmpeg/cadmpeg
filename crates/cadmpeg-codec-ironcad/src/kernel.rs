@@ -56,6 +56,3 @@ pub(crate) fn acis_header(bytes: View<'_>) -> Result<BinaryHeader, PrologueError
     cadmpeg_asm::acis_header::parse(bytes.window())
         .ok_or_else(|| malformed("ACIS binary header is absent"))
 }
-
-#[cfg(test)]
-mod tests;

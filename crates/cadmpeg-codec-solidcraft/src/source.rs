@@ -13,14 +13,10 @@ use crate::document::{Document, Header};
 use crate::loss::SolidcraftLossCode;
 use crate::package::{Marker, MemberRole, Package, DOCUMENT_MEMBER};
 
-/// The verdict on one blob member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlobCheck {
-    /// The expanded bytes hash to the digest in the name.
     Verified,
-    /// The expanded bytes hash to another digest.
     Mismatch,
-    /// The member does not expand.
     Unreadable,
 }
 

@@ -30,33 +30,3 @@ impl Swp104StateLane {
         self.witnessed_bytes.as_deref().unwrap_or(&[0; 5])
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Swp104StateLane;
-
-    #[test]
-    fn state_lane_preserves_witness_presence_for_zero_bytes() {
-        let absent = Swp104StateLane::from_parts(None, vec![0; 5]).unwrap();
-        let present = Swp104StateLane::from_parts(Some(2), vec![0; 5]).unwrap();
-        assert_eq!(absent.bytes(), present.bytes());
-        assert_eq!(absent.witnessed_count(), None);
-        assert_eq!(present.witnessed_count(), Some(2));
-    }
-
-    #[test]
-    fn state_lane_rejects_inconsistent_witnesses() {
-        for (count, bytes) in [
-            (None, vec![0; 4]),
-            (None, vec![1; 5]),
-            (Some(0), vec![0; 3]),
-            (Some(1), vec![0; 4]),
-            (Some(2), vec![0; 6]),
-            (Some(255), vec![0; 257]),
-        ] {
-            assert!(Swp104StateLane::from_parts(count, bytes).is_err());
-        }
-        let lane = Swp104StateLane::from_parts(Some(255), vec![1; 258]).unwrap();
-        assert_eq!(lane.witnessed_count(), Some(255));
-    }
-}

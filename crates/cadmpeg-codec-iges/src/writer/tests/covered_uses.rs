@@ -244,13 +244,8 @@ fn first_face_sheet(mut ir: CadIr) -> CadIr {
 }
 
 struct Trace {
-    /// The ends of the coedge.
     ends: [Point3; 2],
-    /// The points of the use at the [`SAMPLES`] of its run from the start
-    /// to the end of the coedge.
     samples: Vec<Point3>,
-    /// The degree, the lifted poles, the weights and the knot span of a
-    /// B-spline curve.
     nurbs: Option<(u32, Vec<Point3>, Vec<f64>, f64)>,
 }
 

@@ -35,8 +35,6 @@ const PARALLEL_CURVE_CLASS: u8 = 0x6e;
 const EXTRUSION_CLASS: u8 = 0xd2;
 const REVOLUTION_CLASS: u8 = 0xd3;
 const OFFSET_SURFACE_CLASS: u8 = 0xd7;
-/// Largest dot-product error between a class-`0x6e` normal and its extrusion
-/// direction.
 const NORMAL_ALIGNMENT_TOLERANCE: f64 = 1.0e-9;
 const PROFILE_FIT_TARGET_MM: f64 = 5.0e-5;
 
@@ -485,8 +483,6 @@ impl Profiles<'_> {
         })
     }
 
-    /// Fit a model-space NURBS profile to a p-curve lying on a non-planar
-    /// decoded carrier, keeping its native parameter.
     fn surface_profile(
         &self,
         ctx: &DecodeContext<'_>,

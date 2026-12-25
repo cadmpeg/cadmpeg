@@ -79,13 +79,11 @@ use crate::design::walk::{Reference, Walk};
 
 #[derive(Debug, Clone, Copy)]
 enum Holder<'a> {
-    /// A feature's definition and placement.
     Definition(&'a Feature),
-    /// A sketch, sketch entity, sketch constraint, or parameter that a feature
-    /// owns, by its identity, or a configuration or arrangement that holds a
-    /// definition of the feature.
-    Owned { feature: &'a str, record: &'a str },
-    /// Any other design record, with the scope it names where it names one.
+    Owned {
+        feature: &'a str,
+        record: &'a str,
+    },
     Record {
         record: &'a str,
         scope: Option<&'a ProductDefinitionId>,
@@ -119,10 +117,6 @@ struct Held<'a> {
     repeated_keys: Vec<&'a str>,
 }
 
-/// Check the design layer of `ir` against part 10's scope-and-linkage,
-/// container, position, evaluation, current-geometry, configuration,
-/// parameter, expression, program, dimension, cache, name, selection, and
-/// construction rules, and the rules of the feature vocabulary.
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
     records: std::sync::Arc<records::DesignRecords<'a>>,
@@ -186,9 +180,7 @@ type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, Reference<'a>)>);
 struct Gather<'a, 'v> {
     ctx: &'v DecodeContext<'v>,
     resolver: references::Resolver<'a, 'v>,
-    /// What each record holds.
     held: Vec<Held<'a>>,
-    /// Each reference that names no record, with the record that holds it.
     dangling: Vec<(&'a str, Reference<'a>)>,
 }
 

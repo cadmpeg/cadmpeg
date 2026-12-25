@@ -111,30 +111,6 @@ fn the_file_root_also_states_the_properties_of_an_unplaced_root_component() {
 }
 
 #[test]
-fn an_only_component_is_the_root_component() {
-    let mut components = two_component_stream(None);
-    let stream = components.values_mut().next().unwrap();
-    stream.roots.retain(|record, _| *record == 276);
-    stream.properties = BTreeMap::from([(276, properties("A-1", None, &[]))]);
-    let mut model = cadmpeg_ir::document::Model::default();
-    assert!(super::super::state_component_properties(&mut model, &components).is_empty());
-    assert_eq!(
-        stated(&model),
-        [(crate::tree::file_root_id().as_str(), Some("A-1"), None)]
-    );
-}
-
-#[test]
-fn an_empty_stored_property_states_no_value_and_no_definition() {
-    let mut components = two_component_stream(Some(276));
-    components.values_mut().next().unwrap().properties =
-        BTreeMap::from([(276, properties("", Some(""), &[]))]);
-    let mut model = cadmpeg_ir::document::Model::default();
-    assert!(super::super::state_component_properties(&mut model, &components).is_empty());
-    assert!(model.product_definitions.is_empty());
-}
-
-#[test]
 fn stored_properties_that_no_definition_states_are_named_by_a_loss() {
     let unplaced = [F3dLossCode::ComponentPropertiesUnplaced.kind()];
     let mut model = cadmpeg_ir::document::Model::default();

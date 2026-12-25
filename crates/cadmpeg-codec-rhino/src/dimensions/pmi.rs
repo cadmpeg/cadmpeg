@@ -54,7 +54,6 @@ pub(crate) fn project(
 pub(super) enum ShownText {
     Number,
     Text(String),
-    /// Text around the number, or text with a field in it.
     Template(String),
 }
 
@@ -74,9 +73,7 @@ pub(super) fn shown_text(text: &str) -> ShownText {
 struct Projection<'a, 'c, 'd> {
     dimension: &'a Dimension,
     site: &'a Site<'a>,
-    /// The options of the dimension.
     measured: Options<'c, 'd>,
-    /// The options of its presentation.
     shown: Options<'c, 'd>,
     losses: Vec<(RhinoLossCode, &'static str)>,
 }

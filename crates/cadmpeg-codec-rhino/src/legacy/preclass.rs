@@ -30,7 +30,6 @@ fn count(value: i32) -> Result<usize, GeometryError> {
         .map_err(|_| GeometryError::unpositioned("V1 NURBS control count is invalid"))
 }
 
-/// The curve of a record at `offset`.
 pub(super) fn curve(
     source: &V1NurbsCurve,
     scale: MillimeterScale,
@@ -48,7 +47,6 @@ pub(super) fn curve(
     nurbs_curve(order, &source.knots, poles, offset)
 }
 
-/// The surface of a record at `offset`.
 pub(super) fn surface(
     source: &V1NurbsSurface,
     scale: MillimeterScale,
@@ -89,7 +87,6 @@ fn joined(
     Ok(curve_carrier(join_nurbs_segments(&segments, offset)?))
 }
 
-/// The tables of the Brep record `chunk`, in millimetres.
 pub(super) fn brep(
     source: &V1NurbsBrep,
     chunk: &Chunk,

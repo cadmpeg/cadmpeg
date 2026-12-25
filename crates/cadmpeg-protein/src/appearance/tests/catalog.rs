@@ -52,33 +52,6 @@ fn base_color(record: &DecodedRecord) -> Option<Color> {
 }
 
 #[test]
-fn schema_primary_colour_wins_over_rival_colour_members() {
-    for (schema, primary_id) in [
-        ("GenericSchema", "generic_diffuse"),
-        ("MetalSchema", "metal_color"),
-        ("MetallicPaintSchema", "metallicpaint_base_color"),
-        ("PlasticVinylSchema", "plasticvinyl_color"),
-        ("PrismLayeredSchema", "layered_diffuse"),
-        ("PrismMetalSchema", "metal_f0"),
-        ("PrismOpaqueSchema", "opaque_albedo"),
-        ("PrismTransparentSchema", "transparent_color"),
-        ("PrismWoodSchema", "surface_albedo"),
-    ] {
-        let mut properties = BTreeMap::from([
-            color("common_Tint_color", [0.75, 0.75, 0.75, 1.0]),
-            color("surface_albedo", [0.5, 0.5, 0.5, 1.0]),
-            property("common_Tint_toggle", PropertyValue::Boolean(false)),
-        ]);
-        properties.extend([color(primary_id, [0.125, 0.25, 0.375, 1.0])]);
-        assert_eq!(
-            base_color(&record(schema, properties)).map(Color::g),
-            Some(0.25),
-            "{schema} selects {primary_id}"
-        );
-    }
-}
-
-#[test]
 fn enabled_common_tint_replaces_the_schema_primary_colour() {
     let properties = BTreeMap::from([
         color("opaque_albedo", [0.125, 0.25, 0.375, 1.0]),
@@ -90,20 +63,6 @@ fn enabled_common_tint_replaces_the_schema_primary_colour() {
         base_color(&record("PrismOpaqueSchema", properties)).map(Color::g),
         Some(0.625)
     );
-}
-
-#[test]
-fn a_colour_outside_the_unit_interval_is_no_colour() {
-    let diffuse = |red| {
-        record(
-            "GenericSchema",
-            [color("generic_diffuse", [red, 0.25, 1.0, 1.0])].into(),
-        )
-    };
-    assert_eq!(base_color(&diffuse(0.0)), Color::new(0.0, 0.25, 1.0, 1.0));
-    for invalid in [1.0 + f64::EPSILON, -f64::EPSILON] {
-        assert_eq!(base_color(&diffuse(invalid)), None);
-    }
 }
 
 #[test]

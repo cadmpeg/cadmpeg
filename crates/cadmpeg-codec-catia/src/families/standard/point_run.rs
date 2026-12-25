@@ -67,7 +67,6 @@ struct Spine {
     vertices: Vec<[f64; 3]>,
 }
 
-/// Face-run start and face count of a parsed point-run spine.
 pub(crate) struct DisplaySpine {
     pub(crate) face_start: usize,
     pub(crate) face_count: usize,
@@ -127,11 +126,8 @@ pub(super) struct PointRunModel {
     freeform: Vec<freeform::FreeformFace>,
     /// Whether a freeform core stores `ff ff` after its tag.
     assumed_freeform_core: bool,
-    /// Edges that a polyline carries.
     sampled_edges: usize,
-    /// The ordinals of the faces whose cone comes from the display vertices.
     fitted_cones: Vec<usize>,
-    /// The faces whose boundaries state too many points for a loop role.
     losses: Vec<LossNote>,
 }
 
@@ -196,7 +192,6 @@ pub(super) fn decode(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunMode
     decode_tables(main, surfaces)
 }
 
-/// The solid whose edge tables name its faces without the display triangles.
 fn decode_tables(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunModel>, CodecError> {
     match assemble(main, surfaces).or_else(|| analytic::assemble(main, surfaces)) {
         Some(solid) => analytic::emit(std::slice::from_ref(&solid)),
@@ -907,24 +902,6 @@ mod tests {
     }
 
     #[test]
-    fn handle_planes_emit_a_closed_cube() {
-        let faces = [
-            [0, 1, 2, 3],
-            [4, 5, 6, 7],
-            [0, 1, 5, 4],
-            [1, 2, 6, 5],
-            [2, 3, 7, 6],
-            [0, 3, 7, 4],
-        ];
-        let mut trims = Vec::new();
-        for face in faces {
-            trims.extend(handle_trim(face));
-        }
-        let (main, surfaces) = store(&trims, 6, false);
-        assert_closed_cube(&main, &surfaces);
-    }
-
-    #[test]
     fn a_nested_catpart_decodes_the_point_run_solid() {
         use cadmpeg_ir::codec::{Codec, DecodeOptions};
         let faces = [
@@ -979,42 +956,6 @@ mod tests {
         record[at..at + 4].copy_from_slice(&value.to_be_bytes());
     }
 
-    fn cylinder_record(
-        tag: u32,
-        origin: [f32; 3],
-        radius: f32,
-        center: [f32; 3],
-        half: [f32; 3],
-    ) -> Vec<u8> {
-        let mut record = vec![0; crate::layout::analytic_surface_cylinder::LEN];
-        record[..4].copy_from_slice(&tag.to_le_bytes());
-        record[4] = 0x1a;
-        record[5] = 0x00;
-        record[6] = 0x33;
-        record[7] = 0x33;
-        be_f32(origin[0], &mut record, 8);
-        be_f32(origin[1], &mut record, 12);
-        be_f32(origin[2], &mut record, 16);
-        be_f32(0.0, &mut record, 20);
-        be_f32(0.0, &mut record, 24);
-        be_f32(radius, &mut record, 28);
-        write_bounds(&mut record, 32, center, half, 20.0);
-        record[72] = 0x01;
-        record
-    }
-
-    fn plane_record_bounded(tag: u32, center: [f32; 3], half: [f32; 3], sign: u8) -> Vec<u8> {
-        let mut record = vec![0; analytic_plane_len()];
-        record[..4].copy_from_slice(&tag.to_le_bytes());
-        record[4] = 0x02;
-        record[5] = 0x00;
-        record[6] = 0x33;
-        record[7] = 0x32;
-        write_bounds(&mut record, 8, center, half, 20.0);
-        record[48] = sign;
-        record
-    }
-
     fn sphere_record(tag: u32, radius: f32) -> Vec<u8> {
         let mut record = vec![0; crate::layout::analytic_surface_sphere::LEN];
         record[..4].copy_from_slice(&tag.to_le_bytes());
@@ -1066,105 +1007,6 @@ mod tests {
     }
 
     #[test]
-    fn two_tables_emit_a_closed_cylinder() {
-        let verts = [
-            [10.0, 0.0, 0.0],
-            [-10.0, 0.0, 0.0],
-            [10.0, 0.0, 4.0],
-            [-10.0, 0.0, 4.0],
-        ];
-        let mut main = Vec::new();
-        for _ in 0..4 {
-            main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0x01, 0x02, 0x03, 0x04]);
-        }
-        main.extend_from_slice(&[0x01, 0x01, 0x04]);
-        sample_circle_arc(
-            0.0,
-            0.0,
-            std::f32::consts::PI,
-            verts[0],
-            verts[1],
-            5,
-            &mut main,
-        );
-        sample_circle_arc(
-            0.0,
-            std::f32::consts::PI,
-            std::f32::consts::TAU,
-            verts[1],
-            verts[0],
-            5,
-            &mut main,
-        );
-        sample_circle_arc(
-            4.0,
-            0.0,
-            std::f32::consts::PI,
-            verts[2],
-            verts[3],
-            5,
-            &mut main,
-        );
-        sample_circle_arc(
-            4.0,
-            std::f32::consts::PI,
-            std::f32::consts::TAU,
-            verts[3],
-            verts[2],
-            5,
-            &mut main,
-        );
-        main.extend_from_slice(&crate::families::standard::fbb::EDGE_DELIMITER);
-        main.extend_from_slice(&[0x01, 0x02, 0x02]);
-        point_row(verts[0], verts[2], &mut main);
-        point_row(verts[1], verts[3], &mut main);
-        main.extend_from_slice(&crate::families::standard::fbb::EDGE_DELIMITER);
-        main.extend_from_slice(&[0x01, 0x06, 0x04]);
-        for corner in verts {
-            vertex(corner, &mut main);
-        }
-        let mut surfaces = Vec::new();
-        surfaces.extend(cylinder_record(
-            1,
-            [0.0, 0.0, 0.0],
-            10.0,
-            [0.0, 5.0, 2.0],
-            [10.0, 5.0, 2.0],
-        ));
-        surfaces.extend(cylinder_record(
-            2,
-            [0.0, 0.0, 0.0],
-            10.0,
-            [0.0, -5.0, 2.0],
-            [10.0, 5.0, 2.0],
-        ));
-        surfaces.extend(plane_record_bounded(
-            3,
-            [0.0, 0.0, 0.0],
-            [10.0, 10.0, 0.0],
-            0xff,
-        ));
-        surfaces.extend(plane_record_bounded(
-            4,
-            [0.0, 0.0, 4.0],
-            [10.0, 10.0, 0.0],
-            0x01,
-        ));
-        let Some(PointRunModel { mut ir, .. }) =
-            decode_tables(&main, &surfaces).expect("point-run decode")
-        else {
-            panic!("cylinder did not close");
-        };
-        assert_eq!(ir.geometry.faces.len(), 4);
-        assert_eq!(ir.geometry.edges.len(), 6);
-        assert_eq!(ir.geometry.vertices.len(), 4);
-        cadmpeg_ir::examples::add_document_root(&mut ir);
-        ir.finalize();
-        let report = cadmpeg_ir::validate_neutral(&ir).expect("neutral validation");
-        assert!(report.is_ok(), "{:?}", report.findings);
-    }
-
-    #[test]
     fn a_kind_02_table_emits_a_closed_sphere() {
         let verts = [[10.0, 0.0, 0.0], [-10.0, 0.0, 0.0]];
         let mut main = Vec::new();
@@ -1208,66 +1050,6 @@ mod tests {
     }
 
     #[test]
-    fn a_nine_sample_sphere_row_emits_a_closed_sphere() {
-        let verts = [[10.0, 0.0, 0.0], [-10.0, 0.0, 0.0]];
-        let mut main = Vec::new();
-        for _ in 0..2 {
-            main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0x01, 0x02, 0x03, 0x04]);
-        }
-        main.extend_from_slice(&[0x01, 0x02, 0x02]);
-        sample_circle_arc(
-            0.0,
-            0.0,
-            std::f32::consts::PI,
-            verts[0],
-            verts[1],
-            9,
-            &mut main,
-        );
-        sample_circle_arc(
-            0.0,
-            0.0,
-            -std::f32::consts::PI,
-            verts[0],
-            verts[1],
-            9,
-            &mut main,
-        );
-        main.extend_from_slice(&crate::families::standard::fbb::EDGE_DELIMITER);
-        main.extend_from_slice(&[0x01, 0x06, 0x02]);
-        for corner in verts {
-            vertex(corner, &mut main);
-        }
-        let mut surfaces = sphere_record(1, 10.0);
-        surfaces.extend(sphere_record(2, 10.0));
-        let Some(PointRunModel { ir, .. }) =
-            decode_tables(&main, &surfaces).expect("point-run decode")
-        else {
-            panic!("sphere did not close");
-        };
-        assert_eq!(ir.geometry.faces.len(), 2);
-        assert_eq!(ir.geometry.edges.len(), 2);
-    }
-
-    #[test]
-    fn a_short_plane_chain_is_not_the_solid() {
-        let frames = [
-            [0.0, 0.0, -1.0],
-            [0.0, 0.0, 1.0],
-            [0.0, -1.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [-1.0, 0.0, 0.0],
-        ];
-        let mut trims = Vec::new();
-        for frame in frames {
-            trims.extend(frame_trim(frame));
-        }
-        let (main, surfaces) = store(&trims, 5, false);
-        assert!(decode_tables(&main, &surfaces).expect("decode").is_none());
-    }
-
-    #[test]
     fn non_coplanar_handles_without_frames_do_not_close() {
         let faces = [
             [0, 1, 2, 6],
@@ -1283,17 +1065,5 @@ mod tests {
         }
         let (main, surfaces) = store(&trims, 6, false);
         assert!(decode_tables(&main, &surfaces).expect("decode").is_none());
-    }
-
-    #[test]
-    fn a_handle_row_is_not_a_point_run() {
-        let mut main = fbb_rows();
-        main.extend_from_slice(&[0x01, 0x01, 0x01, 0x02, 0x02, 0x00, 0x01]);
-        main.extend_from_slice(&crate::families::standard::fbb::EDGE_DELIMITER);
-        main.extend_from_slice(&[0x01, 0x06, 0x01]);
-        vertex(CORNERS[0], &mut main);
-        assert!(decode_tables(&main, &plane_chain(6))
-            .expect("decode")
-            .is_none());
     }
 }

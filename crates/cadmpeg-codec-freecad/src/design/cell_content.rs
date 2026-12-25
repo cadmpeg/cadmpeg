@@ -12,11 +12,8 @@ pub(crate) mod formula;
 pub(crate) mod neutral;
 
 pub(super) enum CellContent<'a> {
-    /// A formula: the text after the `=`.
     Formula(&'a str),
-    /// Text: the content after a leading `'`, or the whole content.
     Text(&'a str),
-    /// A number, a number with a unit, or a fraction of those.
     Value(CellValue),
 }
 
@@ -28,8 +25,6 @@ pub(super) struct CellValue {
 
 pub(super) enum CellKind {
     Quantity(Quantity),
-    /// A value whose unit has a dimension other than length, mass, angle, and
-    /// time, named by the unit as written.
     Native(NonBlankString),
 }
 
@@ -171,9 +166,7 @@ pub(crate) struct Unit {
     quantity: Quantity,
     scale: f64,
     compound: bool,
-    /// A word of the unit has a dimension other than the four.
     native: bool,
-    /// The symbol and power of each word, where each word has a symbol.
     symbols: Option<Vec<(UnitSymbol, i32)>>,
     text: String,
 }

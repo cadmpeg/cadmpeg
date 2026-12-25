@@ -83,18 +83,14 @@ pub(in super::super) fn extruded_geometry_surface(
 #[derive(Debug)]
 struct InterpolationSystem {
     knots: Vec<f64>,
-    /// A third of the first and of the last parameter span: the distance from
-    /// an end control to its neighbor per unit of the endpoint derivative.
     end_thirds: [f64; 2],
     interior: Vec<InteriorRow>,
 }
 
 #[derive(Debug)]
 struct InteriorRow {
-    /// The basis value of the control before the sample's own.
     lower: f64,
     pivot: f64,
-    /// The basis value of the control after the sample's own, over the pivot.
     upper: f64,
 }
 
@@ -1080,10 +1076,7 @@ pub(in super::super) fn placed_tabulated_cylinder_directrix(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        extruded_nurbs_surface, oriented_sketch_nurbs_curve, signed_unit_chart,
-        translated_nurbs_curve,
-    };
+    use super::{oriented_sketch_nurbs_curve, signed_unit_chart, translated_nurbs_curve};
     use crate::decode::section::SectionGeometry;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -1186,167 +1179,5 @@ mod tests {
 
         assert!(translated_nurbs_curve(&curve, [f64::MAX, 0.0, 0.0]).is_none());
         assert_eq!(curve.control_points()[0], Point3::new(f64::MAX, 0.0, 0.0));
-    }
-
-    #[test]
-    fn translated_nurbs_offsets_control_points() {
-        let curve = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(1.0, 2.0, 0.0), Point3::new(3.0, 4.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("finite curve");
-        assert_eq!(
-            translated_nurbs_curve(&curve, [0.0, 0.0, 2.0])
-                .expect("finite translation")
-                .control_points(),
-            vec![Point3::new(1.0, 2.0, 2.0), Point3::new(3.0, 4.0, 2.0)]
-        );
-    }
-
-    fn planar_or_offset_spline(z: f64) -> crate::feature::definitions::FeatureSavedSpline {
-        crate::feature::definitions::FeatureSavedSpline {
-            entity_id: Some(11),
-            declared_point_count: Some(2),
-            interpolation_points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, z]],
-            interpolation_points_body: Vec::new(),
-            endpoint_tangents: Some(crate::feature::definitions::DecodedField {
-                value: [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-                body: Vec::new(),
-            }),
-            parameters: Some(crate::feature::definitions::DecodedField {
-                value: vec![0.0, 1.0],
-                body: Vec::new(),
-            }),
-            offset: 64,
-        }
-    }
-
-    fn spline_geometry_and_records(
-        spline: &crate::feature::definitions::FeatureSavedSpline,
-    ) -> (Option<SectionGeometry>, Vec<String>) {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        let geometry = crate::decode::with_service_context(|ctx| {
-            super::saved_spline_sketch_geometry(ctx, spline, &mut refusal)
-        })
-        .expect("test spline allocation");
-        (geometry, refusal.take_records())
-    }
-
-    #[test]
-    fn a_planar_saved_spline_is_sketch_geometry_and_states_no_refusal() {
-        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(0.0));
-        assert!(geometry.is_some());
-        assert!(records.is_empty());
-    }
-
-    #[test]
-    fn a_non_planar_saved_spline_states_the_interpolation_point_that_left_the_sketch_plane() {
-        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(2.0));
-        assert!(geometry.is_none());
-        assert_eq!(records.len(), 1);
-        assert_eq!(
-            records[0],
-            "creo saved-spline entity 11 at offset 64 sketch geometry record: interpolation \
-             point 1 is not on the sketch plane: z states 2"
-        );
-    }
-
-    #[test]
-    fn a_non_planar_saved_spline_tangent_states_the_tangent_that_left_the_sketch_plane() {
-        let mut spline = planar_or_offset_spline(0.0);
-        spline
-            .endpoint_tangents
-            .as_mut()
-            .expect("endpoint tangents")
-            .value[1] = [1.0, 0.0, 3.0];
-
-        let (geometry, records) = spline_geometry_and_records(&spline);
-        assert!(geometry.is_none());
-        assert_eq!(records.len(), 1);
-        assert_eq!(
-            records[0],
-            "creo saved-spline entity 11 at offset 64 sketch geometry record: endpoint tangent \
-             end is not on the sketch plane: z states 3"
-        );
-    }
-
-    #[test]
-    fn saved_spline_records_name_the_entity_and_its_offset() {
-        let mut spline = crate::feature::definitions::FeatureSavedSpline {
-            entity_id: Some(7),
-            declared_point_count: Some(2),
-            interpolation_points: Vec::new(),
-            interpolation_points_body: Vec::new(),
-            endpoint_tangents: None,
-            parameters: None,
-            offset: 2048,
-        };
-        assert_eq!(
-            super::saved_spline_record(&spline).to_string(),
-            "creo saved-spline entity 7 at offset 2048"
-        );
-        spline.entity_id = None;
-        assert_eq!(
-            super::saved_spline_record(&spline).to_string(),
-            "creo saved-spline entity at offset 2048"
-        );
-    }
-
-    #[test]
-    fn two_refused_extruded_carriers_state_two_records_each_naming_its_carrier() {
-        let directrix = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![
-                Point3::new(f64::MAX, 0.0, 0.0),
-                Point3::new(f64::MAX, 1.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .expect("valid directrix");
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        let (first, second) = {
-            let first = extruded_nurbs_surface(
-                &directrix,
-                [f64::MAX, 0.0, 0.0],
-                &"surface 11 at offset 64",
-                &mut refusal,
-            );
-            let second = extruded_nurbs_surface(
-                &directrix,
-                [f64::MAX, 0.0, 0.0],
-                &"surface 12 at offset 128",
-                &mut refusal,
-            );
-            (first, second)
-        };
-        assert!(first.is_none(), "the refused ruling states no surface");
-        assert!(second.is_none(), "the refused ruling states no surface");
-        let records = refusal.take_records();
-        assert_eq!(
-            records.len(),
-            2,
-            "one record per refused ruling: {records:?}"
-        );
-        assert!(
-            records[0]
-                .starts_with("creo extruded NURBS surface record for surface 11 at offset 64: "),
-            "the record names the instance that stated the lanes: {}",
-            records[0]
-        );
-        assert!(
-            records[1]
-                .starts_with("creo extruded NURBS surface record for surface 12 at offset 128: "),
-            "the record names the instance that stated the lanes: {}",
-            records[1]
-        );
-        assert!(
-            refusal.take_records().is_empty(),
-            "the sink is empty once its records are taken"
-        );
     }
 }

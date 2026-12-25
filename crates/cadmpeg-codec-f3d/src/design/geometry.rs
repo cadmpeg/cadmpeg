@@ -43,9 +43,6 @@ use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 const EPS_GEOMETRY_TANGENT_NESTED_LINE_PROFILE_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_ARC_ANGULAR_TOLERANCE_E9: f64 = 1.0e-9;
-/// How far along an elliptical arc, in radians of its parameter, the curvature
-/// with which it leaves its end is read. A circle that shares the tangent and
-/// the curvature of the end differs from the arc there.
 const ELLIPSE_DEPARTURE_STEP: f64 = 1.0e-3;
 
 macro_rules! geometric {
@@ -70,8 +67,6 @@ pub(crate) use detached_curves::detached_curves;
 
 use curve_pieces::{circle_angles, split_parameters};
 
-/// Radians between the departure tangents of two arrangement edges at one
-/// node that leave in the same direction.
 const ARRANGEMENT_TANGENT_TOLERANCE: f64 = 1.0e-9;
 const ARRANGEMENT_CURVATURE_TOLERANCE: f64 = 1.0e-12;
 const CERTIFIED_SWEEP_BOUNDS_SLACK: f64 = 1.0e-9;
@@ -143,7 +138,6 @@ pub(crate) struct ProfileGeometryWork {
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<Arc<SharedArrangements>>>,
-    /// The builds this work has charged, with the work of each.
     paid_builds: RefCell<PaidBuilds>,
 }
 
@@ -157,11 +151,7 @@ struct ArrangementReuse {
 }
 
 enum ArrangementBuild<T> {
-    /// The faces of a build that left the cap unexhausted and set no flag or
-    /// inferred count, and the arrangement work it charged.
     Charged(Option<Arc<Vec<T>>>, usize),
-    /// The faces of a build that began with the cap exhausted and set no
-    /// inferred count, and the flags it set.
     Exhausted(Option<Arc<Vec<T>>>, [bool; SEARCH_FLAGS]),
 }
 
@@ -200,31 +190,18 @@ const SEARCH_FLAGS: usize = 12;
 type ArrangementKey = (usize, usize, usize, u64);
 
 struct SharedArrangements {
-    /// The addresses the borrowed sketches occupy.
     sketches: std::ops::Range<usize>,
-    /// The address and length of the borrowed entity slice.
     entities: (usize, usize),
     built: RwLock<HashMap<ArrangementKey, ArrangementBuild<SketchArrangementFace>>>,
-    /// The endpoint scale of the borrowed entities, once a profile loop
-    /// needs it.
     scale: OnceLock<f64>,
-    /// The index of the first borrowed entity of each id, once a lookup
-    /// needs it.
     positions: OnceLock<HashMap<String, usize>>,
-    /// The positions of the borrowed entities of each sketch, in slice
-    /// order, once a lookup needs them.
     sketch_members: OnceLock<
         HashMap<cadmpeg_ir::design::ids::SketchId, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
     >,
-    /// The profile layout of each key that a region test read.
     layouts: RwLock<HashMap<ArrangementKey, ProfileLayoutBuild>>,
-    /// The atomic sketch regions of each key.
     atomic_regions: RwLock<FastMap<ArrangementKey, ArrangementBuild<AtomicSketchRegion>>>,
-    /// Per-key single-flight locks for atomic arrangement computation.
     atomic_locks: std::sync::Mutex<FastMap<ArrangementKey, Arc<std::sync::Mutex<()>>>>,
-    /// Cached carrier-refined region sample points per `(sketch, entities, tol)`.
     refined_samples: RwLock<RefinedSamplesMap>,
-    /// Per-key single-flight locks for refined region sample computation.
     refined_locks: std::sync::Mutex<FastMap<ArrangementKey, Arc<std::sync::Mutex<()>>>>,
     trimmed: OnceLock<TrimmedRegions>,
 }
@@ -317,7 +294,6 @@ struct ProfileEntitiesBounds {
 
 struct ProfileLayout {
     boundaries: Vec<ProfileBoundary>,
-    /// The profiles that each profile strictly contains.
     nesting: Nesting,
     profile_entities: Vec<ProfileEntitiesBounds>,
 }
@@ -365,7 +341,6 @@ pub(super) struct SelectionWork {
     counts: [usize; 23],
     arrangement: usize,
     crossing: usize,
-    /// The builds that `arrangement` counts, with the work of each.
     paid_builds: Vec<((ArrangementMode, ArrangementKey), usize)>,
 }
 
@@ -596,10 +571,6 @@ impl ProfileGeometryWork {
             .set(self.composed_profile_groups.get() + 1);
     }
 
-    /// Run `run` with one shared build of the arrangement of `sketch` and
-    /// `entities` at `tolerance` for the region lookups inside it. Inside a
-    /// [`Self::sharing_arrangements`] call that holds the sketch and the
-    /// entities, the build is shared with the other calls for the same key.
     pub(super) fn reusing_arrangement<T>(
         &self,
         sketch: &crate::design::sketches::Sketch,
@@ -730,10 +701,6 @@ impl ProfileGeometryWork {
             })
     }
 
-    /// The profile layout `compute` gives for `key`. Inside a
-    /// [`Self::sharing_arrangements`] call that holds the sketch and the
-    /// entities of `key`, it is computed once for the call, and each later
-    /// lookup sets the densification flag that the computation set.
     fn profile_layout(
         &self,
         key: ArrangementKey,
@@ -904,11 +871,6 @@ impl ProfileGeometryWork {
         })
     }
 
-    /// Whether a call can take `built`, which another call made for `key`.
-    /// This work charges a build once, whichever thread ran it, so its total
-    /// does not depend on the timing of the threads. False when the cap does
-    /// not hold that work, or when the build is of an exhausted cap and this
-    /// cap is not exhausted.
     fn takes_build<T>(
         &self,
         key: (ArrangementMode, ArrangementKey),
@@ -1253,10 +1215,6 @@ impl ProfileGeometryWork {
         self.crossing_runs_assumed.set(true);
     }
 
-    /// Record that the member flags of an edge of coincident curves decided
-    /// a counted member ring of the open selection.
-    /// Record that the open selection joined stored loops to faces through
-    /// the assumed reading of each entry's first operand.
     pub(crate) fn note_loop_flags_assumed(&self) {
         self.loop_flags_assumed.set(true);
     }
@@ -1305,8 +1263,6 @@ impl ProfileGeometryWork {
         self.polyline_side_assumed.set(true);
     }
 
-    /// Drop the island assumptions of the open selection, whose profile states
-    /// no sketch regions.
     pub(crate) fn discard_island_assumptions(&self) {
         self.island_absence_assumed.set(false);
         self.polyline_side_assumed.set(false);
@@ -1465,36 +1421,21 @@ impl ProfileGeometryWork {
 struct SketchArrangementEdge {
     nodes: [usize; 2],
     boundary: crate::design::profiles::SketchProfileBoundaryUse,
-    /// The index of the boundary curve in the entities the arrangement was
-    /// built from.
     entity: usize,
     polyline: Vec<Point2>,
-    /// Curves of coincident edges merged into this edge, each with its
-    /// direction along the edge from its first node to its second.
     coincident: Vec<crate::design::sketches::SketchEntityUse>,
 }
 
 #[derive(Clone)]
 struct ArrangementFragment {
     crossing_join: bool,
-    /// The fragment's curve and traversal direction.
     curve: crate::design::sketches::SketchEntityUse,
-    /// Curves of coincident edges merged into the fragment's edges, each
-    /// with its traversal direction.
     coincident: Vec<crate::design::sketches::SketchEntityUse>,
-    /// The fragment's parameter interval of `curve`, low end first. A
-    /// circle interval is modulo a full turn. `None` when `curve` replaced
-    /// an unnamed curve.
     range: Option<[f64; 2]>,
-    /// The curve of each edge that meets the node where the walk enters
-    /// the fragment, `curve` included, once per edge.
     joint_curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
 impl ArrangementFragment {
-    /// The fragment without the curves in `removed`. It keeps its curve and
-    /// traversal range when that curve stays; otherwise its first remaining
-    /// coincident curve takes its place. `None` when no curve remains.
     fn without(&self, removed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>) -> Option<Self> {
         let mut kept = std::iter::once(&self.curve)
             .chain(&self.coincident)
@@ -1541,7 +1482,6 @@ impl ArrangementFragment {
 #[derive(Clone)]
 struct ArrangementRing {
     boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
-    /// Boundary fragments in walk order.
     fragments: Vec<ArrangementFragment>,
 }
 
@@ -1664,9 +1604,6 @@ impl ArrangementRing {
             })
     }
 
-    /// The ring that remains when the curves in `later` are removed from every
-    /// fragment. A fragment with no other curve leaves the ring. `None` when
-    /// no fragment remains.
     fn without_later(
         &self,
         later: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -1718,9 +1655,6 @@ impl ArrangementRing {
         }))
     }
 
-    /// The ring in which consecutive fragments with one curve and direction
-    /// join where only curves outside the ring meet that curve. `None` when
-    /// no fragments join.
     fn joined_at_foreign_nodes(&self) -> Option<Self> {
         let ring_curves = self.curves().collect::<HashSet<_>>();
         let joins = |previous: &ArrangementFragment, fragment: &ArrangementFragment| {
@@ -1783,9 +1717,6 @@ impl SketchArrangementFace {
         pieces_hold(&self.pieces, point, tolerance)
     }
 
-    /// Whether the face holds the component of `members`, decided by the
-    /// first member node that lies farther than `tolerance` from every
-    /// boundary piece. `None` when no member node does.
     fn holds_component(&self, members: &[Point2], tolerance: f64) -> Option<bool> {
         members.iter().find_map(|node| self.holds(*node, tolerance))
     }
@@ -1793,33 +1724,18 @@ impl SketchArrangementFace {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ExcludedIsland {
-    /// Each such curve lies outside the face.
     Absent,
-    /// Such a curve can lie inside the face.
     Possible,
-    /// Such a curve lies inside the face, which holds no island.
     Present,
 }
 
 struct SketchArrangementFace {
     ring: ArrangementRing,
-    /// The index of the curve of each `ring.boundary` use in the entities
-    /// the arrangement was built from.
     boundary_entities: Vec<usize>,
     polyline: Vec<Point2>,
-    /// The outer walk of each arrangement component that lies inside the
-    /// face and inside no smaller face. `None` when such a component has no
-    /// unique outer walk, when the face belongs to a component that has no
-    /// unique outer walk and lies inside another face, when no node of
-    /// another component clears the face's boundary pieces, or when no face
-    /// around a component inside the face is the innermost.
     holes: Option<Vec<ArrangementRing>>,
     excluded_island: ExcludedIsland,
-    /// The certified pieces of the boundary curves in walk order.
     pieces: Vec<CertifiedPiece>,
-    /// The lowest and highest corners of a box that holds the face's
-    /// boundary curves: exact for lines and circular arcs, and the certified
-    /// tube bounds for other curves.
     bounds: [Point2; 2],
 }
 
@@ -1968,15 +1884,6 @@ fn box_holds(outer: [Point2; 2], inner: [Point2; 2], tolerance: f64) -> bool {
         && outer[1].v + tolerance >= inner[1].v
 }
 
-/// The sketch and entities restricted to the units that can change the faces
-/// of the `focus` curves. A unit is a profile loop or a curve in no loop. The
-/// box that holds the focus units grows over every unit whose box meets it
-/// within `tolerance`: such a unit can cross a focus face or lie inside it.
-/// A unit whose box misses that box does neither. A loop whose box holds that
-/// box can hold the focus faces as islands and stays. Every other unit drops,
-/// so the kept faces are the faces of the whole arrangement, up to the faces
-/// that drop units would split or fill. Text stays. `None` when a curve has
-/// no box, no focus curve is in the sketch, or every unit stays.
 fn arrangement_focus(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2145,18 +2052,6 @@ pub(super) fn arrangement_region_matching_curve_program(
     Ok(selected.and_then(arrangement_face_region))
 }
 
-/// The regions that counted member rings select in the arrangement of the
-/// non-construction lines, circles, circular arcs, and nonperiodic NURBS of
-/// `sketch`. Each ring names its curves and whether the boundary traverses
-/// each against the curve's direction. A ring that matches the outer ring of
-/// a face selects that face, and a ring that matches the outer walk of an
-/// island of a selected face is a hole ring of that face's region. `None` when the rings are empty, the arrangement is
-/// undefined, a ring matches no walk or several walks, two rings match one
-/// face or one hole ring, a hole ring belongs to a face that no ring
-/// selects, a selected face has an island that no ring names or `None`
-/// holes, a curve outside the arrangement lies inside a selected face, a
-/// region does not form, or the work budget runs out, which also marks
-/// `arrangement_skipped`.
 pub(super) fn arrangement_regions_matching_member_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2182,12 +2077,6 @@ pub(super) fn arrangement_regions_matching_member_rings(
     )
 }
 
-/// The regions that counted member rings select, as
-/// [`arrangement_regions_matching_member_rings`] states, where each member
-/// also carries its piece ordinal and piece count. A face ring also matches
-/// when its consecutive fragments of one curve, joined where only curves
-/// outside the ring meet that curve, match the ring and every member names
-/// its piece of the ring's own partition.
 pub(super) fn arrangement_regions_matching_counted_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2448,8 +2337,6 @@ pub(super) fn arrangement_regions_matching_split_rings(
     Ok(Some(regions))
 }
 
-/// Resolve named boundaries only when unnamed curves split their faces and
-/// the full arrangement has no walk on the same boundary curves.
 pub(super) fn arrangement_regions_matching_counted_named_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2964,8 +2851,6 @@ type CountedMemberRings = [Vec<(crate::design::sketches::SketchEntityUse, [u32; 
 struct MemberRings<'a> {
     uses: &'a [Vec<crate::design::sketches::SketchEntityUse>],
     counted: Option<&'a CountedMemberRings>,
-    /// Whether each ring must hold the counted pieces of its members, also a
-    /// ring that matches a face ring by its curves alone.
     every_ring_counted: bool,
     later: &'a HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 }
@@ -3035,10 +2920,6 @@ fn outside_curve_bounds(entity: &crate::design::sketches::SketchEntity) -> Optio
     }
 }
 
-/// Whether the face holds a curve outside the arrangement with the box
-/// `bounds`. The box, widened by `tolerance`, lies wholly inside or outside
-/// the face when it meets and holds no boundary piece. `None` when the box
-/// meets or holds a piece, or the curve has no box.
 fn excluded_side(
     face: &SketchArrangementFace,
     bounds: Option<[Point2; 2]>,
@@ -3070,11 +2951,6 @@ fn excluded_side(
     face.holds(center, tolerance)
 }
 
-/// How one curve outside the arrangement relates to each face, from its
-/// side of each face in `sides`. When every side is decided and the curve
-/// `closes`, it lies in the region of the smallest face that holds it and
-/// outside every other face. Otherwise each face that holds or can hold it can
-/// have it as an island.
 fn excluded_islands(
     faces: &[SketchArrangementFace],
     sides: &[Option<bool>],
@@ -3133,16 +3009,6 @@ enum ArrangementMode {
     CrossingRuns,
 }
 
-/// The bounded faces of the arrangement of the non-construction lines,
-/// circles, circular arcs, and nonperiodic NURBS of `sketch` when
-/// `all_curves` holds or no profile loop of the sketch consists of such
-/// curves, and otherwise of the profile loops that do. The nodes are the end
-/// points of these curves and the intersection points of every two
-/// non-construction lines, circular arcs, or circles that are not collinear
-/// line segments. A node splits a line, circular arc, or circle that passes
-/// through it.
-/// `None` when the arrangement is undefined, which includes two edges that
-/// meet away from their common nodes.
 fn curve_arrangement_faces(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -3319,7 +3185,6 @@ enum ArrangementCurveKind {
     Analytic(PlanarSegment),
     Nurbs {
         spans: PlanarSpans,
-        /// The part of the curve. `None` is the whole curve.
         range: Option<[f64; 2]>,
     },
 }
@@ -3515,8 +3380,6 @@ fn arrangement_intersection_nodes(
     Some(nodes)
 }
 
-/// The boundary curves that no member list names: curves the Sketch gained
-/// after the named ones, and curves that a member list never names.
 pub(super) struct UnnamedBoundaryCurves {
     pub(super) later: HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     pub(super) ignored: HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -3563,23 +3426,6 @@ impl MirrorAxis {
     }
 }
 
-/// The regions that counted member rings select when no face walk matches a
-/// ring because curves that the member lists do not name also bound the
-/// face. Each ring selects the one atomic face whose boundary holds every
-/// curve of the ring, where every other boundary curve is in `later` or
-/// `ignored`. A neighbouring face across a
-/// later boundary curve that holds a curve of the ring is part of the region
-/// that the later curve split: it joins the ring's selection as a further
-/// region when only curves of the ring, later curves and ignored curves bound
-/// it, and any other such neighbour leaves the selection native.
-/// A ring can also select a face that only its curves bound, when another
-/// selected face holds a later curve. When several faces hold a ring and the
-/// Revolve axis is known, the selection takes one face of each ring on one
-/// side of the axis, and a neighbour on the other side joins no face.
-/// `None` when a ring is empty, a ring has no such face or several, a face
-/// has an island or can hold an unlisted curve, two rings select one face,
-/// or the work budget runs out. The arrangement is built here and not
-/// before.
 pub(super) fn arrangement_regions_holding_named_curves(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -3769,14 +3615,6 @@ pub(super) struct CrossingLoopRegions {
     pub(super) island_absence_assumed: bool,
 }
 
-/// The atomic regions a stored loop bounds when the loop crosses itself.
-///
-/// The loop lists one sketch curve per boundary use. The selected regions are
-/// the unique non-empty set of atomic regions of the sketch whose boundaries
-/// use only loop curves and use every loop curve as often as the loop lists
-/// it. `None` when a loop curve is not a line or circular arc, when a
-/// selected region encloses an island, or when no set or more than one set
-/// satisfies the counts.
 pub(super) fn arrangement_regions_of_crossing_loop(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -4583,11 +4421,8 @@ struct Departure {
 
 #[derive(Clone, Copy)]
 enum DepartureCurvature {
-    /// The signed curvature in inverse millimetres.
     Exact(f64),
-    /// The sign of the curvature: -1, 0, or 1.
     Sign(f64),
-    /// The departure is the direction of the polyline's first chord.
     Unknown,
 }
 
@@ -4605,12 +4440,6 @@ impl DepartureCurvature {
     }
 }
 
-/// How `edge` leaves its start node, or its end node when `reverse`. A line
-/// leaves along its direction with curvature zero, a circular arc along its
-/// tangent with curvature `1 / r` signed by its turn, and a clamped NURBS end
-/// along its first nonzero control leg with the sign of its first turn.
-/// Another edge leaves along the first chord of its polyline with an unknown
-/// curvature. `None` when the edge has no polyline step.
 fn arrangement_departure(
     edge: &SketchArrangementEdge,
     reverse: bool,
@@ -4676,10 +4505,6 @@ fn arrangement_departure(
     }
 }
 
-/// How a clamped NURBS leaves its start, or its end: along its first nonzero
-/// control leg, with the sign of the turn to the first later leg that is not
-/// parallel to it. `None` when that end is not clamped, a weight is not
-/// positive, or every leg is zero.
 fn nurbs_departure(
     curve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
     at_start: bool,
@@ -4818,9 +4643,6 @@ fn order_by_curvature(group: &mut [usize], departures: &[Departure]) -> bool {
     keyed.windows(2).all(|pair| pair[1].0 - pair[0].0 > least)
 }
 
-/// The lowest and highest corners of a box that holds `edge`: its end
-/// points for a line, its end points and the axis extremes inside its swept
-/// angle for a circular arc, and the `certified` tube bounds otherwise.
 fn arrangement_edge_box(
     edge: &SketchArrangementEdge,
     entities: &[crate::design::sketches::SketchEntity],
@@ -5036,15 +4858,6 @@ fn arrangement_nurbs_edges_meet_only_at_nodes(
     }))
 }
 
-/// Whether `angle` lies strictly inside the directed arc from `start` to `end`
-/// on a circle of radius `radius`, with `tolerance` a length on that circle.
-///
-/// The arc's length is positive and finite: a sketch circle or arc has a
-/// positive finite radius and a parameter range with distinct finite
-/// endpoints. An arc no longer than twice the tolerance has no strict
-/// interior, because every point of it is then within `tolerance` of an
-/// endpoint; that is the state the arc-length fraction has no answer for, and
-/// it is answered here rather than capped.
 fn angle_strictly_inside_arc(
     angle: f64,
     start: f64,
@@ -5289,7 +5102,6 @@ pub(super) fn collinear_line_segments(
     Some(length.min(c_along.max(d_along)) - 0.0_f64.max(c_along.min(d_along)))
 }
 
-/// Angular tolerance in radians for treating an arc span as a full circle.
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
 
 /// ULP multiplier for IEEE-754 rounding tolerance in segment touch recovery.
@@ -5497,13 +5309,6 @@ fn interior_crossing_nodes(
         .collect()
 }
 
-/// Remove curve fragments that cannot bound a planar face.
-///
-/// A sketch can contain construction-like open branches in the solved entity
-/// stream even when the source profile table is empty. Such branches are graph
-/// bridges, not profile boundaries. Retaining only edges with an alternate
-/// path between their endpoints leaves the bounded-face arrangement intact
-/// while preserving intersections and nested loops.
 fn arrangement_retain_cycle_edges(
     edges: &mut Vec<SketchArrangementEdge>,
     node_count: usize,
@@ -5525,10 +5330,6 @@ fn arrangement_retain_cycle_edges(
     Ok(())
 }
 
-/// Whether each edge of a graph, given by the numbers of the nodes it joins, is
-/// a bridge: an edge on no cycle, which bounds no face. An edge from a node to
-/// itself and edges between the same two nodes lie on cycles. The work is
-/// linear in the edges and the nodes.
 fn bridge_marks(
     edges: impl ExactSizeIterator<Item = [usize; 2]> + Clone,
     node_count: usize,
@@ -5963,8 +5764,6 @@ fn point_on_profile_boundary_use(
     }
 }
 
-/// `count + 1` points evenly spaced in parameter along `use_`, from its
-/// first end to its last. `None` when the curve cannot be evaluated there.
 pub(super) fn boundary_use_samples(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
@@ -6567,9 +6366,7 @@ struct CertifiedProfileLoop {
 
 #[derive(Clone, Copy)]
 enum CertifiedPiece {
-    /// A sketch line or circular arc, which the tests use exactly.
     Exact(PlanarSegment),
-    /// A chord within `error` of a part of a NURBS span or of an ellipse.
     Tube(CertifiedCurveTube),
 }
 
@@ -7033,10 +6830,6 @@ impl CertifiedPiece {
     }
 }
 
-/// Whether the loop of `pieces` holds `point`. `None` when a piece lies within
-/// `margin` of the point. Outside every tube the chords wind around the point
-/// as the curves do, because each curve deforms to its chord inside its own
-/// tube.
 fn pieces_hold(pieces: &[CertifiedPiece], point: Point2, margin: f64) -> Option<bool> {
     pieces
         .iter()
@@ -7336,10 +7129,6 @@ fn certified_nurbs_tubes_in_range(
     Ok((!tubes.is_empty()).then_some(tubes))
 }
 
-/// Chords of an ellipse or of an arc of one, each within `error` of its part
-/// of the curve. No second derivative by the parameter is longer than the
-/// larger radius, so a chord over the parameter step `h` errs by at most
-/// `h * h / 8` times that radius.
 fn certified_ellipse_tubes(
     curve: &PlanarCurve,
     target_error: f64,
@@ -7497,7 +7286,6 @@ fn line_profile_vertices(
     Some(vertices)
 }
 
-/// Whether the closed loop of `segments` winds around `point`.
 fn point_in_segment_loop(point: Point2, segments: impl IntoIterator<Item = PlanarSegment>) -> bool {
     loop_winding(point, segments) != 0
 }
@@ -7842,8 +7630,6 @@ fn historical_vertex_positions(
         })
 }
 
-/// Whether `point` lies within `tolerance` of the bounded curve of `geometry`,
-/// as [`PlanarCurve::passes_through`] tells.
 pub(super) fn point_on_sketch_curve(
     point: Point2,
     geometry: &SketchGeometry,
@@ -8340,16 +8126,6 @@ fn branched_line_profiles(
     profiles
 }
 
-/// Resolve a tangent nested pair that has one shared corner.
-///
-/// The ordinary half-edge walk needs a strict angular order at every node.
-/// Two profile boundaries that touch at a corner have coincident outgoing
-/// rays, so that walk can consume both boundaries as one zero-area exterior
-/// traversal. A neutral profile can still represent the saved face when the
-/// graph proves one source-oriented outer cycle and one contained
-/// oppositely-oriented inner cycle. The two cycles are then one connected
-/// boundary with a tangent notch. Other tangent branch shapes remain
-/// unresolved rather than choosing a profile by geometry alone.
 fn tangent_nested_line_profile(
     component: &[usize],
     edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],

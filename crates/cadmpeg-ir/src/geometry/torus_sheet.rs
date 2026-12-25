@@ -86,7 +86,6 @@ impl Spindle {
 
 enum FaceSheet {
     Selected(Sheet),
-    /// The nearer sheet of a sample outside its tolerance of both.
     Assumed {
         sheet: Sheet,
         point: Point3,

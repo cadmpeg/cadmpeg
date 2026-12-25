@@ -30,9 +30,7 @@ use crate::validate::products::definitions::{
 
 #[derive(Clone, Copy)]
 enum Holder {
-    /// A configuration, and whether it states a parent.
     Configuration { has_parent: bool },
-    /// An arrangement.
     Arrangement,
 }
 

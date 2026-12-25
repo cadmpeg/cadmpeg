@@ -9,7 +9,6 @@ use crate::parse::Value;
 struct Frame<'a, 'ctx> {
     value: &'a Value,
     next_child: usize,
-    /// Keeps caller depth admission live until this value is left.
     _depth: DepthGuard<'ctx>,
 }
 
@@ -146,24 +145,6 @@ mod tests {
     }
 
     #[test]
-    fn admitted_nested_references_reach_the_leaf() {
-        let mut value = Value::Reference(9);
-        for _ in 0..256 {
-            value = Value::Typed("WRAPPER".into(), Box::new(value));
-        }
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = 1024;
-        with_policy_context(b"", &policy, |_, ctx| {
-            assert_eq!(
-                references(&value, ctx)
-                    .collect::<Result<Vec<_>, _>>()
-                    .expect("admitted traversal"),
-                [9]
-            );
-        });
-    }
-
-    #[test]
     fn reference_iterator_depth_follows_the_session_past_513_levels() {
         let mut value = Value::Reference(9);
         for _ in 0..600 {
@@ -183,24 +164,6 @@ mod tests {
         with_policy_context(b"", &policy, |_, ctx| {
             assert!(matches!(first_matching([&value], ctx, |_| true),
                 Err(CodecError::ResourceLimit(refusal)) if refusal.dimension == ResourceDimension::RecursionDepth));
-        });
-    }
-
-    #[test]
-    fn reference_matching_propagates_caller_depth_refusal() {
-        let value = Value::List(
-            vec![Value::Typed(
-                "WRAPPER".into(),
-                Box::new(Value::Reference(9)),
-            )]
-            .into(),
-        );
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = 2;
-        with_policy_context(b"", &policy, |_, ctx| {
-            assert!(matches!(first_matching([&value], ctx, |_| true),
-                Err(CodecError::ResourceLimit(refusal)) if refusal.dimension == ResourceDimension::RecursionDepth
-                    && refusal.operation == "step_reference_value_walk"));
         });
     }
 

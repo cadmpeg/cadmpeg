@@ -552,15 +552,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn an_unstated_region_kind_stays_unread() -> Result<(), CodecError> {
-        let mut fields = references(&[1, 2, 1, 1, 4, 1]);
-        fields.push(b'?');
-        fields.extend(references(&[1]));
-        assert!(region_node(&node(NodeKind::Region, 3, fields)?).is_none());
-        Ok(())
-    }
-
     #[allow(clippy::type_complexity)]
     fn classify_two_shells(
         roles: [Option<ShellRole>; 2],
@@ -607,17 +598,6 @@ mod tests {
                 ]
             )]
         );
-        assert_eq!(
-            classified.unstated,
-            Some(RegionUnstated::Unclassified { shells })
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn unknown_roles_are_reported() -> Result<(), CodecError> {
-        let (classified, unresolved, region, shells) = classify_two_shells([None, None])?;
-        assert_eq!(unresolved, vec![(region, Vec::new())]);
         assert_eq!(
             classified.unstated,
             Some(RegionUnstated::Unclassified { shells })

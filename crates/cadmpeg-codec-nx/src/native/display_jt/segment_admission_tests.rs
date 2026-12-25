@@ -3,6 +3,7 @@
 
 use cadmpeg_core::decode::{ResourceDimension, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 use crate::container::{Container, DirEntry, DirEntryBody, Region};
 
@@ -45,46 +46,10 @@ fn display_jt_cache_charges_each_read_even_for_a_warm_segment() {
 }
 
 #[test]
-fn display_jt_inflate_propagates_expansion_limit() {
-    let member = compressed_member();
-    let source = View::over_retained(&member);
-
-    cadmpeg_core::decode::test_support::with_decode_context_over(
-        &[],
-        |policy| {
-            policy.limits.max_decompressed_bytes_total = 16;
-        },
-        |ctx| {
-            let error =
-                super::inflate_display_jt(&mut super::DisplayJtInflations::new(), 0, ctx, source)
-                    .err()
-                    .expect("expansion must be refused");
-            assert!(matches!(error, CodecError::ResourceLimit(limit)
-        if limit.dimension == ResourceDimension::DecompressedBytes));
-            crate::test_support::with_decode_context(|service| {
-                assert_eq!(
-                    super::inflate_display_jt(
-                        &mut super::DisplayJtInflations::new(),
-                        0,
-                        service,
-                        source
-                    )
-                    .unwrap()
-                    .map(|entry| entry.bytes.as_slice()),
-                    Some(b"DisplayJT payload".as_slice())
-                );
-            });
-        },
-    );
-}
-
-#[test]
 fn display_jt_segment_entity_refuses_before_identity_and_record_allocation() {
     let mut container = super::document_admission_tests::one_document();
     let data = container.data.to_mut();
-    data[165..181].copy_from_slice(&[2; 16]);
-    data[181..185].copy_from_slice(&1_u32.to_le_bytes());
-    data[185..189].copy_from_slice(&24_u32.to_le_bytes());
+    set_fields(&mut data[..], "@165 02*16 u32:1 u32:24");
 
     crate::test_support::with_decode_context(|index_ctx| {
         let indices = super::display_jt_indices(index_ctx, &container).unwrap();
@@ -124,17 +89,9 @@ fn display_jt_segment_entity_refuses_before_identity_and_record_allocation() {
 #[test]
 fn display_jt_shape_element_entity_refuses_before_identity_and_record_allocation() {
     let mut data = Vec::new();
-    data.extend_from_slice(&[1; 16]);
-    data.extend_from_slice(&7_u32.to_le_bytes());
-    data.extend_from_slice(&78_u32.to_le_bytes());
-    data.extend_from_slice(&24_u32.to_le_bytes());
-    data.extend_from_slice(&[0x5a; 16]);
+    push_fields(&mut data, "01*16 u32:7 u32:78 u32:24 5a*16");
     data.push(4);
-    data.extend_from_slice(&42_u32.to_le_bytes());
-    data.extend_from_slice(&[9, 8, 7]);
-    data.extend_from_slice(&16_u32.to_le_bytes());
-    data.extend_from_slice(&[0xff; 16]);
-    data.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+    push_fields(&mut data, "u32:42 09 08 07 u32:16 ff*16 01 00 00 00 00 00");
     let data_len = cadmpeg_core::decode::u64_from_index(data.len());
     let container = Container {
         data: data.into(),

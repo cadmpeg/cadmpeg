@@ -76,27 +76,6 @@ pub(crate) fn cluster_table(cids: &[u32]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn with_cluster(cluster: &[u8]) -> Vec<u8> {
-    assert!(cluster.len() <= 4096);
-    let mut file = compound();
-    let directory = &mut file[512..1024];
-    put_u32(directory, 128 + 116, 0xffff_fffe);
-    put_u32(directory, 128 + 120, 0);
-    put_u32(directory, 256 + 72, 3);
-    let entry = &mut directory[384..512];
-    entry.fill(0);
-    name(entry, "PSMcluster0");
-    entry[66] = 2;
-    entry[67] = 1;
-    entry[68..80].fill(0xff);
-    put_u32(entry, 116, 1);
-    put_u32(entry, 120, 4096);
-    let data = &mut file[1024..1024 + 4096];
-    data.fill(0);
-    data[..cluster.len()].copy_from_slice(cluster);
-    file
-}
-
 pub(crate) enum RecordValue {
     Word(u32, u32),
     Real(f64),

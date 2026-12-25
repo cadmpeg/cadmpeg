@@ -24,7 +24,6 @@ use crate::report::check::Finding;
 
 struct Binding<'a> {
     holder: &'a str,
-    /// The scope of the dimension's owner, where it is known.
     scope: Option<&'a str>,
     parameter: String,
 }

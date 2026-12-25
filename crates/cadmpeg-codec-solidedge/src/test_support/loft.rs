@@ -32,11 +32,8 @@ pub(super) const LOFT_CLASSES: [&str; 15] = [
 /// Where a loft stores its guide list (§5.3).
 #[derive(Clone, Copy)]
 pub(crate) enum GuideForm {
-    /// At the fixed guide-count position.
     Counted,
-    /// Among the operand slots and lists after the sections.
     Operands,
-    /// As `Operands`, with no end marker after the operands.
     Unended,
 }
 

@@ -19,7 +19,6 @@ use crate::resolved_features::hops;
 #[cfg(test)]
 mod tests;
 
-/// How far a line may turn from the axis and still count as parallel to it.
 const EPS_PARALLEL_SINE: f64 = 1e-6;
 
 const MIN_PLANE_SINE: f64 = 1e-3;
@@ -27,8 +26,6 @@ const MIN_PLANE_SINE: f64 = 1e-3;
 struct Groups<'a> {
     members: Vec<Vec<&'a FaceId>>,
     surface_of: HashMap<&'a FaceId, &'a SolvedSurfaceGeometry>,
-    /// The instance that the copy hop of each copy names, negative on the
-    /// second arm.
     instance_of: HashMap<&'a FaceId, i32>,
 }
 
@@ -305,8 +302,6 @@ fn circle_centre(points: &[Point3], origin: Point3, direction: Vector3) -> Optio
     Some(origin.translated(u, centre.u).translated(v, centre.v))
 }
 
-/// The instance and the list of the seed face of a copy whose stored list
-/// starts with a copy hop of the circular pattern `source`.
 fn copied(list: &[u32], source: u32) -> Option<(i32, &[u32])> {
     let copy = hops::split_wrapped(list)?;
     let instance = hops::circular_instance(copy.code, copy.words)?;

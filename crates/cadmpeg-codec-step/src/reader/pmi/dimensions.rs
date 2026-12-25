@@ -23,9 +23,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 use crate::pmi_words;
 
 pub(super) enum Sides {
-    /// `dimensional_size.applies_to`.
     Size(u64),
-    /// `relating_shape_aspect` and `related_shape_aspect`.
     Location(u64, u64),
 }
 
@@ -385,7 +383,6 @@ fn is_tolerance_principle(name: &str) -> bool {
 /// three after it. `NR2..1.3` removes zeros at the ends.
 struct ValueFormat {
     number: NumberFormat,
-    /// Whether `number` is all that the text states.
     whole: bool,
 }
 

@@ -97,19 +97,14 @@ pub(super) fn check_path(
 
 #[derive(Clone, Copy)]
 pub(super) enum BooleanAt<'a> {
-    /// In a `SolidOutput`, with its body form.
     Solid(Option<&'a BodyForm>),
-    /// In a `SheetOutput`, with its solidification.
     Sheet(Option<&'a Solidify>),
-    /// A feature's own `boolean` or `targets`, outside an output.
     Own,
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum WallOwner<'a> {
-    /// An extrude, with its span.
     Extrude(Option<&'a Span<Length>>),
-    /// Any other operation.
     Other,
 }
 
@@ -317,9 +312,6 @@ pub(super) fn check_length_span(
     }
 }
 
-/// An angular span: its limits, two angles at most 2π in total, and a
-/// symmetric amount that is not zero and at most π per side or 2π in total,
-/// each within the angular tolerance.
 pub(super) fn check_angle_span(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,

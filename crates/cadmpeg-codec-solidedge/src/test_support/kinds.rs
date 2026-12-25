@@ -3,9 +3,8 @@
 //! (`docs/formats/solidedge.md` §15.4 to §15.7).
 
 use super::{
-    feature_with_streams, number_profile_classes, part_body, profile_2d_body, profile_group,
-    put_reals, put_words, second_member_table, slot_object, Member2d, Object, ProfileFrame, Slot,
-    EXTENT_CLASSES, EXTENT_SET,
+    feature_with_streams, number_profile_classes, part_body, profile_group, put_reals, put_words,
+    slot_object, Member2d, Object, ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
 };
 
 const KIND_CLASSES: [&str; 18] = [
@@ -52,17 +51,10 @@ impl Default for EdgeSpec {
 }
 
 pub(crate) enum Operand<'a> {
-    /// No object.
     None,
     /// A `CLSID_JMTopologyProxy` of 559 bytes that stores a straight edge.
     Edge(EdgeSpec),
-    /// A `CLSID_JMTopologyProxy` of 559 bytes that stores no edge.
-    BlankEdge,
-    /// A profile group.
     Profile(&'a ProfileFrame, &'a [Member2d]),
-    /// A profile group whose member list holds the members in reverse order.
-    /// Each member keeps its identifier.
-    ReversedProfile(&'a ProfileFrame, &'a [Member2d]),
     /// A `CLSID_JMTopologyProxy` with the given body (the object bytes after
     /// its 8-byte frame) in the slot that many bytes after the function name.
     Proxy(&'a [u8], usize),
@@ -137,19 +129,17 @@ pub(crate) fn kind_document(
     let mut classes = KIND_CLASSES.to_vec();
     match operand {
         Operand::None => {}
-        Operand::Edge(_) | Operand::BlankEdge => {
+        Operand::Edge(edge) => {
             let mut proxy = vec![0_u8; 559 - 8];
-            if let Operand::Edge(edge) = operand {
-                // The geometry class identifier ends at object offset 119 and
-                // the geometry kind byte of a straight edge is at offset 120
-                // (§7.6).
-                proxy[110 - 8..120 - 8]
-                    .copy_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
-                proxy[120 - 8] = 3;
-                put_reals(&mut proxy, 121, &edge.start);
-                put_reals(&mut proxy, 145, &edge.direction);
-                put_reals(&mut proxy, 177, &[edge.length]);
-            }
+            // The geometry class identifier ends at object offset 119 and
+            // the geometry kind byte of a straight edge is at offset 120
+            // (§7.6).
+            proxy[110 - 8..120 - 8]
+                .copy_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
+            proxy[120 - 8] = 3;
+            put_reals(&mut proxy, 121, &edge.start);
+            put_reals(&mut proxy, 145, &edge.direction);
+            put_reals(&mut proxy, 177, &[edge.length]);
             extra.push(Object {
                 id: PROXY_OBJECT,
                 form: PROXY_FORM,
@@ -168,19 +158,8 @@ pub(crate) fn kind_document(
             });
             body[end + after..end + after + 4].copy_from_slice(&PROXY_OBJECT.to_le_bytes());
         }
-        Operand::Profile(frame, members) | Operand::ReversedProfile(frame, members) => {
+        Operand::Profile(frame, members) => {
             let mut group = profile_group(EXTENT_SET, frame, 1, 200, members);
-            if matches!(operand, Operand::ReversedProfile(..)) {
-                let last = 199 + u32::try_from(members.len()).unwrap();
-                let ids: Vec<u32> = (200..=last).rev().collect();
-                let mut list_body = profile_2d_body(&ids);
-                list_body.extend(second_member_table(&ids, 1));
-                group
-                    .iter_mut()
-                    .find(|object| object.id == EXTENT_SET + 2)
-                    .unwrap()
-                    .body = list_body;
-            }
             number_profile_classes(&mut group, &mut classes);
             extra.extend(group);
             body[end + OBJECT_AFTER_NAME..end + OBJECT_AFTER_NAME + 4]

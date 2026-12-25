@@ -19,11 +19,6 @@ pub(crate) enum Carrier<'a> {
 }
 
 impl Carrier<'_> {
-    /// The sense of the direction of `other` against that of this row, where
-    /// both state one surface: planes and lines closer than `linear`
-    /// millimetres, sizes that differ by no more than `linear`, and directions
-    /// whose angle has a sine of at most `sine`. A cone keeps the direction in
-    /// which it opens.
     pub(crate) fn same_surface(self, other: Carrier<'_>, linear: f64, sine: f64) -> Option<Sense> {
         let close = |value: f64| value.abs() <= linear;
         let (sense, distance) = match (self, other) {
@@ -53,7 +48,6 @@ impl Carrier<'_> {
     }
 }
 
-/// The face bindings and the plane, cylinder and cone rows of one state.
 pub(crate) struct StateRows<'a> {
     bindings: FastMap<i64, Option<&'a AsmHistoricalCarrierBinding>>,
     planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
@@ -88,7 +82,6 @@ impl<'a> StateRows<'a> {
         self.surface_carrier(self.surface(face)?)
     }
 
-    /// The one plane or cylinder row of a surface.
     pub(crate) fn surface_carrier(&self, surface: i64) -> Option<Carrier<'a>> {
         match (self.planes.get(&surface), self.cylinders.get(&surface)) {
             (Some(plane), None) => plane.map(Carrier::Plane),

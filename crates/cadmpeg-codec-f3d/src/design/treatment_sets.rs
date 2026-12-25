@@ -24,11 +24,8 @@ type Group = DesignConstructionOperandGroup;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Scalar<'a> {
-    /// The value of the owner record.
     Owner(u32),
-    /// The value of the lane record, in its own unit.
     Lane { record: u32, value: f64 },
-    /// The parameter.
     Parameter(&'a DesignParameter),
 }
 
@@ -54,23 +51,12 @@ pub(crate) trait Records<'a> {
     fn ordered(&self, roles: &[&str], quantity: Quantity) -> Vec<Scalar<'a>>;
 }
 
-/// The law of one set over its scalars.
 #[derive(Clone)]
 pub(crate) enum Law<S> {
     Radius(S),
     Chord(S),
-    Offsets {
-        /// `EdgeOffset1`, then `EdgeOffset2`.
-        stored: [S; 2],
-        /// Whether the set exchanges the support faces of the two offsets.
-        reversed: bool,
-    },
-    /// The radii at the two ends, and the radius and the position of each
-    /// station between them.
-    Variable {
-        ends: [S; 2],
-        middle: Vec<[S; 2]>,
-    },
+    Offsets { stored: [S; 2], reversed: bool },
+    Variable { ends: [S; 2], middle: Vec<[S; 2]> },
     Unread,
 }
 
@@ -255,10 +241,6 @@ fn assigned<'a>(
     })
 }
 
-/// The groups that take each of `lanes` fixed laws, by the ordinal of the law:
-/// the one law for the sole group or for an edge group and its face group,
-/// else one law per edge group in reference order. `None` when the groups do
-/// not state which law each takes.
 pub(crate) fn lane_groups<'a>(
     lanes: usize,
     groups: &[&'a Group],
@@ -281,8 +263,6 @@ pub(crate) fn lane_groups<'a>(
     (edges.len() == lanes).then_some(edges)
 }
 
-/// The sets of the scalar lanes. Lanes that no group is known to take keep
-/// their laws.
 fn lane_rounds<'a>(
     lanes: &'a [DesignFixedFilletGroup],
     groups: &[&'a Group],
@@ -336,8 +316,6 @@ fn by_role<'a>(group: Option<&'a Group>, records: &impl Records<'a>) -> Round<'a
     }
 }
 
-/// The law that the scalars of one set state. `ordered` gives the scalars of
-/// each stored role in order. Scalars of another role do not change the law.
 pub(crate) fn law_of_roles<S: Copy>(ordered: impl Fn(&[&str], Quantity) -> Vec<S>) -> Law<S> {
     let radius = ordered(&["Radius", "radius"], Quantity::LENGTH);
     let chord = ordered(&["ChordLen"], Quantity::LENGTH);
@@ -505,12 +483,6 @@ fn fixed_bevel<'a>(fixed: &DesignFixedChamferParameters) -> Bevel<'a> {
     }
 }
 
-/// The named `sets` of a scope: a set takes the `lanes` that its records name.
-/// When its records do not state all of its scalars, the size of its form that
-/// its group has in `unlisted`, the sets of the scope without its list,
-/// replaces them when it has each scalar that the records state. A scalar that
-/// another set names replaces a missing one only where it is of the one size of
-/// all groups.
 fn completed<'a>(
     mut sets: Vec<BevelSet<'a>>,
     lanes: &[Scalar<'a>],

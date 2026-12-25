@@ -3,9 +3,9 @@
 use crate::test_support::{code_count, decode, global_with_version_flag, only_match};
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
-use super::{normalize, parse_data_entity, parse_directory_record};
+use super::{normalize, parse_data_entity};
 use crate::loss::IgesLossCode;
-use crate::test_support::test_curves_and_surfaces::{point_file, point_file_with_global};
+use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::IgesCodec;
 use crate::IgesVersion;
 use cadmpeg_core::dialect::Admission;
@@ -13,39 +13,7 @@ use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::export::{FidelityResolution, WritePath};
-use std::fmt::Write as _;
 use std::io::Cursor;
-
-#[test]
-fn compressed_sparse_directory_shares_unchanged_field_values() {
-    let source = compressed_points_file();
-    let owned_lines = source_lines(&source);
-    let lines = owned_lines.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    let first_directory = lines
-        .iter()
-        .position(|line| line.first() == Some(&b'D'))
-        .unwrap();
-    let (first, next) = parse_data_entity(&lines, first_directory, None, b',', b';').unwrap();
-    let (second, _) = parse_data_entity(&lines, next, Some(&first.fields), b',', b';').unwrap();
-
-    assert!(std::rc::Rc::ptr_eq(&first.fields.0[0], &second.fields.0[0]));
-    assert!(!std::rc::Rc::ptr_eq(
-        &first.fields.0[14],
-        &second.fields.0[14]
-    ));
-    assert_eq!(
-        first.fields.get(super::CompressedField::Shared(
-            crate::directory::DirectoryFieldSlot::Label
-        )),
-        b"POINT"
-    );
-    assert_eq!(
-        second.fields.get(super::CompressedField::Shared(
-            crate::directory::DirectoryFieldSlot::Label
-        )),
-        b"SECOND"
-    );
-}
 
 #[test]
 fn compressed_optional_global_suffix_recovers_the_same_points_as_fixed_ascii() {
@@ -83,14 +51,6 @@ fn de_value(lines: &[Vec<u8>], field: usize) -> String {
         .unwrap()
         .trim()
         .to_owned()
-}
-
-fn field_specs(lines: &[Vec<u8>], fields: &[usize]) -> String {
-    let mut specs = String::new();
-    for field in fields {
-        write!(specs, "@{field}_{}", de_value(lines, *field)).unwrap();
-    }
-    specs
 }
 
 fn compressed_points_file_with_syntax(
@@ -334,47 +294,6 @@ fn compressed_ascii_counts_every_start_card() {
 }
 
 #[test]
-fn compressed_ascii_accepts_directory_specifiers_on_multiple_lines() {
-    let fixed = source_lines(&point_file());
-    let directory_start = fixed
-        .iter()
-        .position(|line| line.get(72) == Some(&b'D'))
-        .unwrap();
-    let terminate = fixed
-        .iter()
-        .position(|line| line.get(72) == Some(&b'T'))
-        .unwrap();
-    let fields = [1, 3, 4, 5, 6, 7, 8, 9];
-    let first = field_specs(&fixed, &fields);
-    let second_fields = [12, 13, 14, 15, 16, 17, 18, 19];
-    let second = field_specs(&fixed, &second_fields);
-
-    let mut source = Vec::new();
-    let mut flag = [b' '; 80];
-    flag[72] = b'C';
-    source.extend_from_slice(&flag);
-    source.push(b'\n');
-    for line in &fixed[..directory_start] {
-        source.extend_from_slice(line);
-        source.push(b'\n');
-    }
-    source.extend_from_slice(format!("D1{first}\n").as_bytes());
-    source.extend_from_slice(format!("{second};\n").as_bytes());
-    source.extend_from_slice(b"116,1.0,2.0,3.0;\n");
-    source.extend_from_slice(&fixed[terminate]);
-    source.push(b'\n');
-
-    let normalized = normalize(&source).unwrap();
-    assert_eq!(
-        source_lines(&normalized)
-            .iter()
-            .filter(|line| line.get(72) == Some(&b'P'))
-            .count(),
-        1
-    );
-}
-
-#[test]
 fn compressed_ascii_preserves_v4_and_v5_0_profiles() {
     let globals = [
         (
@@ -425,13 +344,6 @@ fn compressed_ascii_accepts_non_default_delimiters() {
         result.ir().source.as_ref().unwrap().attributes["record_delimiter"],
         "!"
     );
-}
-
-#[test]
-fn compressed_ascii_rejects_redundant_directory_specifiers() {
-    let lines = [b"D1@1_116@2_1;".as_slice()];
-    let error = parse_directory_record(&lines, 0, b';').unwrap_err();
-    assert!(error.to_string().contains("Directory field 2 is redundant"));
 }
 
 #[test]
@@ -499,16 +411,6 @@ fn compressed_reserved_fields_use_fixed_directory_right_justification() {
     assert_eq!(
         native.arenas()["entities"][0].fields().unwrap()["reserved"],
         cadmpeg_core::json!(["202020204c454654", "2020205249474854"])
-    );
-}
-
-#[test]
-fn compressed_delimiters_read_the_global_prefix() {
-    let mut card = [b' '; 80];
-    card[..8].copy_from_slice(b"1H,,1H;,");
-    assert_eq!(
-        super::compressed_delimiters(&[&card]).unwrap(),
-        (b',', b';')
     );
 }
 

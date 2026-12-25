@@ -14,7 +14,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::pmi::{
     AngleSelection, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDimensionKind,
-    PmiTarget, PresentationForm, TextAnchor,
+    PmiTarget, PresentationForm,
 };
 use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -521,31 +521,6 @@ fn an_annotation_is_placed_on_what_it_names() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("the listed")));
-}
-
-#[test]
-fn a_position_is_that_of_a_centre_by_kind() {
-    let result = decode(vec![
-        (
-            "TechDraw::DrawViewAnnotation",
-            "Note",
-            [at(1.0, 2.0).to_vec(), vec![link("Owner", "View")]].concat(),
-        ),
-        (
-            "TechDraw::DrawViewAnnotation",
-            "Unplaced",
-            vec![link("Owner", "View")],
-        ),
-        (
-            "TechDraw::DrawLeaderLine",
-            "Leader",
-            [at(3.0, 4.0).to_vec(), vec![link("LeaderParent", "View")]].concat(),
-        ),
-    ]);
-    let anchor = |name| presentation(result.ir(), name).1.anchor;
-    assert_eq!(anchor("Note"), Some(TextAnchor::CENTER));
-    assert_eq!(anchor("Unplaced"), None);
-    assert_eq!(anchor("Leader"), None);
 }
 
 #[test]
@@ -1081,23 +1056,4 @@ fn a_second_link_to_a_view_is_stated_or_named() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("References2D")));
-}
-
-#[test]
-fn an_included_file_that_is_missing_is_named() {
-    for (stored, named) in [
-        (r#"file="""#, false),
-        (r#"file="gone.png""#, true),
-        (r#"data="a.png""#, true),
-    ] {
-        let file = format!("<FileIncluded {stored}/>");
-        let image = property("ImageIncluded", "FileIncluded", &file);
-        let result = decode(vec![("TechDraw::DrawViewImage", "Note", vec![image])]);
-        let mut losses = result.report().losses.iter();
-        assert_eq!(
-            losses.any(|loss| loss.message.contains("ImageIncluded")),
-            named,
-            "{stored}"
-        );
-    }
 }

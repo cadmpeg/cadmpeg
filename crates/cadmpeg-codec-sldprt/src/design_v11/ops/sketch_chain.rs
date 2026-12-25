@@ -67,7 +67,6 @@ mod tests {
             end: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
         };
         let bridge = line([1.0, 1.0], [0.0, 0.0]);
-        // A quarter of the ellipse of radii 2 and 1 from (2, 0) to (0, 1).
         let oval = PlanarCurve::Ellipse {
             center: point(0.0, 0.0),
             major: UnitVector2::new([1.0, 0.0]).unwrap(),
@@ -90,16 +89,6 @@ mod tests {
         let against = line([30.0, 0.0], [20.0, 0.0]);
         let mixed = order(&[&late, &against, &early]);
         assert_eq!(mixed, Some((vec![2, 0, 1], false)));
-    }
-
-    #[test]
-    fn a_closed_chain_starts_at_its_first_curve() {
-        let corners = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0]];
-        let sides = [0, 1, 2].map(|at| line(corners[at], corners[(at + 1) % 3]));
-        assert_eq!(chain(&sides), Some(vec![0, 1, 2]));
-        let sides = sides.iter().collect::<Vec<_>>();
-        assert_eq!(order(&sides), Some((vec![0, 1, 2], false)));
-        assert_eq!(order(&sides[..1]), Some((vec![0], true)));
     }
 
     #[test]

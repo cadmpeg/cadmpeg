@@ -119,9 +119,7 @@ impl RecordPayload for PmDcParameterTablePayload {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrepSegmentRole {
-    /// The `PmBrepSegmentType` segment: the document model.
     Document,
-    /// The `MbBrepSegmentType` segment: the flat-pattern model.
     FlatPattern,
 }
 
@@ -133,16 +131,13 @@ pub(crate) struct BrepSegmentName {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ParameterScope {
-    /// Document parameters.
     Document,
-    /// Parameters owned by the flat-pattern model feature.
     FlatPattern(FeatureId),
 }
 
 #[derive(Debug)]
 struct TableScope {
     scope: ParameterScope,
-    /// Parameter names keyed by the record ordinal the name map references.
     names: HashMap<u32, String>,
 }
 

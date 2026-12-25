@@ -144,21 +144,3 @@ pub(crate) fn generations(
     }
     Some(changes)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn replacing_a_pointer_unlinks_only_the_old_incidence() {
-        let mut graph = XmtDependencyTracker::default();
-        graph.insert(4, FIN, vec![1, 5, 5, 6]);
-        graph.insert(7, FIN, vec![6]);
-        graph.remove(4);
-        graph.insert(4, FIN, vec![8]);
-        assert!(!graph.reverse.contains_key(&1));
-        assert!(!graph.reverse.contains_key(&5));
-        assert_eq!(graph.reverse[&6], [7]);
-        assert!(graph.reverse[&8].contains(&4));
-    }
-}

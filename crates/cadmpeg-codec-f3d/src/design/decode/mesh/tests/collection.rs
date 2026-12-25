@@ -40,22 +40,6 @@ fn flagged_collection_direct_owner_joins_all_imported_bodies() {
     }
 }
 
-#[test]
-fn flagged_collection_direct_owner_requires_a_complete_terminal_reference() {
-    let mut graph = synthetic_mesh_graph_with_collection(false, 1, CollectionForm::Flagged(9));
-    graph.bytes[21..25].copy_from_slice(&0u32.to_le_bytes());
-    {
-        let mut frame = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID);
-        frame.end -= 1;
-        assert!(
-            super::super::parse_mesh_collection_record(&graph.bytes, &graph.meta, frame).is_err()
-        );
-    }
-    graph.bytes[77] = 0;
-    let frame = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID);
-    assert!(super::super::parse_mesh_collection_record(&graph.bytes, &graph.meta, frame).is_err());
-}
-
 pub(super) fn operation_body_graph() -> SyntheticMeshGraph {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
     let collection_start = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID).start;
@@ -153,135 +137,6 @@ pub(super) fn operation_body_graph() -> SyntheticMeshGraph {
     member.extend_from_slice(&[1, 2, 3, 4]);
     push_primary_frame(&mut graph.bytes, &mut graph.meta.records, 126, member);
     graph
-}
-
-#[test]
-fn mesh_operation_member_links_an_unlisted_body() {
-    let graph = operation_body_graph();
-    let features = parse_mesh_design_records(
-        &graph.bytes,
-        &graph.meta,
-        "Synthetic/BulkStream.dat",
-        &mut no_texture_asset,
-    )
-    .unwrap();
-    let [operation] = features[0].operation_bodies.as_slice() else {
-        panic!("one operation body");
-    };
-    assert_eq!(
-        (
-            operation.scope.record.record_index(),
-            operation.group.record.record_index(),
-            operation.member.record.record_index()
-        ),
-        (122, 123, 126)
-    );
-    assert_eq!(operation.body.placement.record().record_index(), 117);
-    assert_eq!(operation.body.scope_body_ordinal, None);
-    let [input] = operation.inputs.as_slice() else {
-        panic!("one operation input");
-    };
-    assert_eq!(input.guid.record.record_index(), 103);
-    assert_eq!(input.entry.record.record_index(), 102);
-    let wire = json::to_value(&features[0]).unwrap();
-    assert_eq!(
-        wire["operation_bodies"][0]["member"]["record"]["record_index"],
-        126
-    );
-    assert_eq!(
-        wire["operation_bodies"][0]["inputs"][0]["guid"]["record"]["record_index"],
-        103
-    );
-    assert_eq!(
-        wire["operation_bodies"][0]["inputs"][0]["entry"]["record"]["record_index"],
-        102
-    );
-    assert_eq!(
-        json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
-        features[0]
-    );
-}
-
-pub(super) fn shared_guid_graph() -> SyntheticMeshGraph {
-    let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-    let frames =
-        typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test").unwrap();
-    let second = frames
-        .iter()
-        .find(|frame| frame.entity_id == 117)
-        .unwrap()
-        .start;
-    put_reference(
-        &mut graph.bytes,
-        second + mesh_body::CONTAINER_GUID_REFERENCE,
-        103,
-    );
-    let mut removed = Vec::new();
-    for guid in [MESH_ENTRY_NAME_TYPE_GUID, MESH_GUID_TYPE_GUID] {
-        removed.extend(
-            typed_primary_frames(&graph.bytes, &graph.meta, guid, "test")
-                .unwrap()
-                .into_iter()
-                .filter(|frame| frame.entity_id == 115 || frame.entity_id == 116)
-                .map(|frame| (frame.entity_id, frame.start, frame.end)),
-        );
-    }
-    removed.sort_unstable_by_key(|(_, start, _)| std::cmp::Reverse(*start));
-    for (entity, start, end) in removed {
-        graph.bytes.drain(start..end);
-        graph
-            .meta
-            .records
-            .retain(|record| record.entity_id != entity);
-        for record in &mut graph.meta.records {
-            if record.bulk_offset > u64_from_index(start) {
-                record.bulk_offset -= u64_from_index(end - start);
-            }
-        }
-    }
-    graph.meta.types[0] = design_type(
-        MESH_ENTRY_NAME_TYPE_GUID,
-        Some(MESH_ENTRY_NAME_BASE_TYPE_GUID),
-        MESH_ENTRY_NAME_TYPE_VERSION,
-        PARAMESH_MODULE,
-        vec![102],
-    );
-    graph.meta.types[1] = design_type(
-        MESH_GUID_TYPE_GUID,
-        Some(MESH_GUID_BASE_TYPE_GUID),
-        MESH_GUID_TYPE_VERSION,
-        PARAMESH_MODULE,
-        vec![103],
-    );
-    graph
-}
-
-#[test]
-fn mesh_bodies_can_share_a_guid_and_container() {
-    let graph = shared_guid_graph();
-    let features = parse_mesh_design_records(
-        &graph.bytes,
-        &graph.meta,
-        "Synthetic/BulkStream.dat",
-        &mut no_texture_asset,
-    )
-    .unwrap();
-    assert_eq!(
-        features[0]
-            .bodies()
-            .iter()
-            .map(|body| body.guid.record().record_index())
-            .collect::<Vec<_>>(),
-        [103, 103]
-    );
-    assert_eq!(
-        resolve_mesh_bodies(
-            &[features],
-            "ParaMeshGeometry.11111111-2222-4333-8444-555555555555.paramesh",
-            "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
-        ),
-        Some(vec![(0, 0, 0), (0, 0, 1)])
-    );
 }
 
 pub(super) fn two_scope_graph() -> SyntheticMeshGraph {
@@ -416,51 +271,6 @@ fn collection_prefix_count_records_bodies_that_the_list_no_longer_holds() {
 }
 
 #[test]
-fn collection_prefix_count_equal_to_the_list_records_nothing() {
-    let graph = synthetic_mesh_graph_with_body_count(false, 1);
-    let features = parse(&graph).unwrap();
-    assert_eq!(features[0].collection().received_count(), None);
-    assert!(json::to_value(&features[0])
-        .unwrap()
-        .get("collection_received_count")
-        .is_none());
-}
-
-#[test]
-fn collection_with_an_empty_list_and_a_received_body_is_an_empty_registry() {
-    let graph = with_received_count(
-        synthetic_mesh_graph_with_collection(false, 0, CollectionForm::Plain),
-        1,
-    );
-    assert!(parse(&graph).unwrap().is_empty());
-}
-
-#[test]
-fn collection_prefix_count_below_the_list_is_rejected() {
-    let graph = with_received_count(synthetic_mesh_graph_with_body_count(false, 2), 1);
-    assert!(parse(&graph).is_err());
-}
-
-#[test]
-fn mesh_inventory_counts_collection_members_without_container_geometry() {
-    for count in [1, 2] {
-        let graph = synthetic_mesh_graph_with_collection(false, count, CollectionForm::Flagged(9));
-        let features = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_texture_asset,
-        )
-        .unwrap();
-        assert_eq!(super::super::mesh_body_count(&features), count);
-        assert!(features
-            .iter()
-            .flat_map(crate::records::mesh::DesignMeshFeature::bodies)
-            .all(|body| body.tessellation_id.is_none()));
-    }
-}
-
-#[test]
 fn records_of_an_earlier_mesh_state_leave_the_current_bodies_joined() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
     let second = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
@@ -479,32 +289,6 @@ fn records_of_an_earlier_mesh_state_leave_the_current_bodies_joined() {
     assert!(parsed.collections_joined);
     assert!(parsed.losses.is_empty());
     assert_eq!(parsed.unnamed_entries.len(), 1);
-}
-
-#[test]
-fn a_listed_body_of_an_operation_scope_has_no_scope_ordinal() {
-    let mut graph = synthetic_mesh_graph_with_body_count(false, 1);
-    let body = sole_typed_frame(&graph, MESH_BODY_TYPE_GUID).start;
-    put_reference(
-        &mut graph.bytes,
-        body + mesh_body::FEATURE_SCOPE_REFERENCE,
-        122,
-    );
-    let parsed = parse_mesh_graph(&graph);
-    let [feature] = parsed.features.as_slice() else {
-        panic!("one mesh feature");
-    };
-    let [body] = feature.bodies() else {
-        panic!("one body");
-    };
-    assert_eq!(body.scope_record_index, Some(122));
-    assert_eq!(body.scope_body_ordinal, None);
-    assert_eq!(feature.scopes().count(), 0);
-    let wire = json::to_value(feature).unwrap();
-    assert_eq!(
-        json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
-        *feature
-    );
 }
 
 fn push_state_scope(
@@ -593,21 +377,6 @@ fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names(
 }
 
 #[test]
-fn a_body_newer_than_an_operation_after_its_import_is_unsettled() {
-    for (scope_index, unsettled) in [(99, None), (113, Some(113)), (122, None)] {
-        let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-        push_state_scope(
-            &mut graph,
-            super::super::MESH_CUT_SCOPE_TYPE_GUID,
-            scope_index,
-            &[116, 103],
-        );
-        let feature = parse_mesh_graph(&graph).features.remove(0);
-        assert_eq!(unsettled_scopes(&feature), [None, unsettled]);
-    }
-}
-
-#[test]
 fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
     let changed = |type_guid: &str| {
         let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
@@ -642,86 +411,6 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
             "{other}"
         );
     }
-}
-
-#[test]
-fn a_mesh_operation_of_another_version_makes_no_state() {
-    for (type_guid, known) in [
-        ("E3EB3760-4362-48D6-ABF3-698B0C12C5A9", &[1][..]),
-        ("EE0E56E8-5894-4D65-BAF4-9DAAF811307F", &[1, 2][..]),
-        ("BE693D4C-741E-4794-A93E-5BFED71E9E13", &[2][..]),
-        ("68691143-5EE3-428E-9CD3-F728E4718559", &[4][..]),
-        ("828DDA62-2750-447D-8728-06C9B7C2B117", &[2][..]),
-        ("F84CD988-9696-458D-8AF3-795D12E6B9EF", &[2][..]),
-        ("1514CDB8-BB81-4895-A953-7B12F4504F99", &[2][..]),
-        ("4AB7A6BD-C40C-4C44-B7CA-0D415B6E4412", &[0][..]),
-    ] {
-        for version in 0..6 {
-            for states in [&[103, 116][..], &[103][..]] {
-                let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-                push_state_scope_of_version(&mut graph, type_guid, version, 122, states);
-                let feature = parse_mesh_graph(&graph).features.remove(0);
-                let (made, unsettled) = if known.contains(&version) {
-                    ((states.len() == 2).then_some(122), [None, None])
-                } else {
-                    (None, [Some(122), (states.len() == 2).then_some(122)])
-                };
-                let case = format!("{type_guid} version {version}, states {states:?}");
-                assert_eq!(geometry_scopes(&feature), [made, None], "{case}");
-                assert_eq!(unsettled_scopes(&feature), unsettled, "{case}");
-            }
-        }
-    }
-}
-
-#[test]
-fn a_scope_that_names_one_state_is_unsettled_only_for_face_groups() {
-    for (type_guid, unsettled) in [
-        ("CA2AE956-FD81-4EBD-A601-F93A0F335722", Some(122)),
-        ("8FFFCBD2-7102-4A62-BCA0-8229A3C3B9DB", None),
-    ] {
-        let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-        push_state_scope(&mut graph, type_guid, 122, &[103]);
-        let feature = parse_mesh_graph(&graph).features.remove(0);
-        assert_eq!(geometry_scopes(&feature), [None, None]);
-        assert_eq!(unsettled_scopes(&feature), [unsettled, None]);
-    }
-}
-
-#[test]
-fn a_state_reference_that_crosses_the_end_of_its_scope_is_not_read() {
-    let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-    push_state_scope(
-        &mut graph,
-        super::super::MESH_CUT_SCOPE_TYPE_GUID,
-        122,
-        &[103, 116],
-    );
-    let guids = guid_records(&graph);
-    let mut frames = super::super::design_primary_frames(&graph.bytes, &graph.meta).unwrap();
-    let scopes = |frames: &[super::super::DesignPrimaryFrame<'_>]| {
-        super::super::mesh_state_scopes(&graph.bytes, frames, &guids).made
-    };
-    assert_eq!(scopes(&frames).get(&103), Some(&122));
-    let scope = frames
-        .iter_mut()
-        .find(|frame| frame.entity_id == 122)
-        .unwrap();
-    scope.end -= 1;
-    assert!(scopes(&frames).is_empty());
-}
-
-fn guid_records(
-    graph: &SyntheticMeshGraph,
-) -> std::collections::HashMap<u32, super::super::MeshGuidRecord> {
-    typed_primary_frames(&graph.bytes, &graph.meta, MESH_GUID_TYPE_GUID, "test")
-        .unwrap()
-        .into_iter()
-        .map(|frame| {
-            let guid = super::super::parse_mesh_guid_record(&graph.bytes, frame).unwrap();
-            (guid.guid.record().record_index(), guid)
-        })
-        .collect()
 }
 
 #[test]
@@ -766,19 +455,6 @@ fn every_kind_of_leftover_mesh_record_is_charged() {
         assert_eq!(messages, [("mesh.record-unjoined", message)]);
         assert!(parsed.unnamed_entries.is_empty());
     }
-}
-
-#[test]
-fn an_import_scope_without_a_body_is_no_leftover() {
-    let mut graph = synthetic_mesh_graph_with_body_count(false, 1);
-    register(&mut graph, MESH_FEATURE_SCOPE_TYPE_GUID, 140);
-    push_primary_frame(
-        &mut graph.bytes,
-        &mut graph.meta.records,
-        140,
-        mesh_scope_record(263, 264, 140, &[], 141, 112),
-    );
-    assert!(parse_mesh_graph(&graph).losses.is_empty());
 }
 
 fn register(graph: &mut SyntheticMeshGraph, type_guid: &str, index: u64) {

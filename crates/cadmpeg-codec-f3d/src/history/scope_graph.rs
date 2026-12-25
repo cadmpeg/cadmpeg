@@ -35,11 +35,8 @@ pub(crate) fn sole_component(
 }
 
 pub(crate) enum ScopeHistoryPredecessor<'a> {
-    /// The state chain reaches no projected parameter scope.
     None,
-    /// The chain reaches one projected parameter scope.
     Scope(&'a DesignParameterScope),
-    /// The state or history identity does not select one scope.
     Ambiguous,
 }
 

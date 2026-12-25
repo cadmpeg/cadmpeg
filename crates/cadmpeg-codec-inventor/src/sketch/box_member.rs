@@ -67,9 +67,9 @@ const BOX_LINE_FLAG: u32 = 0x8_0000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BoxMember {
-    /// A box frame and its sketch reference.
-    Frame { sketch: PmDcReference },
-    /// A box group and its seven references.
+    Frame {
+        sketch: PmDcReference,
+    },
     Group {
         references: [PmDcReference; GROUP_REFERENCES],
     },
@@ -77,13 +77,9 @@ pub(crate) enum BoxMember {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum BoxRole {
-    /// The frame sketch reference names the sketch that lists the frame.
     FrameSketch,
-    /// Group references 1 and 7 name one point of the sketch.
     GroupCorner,
-    /// Group reference 6 names an admitted box frame of the segment.
     GroupFrame,
-    /// Group references 2 to 5 name lines of the sketch with the box-line bit.
     GroupLines,
 }
 

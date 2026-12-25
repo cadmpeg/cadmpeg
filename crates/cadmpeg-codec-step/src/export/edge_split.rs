@@ -11,14 +11,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Edge, IncreasingParameterInterval, Sense};
 
 pub(super) enum Split {
-    /// As one `EDGE_CURVE`: its ends do not coincide.
     Whole,
-    /// As two `EDGE_CURVE`s meeting at this point of its curve: its ends
-    /// coincide within the linear tolerance, and one `EDGE_CURVE` between
-    /// them would read as closed.
     At(Point3),
-    /// As one `EDGE_CURVE` although its ends coincide: no point of its curve
-    /// strictly between them was found.
     Unsplittable,
 }
 

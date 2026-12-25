@@ -55,44 +55,37 @@ pub(super) enum Element {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Unresolved;
 
-/// A face that a linear extrusion made, by its mapped name.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Extruded {
-    /// An end face: a plane.
     End,
-    /// The face an edge sweeps: a plane, a cylinder, or another extruded
-    /// surface.
     Side,
 }
 
-/// One element of a `Distance` joint.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Side {
     pub(super) kind: String,
     pub(super) element: Result<Option<Element>, Unresolved>,
-    /// The face of an extrusion that a mapped name the joint stores of the
-    /// element names.
     pub(super) extruded: Option<Extruded>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Form {
-    /// `ASMTPlanarJoint`: the second frame's origin at the distance along the
-    /// first frame's z axis, the z axes parallel.
     Planar,
-    /// `ASMTPointInPlaneJoint`: the second origin at the offset along the
-    /// first frame's z axis.
-    PointInPlane { extra: f64 },
-    /// `ASMTLineInPlaneJoint`: the second z axis in the plane at the offset
-    /// along the first frame's z axis.
-    LineInPlane { extra: f64 },
-    /// `ASMTRevCylJoint`: the z axes parallel at the distance.
-    RevCyl { extra: f64 },
-    /// `ASMTCylSphJoint`: the second origin at the distance from the first z
-    /// axis.
-    CylSph { extra: f64 },
-    /// `ASMTSphSphJoint`: the origins at the distance.
-    SphSph { extra: f64 },
+    PointInPlane {
+        extra: f64,
+    },
+    LineInPlane {
+        extra: f64,
+    },
+    RevCyl {
+        extra: f64,
+    },
+    CylSph {
+        extra: f64,
+    },
+    SphSph {
+        extra: f64,
+    },
     /// Two vertices: `ASMTSphSphJoint`, or `ASMTSphericalJoint` below
     /// `Precision::Confusion()`.
     PointPoint,
@@ -398,13 +391,9 @@ fn convert<K: ConstructionKind>(
 }
 
 pub(super) struct Shapes<'a> {
-    /// The id and runtime type of each object, by name.
     objects: HashMap<&'a str, (&'a str, &'a str)>,
-    /// The name and runtime type of each object, by id.
     ids: HashMap<&'a str, (&'a str, &'a str)>,
-    /// The `LinkedObject` target of each object, by id.
     linked: HashMap<&'a str, &'a LinkTarget>,
-    /// The `Part::PropertyPartShape` `Shape` property of each object, by id.
     shape_properties: HashMap<&'a str, &'a str>,
     topology: HashMap<(&'a str, &'a str, usize), Option<&'a str>>,
     faces: HashMap<&'a str, &'a Face>,
@@ -702,11 +691,6 @@ fn mapped_names(property: &PropertyRecord) -> impl Iterator<Item = &str> {
         .map(String::as_str)
 }
 
-/// The face of an extrusion that sub-name `name` of face `element` names, by
-/// the last operation of its mapped name: the face maker (`FAC`) or the
-/// extrusion of its face (`:G0;XTR`) for an end face, and the extrusion of an
-/// edge (`:G;XTR`) for a side face. Only the tags of objects that hold the
-/// same face may follow.
 fn extruded(name: &str, element: &str) -> Option<Extruded> {
     let mapped = name
         .strip_suffix(element)?

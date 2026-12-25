@@ -73,14 +73,10 @@ fn a_target_plane_states_the_direction_against_an_opposed_normal() {
     let target = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
     assert_eq!(reversed(&stated), Some(false));
     assert!(!stated.noted(OPPOSED) && !stated.noted(target));
-    // Without a target, the code of the target direction alone names the
-    // assumption.
     let stated = opposed(document(form), None).stated();
     assert!(!stated.noted(OPPOSED) && stated.noted(target));
 }
 
-/// The target at z 8 does not say on which side of the profile plane the start
-/// lies.
 #[test]
 fn an_offset_start_before_a_target_is_charged() {
     for (start, offset, charged) in [
@@ -123,8 +119,6 @@ fn an_offset_start_keeps_its_place_when_the_caps_turn_the_direction() {
     );
 }
 
-/// An extrusion of 8 mm whose caps lie against its sketch, with the owner
-/// `extrude`, and the sketch scope 50 with the owner `sketch`.
 fn owned(extrude: Option<DesignScopeOwner>, sketch: Option<DesignScopeOwner>) -> Document {
     let mut document = opposed(
         length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0),
@@ -154,7 +148,6 @@ fn caps_turn_the_direction_only_in_the_known_component_of_the_sketch() {
     };
     assert!(turned(owned(Some(component("a")), Some(component("a")))));
     assert!(!turned(owned(Some(component("a")), Some(component("b")))));
-    // One component holds both scopes without an owner.
     for owner in [None, Some(component("a"))] {
         assert!(turned(owned(owner.clone(), None)));
         let mut several = owned(owner, None);

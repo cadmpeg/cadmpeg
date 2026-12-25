@@ -20,11 +20,8 @@ use crate::records::feature::scope::DesignScopePayload;
 
 pub(crate) struct AbsentLimit {
     extrude: Extrude,
-    /// Whether the two limits change places.
     swapped: bool,
-    /// The losses of the first reading that this one does not charge.
     dropped: Vec<LossNote>,
-    /// The losses that this reading alone charges.
     added: Vec<LossNote>,
 }
 
