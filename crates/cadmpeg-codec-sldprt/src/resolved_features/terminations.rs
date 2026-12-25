@@ -2,7 +2,7 @@
 
 use super::component_paths::{
     component_feature_precedes, component_path_features, component_path_terminal_feature,
-    is_dissected_profile_feature, is_profile_feature_object,
+    is_dissected_profile_feature, is_profile_feature_object, same_component_path_semantics,
 };
 use super::extrusion_start::WalkedStartTags;
 use super::feature_sources::FeatureIndex;
@@ -23,7 +23,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header};
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureInputComponentPathEntry, FeatureInputLane};
-use crate::sole::{sole, unanimous};
+use crate::sole::{sole, unanimous, unanimous_by};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use std::collections::{HashMap, HashSet};
@@ -1307,6 +1307,20 @@ pub(crate) struct CombineSelection {
     pub(crate) tools: String,
 }
 
+/// What one lane states for a combine.
+struct CombineVote {
+    selection: CombineSelection,
+    /// The body paths of the target and of the last tool.
+    paths: [Vec<FeatureInputComponentPathEntry>; 2],
+}
+
+impl CombineVote {
+    fn names_the_bodies_of(&self, other: &Self) -> bool {
+        let mut pairs = self.paths.iter().zip(&other.paths);
+        pairs.all(|(left, right)| same_component_path_semantics(left, right))
+    }
+}
+
 /// Add target and tool body paths carried by compact combine objects.
 pub(crate) fn enrich_history_combine_selections(
     histories: &mut [crate::records::FeatureHistory],
@@ -1335,14 +1349,14 @@ pub(crate) fn enrich_history_combine_selections(
 }
 
 /// The operands of each combine, by its history record, where every lane
-/// that holds its object agrees, and the number of combines whose object
+/// that holds its object names the same two bodies, and the number of combines whose object
 /// holds an ambiguous body path.
 pub(crate) fn combine_selections(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> (HashMap<String, CombineSelection>, usize) {
     let mut ambiguous_features = HashSet::new();
-    let mut selections = HashMap::<String, Vec<Option<CombineSelection>>>::new();
+    let mut selections = HashMap::<String, Vec<Option<CombineVote>>>::new();
     for lane in lanes {
         let objects = FeatureObjects::new(histories, lane);
         for feature in histories.iter().flat_map(|history| &history.features) {
@@ -1363,11 +1377,12 @@ pub(crate) fn combine_selections(
             ) {
                 for marker in scan_start..scan_end {
                     match compact_body_component_path_state_at(&lane.native_payload, marker) {
-                        Some(CompactBodyPath::Complete(_)) => {
+                        Some(CompactBodyPath::Complete(path)) => {
                             if first.is_none() {
-                                first = Some(marker);
+                                first = Some((marker, path));
+                            } else {
+                                last = Some((marker, path));
                             }
-                            last = Some(marker);
                         }
                         Some(CompactBodyPath::Ambiguous) => {
                             ambiguous = true;
@@ -1378,11 +1393,14 @@ pub(crate) fn combine_selections(
                 }
             }
             let selection = match (first, last) {
-                (Some(target), Some(tools)) if target != tools && !ambiguous => {
+                (Some((target, target_path)), Some((tools, tools_path))) if !ambiguous => {
                     let lane_key = lane.key();
-                    Some(CombineSelection {
-                        target: format!("sldprt:feature-input:body-path:{lane_key}:{target}"),
-                        tools: format!("sldprt:feature-input:body-path:{lane_key}:{tools}"),
+                    Some(CombineVote {
+                        selection: CombineSelection {
+                            target: format!("sldprt:feature-input:body-path:{lane_key}:{target}"),
+                            tools: format!("sldprt:feature-input:body-path:{lane_key}:{tools}"),
+                        },
+                        paths: [target_path, tools_path],
                     })
                 }
                 _ => None,
@@ -1395,7 +1413,14 @@ pub(crate) fn combine_selections(
     }
     let selections = selections
         .into_iter()
-        .filter_map(|(feature, votes)| Some((feature, unanimous(votes).flatten()?)))
+        .filter_map(|(feature, votes)| {
+            let agree =
+                |left: &Option<CombineVote>, right: &Option<CombineVote>| match (left, right) {
+                    (Some(left), Some(right)) => left.names_the_bodies_of(right),
+                    (left, right) => left.is_none() && right.is_none(),
+                };
+            Some((feature, unanimous_by(votes, agree).flatten()?.selection))
+        })
         .collect();
     (selections, ambiguous_features.len())
 }
