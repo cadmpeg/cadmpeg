@@ -138,15 +138,37 @@ fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
     })
 }
 
+/// The lists of a fillet of edges in most files: the edges, the faces, two others and the one that
+/// closes them.
+const FILLET_LISTS: usize = 5;
+
 fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     let lists = reader.context.read.fillet_lists(reader.record)?;
-    let [edges, faces, others @ .., _] = &lists[..] else {
+    // The last list with members closes the lists; empty ones can follow it.
+    let closing = lists.iter().rposition(|list| !list.is_empty());
+    let end = closing.filter(|_| lists.len() > FILLET_LISTS);
+    let end = end.map_or(lists.len(), |closing| (closing + 1).max(FILLET_LISTS));
+    let [edges, faces, others @ .., _] = &lists[..end] else {
         return None;
     };
-    if others.len() < 2 || others.iter().any(|list| !list.is_empty()) {
+    // Three lists and the last one can also be those of a face fillet, which name no edge.
+    let of_edges = edges.iter().flatten().any(WalkedEntity::is_edge);
+    let enough = others.len() + usize::from(of_edges) >= 2;
+    if !enough || others.iter().any(|list| !list.is_empty()) {
         return None;
     }
     listed_edges(reader, edges, faces)
+}
+
+/// The picks without repeats: a list can name one entity twice.
+fn distinct(picks: Vec<Picked>) -> Vec<Picked> {
+    let mut kept = Vec::new();
+    for pick in picks {
+        if !kept.contains(&pick) {
+            kept.push(pick);
+        }
+    }
+    kept
 }
 
 fn listed_edges<O: MemberOrder>(
@@ -162,8 +184,8 @@ fn listed_edges<O: MemberOrder>(
         Some(face) if face.names_face() => reader.entity(face),
         _ => None,
     });
-    let edges = edges.collect::<Option<Vec<_>>>()?;
-    let faces = faces.collect::<Option<Vec<_>>>()?;
+    let edges = distinct(edges.collect::<Option<Vec<_>>>()?);
+    let faces = distinct(faces.collect::<Option<Vec<_>>>()?);
     if faces.is_empty() {
         let edges = picks::named(edges.into_iter().map(Some))?;
         return Some(reader.selection(edges));

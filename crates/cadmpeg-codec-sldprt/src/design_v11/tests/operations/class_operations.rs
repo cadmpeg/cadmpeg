@@ -727,6 +727,25 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
     let identity = |class| Some(WalkedEntity::Identity(Box::new(hop(class))));
     let own = || identity("moStartEdgeIdRep_c");
     let bare_face = || identity("moExtensionSurfIdRep_c");
+    // A list can name an edge twice, and empty lists can follow the closing one.
+    let long = vec![
+        vec![edge(1), edge(1)],
+        vec![],
+        vec![],
+        vec![],
+        vec![None],
+        vec![],
+    ];
+    let FilletSet::Edges { edges, .. } = read(long) else {
+        panic!("a fillet of edges")
+    };
+    assert!(matches!(&edges.picks, Picks::Named(picks) if picks.as_slice().len() == 1));
+    // A fillet can write one list less.
+    let short = read(vec![vec![edge(1), edge(2)], vec![], vec![], vec![None]]);
+    let FilletSet::Edges { edges, .. } = short else {
+        panic!("a fillet of edges")
+    };
+    assert!(matches!(&edges.picks, Picks::Named(picks) if picks.as_slice().len() == 2));
     for (edges, faces, others, picked) in [
         (vec![edge(1)], vec![], vec![], Some((1, 0))),
         (vec![edge(1)], vec![face(5)], vec![], Some((1, 1))),
