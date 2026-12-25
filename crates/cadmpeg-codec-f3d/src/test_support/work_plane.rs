@@ -37,29 +37,6 @@ pub(crate) fn scope_named(
     scope
 }
 
-pub(crate) fn paired_record(
-    frame_length: usize,
-    class_tag: &[u8; 3],
-    paired_class_tag: &[u8; 3],
-    record_index: u32,
-) -> Vec<u8> {
-    let mut bytes = vec![0; frame_length];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(class_tag);
-    bytes[7..11].copy_from_slice(&record_index.to_le_bytes());
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(paired_class_tag);
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    bytes
-}
-
-pub(crate) fn write_matrix(bytes: &mut [u8], at: usize, transform: [[f64; 4]; 4]) {
-    for (ordinal, value) in transform.into_iter().flatten().enumerate() {
-        let at = at + ordinal * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-}
-
 pub(crate) fn placements(
 ) -> Vec<crate::records::placement_construction::DesignPlacementConstruction> {
     crate::test_support::placement_construction::frames()

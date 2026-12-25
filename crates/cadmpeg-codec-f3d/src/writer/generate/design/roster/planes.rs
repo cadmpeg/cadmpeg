@@ -211,9 +211,7 @@ struct Item<'a> {
     classes: &'a Classes,
     records: &'a PlaneRecords,
     planned: &'a PlannedPlane<'a>,
-    /// The item's ordinal in the `WorkPlane` family, from `1`.
     ordinal: u32,
-    /// Whether the item stands after the timeline marker.
     rolled_back: bool,
 }
 

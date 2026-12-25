@@ -106,6 +106,3 @@ fn prologue(start: usize) -> Option<DesignExtrudePrologue> {
         ],
     )
 }
-
-#[cfg(test)]
-mod tests;

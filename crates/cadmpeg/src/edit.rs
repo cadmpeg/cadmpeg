@@ -27,9 +27,7 @@ use crate::application::refusal::{ApplicationError, ConversionRefusal};
 use crate::design_projection::{self, DesignIndex};
 
 pub(crate) enum EditRequest<'a> {
-    /// `--set PARAM=VALUE`, in order.
     Parameters(&'a [String]),
-    /// `--config CONFIG`, with `--scope SCOPE`.
     Configuration {
         config: &'a str,
         scope: Option<&'a str>,

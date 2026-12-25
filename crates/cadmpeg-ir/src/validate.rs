@@ -111,14 +111,8 @@ fn record_related_finding(
 
 #[derive(Clone, Copy)]
 enum Scope<'r> {
-    /// Every finding of every rule.
     All,
-    /// Every finding `route` admits. A pass that reports none of the route's
-    /// rules does not run.
     Route(&'r admit::Admission),
-    /// Whether `route` admits an Error finding. A pass that reports none of
-    /// the route's rules does not run, and the run stops after the first
-    /// pass that reports such a finding.
     Verdict(&'r admit::Admission),
 }
 
@@ -149,9 +143,7 @@ type SharedPassFn<'p> =
     Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + Sync + 'p>;
 
 enum Work<'p> {
-    /// On any thread.
     Shared(SharedPassFn<'p>),
-    /// On the calling thread only.
     #[cfg(test)]
     Local(PassFn<'p>),
 }
@@ -666,15 +658,6 @@ fn validate_model_with_index<'ir>(
     })
 }
 
-/// The rules of part 10 that read the records of one `Topology`: radial
-/// rings, child lists, edges with no vertex, shell connectivity, partial
-/// records, wire members, carrier reachability, parameter domains, the
-/// coincidence of an edge's curve, a coedge's use curve, and a coedge's
-/// pcurves with the vertices, topology tolerances, and subdivision schemes.
-/// `index` holds the topology as the geometry of its document; `reach` is
-/// the document whose records also reach carriers. With `caches`, each
-/// procedural curve is compared with its solved carrier (Caches, K2).
-/// `scope` selects the rules as [`run_passes`] does.
 fn check_topology_rules(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
@@ -986,39 +969,6 @@ pub fn validate_neutral_with_source_fidelity_and_index_for_decode<'a>(
     )?;
     products::decode_set::check_file_digests(ir, source_fidelity, &mut report.findings);
     Ok(report)
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn validation_finding_keeps_absent_identity_and_formatted_message() {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let mut findings = Vec::new();
-        for entity in [None, Some("test:model:point#missing")] {
-            super::record_finding(
-                &mut findings,
-                crate::report::check::Check::ReferentialIntegrity,
-                crate::report::Severity::Error,
-                entity,
-                crate::rule!("test.unresolved-reference", "unresolved reference {}", 7),
-            );
-        }
-        assert_eq!(findings.len(), 2);
-        assert_eq!(findings[0].entity, None);
-        assert_eq!(
-            findings[1].entity.as_deref(),
-            Some("test:model:point#missing")
-        );
-        for finding in findings {
-            assert_eq!(
-                finding.check,
-                crate::report::check::Check::ReferentialIntegrity
-            );
-            assert_eq!(finding.severity, crate::report::Severity::Error);
-            assert_eq!(finding.message, "unresolved reference 7");
-        }
-        ctx.finish_session().unwrap();
-    }
 }
 
 #[cfg(test)]

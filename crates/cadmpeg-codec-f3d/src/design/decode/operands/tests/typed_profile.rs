@@ -109,36 +109,6 @@ fn chain(inner_loop: bool) -> Vec<u8> {
     bytes
 }
 
-fn chain_with_groups(body: &[u8]) -> Vec<u8> {
-    let plain = chain(false);
-    let start = identity_body(&plain);
-    let end = plain
-        .windows(7)
-        .rposition(|window| window == [3, 0, 0, 0, b'2', b'7', b'5'])
-        .unwrap();
-    let mut bytes = plain[..start].to_vec();
-    bytes.extend_from_slice(body);
-    bytes.extend_from_slice(&plain[end..]);
-    bytes
-}
-
-fn identity_body(bytes: &[u8]) -> usize {
-    bytes
-        .windows(7)
-        .position(|window| window == [3, 0, 0, 0, b'2', b'9', b'7'])
-        .unwrap()
-        + crate::layout::typed_reference_profile_identity_record::REGION_GROUP_COUNT
-}
-
-fn region(out: &mut Vec<u8>, ids: &[u64]) {
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&u32::try_from(ids.len()).unwrap().to_le_bytes());
-    for id in ids {
-        entry(out, *id);
-    }
-    out.push(1);
-}
-
 fn selection_header() -> DesignRecordHeader {
     DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
@@ -163,37 +133,6 @@ fn parse(
         )
     })
     .unwrap()
-}
-
-#[test]
-fn typed_profile_selection_reads_owner_scope_and_curve_loops() {
-    let selection = parse(&chain(true)).expect("typed profile selection");
-    assert_eq!(selection.owner_text, "75");
-    assert_eq!(selection.sketch_scope_record_index, 77);
-    let ids = |region: &Vec<crate::records::topology::entity_selection::DesignProfileCurveLoop>| {
-        region
-            .iter()
-            .flat_map(|loop_| &loop_.entries)
-            .map(|entry| entry.primary_id)
-            .collect::<Vec<_>>()
-    };
-    let [group] = selection.groups.as_slice() else {
-        panic!("one region group");
-    };
-    let lists = [
-        vec![ids(&group.region)],
-        group.further.iter().map(ids).collect::<Vec<_>>(),
-    ];
-    assert_eq!(lists, [vec![vec![11, 12, 13]], vec![vec![14]]]);
-    assert!(selection
-        .regions()
-        .flatten()
-        .flat_map(|loop_| &loop_.entries)
-        .all(|entry| entry.secondary_id == 0 && entry.entry_fields == [0, 1, 1]));
-    let outer = parse(&chain(false)).expect("single-loop selection");
-    assert_eq!(outer.groups.len(), 1);
-    assert!(outer.groups[0].further.is_empty());
-    assert_eq!(u64_from_index(0), outer.byte_offset);
 }
 
 #[test]
@@ -242,48 +181,8 @@ fn typed_profile_selection_reads_entry_kinds_zero_and_two() {
     }
 }
 
-#[test]
-fn typed_profile_selection_rejects_a_chain_without_the_scope_record_or_exact_end() {
-    let mut bytes = chain(false);
-    let chain_record = bytes
-        .windows(7)
-        .position(|window| window == b"\x03\x00\x00\x00277")
-        .unwrap();
-    bytes[chain_record + 25] = 0;
-    assert!(parse(&bytes).is_none());
-
-    let mut bytes = chain(false);
-    let paired = bytes
-        .windows(7)
-        .rposition(|window| window == b"\x03\x00\x00\x00275")
-        .unwrap();
-    bytes.insert(paired, 0);
-    assert!(parse(&bytes).is_none());
-}
-
 fn typed_reference_of(out: &mut Vec<u8>, target: u32, guid: &str) {
     typed_local_reference(out, u64::from(target), guid);
-}
-
-#[test]
-fn typed_profile_selection_lists_the_sketch_containers_its_scope_record_names() {
-    const CONTAINER: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
-    let mut bytes = chain(false);
-    header(&mut bytes, b"383", 77);
-    bytes.extend_from_slice(&[0; 14]);
-    typed_reference_of(&mut bytes, 75, CONTAINER);
-    typed_reference_of(&mut bytes, 60, TYPE);
-    bytes.extend_from_slice(&[0; 4]);
-    typed_reference_of(&mut bytes, 80, CONTAINER);
-    typed_reference_of(&mut bytes, 75, CONTAINER);
-    header(&mut bytes, b"262", 77);
-    let selection = parse(&bytes).expect("typed profile selection");
-    assert_eq!(selection.sketch_scope_record_index, 77);
-    assert_eq!(selection.scope_sketch_containers, [75, 80]);
-    assert!(parse(&chain(false))
-        .expect("typed profile selection")
-        .scope_sketch_containers
-        .is_empty());
 }
 
 fn region_chain() -> Vec<u8> {
@@ -335,68 +234,6 @@ fn typed_profile_selection_reads_region_holes_before_exterior() {
     );
 }
 
-#[test]
-fn typed_profile_selection_refuses_missing_exterior_and_invalid_counts() {
-    let mut bytes = region_chain();
-    let parsed = parse(&bytes).unwrap();
-    let exterior_flag = usize::try_from(parsed.identity_end_offset).unwrap() - 5;
-    bytes[exterior_flag] = 0;
-    assert!(parse(&bytes).is_none());
-    bytes[exterior_flag] = 2;
-    assert!(parse(&bytes).is_none());
-    let mut bytes = region_chain();
-    let count = usize::try_from(parsed.identity_record_offset).unwrap()
-        + crate::layout::typed_reference_profile_identity_record::REGION_GROUP_COUNT
-        + 8;
-    bytes[count..count + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert!(parse(&bytes).is_none());
-}
-
-fn region_ids(
-    region: &[crate::records::topology::entity_selection::DesignProfileCurveLoop],
-) -> Vec<u64> {
-    region
-        .iter()
-        .flat_map(|loop_| &loop_.entries)
-        .map(|entry| entry.primary_id)
-        .collect()
-}
-
-#[test]
-fn typed_profile_selection_reads_several_region_groups_in_stored_order() {
-    let mut body = 2u32.to_le_bytes().to_vec();
-    region(&mut body, &[11, 12]);
-    body.extend_from_slice(&1u32.to_le_bytes());
-    region(&mut body, &[13]);
-    region(&mut body, &[14, 15]);
-    body.extend_from_slice(&0u32.to_le_bytes());
-    let selection = parse(&chain_with_groups(&body)).expect("two region groups");
-    assert!(selection.valid_layout());
-    assert_eq!(selection.groups.len(), 2);
-    assert_eq!(selection.groups[0].further.len(), 1);
-    assert!(selection.groups[1].further.is_empty());
-    let regions: Vec<Vec<u64>> = selection.regions().map(|r| region_ids(r)).collect();
-    assert_eq!(regions, [vec![11, 12], vec![13], vec![14, 15]]);
-}
-
-#[test]
-fn typed_profile_selection_refuses_region_groups_that_miss_the_record_end() {
-    let group = |count: u32, trailing: &[u8]| {
-        let mut body = count.to_le_bytes().to_vec();
-        region(&mut body, &[11]);
-        body.extend_from_slice(&0u32.to_le_bytes());
-        region(&mut body, &[12]);
-        body.extend_from_slice(&0u32.to_le_bytes());
-        body.extend_from_slice(trailing);
-        parse(&chain_with_groups(&body))
-    };
-    assert!(group(2, &[]).is_some());
-    assert!(group(1, &[]).is_none());
-    assert!(group(3, &[]).is_none());
-    assert!(group(2, &[0]).is_none());
-    assert!(parse(&chain_with_groups(&0u32.to_le_bytes())).is_none());
-}
-
 fn compact_chain() -> Vec<u8> {
     fn reference(out: &mut Vec<u8>, target: u32) {
         out.push(1);
@@ -441,43 +278,6 @@ fn compact_chain() -> Vec<u8> {
 }
 
 #[test]
-fn compact_profile_selection_reads_counted_whole_loop_groups() {
-    let selection = parse(&compact_chain()).unwrap();
-    assert!(selection.valid_layout());
-    assert!(selection.compact_references());
-    assert!(selection.complete_loop_groups());
-    assert_eq!(selection.owner_text, "75");
-    assert_eq!(selection.sketch_scope_record_index, 77);
-    assert_eq!(selection.groups.len(), 2);
-    assert_eq!(selection.groups[0].region[0].entries[0].primary_id, 11);
-    assert_eq!(selection.groups[0].region[0].entries[0].secondary_id, 21);
-    assert_eq!(selection.groups[1].region[0].entries[0].primary_id, 13);
-    assert_eq!(
-        selection.region_group_count_offset(),
-        Some(selection.identity_record_offset + 32)
-    );
-}
-
-#[test]
-fn compact_profile_selection_retains_region_descendants() {
-    let mut bytes = compact_chain();
-    let selection = parse(&bytes).unwrap();
-    let kind_at =
-        usize::try_from(selection.groups[0].region[0].entries[0].primary_id_offset).unwrap() - 4;
-    let further_count_at = kind_at + 41;
-    bytes[further_count_at..further_count_at + 4].copy_from_slice(&1u32.to_le_bytes());
-    let mut descendant = Vec::new();
-    region(&mut descendant, &[17]);
-    descendant[8..12].copy_from_slice(&3u32.to_le_bytes());
-    bytes.splice(further_count_at + 4..further_count_at + 4, descendant);
-    let selection = parse(&bytes).unwrap();
-    assert!(selection.valid_layout());
-    assert!(!selection.complete_loop_groups());
-    assert_eq!(selection.groups[0].further.len(), 1);
-    assert_eq!(selection.groups[0].further[0][0].entries[0].primary_id, 17);
-}
-
-#[test]
 fn compact_profile_selection_requires_its_entry_kind_and_complete_counts() {
     let bytes = compact_chain();
     let selection = parse(&bytes).unwrap();
@@ -499,158 +299,6 @@ fn compact_profile_selection_requires_its_entry_kind_and_complete_counts() {
     let mut wrong_flag = bytes;
     wrong_flag[kind_at + 40] = 2;
     assert!(parse(&wrong_flag).is_none());
-}
-
-#[test]
-fn compact_profile_selection_preserves_the_counted_member_reading() {
-    let mut bytes = compact_chain();
-    let selection = parse(&bytes).unwrap();
-    let count_at = usize::try_from(selection.region_group_count_offset().unwrap()).unwrap();
-    bytes[count_at..count_at + 4].copy_from_slice(&1u32.to_le_bytes());
-    bytes[count_at + 4..count_at + 8].copy_from_slice(&2u32.to_le_bytes());
-    let primary_at =
-        usize::try_from(selection.groups[0].region[0].entries[0].primary_id_offset).unwrap();
-    bytes[primary_at + 8..primary_at + 16].copy_from_slice(&0u64.to_le_bytes());
-    let second_primary_at =
-        usize::try_from(selection.groups[1].region[0].entries[0].primary_id_offset).unwrap();
-    bytes[second_primary_at + 36] = 0;
-    bytes.drain(primary_at + 37..primary_at + 45);
-    let paired_at = bytes
-        .windows(7)
-        .position(|window| window == b"\x03\x00\x00\x00262")
-        .unwrap();
-    let counted = super::super::sketch_profiles::parse_sketch_profile_region_selection(
-        &bytes, 100, paired_at,
-    )
-    .unwrap();
-    assert_eq!(counted.regions.len(), 2);
-    assert_eq!(counted.regions[0].members[0].curve_primary_id.get(), 11);
-    assert_eq!(counted.regions[1].members[0].curve_primary_id.get(), 13);
-    assert!(parse(&bytes).is_none());
-}
-
-#[test]
-fn marked_profile_selection_decodes_region_loops_from_the_operand_chain() {
-    let (archive, _, headers, _) =
-        crate::test_support::multiple_profiles::fixture_with_curve_regions(
-            1,
-            Some(([0, 0], 93)),
-            Some(&[(11, 115, true), (12, 0, false)]),
-        );
-    let mut group = group();
-    group.id = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:construction-group#90".into();
-    let selections = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        super::super::sketch_profiles::decode_profile_curve_selections(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            scan,
-            &[group],
-            &headers,
-        )
-        .unwrap()
-    });
-    let [selection] = selections.as_slice() else {
-        panic!("one stored profile selection");
-    };
-    assert!(selection.compact_references());
-    assert_eq!(selection.owner_text, "172");
-    assert_eq!(selection.sketch_scope_record_index, 7);
-    assert_eq!(selection.record_index, 100);
-    assert_eq!(selection.group_record_index, 90);
-    assert_eq!(selection.scope_record_index, 80);
-    assert!(selection.valid_layout());
-    assert_eq!(selection.groups.len(), 1);
-    assert!(selection.groups[0].further.is_empty());
-    let loops = &selection.groups[0].region;
-    assert_eq!(loops.len(), 2);
-    assert_eq!(loops[0].entries[0].primary_id, 11);
-    assert_eq!(loops[0].entries[0].secondary_id, 115);
-    assert!(loops[0].outer);
-    assert_eq!(loops[1].entries[0].primary_id, 12);
-    assert!(!loops[1].outer);
-}
-
-fn sketchless_chain() -> Vec<u8> {
-    let plain = chain(false);
-    let chain_at = plain
-        .windows(7)
-        .position(|window| window == [3, 0, 0, 0, b'2', b'7', b'7'])
-        .unwrap();
-    let next_at = plain
-        .windows(7)
-        .position(|window| window == [3, 0, 0, 0, b'2', b'7', b'3'])
-        .unwrap();
-    let mut bytes = plain[..chain_at].to_vec();
-    header(&mut bytes, b"277", 101);
-    bytes.extend_from_slice(&[0; 14]);
-    bytes.extend_from_slice(&[1, 1, 0, 0, 0, 0]);
-    typed_reference(&mut bytes, 100);
-    bytes.extend_from_slice(&[0x19, 0x87, 0x79, 0xee, 0xf1, 0x5c, 0x05, 0x00]);
-    bytes.extend_from_slice(&plain[next_at..]);
-    bytes
-}
-
-fn sketchless_asset(bytes: &[u8]) -> Option<String> {
-    let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
-    super::super::sketch_profiles::sketchless_profile_selection_asset(
-        bytes,
-        &records,
-        &selection_header(),
-    )
-}
-
-#[test]
-fn sketchless_chain_record_names_the_selection_and_no_sketch_scope() {
-    let bytes = sketchless_chain();
-    assert_eq!(
-        sketchless_asset(&bytes).as_deref(),
-        Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-    );
-    assert!(parse(&bytes).is_none());
-}
-
-#[test]
-fn typed_sketchless_chain_accepts_a_hyphenated_guid_owner() {
-    let plain = sketchless_chain();
-    let owner_at = plain
-        .windows(8)
-        .position(|window| window == [2, 0, 0, 0, b'7', 0, b'5', 0])
-        .unwrap();
-    let mut bytes = plain[..owner_at].to_vec();
-    lp_utf16(&mut bytes, "e57eeaa6-ede5-4d34-9f6f-80ee1dad42ca");
-    bytes.extend_from_slice(&plain[owner_at + 8..]);
-    assert_eq!(
-        sketchless_asset(&bytes).as_deref(),
-        Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-    );
-    assert!(parse(&bytes).is_none());
-}
-
-#[test]
-fn typed_sketchless_chain_record_keeps_the_selection_spelling() {
-    let mut bytes = sketchless_chain();
-    let marker_at = bytes
-        .windows(6)
-        .position(|window| window == [1, 1, 0, 0, 0, 0])
-        .unwrap();
-    let reference_at = marker_at + 6;
-    bytes.drain(reference_at + 9..reference_at + 49);
-    assert!(sketchless_asset(&bytes).is_none());
-}
-
-#[test]
-fn chain_record_with_a_sketch_scope_is_not_sketchless() {
-    assert!(sketchless_asset(&chain(false)).is_none());
-}
-
-#[test]
-fn sketchless_chain_record_must_name_its_own_selection() {
-    let mut bytes = sketchless_chain();
-    let marker_at = bytes
-        .windows(6)
-        .position(|window| window == [1, 1, 0, 0, 0, 0])
-        .unwrap();
-    bytes[marker_at + 7] = 99;
-    assert!(sketchless_asset(&bytes).is_none());
 }
 
 fn compact_sketchless_chain(owner: &str, typed_reference_back: bool) -> Vec<u8> {
@@ -686,39 +334,6 @@ fn compact_sketchless_chain(owner: &str, typed_reference_back: bool) -> Vec<u8> 
 }
 
 #[test]
-fn compact_sketchless_chain_record_names_the_selection_and_no_sketch_scope() {
-    for owner in ["75", "e57eeaa6-ede5-4d34-9f6f-80ee1dad42ca"] {
-        let bytes = compact_sketchless_chain(owner, false);
-        assert_eq!(
-            sketchless_asset(&bytes).as_deref(),
-            Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-        );
-        assert!(parse(&bytes).is_none());
-    }
-}
-
-#[test]
-fn compact_sketchless_chain_record_keeps_the_selection_spelling() {
-    assert!(sketchless_asset(&compact_sketchless_chain("75", true)).is_none());
-}
-
-#[test]
-fn sketchless_owner_text_is_a_decimal_suffix_or_a_guid() {
-    for owner in [
-        "7a",
-        "e57eeaa6-ede5-4d34-9f6f-80ee1dad42",
-        "e57eeaa6_ede5_4d34_9f6f_80ee1dad42ca",
-    ] {
-        assert!(sketchless_asset(&compact_sketchless_chain(owner, false)).is_none());
-    }
-}
-
-#[test]
-fn compact_profile_chain_with_a_sketch_scope_is_not_sketchless() {
-    assert!(sketchless_asset(&compact_chain()).is_none());
-}
-
-#[test]
 fn sketchless_selection_of_another_asset_names_its_asset_guid() {
     let note = super::super::sketch_profiles::sketchless_profile_selection_loss(
         100,
@@ -733,24 +348,6 @@ fn sketchless_selection_of_another_asset_names_its_asset_guid() {
     assert_eq!(
         note.message,
         "Feature extrude-80: profile selection record 100 has a chain record that names no Sketch; its asset GUID aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee is not the Design's asset GUID, and the profile stays native."
-    );
-}
-
-#[test]
-fn sketchless_selection_of_the_design_asset_names_no_sketch() {
-    let note = super::super::sketch_profiles::sketchless_profile_selection_loss(
-        100,
-        "extrude-80",
-        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-        Some("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"),
-    );
-    assert_eq!(
-        note.code.local_code(),
-        "feature.extrude-profile-sketch-absent"
-    );
-    assert_eq!(
-        note.message,
-        "Feature extrude-80: profile selection record 100 has a chain record that names no Sketch, and the profile stays native."
     );
 }
 

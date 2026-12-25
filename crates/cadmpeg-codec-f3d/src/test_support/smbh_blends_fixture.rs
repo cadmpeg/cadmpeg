@@ -75,30 +75,6 @@ pub(crate) fn synthetic_rational_cyl_spl_sur_smbh() -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn synthetic_ref_cyl_spl_sur_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_cyl_spl_sur_smbh();
-    let records = solved_records(&bytes);
-    let asmheader = &records[0];
-    let surface = &records[9];
-    let marker = b"\x0f\x0d\x0bcyl_spl_sur";
-    let relative = bytes[surface.offset..surface.offset + surface.len]
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .unwrap();
-    let target_start = surface.offset + relative;
-    let target_end = surface.offset + surface.len - 1;
-    let target = bytes[target_start..target_end].to_vec();
-
-    let mut reference = Vec::new();
-    reference.extend_from_slice(b"\x0f\x0d\x03ref\x04");
-    reference.extend_from_slice(&0i64.to_le_bytes());
-    reference.push(0x10);
-    bytes.splice(target_start..target_end, reference);
-    let asmheader_end = asmheader.offset + asmheader.len - 1;
-    bytes.splice(asmheader_end..asmheader_end, target);
-    bytes
-}
-
 pub(crate) fn synthetic_revision_ref_directrix_cyl_spl_sur_smbh() -> Vec<u8> {
     let mut bytes = synthetic_versioned_cyl_spl_sur_smbh();
     let records = solved_records(&bytes);
@@ -268,8 +244,6 @@ fn append_generated_variable_blend_interp_value(bytes: &mut Vec<u8>) {
 enum FirstRadiusLaw {
     TwoEnds,
     Interp,
-    /// `edge_offset` with no leading sub-discriminator: two law-domain
-    /// parameters and one offset length.
     EdgeOffset,
 }
 

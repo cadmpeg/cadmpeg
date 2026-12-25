@@ -71,7 +71,6 @@ pub(crate) type Node<'n, const N: usize> =
 struct Evaluated<const N: usize> {
     value: [f64; N],
     record: Record,
-    /// The unshifted sample the piece keeps from the node.
     sample: Option<Sample>,
     trace: DecodeTrace,
 }
@@ -152,7 +151,6 @@ struct Job<'j, 'ir, const N: usize> {
     chart: &'j Chart<'j>,
     piece: &'j Piece<'j>,
     node: &'j Node<'j, N>,
-    /// The values the item slice keeps.
     memo: &'j RwLock<Memo>,
 }
 
@@ -192,9 +190,7 @@ impl<const N: usize> Job<'_, '_, N> {
 
 struct Board<const N: usize> {
     state: Mutex<Batch<N>>,
-    /// Signals a new batch, or the end of the integral.
     posted: Condvar,
-    /// Signals the last node of a batch evaluated.
     finished: Condvar,
 }
 
@@ -218,16 +214,12 @@ impl<const N: usize> Default for Board<N> {
 }
 
 struct Batch<const N: usize> {
-    /// The batch's number; 0 before the first.
     number: usize,
     origin: Option<Arc<Origin>>,
     nodes: Vec<f64>,
     evaluated: Vec<Option<Evaluated<N>>>,
-    /// The next node to claim.
     next: usize,
-    /// Nodes claimed and not yet evaluated.
     running: usize,
-    /// Worker threads that may still join the batch.
     seats: usize,
     closed: bool,
 }
@@ -294,12 +286,9 @@ struct Reader<'r, 's, 'env, 'ctx, 'ir, 'm, const N: usize> {
     job: &'env Job<'env, 'm, N>,
     board: &'env Board<N>,
     scope: &'s Scope<'s, 'env>,
-    /// Worker threads started.
     threads: usize,
     evaluated: &'r RefCell<FastMap<u64, Evaluated<N>>>,
-    /// The nodes evaluated ahead or left to the subdivision.
     tried: HashSet<u64, FastBuildHasher>,
-    /// Whether the underlying chart uses the earlier ahead wakeup threshold.
     expensive_chart: bool,
 }
 

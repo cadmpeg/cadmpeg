@@ -22,9 +22,6 @@ pub(crate) fn singlebenddata(r: &mut Reader<'_>) -> Res<V> {
 const LINE_RUN_REACH: usize = 128;
 const LINE_VALUES: usize = 7;
 
-/// The tail of a bend element's line reference (`moLineRef_w`) after its entry: bytes up to the
-/// -12345 run, then the record `bend_line_reference_tail`. `None` when that layout does not stand
-/// at the reader.
 pub(crate) fn line_tail(r: &mut Reader<'_>) -> Res<Option<V>> {
     let Some(run) = r.find(&super::M12345, r.p, r.p + LINE_RUN_REACH) else {
         return Ok(None);

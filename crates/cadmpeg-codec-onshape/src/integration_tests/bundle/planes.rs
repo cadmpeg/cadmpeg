@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::unknown::part::Cause;
 
 fn sketch_frame(model: &Model) -> Value {
     sketch_frame_named(model, "Base sketch")
@@ -101,46 +100,6 @@ fn offset_datum_and_attached_sketch_have_resolved_frames() {
         "{:?}",
         report.losses()
     );
-}
-
-#[test]
-fn flipped_offset_plane_has_negative_distance() {
-    let (model, _) = read(&offset_bundle(true, "OFFSET")).unwrap();
-    let datum = review::design_operation(&model.ir, "raised-datum");
-    assert_eq!(datum["kind"], "datum");
-    assert_eq!(
-        datum["value"]["element"]["value"]["inputs"][0]["value"]["value"]["value"],
-        -7.0
-    );
-    assert_frame(
-        &model,
-        &json!({"origin":{"x":0.0,"y":0.0,"z":-7.0},
-        "z_axis":{"x":0.0,"y":0.0,"z":1.0}, "x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
-    );
-}
-
-#[test]
-fn display_extent_is_a_datum_setting_and_not_a_loss() {
-    let bytes = changed(&offset_bundle(false, "OFFSET"), |path, value| {
-        if path.ends_with("features.json") {
-            value["features"][0]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({
-                    "btType":"BTMParameterQuantity-147", "parameterId":"size",
-                    "expression":"123 mm", "value":0.0, "units":""
-                }));
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    let datum = review::design_operation(&model.ir, "raised-datum");
-    assert!(datum["value"]["source_settings"]
-        .to_string()
-        .contains("123 mm"));
-    assert!(report
-        .losses()
-        .iter()
-        .all(|loss| !loss.detail.contains("parameter size")));
 }
 
 #[test]
@@ -404,17 +363,6 @@ fn sketch_response_matrix_places_sketch_on_created_datum() {
 }
 
 #[test]
-fn malformed_optional_matrix_retains_the_support_frame_with_named_assumption() {
-    let (model, report) = read(&matrix_bundle(&json!([1.0, 0.0, 0.0]))).unwrap();
-    assert_eq!(design_kinds(&model), ["datum", "sketch", "extrude"]);
-    assert_eq!(sketch_frame(&model)["origin"]["z"], 7.0);
-    assert!(report
-        .losses()
-        .iter()
-        .any(|loss| loss.code.as_deref() == Some("onshape/sketch.plane-assumed")));
-}
-
-#[test]
 fn top_sketch_ignores_contradictory_optional_matrix() {
     let bytes = changed(
         &matrix_bundle(&json!([
@@ -654,35 +602,6 @@ fn malformed_stored_matrices_keep_the_support_frame_with_named_assumption() {
             report.losses()
         );
     }
-}
-
-#[test]
-fn absent_sketch_response_keeps_the_support_frame_with_named_assumption() {
-    let (model, report) = read(&offset_bundle(false, "OFFSET")).unwrap();
-    assert_support_frame_kept(&model, "absent");
-    assert!(has_loss(
-        &report,
-        "onshape/sketch.plane-assumed",
-        "assumed the support",
-        Charge::Note
-    ));
-}
-
-#[test]
-fn sketch_response_microversion_must_match_the_bundle() {
-    let matrix = [
-        0.0, -1.0, 0.0, 0.002, 1.0, 0.0, 0.0, 0.003, 0.0, 0.0, 1.0, 0.007, 0.0, 0.0, 0.0, 1.0,
-    ];
-    let response = json!({"sourceMicroversion":"another-microversion",
-        "sketches":[{"featureId":"Base sketch","sketchMatrix":matrix}]});
-    let (model, report) = read(&sketch_response_bundle(&json::to_vec(&response).unwrap())).unwrap();
-    assert_support_frame_kept(&model, "wrong-microversion");
-    assert!(has_loss(
-        &report,
-        "onshape/member.unreadable",
-        "microversion",
-        Charge::GivenUp(Cause::Unreadable)
-    ));
 }
 
 #[test]

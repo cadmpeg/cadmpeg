@@ -27,16 +27,13 @@ pub(super) struct ReferenceProvenance {
 
 #[derive(Debug, Clone)]
 pub(super) enum Kind {
-    /// A variable of the Part Studio.
     Variable {
         display_unit: Option<String>,
         description: Option<String>,
         active: bool,
         reference: Option<ReferenceProvenance>,
     },
-    /// The quantity of a feature with this `FeatureScript` role.
     Quantity(&'static str),
-    /// A dimension of a sketch.
     SketchDimension,
 }
 

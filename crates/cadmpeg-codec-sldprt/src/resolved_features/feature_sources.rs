@@ -40,7 +40,6 @@ impl<'a> From<&'a Feature> for SourcedFeature<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum Lookup<'a> {
     Unique(SourcedFeature<'a>),
-    /// Several features; holds the first.
     Ambiguous(SourcedFeature<'a>),
 }
 

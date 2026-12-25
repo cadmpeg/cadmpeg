@@ -10,8 +10,6 @@ use cadmpeg_ir::unknown::part::Cause;
 
 const ARC: &[u8] = b"100,0,0,0,1,0,0,1;";
 
-/// The first column is `1e-7` too long, which is more than fifteen declared
-/// digits explain.
 const LONG_AXIS: &[u8] = b"124,1.0000001D0,0D0,0D0,0D0,0D0,1D0,0D0,0D0,0D0,0D0,1D0,0D0;";
 
 /// A millimetre Global Section with the given fields 19 and 20.

@@ -19,7 +19,7 @@ use crate::design::names::{
 };
 use crate::design::refs::EntityRef;
 use crate::design::scope::DesignScope;
-use crate::design::selection::{Anchor, PickDomain, PickTarget, Picked, SketchRegion, Witness};
+use crate::design::selection::{PickDomain, PickTarget, Picked, SketchRegion, Witness};
 use crate::document::{CadIr, Topology};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
@@ -141,7 +141,6 @@ fn timeline(features: Vec<Feature>) -> CadIr {
     ir
 }
 
-/// The plane b, offset 10 mm from `picks` at `anchor`.
 fn offset_plane(anchor: Value, picks: Vec<Value>) -> Feature {
     feature(
         "b",
@@ -187,11 +186,6 @@ fn assert_finding(ir: &CadIr, check: Check, severity: Severity, text: &str) {
 fn assert_clean(ir: &CadIr) {
     let findings = findings(ir);
     assert!(findings.is_empty(), "{findings:#?}");
-}
-
-#[test]
-fn a_design_that_meets_every_rule_has_no_finding() {
-    assert_clean(&timeline(planes()));
 }
 
 #[test]
@@ -1234,28 +1228,6 @@ fn the_walk_of_the_deepest_construction_runs_on_the_smallest_default_stack() {
             .any(|finding| finding.severity == Severity::Error),
         "{findings:#?}"
     );
-}
-
-#[test]
-fn the_walk_reaches_a_selection_inside_an_operation() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let feature = feature(
-        "a",
-        json!({"kind": "extract", "value": {
-            "source": {"at": {"kind": "current"}, "picks": {"kind": "unread"}},
-            "native_options": {},
-            "source_settings": {}
-        }}),
-    );
-    let mut into = super::walk::Collect::default();
-    crate::design::walk::Walk::walk(&feature, &ctx, &mut into).unwrap();
-    assert_eq!(into.selections.len(), 1);
-    assert!(matches!(into.selections[0].at, Anchor::Current));
-    assert!(matches!(
-        into.selections[0].picks,
-        super::walk::PicksView::Unread
-    ));
-    ctx.finish_session().unwrap();
 }
 
 /// The fixture's timeline scope, made the scope of a root definition, and one

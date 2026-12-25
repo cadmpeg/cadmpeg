@@ -209,19 +209,6 @@ fn settle_lost_members(
     }
 }
 
-/// Which representation of an assembly placement is the PARENT's and which the CHILD's.
-///
-/// Taken from STEP's own structure, not from argument order:
-/// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(rel, pds)` says *`rel` places the component named by
-/// `pds`*; `pds` wraps the `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, whose relating and related product
-/// definitions are the parent and the child; and `SHAPE_DEFINITION_REPRESENTATION` maps each
-/// definition to its representation.
-///
-/// Argument order is not the discriminator: writers disagree about it. Some name the assembly's
-/// representation first and others the component's.
-///
-/// The map holds every relationship a `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names: `Some` with
-/// the parent and child representations when the chain resolves, `None` when it does not.
 fn assembly_placement_orientation(exchange: &Exchange) -> BTreeMap<u64, Option<(u64, u64)>> {
     let mut definition_representation = BTreeMap::<u64, u64>::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
@@ -1852,7 +1839,6 @@ fn build_geometric_set(
     }
 }
 
-/// Samples per segment of a boundary whose winding is measured.
 const BOUNDARY_WINDING_SAMPLES: usize = 8;
 
 #[derive(Clone, Copy)]
@@ -1889,12 +1875,8 @@ struct BoundarySegment {
 }
 
 enum CurveBoundedFace {
-    /// A surface with no boundary of its own: its face has no loop.
     Bare,
-    /// Every boundary of a `CURVE_BOUNDED_SURFACE`, as the face's loops.
     Stated(cadmpeg_ir::topology::FaceLoops),
-    /// The `CURVE_BOUNDED_SURFACE` boundary that does not resolve to a closed
-    /// loop.
     Unresolved { boundary: u64 },
 }
 
@@ -2571,8 +2553,6 @@ struct Built {
     draft: ModelDraft,
     body_id: BodyId,
     shell_sources: BTreeSet<u64>,
-    /// Pcurve relations that the finite witness admitted while this body was
-    /// staged. They are located source facts; the document report formats them.
     pcurve_admissions: Vec<PcurveAdmission>,
 }
 
@@ -2841,7 +2821,6 @@ struct BuildRoot<'a> {
     shell_steps: &'a [u64],
     bid: BodyId,
     rid: &'a RegionId,
-    /// The name the root's body takes.
     name: Option<&'a str>,
 }
 
@@ -4342,18 +4321,9 @@ fn associated_pcurves(
     associated
 }
 
-/// Select the only pcurve candidate with endpoint and locus witnesses. The
-/// connectivity of the loop reduces the two pcurves of a seam to one candidate
-/// for each use; any other competing set stays detached. A sole candidate uses
-/// its declared trim or a bounded search when no usable finite trim is
-/// declared. The interval found is stated where neither the trim nor the domain
-/// of the pcurve runs from vertex to vertex. The model-space samples are an
-/// admission witness, not a global equality proof.
 struct SelectedPcurve {
     id: PcurveId,
-    /// The interval that the edge runs over, in the direction of its curve.
     curve_interval: Option<[f64; 2]>,
-    /// The carriers prove what the finite witness only admits.
     is_proved: bool,
 }
 
@@ -4385,9 +4355,6 @@ const PCURVE_ENDPOINT_GRID_DIVISIONS: usize = 64;
 struct PcurveEndpointFit {
     start_parameter: f64,
     end_parameter: f64,
-    /// Maximum model-space residual at the two returned parameters. This is
-    /// the admission witness. It does not claim that the search found a
-    /// global nearest point on the mapped pcurve.
     max_residual: f64,
 }
 
@@ -4899,27 +4866,6 @@ fn mapped_pcurve_point(
     surface_selection_point(ctx, index, surface_id, uv.u, uv.v)
 }
 
-#[cfg(test)]
-fn pcurve_declared_endpoint_fit(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    index: &ModelIndex<'_>,
-    surface_id: &SurfaceId,
-    geometry: &PcurveGeometry,
-    range: [f64; 2],
-    start: Point3,
-    end: Point3,
-) -> Result<Option<f64>, ResourceLimit> {
-    let [first, last] = range;
-    let Some(first) = mapped_pcurve_point(ctx, index, surface_id, geometry, first)? else {
-        return Ok(None);
-    };
-    let Some(last) = mapped_pcurve_point(ctx, index, surface_id, geometry, last)? else {
-        return Ok(None);
-    };
-    let misses = EndMisses::of_known_images([first, last], [start, end]);
-    Ok(Some(misses.along.min(misses.against)))
-}
-
 fn pcurve_declared_endpoint_fit_directed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -5239,7 +5185,6 @@ fn periodic_seed_coordinate([lower, upper]: [f64; 2], fraction: f64) -> Option<f
     }
 }
 
-/// Whether the parameter of `geometry` is an angle.
 pub(super) fn pcurve_has_angular_parameterization(geometry: &PcurveGeometry) -> bool {
     match geometry {
         PcurveGeometry::Circle(_)

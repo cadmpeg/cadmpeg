@@ -25,9 +25,7 @@ use super::build::units::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Profile {
-    /// A section with at least one closed profile.
     Sketch(SketchId),
-    /// The record of a section the decoder holds without a closed profile.
     Native(String),
     Unread,
 }
@@ -40,24 +38,18 @@ pub(super) enum FillBoundary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Operand<I> {
-    /// Entities of the current geometry.
     Current {
         entities: Vec<I>,
         native: String,
     },
-    /// Geometry ids of entities in the results of the features that generate
-    /// them.
     Generated {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
     },
-    /// Geometry ids in source order, of which the file names the entity of some
-    /// and no producer's result names every one.
     Partial {
         ids: Vec<u32>,
         native: NonBlankString,
     },
-    /// The source's record of a selection whose entities are in no one state.
     Native(String),
     Unread,
 }
@@ -107,7 +99,6 @@ impl Effect {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ExtrudeExtent {
     OneSided(NonZeroLength),
-    /// The total depth of two equal sides.
     Symmetric(NonZeroLength),
     TwoSided {
         first: NonZeroLength,
@@ -120,9 +111,7 @@ pub(super) type SweepTravel = (Option<ExtrudeExtent>, [f64; 3]);
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Travel {
     Vector(NonzeroVector3),
-    /// A travel whose vector has no finite direction.
     Indefinite,
-    /// The decoder reads no travel.
     Unread,
 }
 
@@ -172,12 +161,10 @@ pub(super) enum HoleForm {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum HolePlacement {
-    /// A position and the sense of drilling.
     Directed {
         position: FinitePoint3,
         direction: NonzeroVector3,
     },
-    /// The axis of the bore, whose sense is not established.
     Axis {
         origin: FinitePoint3,
         axis: NonzeroVector3,
@@ -302,12 +289,10 @@ pub(super) enum HelixAxis {
     Placed {
         origin: FinitePoint3,
         direction: NonzeroVector3,
-        /// The direction from which the start angle is measured.
         reference: NonzeroVector3,
         radius: PositiveLength,
         pitch: NonZeroLength,
     },
-    /// A helix in a frame the decoder does not read.
     Native {
         radius: PositiveLength,
         rise: Length,
@@ -327,27 +312,22 @@ pub(super) enum Operation {
     Sketch(Option<SketchId>),
     DatumPlane(Option<PlaneFrame>),
     CoordinateSystem(Option<CoordinateFrame>),
-    /// A feature that geometry names and no row lists.
     StoredGeometry,
     Extrude(Extrude),
     Revolve(Revolve),
     Hole(Hole),
     Round(Round),
     Chamfer(Chamfer),
-    /// A draft about the plane of one face.
     Draft {
         neutral: Faces,
     },
     Thicken(Thicken),
     Shell {
         removed: Faces,
-        /// Whether `removed` is the face that the shell's entity table
-        /// references, not the affected-geometry roster (DE-45).
         removed_from_reference: bool,
         thickness: Option<PositiveLength>,
         side: Option<cadmpeg_ir::design::options::WallSide>,
     },
-    /// A surface merge of quilts.
     Merge {
         faces: Faces,
     },
@@ -360,17 +340,13 @@ pub(super) enum Operation {
         angle: Option<Angle>,
     },
     BoundaryBlend,
-    /// The curves where two sets of surfaces meet.
     Intersect,
     Mirror,
     TreeNode(TreeNode),
     Helix(Helix),
-    /// A curve relation that states no curve of a known kind.
     CurveEquation {
-        /// The frame the relation's coordinates are in.
         frame: Option<CoordinateFrame>,
     },
-    /// An operation whose meaning is not established.
     Native {
         kind: String,
     },

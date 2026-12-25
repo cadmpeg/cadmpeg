@@ -172,7 +172,6 @@ fn star(
         .collect()
 }
 
-/// Numbers in `[0, 1)`, the same in each run.
 fn random_numbers() -> impl FnMut() -> f64 {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     move || {
@@ -229,14 +228,12 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
     assert!(clipped > 5_000, "{clipped}");
 }
 
-/// The triangles of `ring`, whose limit is its own length.
 fn cut(ring: &[Point3]) -> Vec<[usize; 3]> {
     let mut triangles = Vec::new();
     assert!(polygon(ring, ring.len(), &mut triangles));
     triangles
 }
 
-/// Twice the area vector of each triangle of `ring`.
 fn turns(ring: &[Point3], triangles: &[[usize; 3]]) -> Vec<Vector3> {
     triangles
         .iter()
@@ -249,7 +246,6 @@ fn a_polygon_that_fans_from_its_first_vertex_keeps_the_fan() {
     let notch = [[2.0, 1.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0], [4.0, 0.0]];
     let ring = notch.map(|[x, y]| Point3::new(x, 7.0, y));
     assert_eq!(cut(&ring), [[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
-    // A vertex on a side gives a triangle with no area.
     let split = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 2.0]];
     let ring = split.map(|[x, y]| Point3::new(x, y, 0.0));
     assert_eq!(cut(&ring), [[0, 1, 2], [0, 2, 3]]);
@@ -276,8 +272,6 @@ fn a_concave_polygon_is_cut_inside_its_sides_in_each_plane_and_direction() {
             let whole = turns.iter().fold(Vector3::new(0.0, 0.0, 0.0), |sum, turn| {
                 Vector3::new(sum.x + turn.x, sum.y + turn.y, sum.z + turn.z)
             });
-            // Triangles that all turn one way and add up to the area of the
-            // ring, 10 in its own plane coordinates, lie inside it.
             assert!(turns.iter().all(|turn| dot(*turn, whole) > 0.0));
             let largest = [whole.x, whole.y, whole.z]
                 .into_iter()
@@ -287,8 +281,6 @@ fn a_concave_polygon_is_cut_inside_its_sides_in_each_plane_and_direction() {
     }
 }
 
-/// `ring` is cut into `n - 2` triangles that have each side of it once and
-/// whose areas, each taken positive, add up to the area of the ring.
 #[track_caller]
 fn assert_covers(ring: &[Uv]) {
     let raised: Vec<Point3> = ring
@@ -338,7 +330,6 @@ fn the_triangles_of_a_polygon_add_up_to_its_area() {
     let mut random = random_numbers();
     for case in 0..600_u32 {
         let mut points = Vec::new();
-        // The grid keeps the products exact and the ring simple.
         let step = 1.0 / 1024.0;
         star(
             &mut random,

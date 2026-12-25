@@ -285,9 +285,6 @@ pub enum ExpressionDialect {
 }
 
 impl ExpressionDialect {
-    /// The expression language of the sources the codec `codec` reads: the
-    /// language of their process records where `process`, and of their
-    /// design otherwise. `None` where `codec` is blank.
     pub(crate) fn of_codec(codec: &str, process: bool) -> Option<Self> {
         Some(match (codec, process) {
             ("catia", _) => Self::Catia,

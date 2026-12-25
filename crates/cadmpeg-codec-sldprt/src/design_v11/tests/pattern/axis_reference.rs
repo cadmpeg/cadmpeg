@@ -34,8 +34,6 @@ fn a_circular_axis_picks_the_datum_that_its_reference_names() {
     }
 }
 
-/// An axis reference on a line of a sketch picks that line. A line that the
-/// sketch does not have leaves the native reference.
 #[test]
 fn a_circular_axis_picks_the_sketch_line_that_its_reference_holds() {
     let ir = part_with_history(

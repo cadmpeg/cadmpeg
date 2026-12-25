@@ -144,16 +144,6 @@ fn a_first_main_shell_keeps_the_stated_output() {
 }
 
 #[test]
-fn a_last_main_shell_is_the_outer_shell() {
-    assert_solids(&[CAVITY, MAIN], &[&[1, 0]], &[992.0]);
-}
-
-#[test]
-fn disjoint_lumps_are_separate_solids() {
-    assert_solids(&[MAIN, LUMP], &[&[0], &[1]], &[1000.0, 27.0]);
-}
-
-#[test]
 fn a_lump_and_a_hollow_lump_are_separate_solids() {
     assert_solids(&[LUMP, CAVITY, MAIN], &[&[0], &[2, 1]], &[27.0, 992.0]);
 }

@@ -319,8 +319,6 @@ fn an_element_of_another_document_stays_native() {
     ));
 }
 
-/// Assemblies of two linked files, each with one Distance joint between the
-/// end face of a pad and a face of a revolution, and the distance it stores.
 const LINKED: [(&[u8], f64); 5] = [
     (
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A02a.FCStd"),
@@ -426,7 +424,6 @@ fn a_side_face_in_another_file_across_a_plane_is_a_cylinder() {
         let JointKind::Coincident { offset } = &decoded.joint.kind else {
             panic!("{:?}", decoded.joint.kind);
         };
-        // The distance is zero and the cylinder has radius 2.5.
         let offset = length(offset.as_ref()).expect("literal offset");
         assert!((offset - 2.5).abs() < 1e-9, "{offset}");
         assert_eq!(
@@ -436,8 +433,6 @@ fn a_side_face_in_another_file_across_a_plane_is_a_cylinder() {
                 ("axis", None, Some(instance("P16a"))),
             ]
         );
-        // The stated offset holds the radius, so the stored distance stays a
-        // source setting.
         assert!(decoded
             .joint
             .source_settings
@@ -457,7 +452,6 @@ fn a_side_face_in_another_file_across_a_plane_is_a_cylinder() {
 
 #[test]
 fn a_face_across_a_plane_with_no_operation_in_its_name_stays_native() {
-    // A sphere of the same radius fits as the cylinder does.
     let archive =
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A06b.FCStd");
     let decoded = decode_joint(archive.to_vec(), "Joint");

@@ -6,6 +6,7 @@ use crate::history::project::project_notes;
 use crate::history::tests::feature;
 use crate::records::{Configuration, FeatureHistory};
 use cadmpeg_ir::pmi::{PmiDefinition, PresentationForm};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -74,10 +75,9 @@ fn configuration_projection_preserves_writer_projection() {
     assert_eq!(
         projected,
         vec![ReadConfiguration {
-            id: cadmpeg_ir::design::ids::ConfigurationId::mint(
+            id: mint::<cadmpeg_ir::design::ids::ConfigurationId>(
                 "sldprt:model:configuration#name%20%23%25%20µ"
-            )
-            .unwrap(),
+            ),
             ordinal: 1,
             active: false,
             source_index: Some(5),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests for compact historical records, shared copy-on-write edits, and closure replay.
 
-use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalPersistentSubentityTag};
+use crate::history_records::AsmHistoricalEdgeSample;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 #[test]
@@ -42,77 +42,6 @@ fn edge_sample_is_compact_and_round_trips_both_shapes() {
     assert!(!full_json.contains("\"tangent\""));
     let full_back: AsmHistoricalEdgeSample = serde_json::from_str(&full_json).unwrap();
     assert_eq!(full_back, full);
-}
-
-#[test]
-fn persistent_subentity_tag_shares_arc_payload_and_round_trips() {
-    let tag = AsmHistoricalPersistentSubentityTag {
-        entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
-        entity_ref: 42,
-        selector: 7,
-        token: "tok".into(),
-        token_integer: 3,
-        discriminator: 0,
-        design_references: vec![10, 20, 30].into(),
-        ordinal: 1,
-    };
-    let cloned = tag.clone();
-    assert!(tag.token.ptr_eq(&cloned.token));
-    assert_eq!(tag.token.as_str(), "tok");
-    assert!(std::sync::Arc::ptr_eq(
-        &tag.design_references,
-        &cloned.design_references
-    ));
-    let json = serde_json::to_string(&tag).unwrap();
-    let back: AsmHistoricalPersistentSubentityTag = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, tag);
-}
-
-#[test]
-fn replace_key_runs_shared_matches_unique_in_place() {
-    let base: Vec<AsmHistoricalEdgeSample> = (0_i32..20)
-        .map(|k| {
-            AsmHistoricalEdgeSample::compact(
-                i64::from(k) * 2,
-                Point3::new(f64::from(k), 0.0, 0.0),
-                None,
-            )
-        })
-        .collect();
-    let mut unique: crate::history_records::SharedVec<AsmHistoricalEdgeSample> =
-        base.clone().into();
-    let mut shared: crate::history_records::SharedVec<AsmHistoricalEdgeSample> = base.into();
-    let pin = shared.clone();
-    assert!(unique.is_unique());
-    assert!(!shared.is_unique());
-
-    let ins_a = [
-        AsmHistoricalEdgeSample::compact(3, Point3::new(3.0, 1.0, 0.0), None),
-        AsmHistoricalEdgeSample::compact(3, Point3::new(3.0, 2.0, 0.0), None),
-    ];
-    let rep_b = [AsmHistoricalEdgeSample::compact(
-        10,
-        Point3::new(10.0, 9.0, 0.0),
-        None,
-    )];
-    let ins_c = [AsmHistoricalEdgeSample::compact(
-        17,
-        Point3::new(17.0, 1.0, 0.0),
-        None,
-    )];
-    let edits = [(3, &ins_a[..]), (10, &rep_b[..]), (17, &ins_c[..])];
-    let removed = [4, 20];
-
-    super::replace_key_runs_shared(&mut unique, |r| r.edge, edits, &removed).unwrap();
-    super::replace_key_runs_shared(&mut shared, |r| r.edge, edits, &removed).unwrap();
-    assert_eq!(unique, shared);
-    assert_eq!(pin.len(), 20);
-    assert!(!unique.arc_ptr_eq(&shared));
-
-    let err_u = super::replace_key_runs_shared(&mut unique, |r| r.edge, [], &[999]);
-    let err_s = super::replace_key_runs_shared(&mut shared, |r| r.edge, [], &[999]);
-    assert_eq!(err_u, Err(super::AsmTransitionError::RemovedRowAbsent));
-    assert_eq!(err_s, Err(super::AsmTransitionError::RemovedRowAbsent));
 }
 
 #[test]

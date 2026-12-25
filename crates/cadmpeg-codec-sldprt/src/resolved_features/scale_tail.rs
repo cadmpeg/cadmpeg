@@ -52,28 +52,19 @@ struct Tail {
 enum IntervalRead {
     One {
         scale: Scale,
-        /// The body list is read from references that repeat one class-tag pair.
         assumed: bool,
-        /// The object's uniform factor window identifies it as a scale.
         tag_assumed: bool,
     },
-    /// More than one tail had a body list. The factors stay unread.
     Several {
-        /// The number of tails that accepted a body list.
         accepted: usize,
     },
-    /// A tail was present and its body list stayed unread.
     Unread {
-        /// The object's uniform factor window identifies it as a scale.
         tag_assumed: bool,
     },
 }
 
 enum BodyList {
-    /// Bodies written in place, or an object pointer with an identifier list:
-    /// the bytes carry no identity that the reader keeps.
     Stated,
-    /// References that repeat one class-tag pair: the identities are read.
     References(Vec<u32>),
 }
 
@@ -81,20 +72,11 @@ struct NamedObject {
     name: String,
     /// The class tag, or the class declaration when the object opens its class.
     origin: usize,
-    /// The first byte after the object's name.
     body: usize,
-    /// The class tag before the name. Absent on the declaration that opens the class.
     tag: Option<u16>,
     declared_scale: bool,
 }
 
-/// The factors and the center of the `moScale_c` object named `name`, when
-/// that object is the last object of the stream `payload` and scales no body.
-///
-/// The object ends after its identifier list, so the tail from the factors
-/// has one length for each identifier count. The scale is that of the one
-/// count whose center word, u16 `0`, u16 `0`, and count fields all fit; its
-/// factors are finite and nonzero.
 pub(crate) fn final_scale(
     payload: &[u8],
     classes: &[FeatureInputClass],

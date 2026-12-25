@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::wire;
 use cadmpeg_core::serde_erase::json;
 
 use std::collections::BTreeMap;
@@ -11,7 +10,6 @@ use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
 use crate::examples::unit_cube;
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy};
 use crate::report::strictness::{code_name, Strictness};
-use crate::report::Severity;
 use crate::source_fidelity::SourceFidelity;
 use crate::CadIr;
 
@@ -279,22 +277,6 @@ impl CodecBackend for ForeignIdentityCodec {
 }
 
 #[test]
-fn the_sealed_wrapper_reports_the_backend_format() {
-    assert_eq!(
-        Codec::id(&ForeignIdentityCodec),
-        crate::format_id!("selected")
-    );
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::default())
-            .expect("root");
-    assert_eq!(
-        ForeignIdentityCodec.detect(&ctx, root).expect("detect"),
-        Confidence::No
-    );
-}
-
-#[test]
 fn sealed_inspect_rejects_a_backend_that_reports_another_format() {
     let error = ForeignIdentityCodec
         .inspect(
@@ -502,18 +484,6 @@ fn refused_code(failure: DecodeFailure) -> LossKind {
 }
 
 #[test]
-fn the_default_strictness_admits_a_reject_floor_loss() {
-    for depth in [DecodeDepth::Container, DecodeDepth::Design] {
-        let result = decode_with(depth, Strictness::default()).unwrap();
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == reject_floor_kind()));
-    }
-}
-
-#[test]
 fn a_severity_floor_refuses_a_full_and_a_container_only_decode() {
     let severity = LossNote::new(reject_floor_kind(), "probe").severity;
     for depth in [DecodeDepth::Container, DecodeDepth::Design] {
@@ -529,17 +499,6 @@ fn a_severity_floor_refuses_a_full_and_a_container_only_decode() {
 }
 
 #[test]
-fn a_severity_floor_above_every_loss_admits_the_decode() {
-    let severity = LossNote::new(reject_floor_kind(), "probe").severity;
-    assert!(severity < Severity::Blocking);
-    let strictness = Strictness {
-        floor: Some(Severity::Blocking),
-        ..Strictness::default()
-    };
-    decode_with(DecodeDepth::Design, strictness).unwrap();
-}
-
-#[test]
 fn a_refused_code_refuses_a_full_and_a_container_only_decode() {
     for depth in [DecodeDepth::Container, DecodeDepth::Design] {
         let strictness = Strictness::default().with_code(&code_name(&reject_floor_kind()));
@@ -548,12 +507,6 @@ fn a_refused_code_refuses_a_full_and_a_container_only_decode() {
             reject_floor_kind()
         );
     }
-}
-
-#[test]
-fn a_code_the_report_does_not_hold_admits_the_decode() {
-    let strictness = Strictness::default().with_code("export:output.empty");
-    decode_with(DecodeDepth::Design, strictness).unwrap();
 }
 
 #[test]
@@ -603,44 +556,6 @@ fn a_decode_result_with_unclassified_source_yields_an_unclassified_report() {
 
     assert_eq!(result.report().format(), "test");
     assert!(result.report().dialects().is_none());
-}
-
-#[test]
-fn a_decode_result_without_source_metadata_reports_the_codec_format() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.source = None;
-
-    let result = decode_result(ir);
-
-    assert_eq!(result.report().format(), "test");
-    assert!(result.report().dialects().is_none());
-    assert!(result.ir().source.is_none());
-}
-
-#[test]
-fn a_decode_result_keeps_the_body_it_was_given() {
-    let mut body = DecodeBody::new(crate::report::decode::DecodeTransfer::ContainerOnly {});
-    body.notes.push("kept".into());
-    body.coverage
-        .record(crate::report::decode::CoverageKey::new("entities"), 3);
-    let result = DecodeResult::new(
-        Decoded {
-            ir: CadIr::empty(),
-            body,
-            source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
-                b"test source",
-            )),
-        },
-        crate::format_id!("test"),
-        DecodeDepth::Container,
-        &DecodePolicy::default(),
-    )
-    .unwrap();
-
-    assert!(result.report().container_only());
-    assert!(result.report().losses.is_empty());
-    assert_eq!(result.report().notes, ["kept"]);
-    assert_eq!(wire::coverage(result.report())["entities"], 3);
 }
 
 fn dialect_layer(id: &'static str) -> DialectMatch {

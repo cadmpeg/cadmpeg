@@ -71,10 +71,7 @@ pub struct Faces {
     bounded: Vec<Face>,
     pinched_outside: bool,
     edges: Vec<Border>,
-    /// The edge of each piece of each curve. `None` where the piece bounds no
-    /// face.
     pieces: Vec<Vec<Option<usize>>>,
-    /// The joints of the start and the end of each curve.
     ends: Vec<[usize; 2]>,
 }
 
@@ -351,7 +348,6 @@ impl Sets {
 struct Edge {
     curve: usize,
     fragment: Option<Fragment>,
-    /// The parameters of the start and the end.
     range: [f64; 2],
     joints: [usize; 2],
     doubled: bool,
@@ -381,9 +377,7 @@ struct Graph<'a> {
 }
 
 struct Pieces {
-    /// The edge of each piece of each curve.
     edges: Vec<Vec<Option<usize>>>,
-    /// The joints of the start and the end of each curve.
     ends: Vec<[usize; 2]>,
 }
 
@@ -391,8 +385,6 @@ struct Pieces {
 /// end, so that the walk has its face on its left.
 struct Walk {
     halves: Vec<usize>,
-    /// The signed area: not positive for a walk around a connected part of
-    /// the graph from outside.
     doubled_area: f64,
     bounds: Bounds,
 }
@@ -546,7 +538,6 @@ impl<'a> Graph<'a> {
         let ends = found
             .iter()
             .flat_map(|(_, curve, piece)| [piece.from, piece.to].map(|at| curve.point_at(at)))
-            // A chain of short lines joins the pieces at its ends.
             .chain(arrangement.short.iter().flatten().copied())
             .collect::<Vec<_>>();
         let joints = joints(&ends, near.gap);
@@ -860,8 +851,6 @@ impl Arrangement {
         Some(loops)
     }
 
-    /// Whether every curve that may bound a face is read, with all of its
-    /// crossings.
     fn every_curve_is_read(&self) -> bool {
         self.unread.is_empty() && (0..self.curves.len()).all(|curve| !self.known_cuts(curve).lost)
     }

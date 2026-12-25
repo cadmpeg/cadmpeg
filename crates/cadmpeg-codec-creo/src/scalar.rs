@@ -99,22 +99,15 @@ fn repeat_scalar_slots(values: &mut [f64], slot: &mut usize, token: u8) -> Optio
 pub(crate) const COMPACT_PLANE_ORIGIN_REFUSAL: &str =
     "compact plane rotation requires exactly twelve finite slots and no trailing bytes";
 
-/// The nine matrix slots that lead a compact rotation image of `N` slots.
 struct CompactRotation<const N: usize> {
-    /// Stored slots; a repeat can fill slots after the matrix.
     slots: [f64; N],
     filled: usize,
     u: [f64; 3],
     v: [f64; 3],
     normal: [f64; 3],
-    /// Whether `normal` is `u` cross `v`, not its negative.
     right_handed: bool,
 }
 
-/// Reads the matrix of the compact rotation image at the start of `body`, whose
-/// axes are unit and orthogonal, and leaves `view` after it. A matrix without a
-/// repeated slot is no compact image. `zero_run_ends_at` tests the slot and the
-/// body offset where an `e7` run of zeros ends.
 fn compact_rotation<const N: usize>(
     body: &[u8],
     view: &mut View<'_>,
@@ -175,9 +168,6 @@ fn compact_rotation<const N: usize>(
     })
 }
 
-/// Expand the leading compact rotation image into the three direction rows,
-/// with the origin left zero for the caller's separate origin production.
-/// Returns the consumed prefix length.
 pub(crate) fn decode_compact_rotation_frame_prefix(
     body: &[u8],
 ) -> Option<(FiniteVector<12>, usize)> {
@@ -215,7 +205,6 @@ fn decode_compact_plane_rotation_impl(
         }));
     }
     let mut view = View::over_retained(body);
-    // A zero run completes the twelve slots, origin included.
     let CompactRotation {
         slots: mut values,
         filled: mut slot,
@@ -275,8 +264,6 @@ pub(crate) const fn be_f32(bytes: [u8; 4]) -> f32 {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ScalarCache {
     entries: Vec<f64>,
-    /// Unique leading payload byte for each paired-form tail. `None` marks a
-    /// tail shared by distinct cache images.
     paired_byte_1_by_tail: BTreeMap<[u8; 6], Option<u8>>,
 }
 
@@ -533,7 +520,6 @@ pub(crate) fn decode_tabulated_cylinder_first_coordinate(
     decode_in_surface_row_lane(data, offset, cache)
 }
 
-/// The first two IEEE bytes a positive DICT prefix selects.
 pub(crate) fn positive_dict_head(prefix: u8) -> Option<u16> {
     let p = u16::from(prefix);
     match prefix {
@@ -548,7 +534,6 @@ pub(crate) fn positive_dict_head(prefix: u8) -> Option<u16> {
     }
 }
 
-/// The first two IEEE bytes a signed DICT prefix selects.
 pub(crate) fn dict_head(prefix: u8) -> Option<u16> {
     if let Some(head) = positive_dict_head(prefix) {
         return Some(head);
@@ -629,13 +614,6 @@ pub(crate) fn decode_two_chart_second_coordinate(
     ieee7_dict(data, offset, head)
 }
 
-/// Decode a model-space coordinate in an `ActDatums` outline.
-///
-/// Named and positional datum outlines use the backed subset of the bounded
-/// positive/negative DICT lattice for the second coordinate of a
-/// tabulated-cylinder directrix. The unresolved `45` and `5c` forms are
-/// excluded here so the datum walker can retain their seven-byte slot
-/// boundaries without assigning numeric values.
 pub(crate) fn decode_datum_outline_coordinate(
     data: &[u8],
     offset: usize,
@@ -906,9 +884,7 @@ pub(crate) struct InlineLocalSystemFrame {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum InlineNonPlaneLocalSystemPrefix {
-    /// Compact image. The origin operand follows at the frame cursor.
     Compact(InlineLocalSystemFrame),
-    /// Explicit image. The frame is complete.
     Explicit(InlineLocalSystemFrame),
 }
 
@@ -1317,13 +1293,8 @@ fn decode_inline_local_system_coordinates(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlaneSupportFrameLayout {
     CompactRotation,
-    /// The decoder expanded a compact or specialized form into support triples.
     SupportTriples,
-    /// The generic form stores the parameter direction, zero rank, and plane
-    /// normal as three consecutive triples.
     DirectNormalTriples,
-    /// The generic form stores a 3x3 frame in row-major bytes, so its columns
-    /// are the frame directions.
     MatrixColumns,
     RotationColumns,
 }
@@ -1799,15 +1770,6 @@ fn decode_plane_support_lane_variants(
         &mut progress,
     )?;
     Ok((results.into_iter().flatten().collect(), progress.capped))
-}
-
-#[cfg(test)]
-fn decode_plane_support_local_system_slots(body: &[u8], cache: &ScalarCache) -> Option<[f64; 12]> {
-    crate::decode::with_service_context(|ctx| {
-        decode_plane_support_local_system(ctx, body, cache, &mut Vec::new())
-    })
-    .expect("decode the plane support local system")
-    .map(|(values, _)| values.get())
 }
 
 #[derive(Clone, Copy)]
@@ -2792,8 +2754,6 @@ fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     surface_row_tiny_literal(body, cursor)
 }
 
-/// The plane-lane constant-replacement image `00..02 <selector> <tail>`:
-/// select a base constant and replace its low one, two, or three IEEE bytes.
 fn plane_constant_replacement(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let head = *body.get(cursor)?;
     if head > 0x02 {
@@ -3127,11 +3087,6 @@ pub(crate) fn decode_positive_dict(data: &[u8], offset: usize) -> Option<(f64, u
     ieee7_with_prefix(data, offset, byte_0, byte_1)
 }
 
-/// Decode one scalar with a defined byte-to-IEEE mapping.
-///
-/// Returns the value and first unread offset. Returns `None` when the prefix
-/// requires interpretation by the enclosing record grammar or input is
-/// truncated.
 pub(crate) fn decode(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let head = *data.get(offset)?;
     match head {

@@ -52,10 +52,6 @@ const LOCAL_REFERENCE_LEN: usize = 11;
 const TABLE_ZERO_RUN: usize = 3;
 const TYPED_TABLE_ZERO_RUN: usize = 1;
 
-/// The Design entity suffix of each body whose hidden browser node a
-/// consuming scope selects, with the entity ids of the scopes that select it
-/// and of the timeline items that own these scopes, link them, or create their
-/// components.
 pub(super) fn consumed_body_entities(
     root: View<'_>,
     meta: &MetaStream,
@@ -163,38 +159,15 @@ fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -
 
 #[derive(Clone, Copy)]
 struct ConsumedNode {
-    /// Entity of the consuming scope.
     scope: u64,
-    /// Whether the consuming scope is an `Extrude`.
     extrude: bool,
-    /// Record of the browser node.
     record: u64,
-    /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
-    /// The timeline item at which a scope stands that no timeline lists, no
-    /// other scope owns, and a component of a PCB item holds: the item to
-    /// which the document links the scope, or else the PCB item.
     item: Option<u64>,
-    /// Whether the scope stands at a timeline item, its consumed-node run
-    /// omits the node, and it consumes the body because no other timeline item
-    /// is known to.
     assumed: bool,
 }
 
-/// The hidden browser nodes that consuming scopes name. An `Extrude`, a
-/// `SurfaceStitch`, or a scope of [`RUN_CONSUMER_TYPE_GUIDS`] names them in its
-/// consumed-node run. A join `Extrude` of type version `8` names its hidden
-/// participants too when another participant that it names stores hidden flag
-/// `0` or is `listed` in a Body container. A `Combine`, a `SurfaceStitch`, or a
-/// join whose runs read ends a named body that its consumed-node run omits only
-/// where no other scope that stands at a timeline item ends the body: a
-/// timeline lists the scope, or the item that links it or creates its
-/// component. A linked scope that repeats its item stands as an item of its own.
-/// Each `RemoveBody` scope consumes for the item that owns it too, and each
-/// other scope for the item that links it or creates its component. A
-/// `SurfaceStitch` that made no body ends only a body that no other timeline
-/// item ends.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -511,8 +484,6 @@ fn idle_stitches(
         .collect())
 }
 
-/// The scopes that the document links to an item of the `timeline` of their own
-/// type. Each repeats the operation of the item in another component.
 fn repeating_scopes(
     bytes: &[u8],
     meta: &MetaStream,
@@ -541,7 +512,6 @@ fn repeating_scopes(
     Ok(repeating)
 }
 
-/// The records that `record` names by a same-segment reference.
 fn named_records(
     bytes: &[u8],
     frames: &HashMap<u64, PrimaryRecordFrame>,
@@ -558,12 +528,6 @@ fn named_records(
         .unwrap_or_default()
 }
 
-/// The item that owns each `RemoveBody` scope that is not in the
-/// `timeline`: the one `Combine`, Boundary Fill, `SurfaceStitch`, paste, or
-/// body-to-component record that names the scope by a same-segment reference. A
-/// scope that several of these records name has no owner. A paste or
-/// body-to-component object stands in the timeline as the `Base Feature` scope
-/// that it owns, which is given too.
 fn removal_items(
     bytes: &[u8],
     meta: &MetaStream,
@@ -612,12 +576,6 @@ struct BodyRuns {
     consumed: Vec<u64>,
 }
 
-/// The body runs of an `Extrude`, `Combine`, or `SurfaceStitch` scope or a
-/// scope of [`RUN_CONSUMER_TYPE_GUIDS`]. Three counted runs end where the
-/// counted GUID of the scope starts: the created browser `nodes`, the consumed
-/// browser `nodes`, and the body-operand `groups`. The ordered-reference table
-/// of the scope follows the GUID. `None` unless exactly one counted GUID of the
-/// scope stands between three such runs and a table.
 fn body_runs(record: &[u8], nodes: &HashSet<u64>, groups: &HashSet<u64>) -> Option<BodyRuns> {
     let mut runs = record
         .windows(size_of::<u32>())

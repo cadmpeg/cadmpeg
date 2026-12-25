@@ -91,8 +91,6 @@ impl Conic {
     }
 }
 
-/// The angle at the parameter zero of a line that turns by `turn` for each
-/// radian, moved by whole turns so that the angle at `at` is in `(-π, π]`.
 fn principal_start(start: f64, turn: f64, at: f64) -> f64 {
     let turns = ((turn.mul_add(at, start) - PI) / TAU).ceil();
     start - turns * TAU

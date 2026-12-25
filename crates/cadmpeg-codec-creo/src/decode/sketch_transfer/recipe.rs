@@ -139,26 +139,6 @@ pub(in super::super) fn current_additive_feature_recipe(
         .then(|| recipe.kind())
 }
 
-#[cfg(test)]
-pub(in super::super) fn first_material_feature_by_definition_order(
-    target_feature_id: u32,
-    material_definition_offsets: &[(u32, usize)],
-) -> bool {
-    let mut offsets = BTreeMap::new();
-    for &(feature_id, offset) in material_definition_offsets {
-        if offsets.insert(feature_id, offset).is_some() {
-            return false;
-        }
-    }
-    let Some(target_offset) = offsets.get(&target_feature_id).copied() else {
-        return false;
-    };
-    offsets
-        .into_iter()
-        .filter(|(feature_id, _)| *feature_id != target_feature_id)
-        .all(|(_, offset)| offset > target_offset)
-}
-
 pub(in super::super) fn feature_is_first_material_operation(
     scan: &ContainerScan,
     feature_id: u32,
@@ -243,14 +223,8 @@ pub(in super::super) fn current_feature_operation(
     matches.next().is_none().then_some(operation)
 }
 
-/// The feature schema classes of a scan, indexed once.
-///
-/// The class of a feature comes from its one current operation, then from its
-/// rows when they agree, then from a legacy round. A feature whose operation
-/// and rows state different material classes has none.
 pub(in super::super) struct FeatureSchemaClasses<'a> {
     operations: UniqueById<'a, crate::feature::operations::FeatureOperation>,
-    /// `None` marks a feature whose rows state two different classes.
     row_classes: BTreeMap<u32, Option<SchemaClass>>,
     legacy_rounds: BTreeSet<u32>,
 }

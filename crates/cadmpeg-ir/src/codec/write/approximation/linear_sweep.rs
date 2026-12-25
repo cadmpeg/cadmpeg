@@ -17,18 +17,11 @@ use crate::math::Vector3;
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint3;
 
-/// The sine of the angle below which a directrix chord lies along the sweep.
 const EPS_PARALLEL: f64 = 1e-12;
 
-/// How far, as a fraction of the knot domain width, a stated directrix interval
-/// may stand past the domain and still lie in it.
 const EPS_KNOT_DOMAIN: f64 = 1.0e-9;
 
-/// A surface swept along `direction`: the point at `(u, v)` is the directrix
-/// point at the carrier parameter of `u`, moved by `v` times `direction`.
 pub(super) struct LinearSweep<'ir> {
-    /// The directrix where it is a stored open spline that no construction
-    /// replaces.
     spline: Option<&'ir NurbsCurve>,
     direction: Vector3,
     carrier: Carrier,
@@ -36,20 +29,15 @@ pub(super) struct LinearSweep<'ir> {
 
 #[derive(Clone, Copy)]
 enum Carrier {
-    /// The directrix parameter is `u`, or `-u` where `reversed`, and `u` has a
-    /// point only inside `domain` where one is stated.
     Identity {
         domain: Option<[f64; 2]>,
         reversed: bool,
     },
-    /// `u` in `surface` maps affinely onto `directrix`, end to end, and then
-    /// negates where `reversed`.
     Affine {
         surface: [f64; 2],
         directrix: [f64; 2],
         reversed: bool,
     },
-    /// The map is not one this module states; the carrier is sampled.
     Unstated,
 }
 
@@ -234,9 +222,6 @@ impl<'ir> LinearSweep<'ir> {
         (start <= u_range[0] && u_range[1] <= end).then_some(moved)
     }
 
-    /// The whole stored directrix spline as a spline in the surface parameter
-    /// `u`. `None` where the map is not stated, the stated interval leaves the
-    /// spline, or the directrix is a line along the sweep, which sweeps no area.
     pub(super) fn exact_directrix(&self) -> Option<NurbsCurve> {
         let directrix = self.spline?;
         let [lower, upper] = nurbs_curve_parameter_domain(directrix)?.endpoints();
@@ -281,7 +266,6 @@ impl<'ir> LinearSweep<'ir> {
         sweeps_area.then_some(moved)
     }
 
-    /// The stored directrix spline with its knots mapped into `u`.
     fn remapped(&self) -> Option<NurbsCurve> {
         let directrix = self.spline?;
         // Equal intervals state no map. Arithmetic on them can move a knot.

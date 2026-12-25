@@ -226,7 +226,6 @@ fn corner_vertex(ir: &CadIr, cube: usize) -> crate::topology::Vertex {
 
 struct Case {
     name: &'static str,
-    /// Whether the change is made to breach a topology rule.
     breaches: bool,
     change: fn(&mut CadIr),
 }

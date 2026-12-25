@@ -157,11 +157,8 @@ fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
 /// record (§2.1).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fate {
-    /// The record references no design record.
     Untouched,
-    /// The record is kept without its references into the design class.
     Kept,
-    /// The record is left out: its own target is a design record.
     LeftOut,
 }
 

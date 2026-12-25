@@ -70,11 +70,6 @@ impl<'a> Decoded<'a> {
         }
     }
 
-    /// Gives the dimensions of `histories` whose feature holds no scalar
-    /// under their name the lengths that the display dimensions of the
-    /// feature's object show. A feature that shows a dimension of another
-    /// class gives none: the number of the dimension can be the value of that
-    /// one.
     pub(in crate::design_v11) fn hold_displayed_dimensions(
         &mut self,
         histories: &'a [FeatureHistory],

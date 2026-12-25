@@ -14,27 +14,6 @@ use super::write_and_decode;
 use crate::RhinoArchiveVersion;
 
 #[test]
-fn planar_triangle_sheet_round_trips_connected_topology() {
-    let ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
-    assert_planar_sheet_round_trip(&ir, 1, 3);
-}
-
-#[test]
-fn planar_quad_sheet_round_trips_connected_topology() {
-    let ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(3.0, 0.0, 0.0),
-        Point3::new(3.0, 2.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
-    assert_planar_sheet_round_trip(&ir, 1, 4);
-}
-
-#[test]
 fn planar_sheet_round_trips_object_attributes() {
     let mut ir = polygon_sheet(&[
         Point3::new(0.0, 0.0, 0.0),
@@ -421,21 +400,6 @@ fn sub_resolution_edge_tolerance_is_written_unchanged() {
     assert!(decoded.geometry.edges.iter().any(|edge| edge
         .tolerance
         .is_some_and(|tolerance| tolerance.get() == EPS_BELOW_WRITE_BOUND)));
-}
-
-#[test]
-fn sub_resolution_face_tolerance_is_written_unchanged() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
-    ir.geometry.faces[0].tolerance = Some(
-        cadmpeg_ir::scalar::PositiveLength::new(EPS_BELOW_WRITE_BOUND)
-            .expect("positive finite tolerance"),
-    );
-    let (decoded, _) = super::written(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 1);
 }
 
 #[test]

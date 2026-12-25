@@ -290,9 +290,6 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
     assert_eq!(targeted, 10);
 }
 
-/// Assert the two opposed slot walls of the STEP twin's position targets:
-/// faces 805 and 801 at x = -192.5 and -107.5, or faces 852 and 848 at
-/// y = 25 and -25.
 fn assert_slot_walls(
     ir: &cadmpeg_ir::document::CadIr,
     targets: &[cadmpeg_ir::references::InstanceTarget<PmiTarget>],
@@ -386,7 +383,6 @@ fn face_plane(ir: &cadmpeg_ir::document::CadIr, face: &str) -> ([f64; 3], f64) {
     (axis, offset)
 }
 
-/// Compare a carrier with a STEP-twin plane up to orientation.
 fn assert_plane(axis: [f64; 3], offset: f64, expected_axis: [f64; 3], expected_offset: f64) {
     let dot: f64 = axis.iter().zip(expected_axis).map(|(a, e)| a * e).sum();
     assert!((dot.abs() - 1.0).abs() < MAGNITUDE_TOLERANCE, "{axis:?}");

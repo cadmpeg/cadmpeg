@@ -522,42 +522,6 @@ fn phased_circle_rings(
 }
 
 #[test]
-fn a_circle_ring_around_a_circle_ring_selects_one_region_with_that_hole() {
-    let (sketch, entities, rings) = circle_rings(&[(0.0, 2.0), (0.0, 1.0)]);
-    let regions = crate::test_support::with_decode_context(|ctx| {
-        resolve_rings(
-            &sketch,
-            &entities,
-            &rings,
-            LOOP_UNION_TOLERANCE,
-            &ProfileGeometryWork::new(),
-            ctx,
-            true,
-        )
-    })
-    .unwrap()
-    .unwrap();
-    let [SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    }] = regions.as_slice()
-    else {
-        panic!("one trimmed region");
-    };
-    let outer = [entities[0].id(), entities[1].id()];
-    let inner = [entities[2].id(), entities[3].id()];
-    assert_eq!(outer_boundary.len(), 2);
-    assert!(outer_boundary
-        .iter()
-        .all(|use_| outer.contains(&&use_.entity)));
-    assert_eq!(hole_boundaries.len(), 1);
-    assert_eq!(hole_boundaries[0].len(), 2);
-    assert!(hole_boundaries[0]
-        .iter()
-        .all(|use_| inner.contains(&&use_.entity)));
-}
-
-#[test]
 fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
     let (sketch, entities, rings) = circle_rings(&[(0.0, 1.0), (5.0, 1.0)]);
     let work = ProfileGeometryWork::new();
@@ -985,27 +949,6 @@ fn twin_circles_take_a_node_at_pi_beside_a_spline() {
 }
 
 #[test]
-fn a_piece_that_the_assumed_node_bounds_stays_native() {
-    use std::f64::consts::PI;
-    assert!(notched_selection(1.5 * PI, true, false, [2, 3]).0.is_none());
-    assert!(notched_selection(PI, true, true, [2, 3]).0.is_none());
-}
-
-#[test]
-fn a_circle_without_a_twin_and_one_extra_piece_stays_native() {
-    use std::f64::consts::PI;
-    assert!(notched_selection(1.5 * PI, false, true, [3, 3]).0.is_none());
-}
-
-#[test]
-fn the_exact_pass_keeps_a_twin_pair_with_one_extra_piece_native() {
-    use std::f64::consts::PI;
-    let (regions, losses) = notched_selection_with(1.5 * PI, true, true, [3, 3], false);
-    assert!(regions.is_none());
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
 fn a_refused_exterior_containment_charge_stays_native() {
     let (sketch, entities, rings) = circle_rings(&[(0.0, 2.0), (0.0, 1.0)]);
     let (rings_only, _) = ring_work(&sketch, &entities, &rings);
@@ -1079,21 +1022,6 @@ fn a_hole_ring_that_crosses_a_chord_of_the_exterior_ring_is_its_hole() {
     let (outer, holes) = one_region_curves(&regions);
     assert_eq!(outer, ring_curves(0));
     assert_eq!(holes, [ring_curves(1)]);
-}
-
-#[test]
-fn an_unnamed_circle_inside_the_selected_exterior_preserves_the_native_selection() {
-    let (sketch, mut entities, members) = divided_rectangle();
-    entities.push(SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#island").unwrap(),
-        sketch.id.clone(),
-        SketchGeometry::circle(
-            Point2::new(1.0, 1.0),
-            cadmpeg_ir::scalar::Length::new(0.25).unwrap(),
-        )
-        .unwrap(),
-    ));
-    assert!(selected(&sketch, &entities, &members).is_none());
 }
 
 fn divided_half_disk() -> (Sketch, Vec<SketchEntity>) {

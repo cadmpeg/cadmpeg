@@ -16,14 +16,10 @@ use super::{
     TextShapeUse, TextTShape, TextTShapeGeometry, TextTopologyVersion,
 };
 
-/// The values that the records of a topology version store.
 #[derive(Clone, Copy)]
 pub(super) struct RecordLayout {
-    /// The checked flag of a `TShape` states a value.
     checked_flag: bool,
-    /// A parameter curve of an edge has its two end points.
     uv_endpoints: bool,
-    /// A triangulation has a flag for its normals.
     normals: bool,
 }
 
@@ -50,7 +46,6 @@ impl From<BinaryTopologyVersion> for RecordLayout {
     }
 }
 
-/// The rows of each table that a topology record refers to.
 #[derive(Clone, Copy, Default)]
 pub(super) struct TableRows {
     pub(super) locations: usize,
@@ -63,7 +58,6 @@ pub(super) struct TableRows {
     pub(super) tshapes: usize,
 }
 
-/// `count` values that `read` reads.
 fn values<S: RecordSource, T>(
     source: &mut S,
     count: usize,
@@ -76,7 +70,6 @@ fn values<S: RecordSource, T>(
     Ok(values)
 }
 
-/// `count` values that `read` reads where they are `present`.
 fn optional_values<S: RecordSource, T>(
     source: &mut S,
     present: bool,
@@ -262,7 +255,6 @@ pub(super) fn read_tshape(
     })
 }
 
-/// The next shape use of a list, or `None` at the end of the list.
 pub(super) fn read_shape_use(
     source: &mut impl RecordSource,
     rows: &TableRows,
@@ -364,8 +356,6 @@ pub(super) fn read_edge_representation(
                 .transpose()?;
             let surface = source.index("edge surface", rows.surfaces)?;
             let location = source.optional_index("edge surface location", rows.locations)?;
-            // A range that falls has no use on a face, but the curve has: the
-            // transfer drops the range alone.
             let parameter_range = [
                 source.real("edge parameter curve")?,
                 source.real("edge parameter curve")?,

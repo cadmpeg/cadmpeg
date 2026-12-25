@@ -18,7 +18,6 @@ use crate::records::xref::RequiredXrefText;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LineageMembers {
     members: BTreeMap<(String, String), Vec<RequiredXrefText>>,
-    /// Every entry name of the archive.
     entries: BTreeSet<String>,
 }
 
