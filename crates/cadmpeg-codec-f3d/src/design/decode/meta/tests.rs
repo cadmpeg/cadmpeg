@@ -28,8 +28,8 @@ fn stream_type_indexes_refuse_limits_and_match_escaped_scope() {
     let type_guid = "11111111-2222-3333-4444-555555555555";
     let design_type =
         crate::design::test_support::design_type(type_guid, None, 7, "Fusion", vec![17]);
-    let design_type = crate::records::entity_header::SegmentType::try_new(
-        crate::ids::native_design_type_id(&meta_name, 0),
+    let design_type = cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
+        cadmpeg_f3d_native::ids::native_design_type_id(&meta_name, 0),
         design_type,
     )
     .unwrap();
@@ -50,26 +50,27 @@ fn stream_type_indexes_refuse_limits_and_match_escaped_scope() {
 fn stream_types_cache_shares_table_and_invalidates_on_change() {
     let meta_name = "DesignMeta/MetaStream.dat";
     let bulk_name = "DesignMeta/BulkStream.dat";
-    let make_types = |version: u32| -> Vec<crate::records::entity_header::SegmentType> {
-        (0_u64..20)
-            .map(|i| {
-                let guid = format!("11111111-2222-3333-4444-{i:012}");
-                let mut design_type = crate::design::test_support::design_type(
-                    &guid,
-                    None,
-                    version,
-                    "Fusion",
-                    vec![i],
-                );
-                design_type.byte_offset = i;
-                crate::records::entity_header::SegmentType::try_new(
-                    crate::ids::native_design_type_id(meta_name, i),
-                    design_type,
-                )
-                .unwrap()
-            })
-            .collect()
-    };
+    let make_types =
+        |version: u32| -> Vec<cadmpeg_f3d_native::records::entity_header::SegmentType> {
+            (0_u64..20)
+                .map(|i| {
+                    let guid = format!("11111111-2222-3333-4444-{i:012}");
+                    let mut design_type = crate::design::test_support::design_type(
+                        &guid,
+                        None,
+                        version,
+                        "Fusion",
+                        vec![i],
+                    );
+                    design_type.byte_offset = i;
+                    cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
+                        cadmpeg_f3d_native::ids::native_design_type_id(meta_name, i),
+                        design_type,
+                    )
+                    .unwrap()
+                })
+                .collect()
+        };
     let mut types = make_types(3);
     let first = super::stream_types_by_entity(&types, bulk_name);
     let second = super::stream_types_by_entity(&types, bulk_name);
@@ -240,7 +241,7 @@ fn feature_timeline_id_escapes_its_stream_scope() {
     )
     .unwrap()
     .0;
-    let expected_id = crate::ids::native_design_feature_timeline_id(stream, 0);
+    let expected_id = cadmpeg_f3d_native::ids::native_design_feature_timeline_id(stream, 0);
     assert_eq!(timeline.id(), &expected_id);
 }
 
@@ -870,9 +871,9 @@ fn origin_classification_does_not_overflow_at_the_identity_limit() {
 #[test]
 fn component_origins_pairs_strictly_interleaved_complete_runs() {
     use super::{component_origins, OriginEntity};
-    use crate::records::mesh::DesignRelaxedGuidText;
-    use crate::records::recipes::DesignComponentNamingSpace;
     use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+    use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 
     let meta = "f3d:Design/MetaStream.dat";
     let bulk = "f3d:Design/BulkStream.dat";

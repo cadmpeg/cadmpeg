@@ -9,10 +9,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_test_support::losses::charged_kind;
 
 use super::*;
-use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
-use crate::records::feature::input_state::DesignInputEntity;
-use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeLimitFace, DesignOccurrencePlace,
+};
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const FACE: &str = "f3d:brep/a.smbh/brep:entity#7";
 const OWN_FACE: &str = "f3d:brep/a.smbh/brep:entity#8";

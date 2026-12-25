@@ -6,15 +6,17 @@ use crate::design_v11::body::tests::{
     state, Document, Stated, STREAM,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::fixed_parameters::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::{
     DesignFixedChamferDistance, DesignFixedChamferParameters,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
-use crate::records::topology::fillet::DesignFilletRadiusLaw;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection,
+};
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusLaw;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::math::Point3;
@@ -1330,7 +1332,7 @@ fn a_full_round_reports_a_parameter_that_its_scope_owns() {
 #[test]
 fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chain_and_incomplete_members(
 ) {
-    use crate::records::topology::construction::{
+    use cadmpeg_f3d_native::records::topology::construction::{
         DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
     };
     use cadmpeg_ir::design::selection::{

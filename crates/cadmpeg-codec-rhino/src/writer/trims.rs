@@ -361,7 +361,7 @@ pub(super) fn refine_closest<E>(
     parameters: &[f64],
     distances: &[f64],
     enough: f64,
-    distance: impl FnMut(f64) -> Result<f64, E>,
+    mut distance: impl FnMut(f64) -> Result<f64, E>,
 ) -> Result<Option<Minimum>, E> {
     let Some((closest, least)) = distances
         .iter()
@@ -385,5 +385,42 @@ pub(super) fn refine_closest<E>(
         beside(closest.checked_sub(1)),
         beside(closest.checked_add(1)),
     ];
-    narrowed(bracket, start, CLOSEST_POINT_STEPS, enough, distance).map(Some)
+    let least = narrowed(bracket, start, CLOSEST_POINT_STEPS, enough, &mut distance)?;
+    // On a closed curve the first and the last sample are one point, and the
+    // closest point may lie beside the other of the two.
+    let last = distances.len() - 1;
+    let far_side = match closest {
+        0 if last > 1 && distances[last] < distances[1] => [last - 1, last],
+        _ if closest == last && last > 1 && distances[0] < distances[last - 1] => [0, 1],
+        _ => return Ok(Some(least)),
+    };
+    let bracket = far_side.map(|index| beside(Some(index)));
+    narrowed(bracket, least, CLOSEST_POINT_STEPS, enough, distance).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refine_closest;
+    use std::convert::Infallible;
+    use std::f64::consts::TAU;
+
+    #[test]
+    fn the_closest_point_beside_the_seam_of_a_closed_edge_is_found_from_either_end() {
+        let samples = (0..=16)
+            .map(|index| TAU * f64::from(index) / 16.0)
+            .collect::<Vec<_>>();
+        for (nearest, seam_values) in [(0.02, [0.02, 0.01]), (TAU - 0.02, [0.01, 0.02])] {
+            let distance = |at: f64| (0.5 * (at - nearest)).sin().abs();
+            let mut distances = samples.iter().map(|at| distance(*at)).collect::<Vec<_>>();
+            // Rounding decides which of the two equal samples is the least.
+            distances[0] = seam_values[0];
+            distances[16] = seam_values[1];
+            let found = refine_closest(&samples, &distances, 1.0e-9, |at| {
+                Ok::<_, Infallible>(distance(at))
+            })
+            .unwrap()
+            .expect("a closest point");
+            assert!(found.value <= 1.0e-9, "{nearest}: {found:?}");
+        }
+    }
 }

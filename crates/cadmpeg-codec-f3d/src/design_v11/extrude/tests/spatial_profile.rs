@@ -5,7 +5,7 @@ use super::*;
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{SpatialCurve, SpatialSketch};
 
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 
 fn over_spatial_sketch(reversed: bool) -> (Document, SpatialSketchEntityId) {
     let distance = if reversed { -8.0 } else { 8.0 };

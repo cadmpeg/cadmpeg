@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::bytes::lp_utf16_bytes;
+use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
 
 #[test]
 fn browser_body_appearance_joins_through_browser_node_guid() {
@@ -44,13 +44,17 @@ fn browser_body_appearance_joins_through_browser_node_guid() {
         [
             (
                 37_251,
-                crate::records::references::DesignVisualToken::try_from(records[0].1.to_string())
-                    .unwrap()
+                cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
+                    records[0].1.to_string()
+                )
+                .unwrap()
             ),
             (
                 37_441,
-                crate::records::references::DesignVisualToken::try_from(records[1].1.to_string())
-                    .unwrap()
+                cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
+                    records[1].1.to_string()
+                )
+                .unwrap()
             ),
         ]
     );

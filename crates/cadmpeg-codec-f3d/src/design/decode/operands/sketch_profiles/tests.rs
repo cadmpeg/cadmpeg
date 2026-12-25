@@ -4,8 +4,8 @@
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
-fn sketch_profile_operand() -> crate::records::topology::sketch_profile::DesignSketchProfileOperand
-{
+fn sketch_profile_operand(
+) -> cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand {
     json::from_value(json!({
         "scope_reference_ordinal": 0, "record_index": 7, "byte_offset": 0,
         "class_tag": "300", "paired_class_tag": "301", "paired_byte_offset": 160,
@@ -26,7 +26,7 @@ fn a_member_of_kind_zero_reports_the_assumed_kind() {
     let selection =
         |own: u32,
          atomic: u32|
-         -> crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection {
+         -> cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegionSelection {
             json::from_value(json!({
             "record_index": 8, "byte_offset": 90, "class_tag": "302", "region_count_offset": 100,
             "regions": [{"member_count_offset": 104, "members": [member(own)]}],

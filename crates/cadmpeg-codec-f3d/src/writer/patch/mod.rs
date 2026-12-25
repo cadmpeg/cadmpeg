@@ -89,7 +89,7 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
     let baseline_native = f3d_native(ctx, token, baseline.ir())?;
     let target_was_compacted = match (baseline_native.as_ref(), target.native.own(token)) {
         (Some(baseline), Some(namespace)) => {
-            crate::native::F3dNative::is_source_image_compacted(baseline, namespace)
+            cadmpeg_f3d_native::native::F3dNative::is_source_image_compacted(baseline, namespace)
         }
         _ => false,
     };
@@ -469,7 +469,7 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
     if target_was_compacted {
         if let Some(namespace) = stated.native.own_get_mut(token) {
             namespace.arenas_mut().retain(|name, records| {
-                !crate::native::F3dNative::is_source_backed_arena(name.as_str())
+                !cadmpeg_f3d_native::native::F3dNative::is_source_backed_arena(name.as_str())
                     || !records.is_empty()
             });
         }

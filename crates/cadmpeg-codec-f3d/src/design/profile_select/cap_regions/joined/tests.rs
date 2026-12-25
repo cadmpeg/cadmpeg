@@ -3,12 +3,12 @@ use super::*;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
-use crate::history_records::{
+use crate::test_support::extrusion::distance;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCurveAxis, AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalPlane, AsmHistoricalPoint,
 };
-use crate::test_support::extrusion::distance;
 use cadmpeg_ir::design::ids::SketchId;
 use std::collections::HashMap;
 
@@ -50,10 +50,11 @@ fn notch_depth(cut: f64, newer: bool, bottom: f64) -> AsmHistoricalTopology {
         .into_iter()
         .flat_map(|x| yz.map(|(y, z)| Point3::new(x, y, z)))
         .collect();
-    let relation = |owner_ref, member_refs| crate::history_records::AsmHistoricalRelation {
-        owner_ref,
-        member_refs,
-    };
+    let relation =
+        |owner_ref, member_refs| cadmpeg_f3d_native::history_records::AsmHistoricalRelation {
+            owner_ref,
+            member_refs,
+        };
     let mut topology = AsmHistoricalTopology {
         bodies: vec![1].into(),
         regions: vec![2].into(),
@@ -366,10 +367,10 @@ fn envelope_search_work_is_bounded_before_the_geometry_walk() {
     let transition = AsmHistoricalTransition {
         geometry_unchanged: false,
         previous_state_id: Some(1),
-        records: crate::history_records::AsmHistoricalEntityDelta::default(),
-        topology: crate::history_records::AsmHistoricalTopologyDelta::default(),
+        records: cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta::default(),
+        topology: cadmpeg_f3d_native::history_records::AsmHistoricalTopologyDelta::default(),
         record_revisions: Vec::new(),
-        rows: crate::history_records::AsmHistoricalRowsDelta::default(),
+        rows: cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(),
     };
     assert!(super::comparison_allowance(&before, &after, &transition).is_some());
     let mut many = after;

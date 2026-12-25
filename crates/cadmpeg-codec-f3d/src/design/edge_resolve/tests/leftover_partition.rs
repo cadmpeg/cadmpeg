@@ -7,9 +7,9 @@ use crate::design::edge_resolve::{
     fillet_scope_groups, partition_leftover_treatment_groups, ScopeGroupSelection,
     ScopeTreatmentGroup, ScopeTreatmentInputs,
 };
-use crate::records::identity::Located;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::{
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeOperand,
 };
 

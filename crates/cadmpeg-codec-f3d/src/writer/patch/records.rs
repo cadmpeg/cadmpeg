@@ -5,13 +5,13 @@ use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::records::{
+use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::{
     act::{ActComponentLink, ActEntity},
     references::{DesignMaterialAssignment, LostEdgeReference},
     sketch_geometry::SketchCurveGeometry,
 };
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 
 use super::edits::{
     BodyMemberEdit, ByteEdit, ConstructionRecipeEdit, DesignTypeEdit, EntityHeaderEdit,
@@ -184,14 +184,14 @@ fn patch_utf16_if_changed(
 
 pub(crate) fn native_stream(id: &str, delimiter: &str) -> Result<String, CodecError> {
     let Some((stream, _)) = id
-        .strip_prefix(crate::ids::SCHEME_PREFIX)
+        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
         .and_then(|id| id.rsplit_once(delimiter))
     else {
         return Err(CodecError::malformed(format_args!(
             "invalid native record id {id}"
         )));
     };
-    crate::ids::decode_identity_key_component(stream)
+    cadmpeg_f3d_native::ids::decode_identity_key_component(stream)
         .ok_or_else(|| CodecError::malformed(format_args!("invalid native record id {id}")))
 }
 
@@ -747,7 +747,7 @@ fn patch_sketch_nurbs(
     start: usize,
     fit_tolerance: f64,
     knots: &[f64],
-    poles: &crate::records::sketch_geometry::SketchNurbsPoles,
+    poles: &cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles,
 ) -> Result<(), CodecError> {
     let fit_at = start + 94;
     let knots_at = start + 114;

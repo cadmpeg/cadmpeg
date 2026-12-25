@@ -3,7 +3,7 @@
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::design::test_support::empty_sketch;
-use crate::records::sketch_geometry::SketchText;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossKind;
@@ -13,10 +13,10 @@ use super::text_glyph_selection;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::loss::F3dLossCode;
-use crate::records::mesh::DesignRelaxedGuidText;
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_relations::SketchRelationOperand;
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMember,
     DesignExtrudeSelectionMemberDraft,
 };

@@ -1,7 +1,7 @@
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::test_support::placement_construction::grammar_placement;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 
 const SCOPE: u32 = 38;
 const CARRIER: u32 = 41;

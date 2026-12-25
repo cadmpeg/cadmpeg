@@ -8,8 +8,8 @@ use crate::design::profiles::{
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::extrusion::new_body;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;

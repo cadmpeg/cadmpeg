@@ -6,13 +6,13 @@ use cadmpeg_ir::design::selection::PickTarget;
 
 use crate::design_v11::body::tests::{group, names, noted_with, picks, scope, Document, STREAM};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::sketch_placement::{
+use crate::test_support::read_emboss_construction;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
-use crate::test_support::read_emboss_construction;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 #[derive(Clone, Copy)]
 enum Selected {

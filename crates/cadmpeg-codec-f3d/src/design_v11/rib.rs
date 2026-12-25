@@ -15,8 +15,8 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::body::{Source, MM_PER_CM};
 use crate::loss::F3dLossCode;
-use crate::records::feature::rib::DesignRibOperation;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::rib::DesignRibOperation;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const CURVES: &str = "the curves of the wall";
 const BODY: &str = "the body that the wall joins";

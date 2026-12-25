@@ -14,15 +14,15 @@ use crate::design::dimensions::{
 };
 use crate::design::face_resolve::design_angle;
 use crate::design::parameters::design_length;
-use crate::ids::native_stream;
-use crate::records::{
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::{
     parameters::DesignParameter,
     sketch_geometry::{SketchCurveIdentity, SketchPoint, SketchText},
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation},
 };
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::Sense;
@@ -251,7 +251,10 @@ pub(crate) fn project_sketch_constraints(
                 return Ok(None);
             };
             Ok(Some(SketchConstraint {
-                id: crate::ids::neutral_sketch_constraint_id(&relation.id, relation.record_index),
+                id: cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(
+                    &relation.id,
+                    relation.record_index,
+                ),
                 sketch,
                 definition,
                 driving: None,
@@ -264,7 +267,10 @@ pub(crate) fn project_sketch_constraints(
             continue;
         };
         constraints.push(SketchConstraint {
-            id: crate::ids::neutral_sketch_constraint_id(&point.id, point.record_index),
+            id: cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(
+                &point.id,
+                point.record_index,
+            ),
             sketch: entity.sketch.clone(),
             definition: Definition::Fixed {
                 entity: entity.id().clone(),
@@ -285,7 +291,10 @@ pub(crate) fn project_sketch_constraints(
             continue;
         };
         constraints.push(SketchConstraint {
-            id: crate::ids::neutral_sketch_constraint_id(&curve.id, curve.record_index),
+            id: cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(
+                &curve.id,
+                curve.record_index,
+            ),
             sketch: entity.sketch.clone(),
             definition: Definition::Fixed {
                 entity: entity.id().clone(),
@@ -319,7 +328,7 @@ fn exact_rectangular_pattern(
     entities: &[&crate::design::sketches::SketchEntity],
 ) -> Result<Option<crate::design::sketches::SketchConstraintDefinition>, CodecError> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
-    use crate::records::sketch_relations::SketchPatternDefinition;
+    use cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none()
         || crate::design::decode::sketch::sketch_pattern_neutral_state(relation) != Some(true)
@@ -338,7 +347,7 @@ fn exact_rectangular_pattern(
         return Ok(None);
     };
     let project_direction =
-        |direction: &crate::records::sketch_relations::SketchPatternDirection| -> Option<_> {
+        |direction: &cadmpeg_f3d_native::records::sketch_relations::SketchPatternDirection| -> Option<_> {
             let source_direction = direction.direction.get();
             if source_direction[2].abs() > EPS_CONSTRAINTS_EXACT_RECTANGULAR_PATTERN_E9 {
                 return None;
@@ -557,7 +566,7 @@ fn exact_text_relation(
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
 ) -> Result<Option<crate::design::sketches::SketchConstraintDefinition>, CodecError> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
-    use crate::records::sketch_relations::SketchPatternDefinition;
+    use cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none() {
         return Ok(None);
@@ -668,7 +677,7 @@ fn exact_circular_pattern(
     returned: &[&crate::design::sketches::SketchEntity],
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
-    use crate::records::sketch_relations::SketchPatternDefinition;
+    use cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none()
         || crate::design::decode::sketch::sketch_pattern_neutral_state(relation) != Some(true)
@@ -988,7 +997,10 @@ pub(crate) fn spatial_fixed_point_constraints(
             })?;
             (!used.contains(entity.id())).then(|| {
                 crate::design::sketches::SpatialSketchConstraint {
-                    id: crate::ids::neutral_sketch_constraint_id(&point.id, point.record_index),
+                    id: cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(
+                        &point.id,
+                        point.record_index,
+                    ),
                     sketch: entity.sketch.clone(),
                     definition: Definition::Fixed {
                         entity: entity.id().clone(),
@@ -1040,7 +1052,7 @@ pub(crate) fn fixed_point_losses(
     spatial: &[crate::design::sketches::SpatialSketchConstraint],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     fn stream(point: &SketchPoint) -> &str {
-        native_stream(&point.id).unwrap_or(crate::ids::DEFAULT_STREAM)
+        native_stream(&point.id).unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM)
     }
     let stated = spatial
         .iter()

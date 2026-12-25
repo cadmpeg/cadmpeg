@@ -2,8 +2,8 @@
 //! What extrusions and revolutions select as their profiles, axes and limits.
 
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
-use crate::history_records::fast_map::FastMap;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::{HashMap, HashSet};
 
@@ -20,22 +20,22 @@ use crate::design::profile_select::resolved_sketch_profile_regions;
 use crate::design::revolutions::Revolution;
 use crate::design::trimmed_regions::TrimmedRegions;
 use crate::history::extrude_target::Targets;
-use crate::ids::native_stream;
-use crate::records::feature::path_features::DesignRevolveTravel;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::swept_selection::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveTravel;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::swept_selection::{
     DesignGroupProfile, DesignProfileRegions, DesignSelectedProfile, DesignSelectedRegions,
     DesignSweptSelection,
 };
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
 };
-use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 pub(crate) struct Sources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],

@@ -162,11 +162,15 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(
                 peak_gib(["--crate-name", "cadmpeg_codec_f3d", "--test"], tmp, clippy=True),
-                11.75,
+                6.75,
             )
             self.assertEqual(
                 peak_gib(["--crate-name", "cadmpeg_ir"], tmp, clippy=True),
-                7.50,
+                4.75,
+            )
+            self.assertEqual(
+                peak_gib(["--crate-name", "cadmpeg_f3d_native", "--test"], tmp, clippy=True),
+                5.00,
             )
             self.assertEqual(
                 peak_gib(["--crate-name", "cadmpeg_parasolid", "--test"], tmp, clippy=True),
@@ -331,10 +335,14 @@ class ShardTests(unittest.TestCase):
         self.assertNotIn('CI_RUSTC_EMPTY_HARNESS', workspace_env)
         cli, cli_env = self.build('CLI')
         self.assertEqual(cli, workspace)
-        self.assertEqual(cli_env['CI_RUSTC_EMPTY_HARNESS'], 'cadmpeg_codec_f3d')
+        self.assertEqual(
+            cli_env['CI_RUSTC_EMPTY_HARNESS'],
+            ','.join(ci_codec_families.crate_identifiers('f3d')),
+        )
         codec, codec_env = self.build('codec')
         self.assertNotIn('CI_RUSTC_EMPTY_HARNESS', codec_env)
-        self.assertEqual(codec, ['cargo', 'test', '-q', '-p', 'cadmpeg', '-p', 'cadmpeg-codec-f3d',
+        family_flags = [arg for crate in ci_codec_families.family_crates('f3d') for arg in ('-p', crate)]
+        self.assertEqual(codec, ['cargo', 'test', '-q', '-p', 'cadmpeg', *family_flags,
                                  '--no-default-features', '--features', 'cadmpeg/f3d', '--no-run', '--lib'])
 
     def test_a_shard_needs_exactly_one_codec(self):

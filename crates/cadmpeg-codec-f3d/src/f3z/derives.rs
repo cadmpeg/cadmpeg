@@ -24,8 +24,8 @@ use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_base::is_derived_base_kind;
 use crate::xref::message_name;
+use cadmpeg_f3d_native::records::feature::derived_base::is_derived_base_kind;
 
 pub(super) mod single;
 
@@ -58,7 +58,7 @@ impl Followed {
     }
 }
 
-use crate::native::ScopeRow;
+use cadmpeg_f3d_native::native::ScopeRow;
 
 fn item_name<'a>(derive: &'a DesignExternalDerive, scopes: &[&'a ScopeRow]) -> Option<&'a str> {
     scopes
@@ -184,9 +184,10 @@ fn scope_ids(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(scopes);
     };
-    let rows = crate::native::load_scope_rows(ctx, namespace).map_err(CodecError::from)?;
+    let rows =
+        cadmpeg_f3d_native::native::load_scope_rows(ctx, namespace).map_err(CodecError::from)?;
     for row in rows {
-        let member = crate::ids::member_key(&row.id).map(str::to_owned);
+        let member = cadmpeg_f3d_native::ids::member_key(&row.id).map(str::to_owned);
         scopes
             .entry(member)
             .or_default()
@@ -262,7 +263,7 @@ fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<
                     .native_ref
                     .as_ref()
                     .map(Identity::as_str)
-                    .and_then(crate::ids::member_key)
+                    .and_then(cadmpeg_f3d_native::ids::member_key)
                     == Some(scope)
         });
         if let (Some(sketch), None) = (matching.next(), matching.next()) {
@@ -360,7 +361,7 @@ fn timeline_item(features: &[Feature], member: Option<&str>, record_index: u32) 
         let own = feature
             .native_ref
             .as_ref()
-            .and_then(|native| crate::ids::member_key(native.as_str()));
+            .and_then(|native| cadmpeg_f3d_native::ids::member_key(native.as_str()));
         own == member
             && feature.id.as_str().ends_with(&suffix)
             && matches!(

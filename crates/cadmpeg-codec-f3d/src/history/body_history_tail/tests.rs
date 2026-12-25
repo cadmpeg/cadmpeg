@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
-};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::history::delta_state;
 use crate::test_support::history::history_scope;
 use crate::test_support::producers::{FeatureRow, Made};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::products::ProductDefinition;
 
 fn body(slot: i64) -> BodyId {
@@ -534,7 +534,7 @@ fn the_shared_ceiling_bounds_remaining_body_proofs() {
 }
 
 fn revision_history() -> (AsmHistory, [Vec<(i64, i64)>; 3]) {
-    use crate::history_records::AsmEntityVersion;
+    use cadmpeg_f3d_native::history_records::AsmEntityVersion;
 
     let revisions = [
         vec![(1, 1), (2, 2), (3, 3)],
@@ -609,8 +609,8 @@ fn an_interval_pays_only_for_the_states_it_walks() {
 
 #[test]
 fn interior_gaps_compare_only_the_output_bodys_records() {
-    use crate::history_records::{AsmEntityVersion, CachedRecordArchive};
     use cadmpeg_asm::sab::{Record, Token};
+    use cadmpeg_f3d_native::history_records::{AsmEntityVersion, CachedRecordArchive};
 
     for (changed_body, identical, archived, expected) in [
         (1, false, true, 0),
@@ -619,7 +619,8 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
         (2, true, false, 1),
     ] {
         let source = three_state_history(false);
-        let mut archive = crate::history_records::archive::HistoricalRecordArchive::new();
+        let mut archive =
+            cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive::new();
         let states = source
             .states()
             .iter()
@@ -719,7 +720,9 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
                 )
             })
             .collect::<HashMap<_, _>>();
-        let compact = crate::history_records::tail::compact(&archive.clone().into_iter().collect());
+        let compact = cadmpeg_f3d_native::history_records::tail::compact(
+            &archive.clone().into_iter().collect(),
+        );
         for (left, a) in &archive {
             for (right, b) in &archive {
                 assert_eq!(
@@ -732,8 +735,8 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
 }
 
 fn recorded_history(changed_geometry: bool) -> AsmHistory {
-    use crate::history_records::{AsmEntityVersion, CachedRecordArchive};
     use cadmpeg_asm::sab::{Record, Token};
+    use cadmpeg_f3d_native::history_records::{AsmEntityVersion, CachedRecordArchive};
 
     let source = history();
     let states = source
@@ -755,7 +758,7 @@ fn recorded_history(changed_geometry: bool) -> AsmHistory {
         .collect();
     let mut history =
         crate::test_support::history::history(source.id.clone(), 0, None, false, states);
-    let mut archive = crate::history_records::archive::HistoricalRecordArchive::new();
+    let mut archive = cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive::new();
     for slot in topology(false).slots() {
         for revision in [slot, slot + 1000] {
             archive.insert(

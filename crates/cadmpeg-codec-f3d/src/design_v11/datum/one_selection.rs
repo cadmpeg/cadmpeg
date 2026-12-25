@@ -15,10 +15,10 @@ use crate::design::decode::placement_construction::work_planes::{
 };
 use crate::design_v11::body::{self, Source};
 use crate::design_v11::{read, selections};
-use crate::records::entity_header::SegmentTypeData;
-use crate::records::feature::path_features::pipe::{is_persistent, is_recipe};
-use crate::records::feature::scope::DesignWorkPlaneInput;
-use crate::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::feature::path_features::pipe::{is_persistent, is_recipe};
+use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 
 const TANGENT_ANGLE_REF_TYPE: u32 = 10;
 
