@@ -600,6 +600,7 @@ fn container_only_pipeline_preserves_geometry_thumbnail_and_design_sections() {
 }
 
 mod assembly;
+mod legacy_assembly;
 
 mod carrier_rejection;
 

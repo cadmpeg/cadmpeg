@@ -20,9 +20,7 @@ impl<'a> ActiveBodies<'a> {
         }
         Self {
             by_slot,
-            unqualified_source: primary_brep
-                .and_then(|name| name.rsplit('/').next())
-                .and_then(|name| name.strip_prefix("BREP.")),
+            unqualified_source: primary_brep.and_then(crate::brep::brep_identity_namespace),
         }
     }
 
@@ -38,7 +36,7 @@ impl<'a> ActiveBodies<'a> {
         } else if id.starts_with("f3d:brep:") {
             self.unqualified_source == Some(source)
         } else {
-            super::face_resolution::entity_in_brep_source(id, source)
+            super::brep_source::entity_in_brep_source(id, source)
         }
     }
 

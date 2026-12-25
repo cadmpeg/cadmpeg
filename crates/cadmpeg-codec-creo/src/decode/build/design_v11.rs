@@ -296,7 +296,7 @@ fn assembly_occurrence_designs(
     ir: &CadIr,
     definition: &ProductDefinitionId,
 ) -> Result<BTreeMap<OccurrenceId, OccurrenceDesign>, CodecError> {
-    let Some(table) = scan.assembly.as_ref() else {
+    let Some(components) = scan.assembly.as_ref() else {
         return Ok(BTreeMap::new());
     };
     let owned: BTreeSet<OccurrenceId> = ir
@@ -308,7 +308,7 @@ fn assembly_occurrence_designs(
         .unwrap_or_default();
     let mut identifiers = BTreeSet::new();
     let mut designs = BTreeMap::new();
-    for member in &table.members {
+    for member in components.members() {
         let key = if identifiers.insert(member.id) {
             format!("member-{}", member.id)
         } else {

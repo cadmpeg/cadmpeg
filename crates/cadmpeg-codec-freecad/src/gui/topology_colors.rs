@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The color lists of faces, edges, and vertices.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -191,36 +191,26 @@ pub(super) fn transfer_topology_colors(
             let topology_key = crate::native::id_key(topology_id);
             let kind_key = topology_binding_kind(kind);
             plan.bindings.push(AppearanceBinding {
-                id: binding_id(format_args!(
-                    "fcstd:appearance:binding#{kind_key}:{provider_key}:{}:{topology_key}",
-                    index + 1,
-                ))?,
-                target: target.into(),
-                appearance: appearance_id.clone(),
-                precedence: None,
                 source_entity_id: Some(object_id.to_owned()),
-                visible: None,
-                channels: BTreeMap::new(),
-                native_ref: None,
+                ..AppearanceBinding::new(
+                    binding_id(format_args!(
+                        "fcstd:appearance:binding#{kind_key}:{provider_key}:{}:{topology_key}",
+                        index + 1,
+                    ))?,
+                    target,
+                    appearance_id.clone(),
+                )
             });
         }
         if emit_appearance {
             plan.appearances.push(Appearance {
-                id: appearance_id,
                 name: Some(format!(
                     "{provider_name} {}{} appearance",
                     kind.name(),
                     index + 1
                 )),
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                schema: Some(kind.schema().into()),
-                category: None,
-                base_color: Some(decode_color(packed, None)?),
-                textures: Vec::new(),
                 properties: inherited_properties.clone(),
+                ..Appearance::of_color(appearance_id, kind.schema(), decode_color(packed, None)?)
             });
         }
     }
