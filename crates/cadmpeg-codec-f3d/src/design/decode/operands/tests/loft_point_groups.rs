@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::body_target_groups::{group, SCOPE};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn scope(kind: DesignFeatureKind, record_index: u32) -> DesignParameterScope {
     DesignParameterScope::try_empty(

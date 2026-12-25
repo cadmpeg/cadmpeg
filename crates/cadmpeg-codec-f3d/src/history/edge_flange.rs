@@ -3,8 +3,8 @@
 use super::added_cylinders::{coaxial_radii, parallel_directions, AddedCylinders};
 use super::cache::SnapshotCache;
 use super::edge_operand_history::historical_edge_axis;
-use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalCylinder, AsmHistory};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::{math::Vector3, scalar::PositiveLength};
 
 const PAIR_THICKNESS_REL_TOLERANCE: f64 = 1.0e-7;

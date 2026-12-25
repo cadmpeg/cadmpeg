@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::native_stream;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::path_features::pipe::BODY_GUID;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
 const WHOLE_BODY_VERSION: u32 = 1;
 
@@ -51,7 +51,7 @@ fn record_types(
 ) -> Vec<(u32, Option<bool>)> {
     let types = native_stream(&scope.id)
         .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
         .map(|entry| crate::design::decode::meta::stream_types_by_entity(design_types, &entry))
         .unwrap_or_default();
     members
@@ -127,7 +127,7 @@ pub(crate) fn unplaced_linked_scopes<'a>(
     ordinals: &std::collections::HashMap<(&'a str, u32), u64>,
 ) -> Vec<UnplacedLinkedScope> {
     let stream_of = |scope: &'a DesignParameterScope| {
-        native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM)
+        native_stream(&scope.id).unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM)
     };
     let placed_links = scopes
         .iter()

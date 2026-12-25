@@ -23,24 +23,26 @@ use crate::design_v11::body::tests::{
     datum, entity, face_operand, group, names, noted_with, picks, reference, scope, state,
     work_plane, Document, Stated, STREAM,
 };
-use crate::records::feature::input_state::DesignInputEntity;
-use crate::records::feature::path_features::pipe::BODY_GUID;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
-use crate::records::sketch_placement::{
-    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
-};
-use crate::records::topology::construction::{
-    DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
-};
-use crate::records::topology::extrude_selection::{
-    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
-};
-use crate::records::topology::sketch_profile::{
-    DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
-};
 use crate::test_support::design_type_row;
 use crate::test_support::extrusion::prologue;
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::swept_selection::{
+    DesignSelectedProfile, DesignSweptSelection,
+};
+use cadmpeg_f3d_native::records::sketch_placement::{
+    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
+    DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
+};
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 const ANGLE: ValueKind = ValueKind::Quantity(Quantity::ANGLE);
@@ -389,7 +391,9 @@ fn zero_first_side_takes_its_direction_from_the_second_side_sign() {
 
 #[test]
 fn a_symmetric_distance_keeps_the_stored_number_and_records_its_measure() {
-    use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
+    use cadmpeg_f3d_native::records::feature::extrude::{
+        DesignExtrudeDistanceTail, DesignExtrudeMeasurement,
+    };
 
     let unstated_code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
     let unstated_doc = document(to(DesignExtrudeExtent::SymmetricDistance));
@@ -742,13 +746,13 @@ fn walled(
     stored.extrude_walls = Some(DesignExtrudeWalls {
         thin,
         thin_offset: 0,
-        sides: sides.map(
-            |(location, owner)| crate::records::feature::extrude::DesignExtrudeWall {
+        sides: sides.map(|(location, owner)| {
+            cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeWall {
                 location,
                 location_offset: 0,
                 owner,
-            },
-        ),
+            }
+        }),
     });
     with(extrusion(stored))
 }
@@ -1220,7 +1224,9 @@ fn document_with_distance() -> Document {
 
 #[test]
 fn a_symmetric_measurement_word_sets_the_measure() {
-    use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
+    use cadmpeg_f3d_native::records::feature::extrude::{
+        DesignExtrudeDistanceTail, DesignExtrudeMeasurement,
+    };
 
     let span = |measurement, expect_unstated| {
         let mut record = stored(to(DesignExtrudeExtent::SymmetricDistance));
@@ -1351,7 +1357,7 @@ fn an_opaque_word_of_a_distance_is_charged() {
     }) = &mut stored.extrude_prologue
     {
         *opaque_distance_word = Some(
-            crate::records::feature::extrude::DesignExtrudeOpaqueDistanceWord {
+            cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOpaqueDistanceWord {
                 value: std::num::NonZeroU32::MIN,
                 byte_offset: 7,
             },

@@ -194,7 +194,7 @@ fn a_table_id_another_document_holds_decodes_renamed() {
             .as_array_mut()
             .unwrap()
             .push(empty()["tables"][0].clone());
-        let mut twinned = crate::records::configuration::DesignConfiguration::try_new(
+        let mut twinned = cadmpeg_f3d_native::records::configuration::DesignConfiguration::try_new(
             rooted.entry_name().clone(),
             rooted.kind(),
             payload,
@@ -204,7 +204,7 @@ fn a_table_id_another_document_holds_decodes_renamed() {
             .set_active_row(rooted.active_row().unwrap().clone())
             .unwrap();
         native.design_configurations[0] = twinned;
-        let other = crate::records::configuration::DesignConfiguration::try_new(
+        let other = cadmpeg_f3d_native::records::configuration::DesignConfiguration::try_new(
             OTHER.into(),
             native.design_configurations[0].kind(),
             empty(),
@@ -265,7 +265,7 @@ fn a_cleared_active_row_leaves_only_written_records_in_the_type_table() {
     crate::test_support::native_fixture::update_f3d_native(&mut ir, |native| {
         let document = &native.design_configurations[0];
         native.design_configurations[0] =
-            crate::records::configuration::DesignConfiguration::try_new(
+            cadmpeg_f3d_native::records::configuration::DesignConfiguration::try_new(
                 document.entry_name().clone(),
                 document.kind(),
                 document.payload().clone(),
@@ -310,7 +310,7 @@ fn a_wide_row_id_is_cut_in_the_root_record_and_its_table() {
     let cut = "r".repeat(255);
     let ir = active_row_document(&long);
     let (report, round_trip) = write_and_decode(&ir);
-    let configuration = crate::ids::neutral_configuration_id(ENTRY, &long);
+    let configuration = cadmpeg_f3d_native::ids::neutral_configuration_id(ENTRY, &long);
     assert!(
         report.losses.iter().any(|loss| {
             loss.code.to_string() == "export/value.unwritable"
@@ -478,7 +478,7 @@ fn an_active_configuration_row_is_kept_by_replay() {
     );
     let ir = decoded.ir().clone();
     let stored = f3d_native(&ir).design_configurations.clone();
-    let configuration = crate::ids::neutral_configuration_id(ENTRY, "a");
+    let configuration = cadmpeg_f3d_native::ids::neutral_configuration_id(ENTRY, "a");
     let (report, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["verbatim_replay"]);
     assert!(
         report
@@ -532,7 +532,7 @@ fn a_feature_column_keeps_its_cells_when_the_scope_is_omitted() {
         panic!("one table")
     };
     assert_eq!(table.rows.len(), 2);
-    assert!(table.columns.iter().any(|column| matches!(column.target, crate::records::configuration::table::ColumnTarget::Feature(record) if record == scope)));
+    assert!(table.columns.iter().any(|column| matches!(column.target, cadmpeg_f3d_native::records::configuration::table::ColumnTarget::Feature(record) if record == scope)));
     let (report, round_trip) = write_and_decode(&ir);
     assert!(
         report

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::layout::{align_scope_extended_prefix as extended, align_scope_prefix as compact};
-use crate::records::feature::align::DesignAlignForm;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::align::DesignAlignForm;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 pub(crate) fn align_prefix_fixture(form: DesignAlignForm) -> (Vec<u8>, DesignParameterScope) {
     let length = match form {

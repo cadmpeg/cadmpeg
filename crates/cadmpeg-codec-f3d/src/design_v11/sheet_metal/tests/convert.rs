@@ -2,7 +2,7 @@
 //! The faces that a conversion to sheet metal states.
 
 use super::*;
-use crate::records::feature::sheet_metal::convert::DesignConvertRule;
+use cadmpeg_f3d_native::records::feature::sheet_metal::convert::DesignConvertRule;
 
 fn converted(operation: DesignConvertOperation) -> Document {
     let payload = DesignScopePayload::ConvertToSheetMetal(Some(operation));

@@ -5,9 +5,9 @@ use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
 use crate::design::decode::scopes::extrude::frame_layouts::CLASS_296_TO_FACES;
 use crate::design::decode::scopes::extrude::through_all;
-use crate::records;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::decode::id_from_index;
+use cadmpeg_f3d_native::records;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::check::Finding;
 

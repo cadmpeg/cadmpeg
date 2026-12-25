@@ -3,13 +3,13 @@
 //! the consumed feature takes.
 
 use super::*;
-use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodyNode, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
     DesignCombineOperation, DesignCombineTools,
 };
-use crate::records::feature::scope::DesignScopePayloadMut;
-use crate::records::topology::body_recipe::{
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
 };
@@ -123,7 +123,7 @@ fn combine(document: &mut Document, scope: u32, form: DesignCombineForm, creator
     if let DesignScopePayloadMut::Combine(slot) = document.scope(scope).payload_mut() {
         slot.operation = Some(DesignCombineOperation {
             form,
-            operation: crate::records::feature::combine::BooleanKind::Join,
+            operation: cadmpeg_f3d_native::records::feature::combine::BooleanKind::Join,
             operation_offset: 0,
             keep_tools: false,
             keep_tools_offset: 0,

@@ -5,7 +5,6 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::operands::construction_groups::parse_construction_operand_group;
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -14,7 +13,6 @@ use crate::design::decode::text::fixed_guid_end;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::compact_flag_record as flag_record;
 use crate::layout::surface_boundary_group_tail_87 as tail_87;
 use crate::layout::surface_boundary_group_tail_88 as tail_88;
@@ -22,18 +20,20 @@ use crate::layout::surface_extend_scope_prologue as extend;
 use crate::layout::surface_extend_short_prologue as short_extend;
 use crate::layout::surface_untrim_prologue as untrim;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::DesignSurfaceExtendOperation;
-use crate::records::feature::surface_ops::DesignSurfaceOffsetOperation;
-use crate::records::feature::surface_ops::DesignSurfaceOffsetSupport;
-use crate::records::feature::surface_ops::DesignSurfaceStitchOperation;
-use crate::records::feature::surface_ops::DesignSurfaceUntrimLoops;
-use crate::records::feature::surface_ops::DesignSurfaceUntrimOperation;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceExtendOperation;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceOffsetOperation;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceOffsetSupport;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceStitchOperation;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceUntrimLoops;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceUntrimOperation;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::HashSet;
 
 pub(super) fn exact_surface_extend_operation(
@@ -76,7 +76,7 @@ pub(super) fn surface_extend_loss(
     scope_id: &str,
     operation: &DesignSurfaceExtendOperation,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    use crate::records::feature::surface_ops::SurfaceExtension;
+    use cadmpeg_f3d_native::records::feature::surface_ops::SurfaceExtension;
     let distance = operation.distance.get();
     let opposite_side = distance < 0.0
         && matches!(
@@ -90,7 +90,7 @@ pub(super) fn surface_extend_loss(
             )),
         );
     }
-    (operation.extension() == crate::records::feature::surface_ops::SurfaceExtension::Unresolved).then(|| {
+    (operation.extension() == cadmpeg_f3d_native::records::feature::surface_ops::SurfaceExtension::Unresolved).then(|| {
         crate::loss::F3dLossCode::FeatureSurfaceExtendMethodUnresolved.note(
             match operation.method_code {
                 Some(code) => format!(
@@ -150,7 +150,8 @@ pub(super) fn exact_surface_untrim_operation(
     scope: &DesignParameterScope,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<DesignSurfaceUntrimOperation>, CodecError> {
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::SurfaceUntrim {
+    if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceUntrim
+    {
         return Ok(None);
     }
     let Some(frame) = surface_untrim_frame(bytes, scope) else {
@@ -567,7 +568,10 @@ fn exact_construction_operand_group(
     scope_reference_ordinal: u32,
     record_index: u32,
 ) -> Option<
-    Result<crate::records::topology::construction::DesignConstructionOperandGroup, CodecError>,
+    Result<
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+        CodecError,
+    >,
 > {
     let mut candidate = None;
     for (start, _) in records.frames(record_index) {

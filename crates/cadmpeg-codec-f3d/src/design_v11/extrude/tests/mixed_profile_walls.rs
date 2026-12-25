@@ -3,7 +3,7 @@
 //! beside its sketch-profile operand.
 
 use super::*;
-use crate::records::feature::extrude::DesignExtrudeWall;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeWall;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use DesignExtrudeWallLocation::{Center, Side1, Side2};
 

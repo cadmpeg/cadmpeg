@@ -39,17 +39,19 @@ use crate::design::assembly::{
     conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly::{
+use crate::tree::operand_keys::{KeyedChildren, KeyedOccurrences, Named, OperandKeys};
+use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
 };
-use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion, FreeAxis};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::feature::scope_joint::{
+use cadmpeg_f3d_native::records::feature::joint_motion::{
+    DesignJointLimitLanes, DesignJointMotion, FreeAxis,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::scope_joint::{
     first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
     ScopeMotion,
 };
-use crate::records::mesh::DesignOccurrenceKey;
-use crate::tree::operand_keys::{KeyedChildren, KeyedOccurrences, Named, OperandKeys};
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 mod geometric_relationship;
 
@@ -746,11 +748,11 @@ pub(super) fn project(
 
 pub(super) fn motion_suppression(
     stored: &mut [crate::design::features::Feature<'_>],
-    motions: &[crate::records::feature::joint_motion::DesignJointMotion],
+    motions: &[cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion],
     losses: &mut Vec<LossNote>,
 ) {
     for feature in stored {
-        let Some(stream) = crate::ids::native_stream(&feature.scope.id) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&feature.scope.id) else {
             continue;
         };
         let Some(activation) = crate::design::assembly::assemble_joint_activation(
@@ -906,9 +908,9 @@ impl<'a> Site<'_, 'a> {
         if !operand.subelements.is_empty() {
             return None;
         }
-        let qualified = crate::ids::member_definition_key(root.as_str())
-            .filter(|_| crate::ids::member_key(object).is_none())
-            .and_then(|key| crate::ids::qualify(object, key));
+        let qualified = cadmpeg_f3d_native::ids::member_definition_key(root.as_str())
+            .filter(|_| cadmpeg_f3d_native::ids::member_key(object).is_none())
+            .and_then(|key| cadmpeg_f3d_native::ids::qualify(object, key));
         self.definitions
             .get_key_value(qualified.as_deref().unwrap_or(object))
             .map(|(object, definition)| (object.as_str(), definition))
@@ -1165,8 +1167,9 @@ impl<'a> Site<'_, 'a> {
             let ordinal = if index < 2 || additional.is_empty() {
                 index
             } else {
-                let Some(ordinal) = crate::ids::assembly_group_member(&joint.id, &member_joint.id)
-                    .filter(|ordinal| (2..2 + additional.len()).contains(ordinal))
+                let Some(ordinal) =
+                    cadmpeg_f3d_native::ids::assembly_group_member(&joint.id, &member_joint.id)
+                        .filter(|ordinal| (2..2 + additional.len()).contains(ordinal))
                 else {
                     continue;
                 };

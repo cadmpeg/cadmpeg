@@ -5,15 +5,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
-use crate::native::F3dNative;
-use crate::records::{
+use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantEdgeTail, TolerantVertexTail};
+use cadmpeg_core::graph::follow;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::{
     entity_header::SegmentType,
     sketch_geometry::SketchCurveGeometry,
     sketch_links::faults::{design_link_faults, subentity_tag_faults, LinkFault},
 };
-use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantEdgeTail, TolerantVertexTail};
-use cadmpeg_core::graph::follow;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -194,7 +194,7 @@ pub(super) fn validate_source_less_recipes(native: &F3dNative) -> Result<(), Cod
 
 fn source_less_design_record_type<'a>(
     native: &'a F3dNative,
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     record_kind: &str,
 ) -> Result<&'a SegmentType, CodecError> {
@@ -391,7 +391,7 @@ pub(super) fn sketch_records_naming(
     native: &F3dNative,
     dropped: &BTreeSet<u32>,
 ) -> Option<Unwritable> {
-    use crate::records::sketch_geometry::SketchTextLayout;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchTextLayout;
 
     if dropped.is_empty() {
         return None;
@@ -1031,7 +1031,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             || point.record_form().class_version() != point_type.version
             || !matches!(
                 point.record_form(),
-                crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version11 {
                     derived_type: false,
                     ..
                 }
@@ -1201,7 +1201,7 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
             entity_modules.insert(*entity_id, design_type.module.clone());
         }
     }
-    let base = |design_type: &crate::records::entity_header::SegmentType| {
+    let base = |design_type: &cadmpeg_f3d_native::records::entity_header::SegmentType| {
         let base = design_type.base_type_guid.value()?;
         types_by_guid.get(base.as_str()).copied()
     };
@@ -1210,7 +1210,7 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
         if design_type
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
             == Some(design_type.type_guid.as_str())
         {
             return Err(CodecError::InvalidInput(format!(
@@ -1274,7 +1274,7 @@ pub(super) fn validate_source_less_history_graph(
     let states = native
         .asm_histories
         .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
+        .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::states)
         .collect::<Vec<_>>();
     let boards = states
         .iter()
@@ -1519,7 +1519,7 @@ mod tests {
         leading: f64,
     ) -> TolerantVertexTail {
         TolerantVertexTail {
-            source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
+            source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
             record_index,
             vertex: vertex.clone(),
             leading_tolerances: [

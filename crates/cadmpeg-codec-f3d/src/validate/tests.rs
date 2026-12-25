@@ -57,14 +57,14 @@ pub(super) fn native_findings(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report:
 
 fn validation_ctx<'a, 'd>(
     ir: &'a cadmpeg_ir::CadIr,
-    native: &'a crate::native::F3dNative,
+    native: &'a cadmpeg_f3d_native::native::F3dNative,
     decode: &'a cadmpeg_core::decode::DecodeContext<'d>,
 ) -> super::Ctx<'a, 'd> {
     super::Ctx::new(ir, native, decode, F3dCodec.native_token())
 }
 
 fn findings_of(
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
     validate: impl FnOnce(&super::Ctx<'_, '_>, &mut Vec<cadmpeg_ir::report::check::Finding>),
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
     crate::test_support::with_decode_context(|decode| {
@@ -81,16 +81,16 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
     let meta_stream = "f3d:FusionAssetName[Active]/Design1/MetaStream.dat";
     let bulk_entry = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let design_type = |id: &str, type_guid: &str, entities: Vec<u64>| {
-        crate::records::entity_header::SegmentType::try_new(
+        cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
             id.into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: id.rsplit_once('#').unwrap().1.parse().unwrap(),
                 type_guid: type_guid.to_owned().try_into().expect("type GUID"),
                 type_guid_offset: 4,
                 base_type_guid: if type_guid
                     == crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID
                 {
-                    crate::records::entity_header::BaseTypeGuid::Guid {
+                    cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                         value: crate::design::decode::meta::FEATURE_TIMELINE_BASE_TYPE_GUID
                             .to_owned()
                             .try_into()
@@ -98,7 +98,7 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
                         offset: 8,
                     }
                 } else {
-                    crate::records::entity_header::BaseTypeGuid::Absent
+                    cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent
                 },
                 version: if type_guid == crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID {
                     crate::design::decode::meta::FEATURE_TIMELINE_TYPE_VERSIONS[1]
@@ -106,18 +106,21 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
                     1
                 },
                 version_offset: 44,
-                module: crate::records::entity_header::DESIGN_MODULE_FUSION.into(),
-                entities: crate::records::identity::ReferenceRun::located(
+                module: cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION.into(),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
                     entities
                         .into_iter()
-                        .map(|value| crate::records::identity::Located { value, offset: 100 })
+                        .map(|value| cadmpeg_f3d_native::records::identity::Located {
+                            value,
+                            offset: 100,
+                        })
                         .collect(),
                 ),
             },
         )
         .unwrap()
     };
-    let mut native = crate::native::F3dNative {
+    let mut native = cadmpeg_f3d_native::native::F3dNative {
         design_types: vec![
             design_type(
                 &format!("{meta_stream}:design-type#0"),
@@ -131,27 +134,28 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
             ),
         ],
         design_feature_timelines: vec![
-            crate::records::entity_header::DesignFeatureTimeline::try_new(
-                crate::ids::native_design_feature_timeline_id(bulk_entry, 200),
-                crate::records::entity_header::DesignTimelineFrame::new(
+            cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline::try_new(
+                cadmpeg_f3d_native::ids::native_design_feature_timeline_id(bulk_entry, 200),
+                cadmpeg_f3d_native::records::entity_header::DesignTimelineFrame::new(
                     200,
                     60,
                     220,
                     240,
-                    vec![crate::records::identity::Located {
+                    vec![cadmpeg_f3d_native::records::identity::Located {
                         value: 101,
                         offset: 245,
                     }],
                 )
                 .unwrap(),
-                crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+                cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
+                    .unwrap(),
                 std::num::NonZeroU64::new(35).unwrap(),
                 0,
                 std::num::NonZeroU64::new(17).unwrap(),
             )
             .unwrap(),
         ],
-        ..crate::native::F3dNative::default()
+        ..cadmpeg_f3d_native::native::F3dNative::default()
     };
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     native
@@ -175,12 +179,12 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
         .located_rows()
         .unwrap()
         .to_vec();
-    entities.push(crate::records::identity::Located {
+    entities.push(cadmpeg_f3d_native::records::identity::Located {
         value: 35,
         offset: 108,
     });
     duplicate_type_owner.design_types[1]
-        .set_entities(crate::records::identity::ReferenceRun::located(entities));
+        .set_entities(cadmpeg_f3d_native::records::identity::ReferenceRun::located(entities));
     duplicate_type_owner
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -198,14 +202,14 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
     }));
 
     native.design_feature_timelines[0] =
-        crate::records::entity_header::DesignFeatureTimeline::try_new(
+        cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline::try_new(
             native.design_feature_timelines[0].id().clone(),
-            crate::records::entity_header::DesignTimelineFrame::new(
+            cadmpeg_f3d_native::records::entity_header::DesignTimelineFrame::new(
                 200,
                 60,
                 220,
                 240,
-                vec![crate::records::identity::Located {
+                vec![cadmpeg_f3d_native::records::identity::Located {
                     value: 102,
                     offset: 245,
                 }],
@@ -239,8 +243,9 @@ fn shared_sketch_identities(owners: [Option<u32>; 2]) -> (cadmpeg_ir::CadIr, Str
             .persistent_id()
             .expect("generated point identity");
         let mut form = native.sketch_points[1].record_form().clone().into_raw();
-        let crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
-            persistent_id, ..
+        let cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version11 {
+            persistent_id,
+            ..
         } = &mut form
         else {
             panic!("generated point has a version-11 record form");
@@ -301,18 +306,18 @@ fn validation_rejects_aliased_sketch_geometry_records() {
 #[test]
 fn validation_accepts_user_design_parameter_frame() {
     let mut ir = generated_ir();
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: "f3d:generated:design-parameter#0".into(),
             byte_offset: 100,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 900,
             source_ordinal: 0,
-            source: crate::records::parameters::DesignParameterSource::User {
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                 source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                family_discriminator: Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 122,
                 }),
             },
@@ -320,7 +325,7 @@ fn validation_accepts_user_design_parameter_frame() {
             expression_offset: 136,
             source_kind_offset: 166,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 210,
             }),

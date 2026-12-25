@@ -44,14 +44,14 @@ use crate::design::extrude_travel::{
     Held, LimitGroups, Numbers, Sides, Stored, StoredEnd, StoredExtent, StoredSides,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOpaqueDistanceWord, DesignExtrudeOperation,
     DesignExtrudePrologue, DesignExtrudeSideControls, DesignExtrudeStart,
     DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
-use crate::records::feature::scope::DesignExtrudeScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
+use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use chain::wall_sides;
 
 type Group = DesignConstructionOperandGroup;
@@ -318,8 +318,8 @@ fn walls_behind_opaque_word(
 
 fn type_version(source: &Source<'_>) -> Option<u32> {
     let scope = source.scope;
-    let stream = crate::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = crate::ids::decode_identity_key_component(stream)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
+    let entry = cadmpeg_f3d_native::ids::decode_identity_key_component(stream)?;
     let record = u64::from(scope.record_index);
     let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
         row.type_guid

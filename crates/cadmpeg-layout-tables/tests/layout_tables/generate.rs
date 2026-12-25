@@ -269,6 +269,7 @@ pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[
     ("creo_view_pvz", "crates/cadmpeg-codec-pvz/src/layout.rs"),
     ("edrawings", "crates/cadmpeg-codec-edrawings/src/layout.rs"),
     ("f3d", "crates/cadmpeg-codec-f3d/src/layout.rs"),
+    ("f3d", "crates/cadmpeg-f3d-native/src/layout.rs"),
     ("freecad", "crates/cadmpeg-codec-freecad/src/layout.rs"),
     ("iges", "crates/cadmpeg-codec-iges/src/layout.rs"),
     ("inventor", "crates/cadmpeg-codec-inventor/src/layout.rs"),

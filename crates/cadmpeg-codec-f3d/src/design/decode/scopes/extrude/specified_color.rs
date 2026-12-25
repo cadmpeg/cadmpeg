@@ -4,10 +4,10 @@
 
 use cadmpeg_core::decode::View;
 
-use crate::bytes::lp_utf16_bounded_view;
 use crate::layout::extrude_specified_color_property_block as block;
 use crate::layout::shifted_typed_reference_extrude_prologue as head;
-use crate::records::presentation::APPEARANCE_LIBRARY_ID;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded_view;
+use cadmpeg_f3d_native::records::presentation::APPEARANCE_LIBRARY_ID;
 
 const APPEARANCE: &str = "PrismOpaque";
 
