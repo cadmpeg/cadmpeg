@@ -13,35 +13,38 @@ fn a_second_side_draft_is_read_only_by_the_extent_that_carries_one() {
 </Objects>
 <ObjectData Count="2">
  <Object name="Profile"><Properties Count="0"/></Object>
- <Object name="Pad"><Properties Count="6">
+ <Object name="Pad"><Properties Count="7">
   <Property name="Profile" type="App::PropertyLink"><Link value="Profile"/></Property>
   <Property name="SideType" type="App::PropertyEnumeration"><Integer value="{side_type}"/></Property>
   <Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property>
   <Property name="Length" type="App::PropertyLength"><Float value="5"/></Property>
   <Property name="Type2" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+  <Property name="Length2" type="App::PropertyLength"><Float value="3"/></Property>
   <Property name="TaperAngle2" type="App::PropertyAngle"><Float value="120"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#
         )
     };
 
-    let one_sided = FcstdCodec.decode(
-        &mut Cursor::new(archive(&document(0))),
-        &DecodeOptions::default(),
-    );
-    assert!(
-        one_sided.is_ok(),
+    let native = |side_type| {
+        let decoded = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document(side_type))),
+                &DecodeOptions::default(),
+            )
+            .expect("the taper costs at most its feature");
+        super::super::taper::native_extrusions(&decoded).len()
+    };
+    assert_eq!(
+        native(0),
+        0,
         "a one-sided pad states no second side to receive TaperAngle2"
     );
-
-    let two_sided = FcstdCodec.decode(
-        &mut Cursor::new(archive(&document(1))),
-        &DecodeOptions::default(),
+    assert_eq!(
+        native(1),
+        1,
+        "a two-sided pad carries the second side's draft"
     );
-    let error = two_sided
-        .expect_err("a two-sided pad carries the second side's draft")
-        .to_string();
-    assert!(error.contains("TaperAngle2"), "{error}");
 }
 
 #[test]

@@ -142,18 +142,10 @@ pub(crate) struct ReadExtrude {
     pub(super) allow_multi_profile_faces: Option<bool>,
 }
 
-/// Drafts the extent kind carries. `second` is read only for a two-sided pad.
-struct Drafts {
-    taper: Option<SlopeAngle>,
-    second: Option<SlopeAngle>,
-    reverse: Option<SlopeAngle>,
-}
-
 /// The profile and the document facts both extent readers share.
 struct Carried {
     profile: ReadProfile,
     profile_normal: Option<Vector3>,
-    drafts: Drafts,
     starts_body: bool,
 }
 
@@ -183,15 +175,6 @@ pub(super) fn read(
     let carried = Carried {
         profile: read_profile(owner, properties, links),
         profile_normal,
-        drafts: Drafts {
-            second: if side_type(ctx, properties)? == Some(1) {
-                taper_angle(ctx, properties, "TaperAngle2")?
-            } else {
-                None
-            },
-            taper: taper_angle(ctx, properties, "TaperAngle")?,
-            reverse: taper_angle(ctx, properties, "TaperAngleRev")?,
-        },
         starts_body: links.starts(),
     };
     if kind == "Part::Extrusion" {
@@ -217,11 +200,11 @@ fn part_extrusion(
     links: &Links<'_>,
     carried: Carried,
 ) -> Result<Option<ReadExtrude>, CodecError> {
-    let Carried {
-        profile_normal,
-        drafts,
-        ..
-    } = &carried;
+    let Carried { profile_normal, .. } = &carried;
+    let drafts = [
+        draft(required!(taper_angle(ctx, properties, PART_FORWARD.taper)?)),
+        draft(required!(taper_angle(ctx, properties, PART_REVERSE.taper)?)),
+    ];
     let stored_class = match super::property(properties, "FaceMakerClass") {
         Some(property) => super::string_property_value(ctx, property)?,
         None => None,
@@ -269,7 +252,7 @@ fn part_extrusion(
         [forward, reverse],
         direction_magnitude,
         symmetric,
-        [drafts.taper, drafts.reverse],
+        drafts,
     ));
     let reversed = turned ^ required!(super::bool_selector(ctx, properties, "Reversed", false)?);
     let direction = match vector {
@@ -417,65 +400,21 @@ fn pad(
     let Carried {
         profile,
         profile_normal,
-        drafts,
         ..
     } = &carried;
     let legacy_two_lengths = legacy_two_lengths(ctx, properties)?;
     let side = required!(side_type(ctx, properties)?);
+    let read_side = |number| pad_side(ctx, kind, properties, links, number, legacy_two_lengths);
     let extent = match side {
         0 => ReadExtent::OneSided {
-            side: ReadSide {
-                names: PAD_FIRST,
-                termination: required!(termination(
-                    ctx,
-                    kind,
-                    properties,
-                    links,
-                    1,
-                    legacy_two_lengths
-                )?),
-                draft: drafts.taper,
-            },
+            side: required!(read_side(1)?),
         },
         1 => ReadExtent::TwoSided {
-            first: ReadSide {
-                names: PAD_FIRST,
-                termination: required!(termination(
-                    ctx,
-                    kind,
-                    properties,
-                    links,
-                    1,
-                    legacy_two_lengths
-                )?),
-                draft: drafts.taper,
-            },
-            second: ReadSide {
-                names: PAD_SECOND,
-                termination: required!(termination(
-                    ctx,
-                    kind,
-                    properties,
-                    links,
-                    2,
-                    legacy_two_lengths
-                )?),
-                draft: drafts.second,
-            },
+            first: required!(read_side(1)?),
+            second: required!(read_side(2)?),
         },
         2 => ReadExtent::Symmetric {
-            side: ReadSide {
-                names: PAD_FIRST,
-                termination: required!(termination(
-                    ctx,
-                    kind,
-                    properties,
-                    links,
-                    1,
-                    legacy_two_lengths
-                )?),
-                draft: drafts.taper,
-            },
+            side: required!(read_side(1)?),
         },
         _ => return Ok(None),
     };
@@ -593,6 +532,36 @@ fn finish(
     }
 }
 
+/// Side 1 or 2 of a pad or a pocket.
+fn pad_side(
+    ctx: &DecodeContext<'_>,
+    kind: &str,
+    properties: &[&PropertyRecord],
+    links: &Links<'_>,
+    side: u8,
+    legacy_two_lengths: bool,
+) -> Result<Option<ReadSide>, CodecError> {
+    let termination = required!(termination(
+        ctx,
+        kind,
+        properties,
+        links,
+        side,
+        legacy_two_lengths
+    )?);
+    let names = if side == 1 { PAD_FIRST } else { PAD_SECOND };
+    let angle = match (taper_angle(ctx, properties, names.taper)?, &termination) {
+        // `FreeCAD` takes the taper only of a side that has a length or goes through all.
+        (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return Ok(None),
+        (angle, _) => angle,
+    };
+    Ok(Some(ReadSide {
+        names,
+        termination,
+        draft: angle.and_then(draft),
+    }))
+}
+
 fn termination(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -649,24 +618,21 @@ fn termination(
     })
 }
 
-/// The draft angle under `key`, in canonical radians.
-///
-/// `FreeCAD` writes every taper property and spells "no draft" with the native
-/// sentinel `0`, so a stated zero is no draft. A stated non-zero angle is
-/// degrees. A value that is not a slope is a malformed property.
+/// The draft of a side with taper `angle`. `FreeCAD` writes every taper property
+/// and states "no draft" as `0`.
+fn draft(angle: SlopeAngle) -> Option<SlopeAngle> {
+    Some(angle).filter(|angle| angle.get() != 0.0)
+}
+
+/// The taper stored under `key` in degrees, zero where the property is absent.
+/// `None` where it is a right angle or more, which `FreeCAD` does not extrude.
 fn taper_angle(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     key: &str,
 ) -> Result<Option<SlopeAngle>, CodecError> {
-    let Some(degrees) =
-        super::scalar_named(ctx, properties, key)?.filter(|angle| angle.get() != 0.0)
-    else {
-        return Ok(None);
-    };
-    SlopeAngle::try_from(degrees.get().to_radians())
-        .map(Some)
-        .map_err(|error| CodecError::malformed(format_args!("{key}: {error}")))
+    let degrees = super::scalar_named(ctx, properties, key)?.unwrap_or(FiniteReal::ZERO);
+    Ok(SlopeAngle::new(degrees.get().to_radians()))
 }
 
 fn legacy_two_lengths(

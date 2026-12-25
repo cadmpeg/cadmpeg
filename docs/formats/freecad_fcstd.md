@@ -439,6 +439,8 @@ Additional wire memberships remain in the native shape record with
 `fcstd/topology.wire-ownership-retained`.
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
+A face with no surface and no triangulation has no carrier. The decoder does not state it: its shell
+is `unstated: members` (CADIR §5.6), with `fcstd/topology.face-surface-unstated`.
 A face whose every boundary wire uses one seam edge forward and reversed, where the edge's two
 parameter-space curves on the face surface are equal records, encloses no (u, v) area. The
 reader keeps that face with its loop and coedges as stored, with
@@ -3272,7 +3274,10 @@ termination, while signed blind lengths preserve the persisted side orientation.
 both taper angles and offsets, whether length follows the profile normal, and whether multiple
 profile faces are allowed. Direction provenance distinguishes the profile normal, an explicit
 custom vector, and a selected reference axis while also retaining the normalized resolved
-direction. A non-sketch planar profile supplies its profile normal from its persisted placement
+direction. A part extrusion with a taper of 90 degrees or more in either sense has no shape, and
+neither has a pad or pocket side with a length or through all; such a taper leaves the operation
+native. The taper of a pad or pocket side that ends at a face, a shape, the first or the last does
+not change the shape, so 90 degrees or more there states no draft. A non-sketch planar profile supplies its profile normal from its persisted placement
 frame. Reversal inverts the direction.
 
 A body's `Group` list orders its solid features. Its first solid feature creates a new body

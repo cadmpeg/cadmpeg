@@ -962,7 +962,7 @@ fn studio_in(
                 &mut variables::ReferenceState {
                     history: &mut history,
                     staged: &mut staged,
-                    ambiguous: &mut sources.ambiguous_variables,
+                    unbound: &mut sources.unbound_variables,
                     report,
                 },
             ) {
