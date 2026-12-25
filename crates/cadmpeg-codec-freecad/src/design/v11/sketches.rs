@@ -1186,10 +1186,10 @@ fn typed(
                 return None;
             }
         }
-        (6, [_, second]) => SketchRelation::Distance {
+        (6, [_, _]) => SketchRelation::Distance {
             a: at(0)?,
             b: at(1)?,
-            along: (*second != 0).then_some(DistanceAxis::Aligned),
+            along: Some(DistanceAxis::Aligned),
             doubled: None,
             value: bind(parameter)?,
         },

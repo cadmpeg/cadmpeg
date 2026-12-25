@@ -221,8 +221,12 @@ pub enum StatedRelation<'a, S: SketchSpace> {
         along: DistanceAxis<S>,
         /// The value is twice the distance.
         doubled: bool,
+        /// The value has the sign of the coordinate difference from the first
+        /// place to the second. An unsigned value is a magnitude.
+        signed: bool,
     },
-    /// The length of the line.
+    /// The length of the curve. The neutral form of the length of a line is
+    /// the distance of its ends.
     Length(&'a S::Entity),
     /// The radius or the diameter that each of the curves has. The neutral
     /// form is the dimension of the first and the equality of the curves.
@@ -394,10 +398,24 @@ where
                 }
                 return Some(Statement::Relations(radial, further));
             }
-            Self::Length(of) => SketchRelation::Length {
-                of: vec![S::Entity::clone(of)],
-                value: length(value)?,
-            },
+            Self::Length(of) => {
+                let value = length(value)?;
+                let line = places.class(of) == Some(EntityClass::Line);
+                let ends = [CurvePoint::Start, CurvePoint::End].map(|end| (*of, Some(end)));
+                match line.then(|| operands(ends, places)).flatten() {
+                    Some([a, b]) => SketchRelation::Distance {
+                        a,
+                        b,
+                        along: Some(DistanceAxis::Aligned),
+                        doubled: None,
+                        value,
+                    },
+                    None => SketchRelation::Length {
+                        of: vec![S::Entity::clone(of)],
+                        value,
+                    },
+                }
+            }
             Self::Concentric(pair) => {
                 let [a, b] = classed(*pair, places, |class| {
                     matches!(class, EntityClass::Circle | EntityClass::Ellipse)
@@ -473,9 +491,15 @@ where
                 between,
                 along,
                 doubled,
+                signed,
             } => {
                 let value = length(value)?;
-                let [a, b] = operands(ordered(*between, along, places)?, places)?;
+                let between = if *signed {
+                    *between
+                } else {
+                    ordered(*between, along, places)?
+                };
+                let [a, b] = operands(between, places)?;
                 SketchRelation::Distance {
                     a,
                     b,
@@ -661,8 +685,8 @@ where
     let mut distinct = Vec::with_capacity(resolved.len());
     for (operand, class) in &resolved {
         let key = match operand {
-            Operand::Entity(entity) => Some(entity),
-            Operand::Frame(_) => None,
+            Operand::Entity(entity) => Ok(entity),
+            Operand::Frame(part) => Err(*part),
             Operand::Model(_) => return None,
         };
         if seen.insert(key) {
@@ -767,12 +791,28 @@ pub struct StoredOperand<'a> {
 }
 
 impl StoredOperand<'_> {
+    /// The operands of a native relation, in the order of its record: what
+    /// `entity` finds for an operand, else a pick at `at` that carries what the
+    /// record stores of it.
+    pub fn operands<S: SketchSpace>(
+        codec: &CodecId,
+        at: &Anchor,
+        operands: impl IntoIterator<Item = Self>,
+        entity: impl Fn(&Self) -> Option<Operand<S>>,
+    ) -> Vec<Operand<S>> {
+        operands
+            .into_iter()
+            .map(|operand| {
+                entity(&operand).unwrap_or_else(|| operand.unresolved(codec.clone(), at))
+            })
+            .collect()
+    }
+
     /// The operand where no entity of its sketch states it: a pick that
     /// carries the record, else the object index, else the kind. The pick
     /// names no `within`: the sketch of the relation holds it, and no sketch
     /// depends on itself (§5.3).
-    #[must_use]
-    pub fn unresolved<S: SketchSpace>(&self, codec: CodecId, at: &Anchor) -> Operand<S> {
+    fn unresolved<S: SketchSpace>(&self, codec: CodecId, at: &Anchor) -> Operand<S> {
         let value = match (self.record.and_then(NonBlankString::new), self.index) {
             (Some(record), _) => NativeNameValue::Text(record),
             (None, Some(index)) => NativeNameValue::Integers(vec![i64::from(index)]),

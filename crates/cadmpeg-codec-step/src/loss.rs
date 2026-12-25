@@ -42,6 +42,11 @@ pub(crate) enum StepLossCode {
     ParsePresentationLiteralUnrepresentable,
     /// ZIP metadata violates the Part 21 profile without preventing root decoding.
     ContainerMemberNoncanonical,
+    /// The ZIP central directory did not read, and the members come from
+    /// their local headers.
+    ContainerDirectoryRecovered,
+    /// A root reference names no member of its ZIP archive.
+    ContainerReferenceUnresolved,
     /// A decode stage surfaced a per-record warning.
     DecodeWarning,
     /// Byte accounting left source bytes unclassified.
@@ -530,6 +535,8 @@ impl StepLossCode {
     pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::ContainerMemberNoncanonical => "container.member-noncanonical",
+            Self::ContainerDirectoryRecovered => "container.directory-recovered",
+            Self::ContainerReferenceUnresolved => "container.reference-unresolved",
             Self::ParseNoncanonicalSyntax => "parse.noncanonical-syntax",
             Self::ParseRecordOmitted => "parse.record-omitted",
             Self::ParsePreambleOmitted => "parse.preamble-omitted",
@@ -842,6 +849,7 @@ impl StepLossCode {
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::ContainerMemberNoncanonical
+            | Self::ContainerDirectoryRecovered
             | Self::ParseNoncanonicalSyntax
             | Self::ParsePreambleOmitted
             | Self::ParseEnvelopeIncomplete
@@ -962,7 +970,8 @@ impl StepLossCode {
             | Self::NonManifoldEdgeSplit
             | Self::OpenEdgeUnsplit
             | Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
-            Self::SeamEdgePcurveUnresolved
+            Self::ContainerReferenceUnresolved
+            | Self::SeamEdgePcurveUnresolved
             | Self::EdgeNoSurfaceOrCurveForPcurve
             | Self::PcurveAssociationAmbiguous
             | Self::PcurveCandidatesCarrierUnresolved
@@ -1089,6 +1098,7 @@ impl StepLossCode {
             | Self::ParseRecordOmitted
             | Self::ParseEnvelopeIncomplete
             | Self::ContainerMemberNoncanonical
+            | Self::ContainerDirectoryRecovered
             | Self::HeaderMetadataNoncanonical
             | Self::OrientedShellOmitsCfsFaces
             | Self::FaceMultipleOuterBounds
@@ -1126,6 +1136,8 @@ mod tests {
                 "parse.envelope-incomplete",
                 "parse.presentation-literal-unrepresentable",
                 "container.member-noncanonical",
+                "container.directory-recovered",
+                "container.reference-unresolved",
                 "decode.warning",
                 "decode.byte-accounting-unclassified",
                 "decode.opaque-record-preserved",
@@ -1389,6 +1401,7 @@ mod tests {
             StepLossCode::ParseRecordOmitted,
             StepLossCode::ParseEnvelopeIncomplete,
             StepLossCode::ContainerMemberNoncanonical,
+            StepLossCode::ContainerDirectoryRecovered,
             StepLossCode::HeaderMetadataNoncanonical,
             StepLossCode::OrientedShellOmitsCfsFaces,
             StepLossCode::FaceMultipleOuterBounds,

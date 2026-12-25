@@ -307,6 +307,36 @@ fn saved_spline_extrusion_transfers_one_surface() {
 }
 
 #[test]
+fn different_ends_at_one_angle_bound_no_arc() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let circle = cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0., 0., 0.),
+                Vector3::new(0., 0., 1.),
+                Vector3::new(1., 0., 0.),
+                3.,
+            )
+            .expect("circle"),
+        ),
+    );
+    let around = |last: [f64; 3]| {
+        let samples = [
+            [3., 0., 0.],
+            [0., 3., 0.],
+            [-3., 0., 0.],
+            [0., -3., 0.],
+            last,
+        ];
+        super::orient_sampled_circle(&circle, &samples, [samples[0], last])
+    };
+    // On the circle within its tolerance, but another point than the start.
+    assert!(around([3. + 1.0e-7, 0., 0.]).is_none());
+    let (_, range) = around([3., 0., 0.]).expect("a whole turn");
+    assert_eq!(range, [0., std::f64::consts::TAU]);
+}
+
+#[test]
 fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
     use cadmpeg_ir::geometry::{
         analytic::{CylinderSurface, TorusSurface},
