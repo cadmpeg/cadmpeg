@@ -55,15 +55,19 @@ pub(in crate::design) fn loops_of_rings(
     let mut loops = Vec::new();
     for (index, ring) in rings.iter().enumerate() {
         let exterior = index == 0;
-        let Some(edges) = ring_edges(ring, sketch, entities, tolerance, work, ctx)? else {
-            return Ok(None);
-        };
-        let Some(traced) = directed_loops(edges, exterior, flags, tolerance) else {
-            return Ok(None);
-        };
-        if exterior && traced.len() != 1 {
-            return Ok(None);
+        let mut traced = None;
+        for near_first in [false, true] {
+            let edges = ring_edges(ring, sketch, entities, (tolerance, near_first), work, ctx)?;
+            traced = edges
+                .and_then(|edges| directed_loops(edges, exterior, flags, tolerance))
+                .filter(|loops| !exterior || loops.len() == 1);
+            if traced.is_some() {
+                break;
+            }
         }
+        let Some(traced) = traced else {
+            return Ok(None);
+        };
         loops.extend(traced);
     }
     Ok(separate_loops(&loops, work))
@@ -137,11 +141,17 @@ impl Edge<'_> {
 
 /// The edges of the pieces that the entries of `ring` name. An edge is
 /// coincident also when a curve along it has no entry there.
+///
+/// The crossings of the curves divide them, or their near cuts when
+/// `near_first`. A curve that then has another number of pieces than its
+/// entries count takes the other cuts. The two numbers can also agree by
+/// chance: a line that crosses one circle twice where it touches it, and misses
+/// another one that it touches, has as many pieces as with one cut at each.
 fn ring_edges<'a>(
     ring: &[(SketchEntityUse, [u32; 2])],
     sketch: &Sketch,
     entities: &'a [SketchEntity],
-    tolerance: f64,
+    (tolerance, near_first): (f64, bool),
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Edge<'a>>>, CodecError> {
@@ -163,36 +173,27 @@ fn ring_edges<'a>(
     }
     let mut edges = Vec::<Edge<'a>>::new();
     for (index, &(curve, segment)) in curves.iter().enumerate() {
-        let mut cuts = Vec::new();
-        for (_, (_, other)) in curves
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-        {
-            if !collect_coincident_cuts(&segment, other, tolerance, &mut cuts, &mut Vec::new()) {
-                collect_crossing_cuts(&segment, other, tolerance, &mut cuts);
-            }
-        }
-        let read = |cuts: &[Point2]| {
-            let partition = CurvePieces::of(curve, cuts, tolerance)?;
-            let named = named_directions(ring, curve, &partition)?;
-            Some((partition, named))
-        };
-        let counted = read(&cuts).or_else(|| {
-            cuts.clear();
+        let read = |near: bool| {
+            let mut cuts = Vec::new();
             for (_, (_, other)) in curves
                 .iter()
                 .enumerate()
                 .filter(|(other, _)| *other != index)
             {
-                if !collect_coincident_cuts(&segment, other, tolerance, &mut cuts, &mut Vec::new())
-                {
+                if collect_coincident_cuts(&segment, other, tolerance, &mut cuts, &mut Vec::new()) {
+                    continue;
+                }
+                if near {
                     collect_near_cuts(&segment, other, tolerance, &mut cuts);
+                } else {
+                    collect_crossing_cuts(&segment, other, tolerance, &mut cuts);
                 }
             }
-            read(&cuts)
-        });
-        let Some((partition, mut named)) = counted else {
+            let partition = CurvePieces::of(curve, &cuts, tolerance)?;
+            let named = named_directions(ring, curve, &partition)?;
+            Some((partition, named))
+        };
+        let Some((partition, mut named)) = read(near_first).or_else(|| read(!near_first)) else {
             return Ok(None);
         };
         let charged = edges

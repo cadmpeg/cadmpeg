@@ -699,3 +699,28 @@ fn a_side_that_touches_a_circle_within_the_tolerance_divides_both_once() {
         );
     }
 }
+
+/// The bottom side touches both circles. It crosses the larger one twice and
+/// misses the smaller one, so its crossings make as many pieces as its touches.
+#[test]
+fn a_side_that_crosses_one_circle_and_misses_another_is_divided_where_it_touches_them() {
+    let between = [vec![
+        (1, [0, 2, 3]),
+        (6, [1, 2, 2]),
+        (7, [1, 2, 3]),
+        (5, [1, 2, 2]),
+    ]];
+    for larger_by in [5.0e-8, -5.0e-8] {
+        let shapes = [
+            Shape::Circle((4.0, 4.0), 4.0 + larger_by),
+            Shape::Circle((16.0, 4.0), 4.0 - larger_by),
+            Shape::Line((2.0, 4.0), (18.0, 4.0)),
+        ]
+        .map(|shape| (shape, OLDER));
+        assert_eq!(
+            loop_lengths(SIDES, &shapes, &between, Coincident::Assumed),
+            (Some(vec![4]), false),
+            "first circle larger by {larger_by}"
+        );
+    }
+}
