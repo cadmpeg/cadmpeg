@@ -2599,7 +2599,7 @@ The type of an input or an output is the value type of its record. Where the rec
 
 An active formula defines its output when its expression has a reading and one of these conditions holds:
 
-- The expression, evaluated at the stored values of its inputs, is the stored value of the output. Two numbers agree when they differ by at most 1e-9 of the larger magnitude, or by at most 1e-12 in canonical units where the operands cancel.
+- The expression, evaluated at the stored values of its inputs, is the stored value of the output. Two values agree under the document tolerances, which is the rule of CADIR for a stored cache ([cadir-v11.md](../cadir-v11.md), part 10).
 - The output stores no value.
 - The expression has no value here, because an operand is unread or stores no value, or a function has no neutral form. The formula is then unchecked.
 

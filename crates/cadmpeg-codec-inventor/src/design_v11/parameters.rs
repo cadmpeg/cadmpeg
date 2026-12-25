@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::parameter_expression_matches;
@@ -252,21 +252,8 @@ fn expression(
             break;
         };
         cursor += ch.len_utf8();
-        if ch.is_ascii_digit() || ch == '.' {
-            while cursor < text.len()
-                && (text.as_bytes()[cursor].is_ascii_digit() || text.as_bytes()[cursor] == b'.')
-            {
-                cursor += 1;
-            }
-            if matches!(text.as_bytes().get(cursor), Some(b'e' | b'E')) {
-                cursor += 1;
-                if matches!(text.as_bytes().get(cursor), Some(b'+' | b'-')) {
-                    cursor += 1;
-                }
-                while text.as_bytes().get(cursor).is_some_and(u8::is_ascii_digit) {
-                    cursor += 1;
-                }
-            }
+        if let Some(length) = number_length(&text.as_bytes()[start..]) {
+            cursor = start + length;
             neutral.push_str(&text[start..cursor]);
             previous_number = true;
         } else if ch.is_alphabetic() || ch == '_' {

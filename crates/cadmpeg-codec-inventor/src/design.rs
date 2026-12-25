@@ -6,12 +6,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::expr::shortest_decimal;
 use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::units::Tolerances;
 use serde::{Deserialize, Serialize};
 
+use crate::assembly::constraints::MM_PER_CM;
 use crate::loss::InventorLossCode;
 use crate::pmdc::{
     content_header, inventor_id, Cursor, PmDcContentHeader, PmDcPairedReferenceList, PmDcReference,
@@ -926,6 +930,7 @@ pub(crate) fn project_parameters(
     inventory: &DesignInventory,
     scopes: &ParameterScopes,
     display: &DocumentDisplayUnits,
+    tolerances: &Tolerances,
     admitted_entities: &mut u64,
 ) -> Result<ParameterProjection, CodecError> {
     let expressions = unique_index(inventory.expressions.iter().map(|record| {
@@ -1059,8 +1064,11 @@ pub(crate) fn project_parameters(
         } else {
             let (text, dependencies) =
                 renderer.emit(token, parameter.formula.index(), expression_length)?;
-            match evaluator.evaluate(token, parameter.formula.index())? {
-                Some(evaluated) if !formula_reproduces(evaluated, parameter.model_value.get()) => {
+            let evaluated = evaluator.evaluate(token, parameter.formula.index())?;
+            let reproduces =
+                |evaluated| formula_reproduces(evaluated, unit.dimension, number, tolerances);
+            match evaluated {
+                Some(evaluated) if !reproduces(evaluated) => {
                     formula_mismatches += 1;
                     match literal_text(parameter.model_value.get(), symbol, scale_to_internal) {
                         Some(literal) => (literal, Vec::new()),
@@ -1637,22 +1645,22 @@ impl<'a, 'b> ExpressionEvaluator<'a, 'b> {
     }
 }
 
-/// The relative tolerance within which a worked-out formula reproduces the
-/// stored model value.
-const FORMULA_VALUE_RELATIVE_TOLERANCE: f64 = 1e-9;
-/// The absolute floor in internal units for a stored value at zero.
-const FORMULA_VALUE_ABSOLUTE_FLOOR: f64 = 1e-12;
-
-/// Whether an evaluated formula reproduces the stored model value: within
-/// [`FORMULA_VALUE_RELATIVE_TOLERANCE`] relative, with an absolute floor of
-/// [`FORMULA_VALUE_ABSOLUTE_FLOOR`] in internal units for a stored value at
-/// zero.
-fn formula_reproduces(evaluated: f64, stored: f64) -> bool {
-    evaluated.is_finite() && {
-        let difference = (evaluated - stored).abs();
-        difference <= FORMULA_VALUE_RELATIVE_TOLERANCE * stored.abs()
-            || difference <= FORMULA_VALUE_ABSOLUTE_FLOOR
-    }
+/// Whether an evaluated formula, in internal units, reproduces the stored
+/// value, in canonical units, within the document's tolerances.
+fn formula_reproduces(
+    evaluated: f64,
+    dimension: PmDcUnitDimension,
+    stored: FiniteReal,
+    tolerances: &Tolerances,
+) -> bool {
+    let (scale, quantity) = match dimension {
+        PmDcUnitDimension::Length => (MM_PER_CM, Quantity::LENGTH),
+        PmDcUnitDimension::Angle => (1.0, Quantity::ANGLE),
+        PmDcUnitDimension::Dimensionless => (1.0, Quantity::REAL),
+    };
+    let value = |value| Value::Number { value, quantity };
+    FiniteReal::new(evaluated * scale)
+        .is_some_and(|evaluated| value(evaluated).agrees(&value(stored), tolerances, false))
 }
 
 /// The text of a value expression, or `None` when its unit or its value in
@@ -2963,6 +2971,7 @@ mod tests {
             &inventory,
             &scopes,
             &DocumentDisplayUnits::default(),
+            &Tolerances::default(),
             &mut admitted_entities,
         )
         .expect("parameter projection");
@@ -3138,6 +3147,7 @@ mod tests {
             inventory,
             &document_scopes(&[("ratio", 3)]),
             display,
+            &Tolerances::default(),
             &mut admitted_entities,
         )
         .expect("fixture projects")
@@ -3287,6 +3297,7 @@ mod tests {
             &inventory,
             &document_scopes(&[("ratio", 3)]),
             &DocumentDisplayUnits::default(),
+            &Tolerances::default(),
             &mut admitted_entities,
         )
         .map(|projection| projection.reads)
@@ -3815,6 +3826,7 @@ mod tests {
             inventory,
             &document_scopes(&named),
             &DocumentDisplayUnits::default(),
+            &Tolerances::default(),
             &mut 0,
         )
     }
