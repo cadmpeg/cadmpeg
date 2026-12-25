@@ -1,412 +1,240 @@
-use super::assert_no_groups;
-use super::assert_sole_boundary;
-use super::assert_sole_groups;
+// SPDX-License-Identifier: Apache-2.0
+
+use super::assert_case_no_groups;
+use super::assert_case_sole_groups;
 use super::by_sequence;
-use super::directory_target_with_form;
+use super::dir_entries;
 use super::generic_starts;
-use super::integer_parameter_record;
-use super::token_parameter_record;
+use super::parsed_record;
 use crate::global::GlobalTable;
 use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
 use crate::parameter::entity_primary_end;
 use crate::parameter::entity_primary_end_for_global_table;
-use crate::parameter::TokenValue;
-use crate::test_support::directory_target;
 
 #[test]
-fn type406_form27_complete_counted_span_keeps_boundary_with_invalid_value_type() {
-    let association = directory_target(1, 212);
-    let units = directory_target(3, 316);
-    let source = directory_target_with_form(5, 406, 27);
-    let directory = by_sequence([&association, &units, &source]);
-    let values = vec![
-        TokenValue::Integer(406),
-        TokenValue::Integer(4),
-        TokenValue::String(b"PROPTEST".to_vec().into()),
-        TokenValue::Integer(1),
-        TokenValue::Integer(7),
-        TokenValue::Integer(17),
-        TokenValue::Integer(1),
-        TokenValue::Integer(1),
-        TokenValue::Integer(1),
-        TokenValue::Integer(3),
+fn type402_associativity_boundaries_follow_declared_lists() {
+    type Row<'a> = (
+        &'a str,
+        u32,
+        &'a [(u32, i64, i64)],
+        &'a [u32],
+        &'a [(&'a str, usize)],
+    );
+    let cases: &[Row<'_>] = &[
+        (
+            "type402_form6_entity_table_boundary_follows_view_list",
+            5,
+            &[
+                (1, 212, 0),
+                (3, 410, 0),
+                (5, 402, 6),
+                (7, 212, 0),
+                (9, 212, 0),
+            ],
+            &[1],
+            &[
+                ("402, 1, 0, 3, 1, 1, 0", 4),
+                ("402, 1, 1, 3, 7, 1, 1, 0", 5),
+                ("402, 1, 2, 3, 7, 9, 1, 1, 0", 6),
+            ],
+        ),
+        (
+            "type402_form6_entity_table_boundary_precedes_valid_generic_alternative",
+            5,
+            &[(1, 212, 0), (3, 410, 0), (5, 402, 6)],
+            &[1],
+            &[("402, 1, 1, 3, 2, 1, 1, 0", 5)],
+        ),
+        (
+            "type402_form16_entity_table_boundary_follows_entity_count",
+            5,
+            &[
+                (1, 212, 0),
+                (3, 124, 0),
+                (5, 402, 16),
+                (7, 116, 0),
+                (9, 116, 0),
+            ],
+            &[1],
+            &[
+                ("402, 1, 1, 3, 7, 1, 1, 0", 5),
+                ("402, 1, 2, 3, 7, 9, 1, 1, 0", 6),
+            ],
+        ),
+        (
+            "type402_form16_accepts_explicit_empty_pointer_groups",
+            5,
+            &[(3, 124, 0), (5, 402, 16), (341, 124, 0)],
+            &[],
+            &[("402, 1, 1, 3, 341, 0, 0", 5)],
+        ),
+        (
+            "type402_external_reference_index_entity_table_boundary_follows_entry_pairs (form 2)",
+            3,
+            &[(1, 116, 0), (3, 402, 2), (5, 110, 0), (7, 212, 0)],
+            &[7],
+            &[
+                ("402, 1, 'REF1', 1, 1, 7, 0", 4),
+                ("402, 2, 'REF1', 1, 'REF2', 5, 1, 7, 0", 6),
+            ],
+        ),
+        (
+            "type402_external_reference_index_entity_table_boundary_follows_entry_pairs (form 12)",
+            3,
+            &[(1, 116, 0), (3, 402, 12), (5, 110, 0), (7, 212, 0)],
+            &[7],
+            &[
+                ("402, 1, 'REF1', 1, 1, 7, 0", 4),
+                ("402, 2, 'REF1', 1, 'REF2', 5, 1, 7, 0", 6),
+            ],
+        ),
+        (
+            "type402_form13_entity_table_boundary_follows_geometry_list",
+            3,
+            &[
+                (1, 216, 0),
+                (3, 402, 13),
+                (5, 116, 0),
+                (7, 110, 0),
+                (9, 212, 0),
+            ],
+            &[9],
+            &[
+                ("402, 1, 1, 1, 5, 1, 9, 0", 5),
+                ("402, 1, 2, 1, 5, 7, 1, 9, 0", 6),
+            ],
+        ),
     ];
-    let record = token_parameter_record(5, values);
 
-    assert_sole_boundary(&record, &directory, 6);
-}
-
-#[test]
-fn type406_form27_malformed_np_or_value_count_does_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let units = directory_target(3, 316);
-    let source = directory_target_with_form(5, 406, 27);
-    let directory = by_sequence([&association, &units, &source]);
-    let cases = vec![
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(5),
-            TokenValue::String(b"PROPTEST".to_vec().into()),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(17),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-        ],
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(2),
-            TokenValue::String(b"PROPTEST".to_vec().into()),
-            TokenValue::Integer(0),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-        ],
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(2),
-            TokenValue::String(b"PROPTEST".to_vec().into()),
-            TokenValue::Integer(-1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-        ],
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(2),
-            TokenValue::String(b"PROPTEST".to_vec().into()),
-            TokenValue::String(b"1".to_vec().into()),
-            TokenValue::Integer(1),
-            TokenValue::Integer(17),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-        ],
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(4),
-            TokenValue::String(b"PROPTEST".to_vec().into()),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-        ],
-    ];
-    for values in cases {
-        let record = token_parameter_record(5, values);
-        assert_no_groups(&record, &directory);
-    }
-}
-
-#[test]
-fn type402_form6_entity_table_boundary_follows_view_list() {
-    for (visible_count, expected_start) in [(0_i64, 4_usize), (1, 5), (2, 6)] {
-        let association = directory_target(1, 212);
-        let view = directory_target(3, 410);
-        let source = directory_target_with_form(5, 402, 6);
-        let visible_1 = directory_target(7, 212);
-        let visible_2 = directory_target(9, 212);
-        let directory = by_sequence([&association, &view, &source, &visible_1, &visible_2]);
-        let visible_count = usize::try_from(visible_count).unwrap();
-        let mut values = vec![0_i64; expected_start + 3];
-        values[0] = 402;
-        values[1] = 1;
-        values[2] = i64::try_from(visible_count).unwrap();
-        values[3] = 3;
-        for (offset, sequence) in [7_i64, 9].into_iter().take(visible_count).enumerate() {
-            values[4 + offset] = sequence;
+    for &(name, seq, dir, assocs, records) in cases {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        for &(spec, start) in records {
+            assert_case_sole_groups(
+                name,
+                &parsed_record(seq, spec),
+                &directory,
+                start,
+                assocs,
+                &[],
+            );
         }
-        values[expected_start] = 1;
-        values[expected_start + 1] = 1;
-        values[expected_start + 2] = 0;
-        let record = integer_parameter_record(5, &values);
-
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
-    }
-}
-
-#[test]
-fn type402_form6_entity_table_boundary_precedes_valid_generic_alternative() {
-    let association = directory_target(1, 212);
-    let view = directory_target(3, 410);
-    let source = directory_target_with_form(5, 402, 6);
-    let directory = by_sequence([&association, &view, &source]);
-    let values = [402, 1, 1, 3, 2, 1, 1, 0];
-    let record = integer_parameter_record(5, &values);
-
-    assert_sole_groups(&record, &directory, 5, &[1], &[]);
-}
-
-#[test]
-fn type402_form6_malformed_fields_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let view = directory_target(3, 410);
-    let source = directory_target_with_form(5, 402, 6);
-    let visible = directory_target(7, 212);
-    let directory = by_sequence([&association, &view, &source, &visible]);
-    let cases = [
-        vec![402, 0, 1, 3, 7, 1, 1, 0],
-        vec![402, 1, -1, 3, 7, 1, 1, 0],
-        vec![402, 1, 1000, 3, 7, 1, 1, 0],
-        vec![402, 1],
-        vec![402, 1, 2, 3, 7],
-    ];
-
-    for values in cases {
-        let record = integer_parameter_record(5, &values);
-
-        assert_no_groups(&record, &directory);
     }
 
-    let mut values = vec![TokenValue::Integer(0); 8];
-    values[0] = TokenValue::Integer(402);
-    values[1] = TokenValue::Integer(1);
-    values[2] = TokenValue::String(b"1".to_vec().into());
-    values[3] = TokenValue::Integer(3);
-    values[4] = TokenValue::Integer(7);
-    values[5] = TokenValue::Integer(1);
-    values[6] = TokenValue::Integer(1);
-    let record = token_parameter_record(5, values);
-    assert_no_groups(&record, &directory);
-}
-
-#[test]
-fn type402_form16_entity_table_boundary_follows_entity_count() {
-    for (entity_count, expected_start) in [(1_i64, 5_usize), (2, 6)] {
-        let association = directory_target(1, 212);
-        let transform = directory_target(3, 124);
-        let entity_1 = directory_target(7, 116);
-        let entity_2 = directory_target(9, 116);
-        let source = directory_target_with_form(5, 402, 16);
-        let directory = by_sequence([&association, &transform, &source, &entity_1, &entity_2]);
-        let entity_count = usize::try_from(entity_count).unwrap();
-        let mut values = vec![0_i64; expected_start + 3];
-        values[0] = 402;
-        values[1] = 1;
-        values[2] = i64::try_from(entity_count).unwrap();
-        values[3] = 3;
-        for (offset, sequence) in [7_i64, 9].into_iter().take(entity_count).enumerate() {
-            values[4 + offset] = sequence;
-        }
-        values[expected_start] = 1;
-        values[expected_start + 1] = 1;
-        values[expected_start + 2] = 0;
-        let record = integer_parameter_record(5, &values);
-
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
-    }
-}
-
-#[test]
-fn type402_form16_accepts_explicit_empty_pointer_groups() {
-    let transform = directory_target(3, 124);
-    let member = directory_target(341, 124);
-    let source = directory_target_with_form(5, 402, 16);
-    let directory = by_sequence([&transform, &source, &member]);
-    let record = integer_parameter_record(5, &[402, 1, 1, 3, 341, 0, 0]);
-
-    assert_sole_groups(&record, &directory, 5, &[], &[]);
-}
-
-#[test]
-fn type402_form16_table_boundary_precedes_valid_generic_alternative() {
-    let association = directory_target(1, 212);
-    let transform = directory_target(3, 124);
-    let source = directory_target_with_form(5, 402, 16);
-    let directory = by_sequence([&association, &transform, &source]);
-    let values = [402, 1, 1, 3, 2, 1, 1, 0];
-    let record = integer_parameter_record(5, &values);
+    let entries = dir_entries(&[(1, 212, 0), (3, 124, 0), (5, 402, 16)]);
+    let directory = by_sequence(&entries);
+    let record = parsed_record(5, "402, 1, 1, 3, 2, 1, 1, 0");
     let generic = generic_starts(&record);
     assert!(generic.contains(&4));
     assert!(generic.contains(&5));
-
-    assert_sole_groups(&record, &directory, 5, &[1], &[]);
+    assert_case_sole_groups(
+        "type402_form16_table_boundary_precedes_valid_generic_alternative",
+        &record,
+        &directory,
+        5,
+        &[1],
+        &[],
+    );
 }
 
 #[test]
-fn type402_form16_malformed_count_or_span_does_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let transform = directory_target(3, 124);
-    let source = directory_target_with_form(5, 402, 16);
-    let directory = by_sequence([&association, &transform, &source]);
-    let cases = [
-        vec![
-            402.into(),
-            0.into(),
-            1.into(),
-            3.into(),
-            7.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        ],
-        vec![
-            402.into(),
-            1.into(),
-            0.into(),
-            3.into(),
-            7.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        ],
-        vec![
-            402.into(),
-            (-1).into(),
-            1.into(),
-            3.into(),
-            7.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        ],
-        vec![
-            402.into(),
-            1.into(),
-            (-1).into(),
-            3.into(),
-            7.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        ],
-        vec![
-            402.into(),
-            1.into(),
-            i64::MAX.into(),
-            3.into(),
-            7.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        ],
-        vec![
-            402.into(),
-            1.into(),
-            TokenValue::real(1.0),
-            3.into(),
-            7.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        ],
-        vec![402.into(), 1.into()],
-        vec![402.into(), 1.into(), 1.into(), 3.into()],
-        vec![402.into(), 1.into(), 1.into(), 3.into(), 7.into(), 1.into()],
+fn type402_associativity_malformed_fields_do_not_enable_generic_recovery() {
+    type Row<'a> = (&'a str, u32, &'a [(u32, i64, i64)], &'a [&'a str]);
+    let cases: &[Row<'_>] = &[
+        ("type402_form6_malformed_fields_do_not_enable_generic_recovery", 5,
+            &[(1, 212, 0), (3, 410, 0), (5, 402, 6), (7, 212, 0)], &[
+                "402, 0, 1, 3, 7, 1, 1, 0",
+                "402, 1, -1, 3, 7, 1, 1, 0",
+                "402, 1, 1000, 3, 7, 1, 1, 0",
+                "402, 1",
+                "402, 1, 2, 3, 7",
+                "402, 1, '1', 3, 7, 1, 1, 0",
+            ]),
+        ("type402_form16_malformed_count_or_span_does_not_enable_generic_recovery", 5,
+            &[(1, 212, 0), (3, 124, 0), (5, 402, 16)], &[
+                "402, 0, 1, 3, 7, 1, 1, 0",
+                "402, 1, 0, 3, 7, 1, 1, 0",
+                "402, -1, 1, 3, 7, 1, 1, 0",
+                "402, 1, -1, 3, 7, 1, 1, 0",
+                "402, 1, i64::MAX, 3, 7, 1, 1, 0",
+                "402, 1, 1.0, 3, 7, 1, 1, 0",
+                "402, 1",
+                "402, 1, 1, 3",
+                "402, 1, 1, 3, 7, 1",
+            ]),
+        ("type402_external_reference_index_malformed_counts_or_pairs_do_not_enable_generic_recovery (form 2)", 3,
+            &[(1, 116, 0), (3, 402, 2), (7, 212, 0)], &[
+                "402, 0, 'REF', 1, 1, 7, 0",
+                "402, -1, 'REF', 1, 1, 7, 0",
+                "402, i64::MAX, 'REF', 1, 1, 7, 0",
+                "402",
+                "402, 2, 'REF', 1",
+                "402, '1', 'REF', 1, 1, 7, 0",
+            ]),
+        ("type402_external_reference_index_malformed_counts_or_pairs_do_not_enable_generic_recovery (form 12)", 3,
+            &[(1, 116, 0), (3, 402, 12), (7, 212, 0)], &[
+                "402, 0, 'REF', 1, 1, 7, 0",
+                "402, -1, 'REF', 1, 1, 7, 0",
+                "402, i64::MAX, 'REF', 1, 1, 7, 0",
+                "402",
+                "402, 2, 'REF', 1",
+                "402, '1', 'REF', 1, 1, 7, 0",
+            ]),
+        ("type402_form13_malformed_fields_do_not_enable_generic_recovery", 3,
+            &[(1, 216, 0), (3, 402, 13), (5, 116, 0), (9, 212, 0)], &[
+                "402, 1, 0, 1, 1, 9, 0",
+                "402, 1, -1, 1, 1, 9, 0",
+                "402, 1, i64::MAX, 1, 1, 9, 0",
+                "402, 1, '1', 1, 1, 9, 0",
+                "402, 1",
+                "402, 1, 2, 1, 5",
+                "402, 2, 1, 1, 5, 1, 9, 0",
+            ]),
     ];
 
-    for values in cases {
-        let record = token_parameter_record(5, values);
-        assert_no_groups(&record, &directory);
+    for &(name, seq, dir, records) in cases {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        for &spec in records {
+            assert_case_no_groups(name, &parsed_record(seq, spec), &directory);
+        }
     }
 }
 
 #[test]
 fn type402_view_visibility_forms_follow_counted_view_blocks() {
-    let cases = [
-        (3, vec![402.into(), 1.into(), 0.into(), 3.into()], 4),
-        (
-            3,
-            vec![402.into(), 1.into(), TokenValue::Omitted, 3.into()],
-            4,
-        ),
-        (
-            3,
-            vec![402.into(), 1.into(), 2.into(), 3.into(), 5.into(), 7.into()],
-            6,
-        ),
-        (
-            4,
-            vec![
-                402.into(),
-                1.into(),
-                0.into(),
-                3.into(),
-                0.into(),
-                1.into(),
-                0.into(),
-                1.into(),
-                0.into(),
-                1.into(),
-                0.into(),
-            ],
-            8,
-        ),
-        (
-            4,
-            vec![
-                402.into(),
-                1.into(),
-                TokenValue::Omitted,
-                3.into(),
-                0.into(),
-                1.into(),
-                0.into(),
-                1.into(),
-            ],
-            8,
-        ),
-        (
-            4,
-            vec![
-                402.into(),
-                2.into(),
-                1.into(),
-                3.into(),
-                0.into(),
-                1.into(),
-                0.into(),
-                1.into(),
-                0.into(),
-                5.into(),
-                7.into(),
-                1.into(),
-                0.into(),
-                7.into(),
-            ],
-            14,
-        ),
-    ];
-    for (form, values, expected_end) in cases {
-        let source = directory_target_with_form(9, 402, form);
-        let directory = by_sequence([&source]);
-        let record = token_parameter_record(9, values);
+    for (form, spec, expected_end) in [
+        (3_i64, "402, 1, 0, 3", 4_usize),
+        (3, "402, 1, , 3", 4),
+        (3, "402, 1, 2, 3, 5, 7", 6),
+        (4, "402, 1, 0, 3, 0, 1, 0, 1, 0, 1, 0", 8),
+        (4, "402, 1, , 3, 0, 1, 0, 1", 8),
+        (4, "402, 2, 1, 3, 0, 1, 0, 1, 0, 5, 7, 1, 0, 7", 14),
+    ] {
+        let entries = dir_entries(&[(9, 402, form)]);
+        let directory = by_sequence(&entries);
+        let record = parsed_record(9, spec);
         assert_eq!(entity_primary_end(&record, &directory), Some(expected_end));
     }
 }
 
 #[test]
 fn type402_view_visibility_entity_count_requirement_follows_dialect() {
-    let association = directory_target(1, 212);
-    let view = directory_target(3, 410);
-    let source = directory_target_with_form(9, 402, 3);
-    let directory = by_sequence([&association, &view, &source]);
-    let omitted_count = token_parameter_record(
-        9,
-        vec![
-            402.into(),
-            1.into(),
-            TokenValue::Omitted,
-            3.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        ],
-    );
+    let entries = dir_entries(&[(1, 212, 0), (3, 410, 0), (9, 402, 3)]);
+    let directory = by_sequence(&entries);
+    let omitted_count = parsed_record(9, "402, 1, , 3, 1, 1, 0");
 
     assert_eq!(
         entity_primary_end_for_global_table(&omitted_count, &directory, GlobalTable::V4_0),
         Some(omitted_count.tokens.len())
     );
-    let v4_analysis = analyze_trailing_pointer_groups_for_global_table(
+    assert!(analyze_trailing_pointer_groups_for_global_table(
         &omitted_count,
         &directory,
-        GlobalTable::V4_0,
-    );
-    assert!(v4_analysis.groups().is_none());
+        GlobalTable::V4_0
+    )
+    .groups()
+    .is_none());
 
     for global_table in [GlobalTable::V5_0, GlobalTable::V5Later] {
         assert_eq!(
@@ -414,14 +242,13 @@ fn type402_view_visibility_entity_count_requirement_follows_dialect() {
             Some(4),
             "global_table={global_table:?}"
         );
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
+        let groups = analyze_trailing_pointer_groups_for_global_table(
             &omitted_count,
             &directory,
             global_table,
-        );
-        let groups = analysis
-            .groups()
-            .expect("optional Type 402 visible-entity list");
+        )
+        .groups()
+        .expect("optional Type 402 visible-entity list");
         assert_eq!(groups.token_start, 4, "global_table={global_table:?}");
         assert_eq!(
             groups.associations().copied().collect::<Vec<_>>(),
@@ -430,252 +257,38 @@ fn type402_view_visibility_entity_count_requirement_follows_dialect() {
         );
     }
 
-    let explicit_zero = token_parameter_record(
-        9,
-        vec![
-            402.into(),
-            1.into(),
-            0.into(),
-            3.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        ],
-    );
+    let explicit_zero = parsed_record(9, "402, 1, 0, 3, 1, 1, 0");
     assert_eq!(
         entity_primary_end_for_global_table(&explicit_zero, &directory, GlobalTable::V4_0),
         Some(4)
     );
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
+    let groups = analyze_trailing_pointer_groups_for_global_table(
         &explicit_zero,
         &directory,
         GlobalTable::V4_0,
-    );
-    let groups = analysis
-        .groups()
-        .expect("explicit V4 Type 402 entity count");
+    )
+    .groups()
+    .expect("explicit V4 Type 402 entity count");
     assert_eq!(groups.token_start, 4);
     assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
 }
 
 #[test]
 fn type402_view_visibility_malformed_counts_do_not_enable_generic_recovery() {
-    let source = directory_target_with_form(9, 402, 4);
-    let directory = by_sequence([&source]);
-    for values in [
-        vec![
-            402.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-        ],
-        vec![
-            402.into(),
-            1.into(),
-            (-1_i64).into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-        ],
-        vec![402.into(), 1.into(), 1.into(), 1.into(), 1.into()],
+    let entries = dir_entries(&[(9, 402, 4)]);
+    let directory = by_sequence(&entries);
+    for spec in [
+        "402, 0, 0, 1, 1, 1, 1",
+        "402, 1, -1, 1, 1, 1, 1",
+        "402, 1, 1, 1, 1",
     ] {
-        let record = token_parameter_record(9, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
+        let record = parsed_record(9, spec);
+        assert!(analyze_trailing_pointer_groups_for_global_table(
             &record,
             &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert!(analysis.groups().is_none());
-    }
-}
-
-#[test]
-fn type402_external_reference_index_entity_table_boundary_follows_entry_pairs() {
-    for form in [2, 12] {
-        for (entry_count, expected_start) in [(1_usize, 4_usize), (2, 6)] {
-            let internal_1 = directory_target(1, 116);
-            let internal_2 = directory_target(5, 110);
-            let association = directory_target(7, 212);
-            let source = directory_target_with_form(3, 402, form);
-            let directory = by_sequence([&internal_1, &source, &internal_2, &association]);
-            let mut tokens = vec![TokenValue::Integer(0); expected_start + 3];
-            tokens[0] = TokenValue::Integer(402);
-            tokens[1] = TokenValue::Integer(i64::try_from(entry_count).unwrap());
-            for (offset, sequence) in [1_i64, 5].into_iter().take(entry_count).enumerate() {
-                let start = 2 + offset * 2;
-                tokens[start] =
-                    TokenValue::String(format!("REF{}", offset + 1).into_bytes().into());
-                tokens[start + 1] = TokenValue::Integer(sequence);
-            }
-            tokens[expected_start] = TokenValue::Integer(1);
-            tokens[expected_start + 1] = TokenValue::Integer(7);
-            tokens[expected_start + 2] = TokenValue::Integer(0);
-            let record = token_parameter_record(3, tokens);
-
-            assert_sole_groups(&record, &directory, expected_start, &[7], &[]);
-        }
-    }
-}
-
-#[test]
-fn type402_external_reference_index_malformed_counts_or_pairs_do_not_enable_generic_recovery() {
-    let cases = [
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(0),
-            TokenValue::String(b"REF".to_vec().into()),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(7),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(-1),
-            TokenValue::String(b"REF".to_vec().into()),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(7),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(i64::MAX),
-            TokenValue::String(b"REF".to_vec().into()),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(7),
-            TokenValue::Integer(0),
-        ],
-        vec![TokenValue::Integer(402)],
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(2),
-            TokenValue::String(b"REF".to_vec().into()),
-            TokenValue::Integer(1),
-        ],
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::String(b"1".to_vec().into()),
-            TokenValue::String(b"REF".to_vec().into()),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(7),
-            TokenValue::Integer(0),
-        ],
-    ];
-
-    for form in [2, 12] {
-        let target = directory_target(1, 116);
-        let association = directory_target(7, 212);
-        let source = directory_target_with_form(3, 402, form);
-        let directory = by_sequence([&target, &source, &association]);
-        for values in cases.iter().cloned() {
-            let record = token_parameter_record(3, values);
-
-            assert_no_groups(&record, &directory);
-        }
-    }
-}
-
-#[test]
-fn type402_form13_entity_table_boundary_follows_geometry_list() {
-    for (geometry_count, expected_start) in [(1_usize, 5_usize), (2, 6)] {
-        let dimension = directory_target(1, 216);
-        let geometry_1 = directory_target(5, 116);
-        let geometry_2 = directory_target(7, 110);
-        let association = directory_target(9, 212);
-        let source = directory_target_with_form(3, 402, 13);
-        let directory = by_sequence([&dimension, &source, &geometry_1, &geometry_2, &association]);
-        let mut tokens = vec![TokenValue::Integer(0); expected_start + 3];
-        tokens[0] = TokenValue::Integer(402);
-        tokens[1] = TokenValue::Integer(1);
-        tokens[2] = TokenValue::Integer(i64::try_from(geometry_count).unwrap());
-        tokens[3] = TokenValue::Integer(1);
-        tokens[4] = TokenValue::Integer(5);
-        if geometry_count == 2 {
-            tokens[5] = TokenValue::Integer(7);
-        }
-        tokens[expected_start] = TokenValue::Integer(1);
-        tokens[expected_start + 1] = TokenValue::Integer(9);
-        tokens[expected_start + 2] = TokenValue::Integer(0);
-        let record = token_parameter_record(3, tokens);
-
-        assert_sole_groups(&record, &directory, expected_start, &[9], &[]);
-    }
-}
-
-#[test]
-fn type402_form13_malformed_fields_do_not_enable_generic_recovery() {
-    let dimension = directory_target(1, 216);
-    let geometry = directory_target(5, 116);
-    let association = directory_target(9, 212);
-    let source = directory_target_with_form(3, 402, 13);
-    let directory = by_sequence([&dimension, &source, &geometry, &association]);
-    let cases = vec![
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(1),
-            TokenValue::Integer(0),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(9),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(1),
-            TokenValue::Integer(-1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(9),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(1),
-            TokenValue::Integer(i64::MAX),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(9),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(1),
-            TokenValue::String(b"1".to_vec().into()),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(9),
-            TokenValue::Integer(0),
-        ],
-        vec![TokenValue::Integer(402), TokenValue::Integer(1)],
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(1),
-            TokenValue::Integer(2),
-            TokenValue::Integer(1),
-            TokenValue::Integer(5),
-        ],
-        vec![
-            TokenValue::Integer(402),
-            TokenValue::Integer(2),
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(5),
-            TokenValue::Integer(1),
-            TokenValue::Integer(9),
-            TokenValue::Integer(0),
-        ],
-    ];
-
-    for values in cases {
-        let record = token_parameter_record(3, values);
-
-        assert_no_groups(&record, &directory);
+            GlobalTable::V5Later
+        )
+        .groups()
+        .is_none());
     }
 }

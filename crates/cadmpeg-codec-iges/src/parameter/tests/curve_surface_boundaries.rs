@@ -1,15 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::assert_case_no_groups;
+use super::assert_case_sole_groups;
 use super::assert_no_groups;
 use super::assert_sole_groups;
 use super::assert_unambiguous_association;
 use super::association_links;
 use super::by_sequence;
+use super::dir_entries;
 use super::directory_target_with_form;
 use super::integer_parameter_record;
+use super::parsed_record;
 use super::reports_ambiguous_boundary;
-use super::token_parameter_record;
 use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
 use crate::parameter::entity_primary_end;
-use crate::parameter::TokenValue;
 use crate::test_support::decode;
 use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
@@ -17,9 +21,8 @@ use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 #[test]
 fn type126_entity_table_boundary_uses_k_and_degree() {
     for (form, k, degree) in [(0_i64, 0_i64, 0_i64), (0, 1, 1), (3, 2, 1), (5, 3, 2)] {
-        let association = directory_target(1, 402);
-        let curve = directory_target_with_form(3, 126, form);
-        let directory = by_sequence([&association, &curve]);
+        let entries = dir_entries(&[(1, 402, 0), (3, 126, form)]);
+        let directory = by_sequence(&entries);
         let expected_start =
             18 + usize::try_from(k).unwrap() * 5 + usize::try_from(degree).unwrap();
         let mut values = vec![0_i64; expected_start + 3];
@@ -28,116 +31,100 @@ fn type126_entity_table_boundary_uses_k_and_degree() {
         values[2] = degree;
         values[expected_start] = 1;
         values[expected_start + 1] = 1;
-        values[expected_start + 2] = 0;
-        let record = integer_parameter_record(3, &values);
-
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
+        assert_sole_groups(
+            &integer_parameter_record(3, &values),
+            &directory,
+            expected_start,
+            &[1],
+            &[],
+        );
     }
 }
 
 #[test]
-fn type126_entity_table_boundary_precedes_valid_generic_alternative() {
-    let target_1 = directory_target(1, 402);
-    let target_7 = directory_target(7, 402);
-    let target_21 = directory_target(21, 402);
-    let target_23 = directory_target(23, 402);
-    let curve = directory_target(25, 126);
-    let directory = by_sequence([&target_1, &target_7, &target_21, &target_23, &curve]);
-    let record = integer_parameter_record(
-        25,
-        &[
-            126, 1, 1, 0, 0, 1, 0, 18, 21, 23, 23, 21, 21, 21, 21, 21, 23, 21, 21, 21, 23, 1, 1, 1,
-            1, 7, 0,
-        ],
+fn type126_and_112_boundaries_precede_valid_generic_alternatives_and_reject_malformed_counts() {
+    const DIR_126: &[(u32, i64, i64)] = &[
+        (1, 402, 0),
+        (7, 402, 0),
+        (21, 402, 0),
+        (23, 402, 0),
+        (25, 126, 0),
+    ];
+    let entries_126 = dir_entries(DIR_126);
+    let dir_126 = by_sequence(&entries_126);
+    let base_126 = [
+        126, 1, 1, 0, 0, 1, 0, 18, 21, 23, 23, 21, 21, 21, 21, 21, 23, 21, 21, 21, 23, 1, 1, 1, 1,
+        7, 0,
+    ];
+    assert_case_sole_groups(
+        "type126_entity_table_boundary_precedes_valid_generic_alternative",
+        &integer_parameter_record(25, &base_126),
+        &dir_126,
+        24,
+        &[7],
+        &[],
     );
-
-    assert_sole_groups(&record, &directory, 24, &[7], &[]);
-}
-
-#[test]
-fn type126_malformed_k_or_degree_does_not_enable_generic_recovery() {
-    let target_1 = directory_target(1, 402);
-    let target_7 = directory_target(7, 402);
-    let target_21 = directory_target(21, 402);
-    let target_23 = directory_target(23, 402);
-    let curve = directory_target(25, 126);
-    let directory = by_sequence([&target_1, &target_7, &target_21, &target_23, &curve]);
     for (k, degree) in [(0_i64, 1_i64), (-1, 0), (1, -1)] {
-        let mut values = [
-            126, 1, 1, 0, 0, 1, 0, 18, 21, 23, 23, 21, 21, 21, 21, 21, 23, 21, 21, 21, 23, 1, 1, 1,
-            1, 7, 0,
-        ];
+        let mut values = base_126;
         values[1] = k;
         values[2] = degree;
-        let record = integer_parameter_record(25, &values);
-
-        assert_no_groups(&record, &directory);
+        assert_case_no_groups(
+            "type126_malformed_k_or_degree_does_not_enable_generic_recovery",
+            &integer_parameter_record(25, &values),
+            &dir_126,
+        );
     }
-}
 
-#[test]
-fn type112_entity_table_boundary_uses_segment_count() {
     for (segment_count, expected_start) in [(1_i64, 31_usize), (2, 44)] {
-        let association = directory_target(1, 402);
-        let spline = directory_target(3, 112);
-        let directory = by_sequence([&association, &spline]);
+        let entries = dir_entries(&[(1, 402, 0), (3, 112, 0)]);
+        let directory = by_sequence(&entries);
         let mut values = vec![0_i64; expected_start + 3];
         values[0] = 112;
         values[1] = 3;
-        values[2] = 0;
         values[3] = 3;
         values[4] = segment_count;
         values[expected_start] = 1;
         values[expected_start + 1] = 1;
-        values[expected_start + 2] = 0;
-        let record = integer_parameter_record(3, &values);
-
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
+        assert_case_sole_groups(
+            "type112_entity_table_boundary_uses_segment_count",
+            &integer_parameter_record(3, &values),
+            &directory,
+            expected_start,
+            &[1],
+            &[],
+        );
     }
-}
 
-#[test]
-fn type112_entity_table_boundary_precedes_valid_generic_alternatives() {
-    let target_1 = directory_target(1, 402);
-    let target_7 = directory_target(7, 402);
-    let target_15 = directory_target(15, 402);
-    let target_17 = directory_target(17, 402);
-    let target_39 = directory_target(39, 402);
-    let spline = directory_target(41, 112);
-    let directory = by_sequence([
-        &target_1, &target_7, &target_15, &target_17, &target_39, &spline,
-    ]);
-    let record = integer_parameter_record(
-        41,
-        &[
-            112, 3, 0, 3, 1, 1, 3, 25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 39, 17, 7, 1, 15, 17, 7, 1,
-            15, 17, 7, 1, 1, 1, 0,
-        ],
+    const DIR_112: &[(u32, i64, i64)] = &[
+        (1, 402, 0),
+        (7, 402, 0),
+        (15, 402, 0),
+        (17, 402, 0),
+        (39, 402, 0),
+        (41, 112, 0),
+    ];
+    let entries_112 = dir_entries(DIR_112);
+    let dir_112 = by_sequence(&entries_112);
+    let base_112 = [
+        112, 3, 0, 3, 1, 1, 3, 25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 39, 17, 7, 1, 15, 17, 7, 1, 15,
+        17, 7, 1, 1, 1, 0,
+    ];
+    assert_case_sole_groups(
+        "type112_entity_table_boundary_precedes_valid_generic_alternatives",
+        &integer_parameter_record(41, &base_112),
+        &dir_112,
+        31,
+        &[1],
+        &[],
     );
-
-    assert_sole_groups(&record, &directory, 31, &[1], &[]);
-}
-
-#[test]
-fn type112_malformed_segment_count_does_not_enable_generic_recovery() {
-    let target_1 = directory_target(1, 402);
-    let target_7 = directory_target(7, 402);
-    let target_15 = directory_target(15, 402);
-    let target_17 = directory_target(17, 402);
-    let target_39 = directory_target(39, 402);
-    let spline = directory_target(41, 112);
-    let directory = by_sequence([
-        &target_1, &target_7, &target_15, &target_17, &target_39, &spline,
-    ]);
     for segment_count in [0_i64, -1] {
-        let mut values = [
-            112, 3, 0, 3, 1, 1, 3, 25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 39, 17, 7, 1, 15, 17, 7, 1,
-            15, 17, 7, 1, 1, 1, 0,
-        ];
+        let mut values = base_112;
         values[4] = segment_count;
-        let record = integer_parameter_record(41, &values);
-
-        assert_no_groups(&record, &directory);
+        assert_case_no_groups(
+            "type112_malformed_segment_count_does_not_enable_generic_recovery",
+            &integer_parameter_record(41, &values),
+            &dir_112,
+        );
     }
 }
 
@@ -184,67 +171,47 @@ fn type106_entity_table_boundary_uses_interpretation_width() {
         let association = directory_target(1, 402);
         let copious = directory_target_with_form(3, 106, form);
         let directory = by_sequence([&association, &copious]);
-        let record = integer_parameter_record(3, &values);
-
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
+        assert_sole_groups(
+            &integer_parameter_record(3, &values),
+            &directory,
+            expected_start,
+            &[1],
+            &[],
+        );
     }
 }
 
 #[test]
 fn type106_form_interpretation_mismatch_does_not_enable_generic_recovery() {
-    let association = directory_target(1, 402);
-    let copious = directory_target_with_form(3, 106, 11);
-    let directory = by_sequence([&association, &copious]);
-    let record = integer_parameter_record(3, &[106, 2, 1, 1, 1, 0]);
-
-    assert_no_groups(&record, &directory);
+    let entries = dir_entries(&[(1, 402, 0), (3, 106, 11)]);
+    let directory = by_sequence(&entries);
+    assert_no_groups(&parsed_record(3, "106, 2, 1, 1, 1, 0"), &directory);
 }
 
 #[test]
 fn type106_form63_rejects_nonplanar_interpretation_for_boundary_recovery() {
-    let association = directory_target(1, 402);
-    let copious = directory_target_with_form(3, 106, 63);
-    let directory = by_sequence([&association, &copious]);
-    let record = integer_parameter_record(3, &[106, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 0]);
-
-    assert_no_groups(&record, &directory);
+    let entries = dir_entries(&[(1, 402, 0), (3, 106, 63)]);
+    let directory = by_sequence(&entries);
+    assert_no_groups(
+        &parsed_record(3, "106, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 0"),
+        &directory,
+    );
 }
 
 #[test]
 fn type116_entity_table_boundary_keeps_defaulted_display_pointer_slot() {
-    let association = directory_target(1, 402);
-    let point = directory_target(3, 116);
-    let directory = by_sequence([&association, &point]);
-    let token_values = [
-        vec![116, 1, 2, 3, 0, 1, 1, 0]
-            .into_iter()
-            .map(TokenValue::Integer)
-            .collect::<Vec<_>>(),
-        vec![
-            TokenValue::Integer(116),
-            TokenValue::Integer(1),
-            TokenValue::Integer(2),
-            TokenValue::Integer(3),
-            TokenValue::Omitted,
-            TokenValue::Integer(1),
-            TokenValue::Integer(1),
-            TokenValue::Integer(0),
-        ],
-    ];
-
-    for values in token_values {
-        let record = token_parameter_record(3, values);
-
-        assert_sole_groups(&record, &directory, 5, &[1], &[]);
+    let entries = dir_entries(&[(1, 402, 0), (3, 116, 0)]);
+    let directory = by_sequence(&entries);
+    for spec in ["116, 1, 2, 3, 0, 1, 1, 0", "116, 1, 2, 3, , 1, 1, 0"] {
+        assert_sole_groups(&parsed_record(3, spec), &directory, 5, &[1], &[]);
     }
 }
 
 #[test]
 fn multiple_valid_trailing_pointer_group_boundaries_are_ambiguous() {
-    let association = directory_target(1, 402);
-    let directory = by_sequence([&association]);
-    let record = integer_parameter_record(1, &[116, 0, 0, 2, 1, 1, 0]);
-
+    let entries = dir_entries(&[(1, 402, 0)]);
+    let directory = by_sequence(&entries);
+    let record = parsed_record(1, "116, 0, 0, 2, 1, 1, 0");
     let analysis = analyze_trailing_pointer_groups_for_global_table(
         &record,
         &directory,
@@ -267,7 +234,6 @@ fn decode_uses_type116_boundary_without_assigning_malformed_groups() {
 
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert!(!reports_ambiguous_boundary(&result));
-
     let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|record| record.id() == "iges:entity:directory#1")
@@ -290,78 +256,70 @@ fn decode_uses_type116_boundary_without_assigning_malformed_groups() {
 }
 
 #[test]
-fn decode_uses_type116_entity_boundary_for_explicit_and_omitted_display_pointer() {
-    for parameters in ["116,1,2,3,0,1,1,0;", "116,1,2,3,,1,1,0;"] {
-        let result = decode(owned_test_file(&[
-            OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
-            OwnedTestEntity::new(116, 0, "POINT", "00000000", parameters),
-        ]));
-
-        assert_unambiguous_association(
-            &result,
+fn decode_uses_curve_entity_boundaries_for_form7_associations() {
+    for (name, entities, source_id, assoc_id) in [
+        (
+            "decode_uses_type116_entity_boundary_for_explicit_and_omitted_display_pointer (explicit)",
+            vec![
+                OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
+                OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0,1,1,0;"),
+            ],
             "iges:entity:directory#3",
             "iges:entity:directory#1",
-        );
+        ),
+        (
+            "decode_uses_type116_entity_boundary_for_explicit_and_omitted_display_pointer (omitted)",
+            vec![
+                OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
+                OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,,1,1,0;"),
+            ],
+            "iges:entity:directory#3",
+            "iges:entity:directory#1",
+        ),
+        (
+            "decode_uses_type102_entity_boundary_for_form7_association",
+            vec![
+                OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,7;"),
+                OwnedTestEntity::new(110, 0, "LINEA", "00010000", "110,0,0,0,1,0,0;"),
+                OwnedTestEntity::new(110, 0, "LINEB", "00010000", "110,1,0,0,2,0,0;"),
+                OwnedTestEntity::new(102, 0, "COMPOS", "00000000", "102,2,3,5,1,1,0;"),
+            ],
+            "iges:entity:directory#7",
+            "iges:entity:directory#1",
+        ),
+        (
+            "decode_uses_type106_entity_boundary_for_form7_association",
+            vec![
+                OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
+                OwnedTestEntity::new(106, 11, "PATH", "00000000", "106,1,2,0,0,0,1,0,1,1,0;"),
+            ],
+            "iges:entity:directory#3",
+            "iges:entity:directory#1",
+        ),
+        (
+            "decode_uses_type123_entity_boundary_for_form7_association",
+            vec![
+                OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
+                OwnedTestEntity::new(123, 0, "DIRECT", "00010000", "123,0,0,2,1,1,0;"),
+            ],
+            "iges:entity:directory#3",
+            "iges:entity:directory#1",
+        ),
+        (
+            "decode_uses_type110_entity_boundary_for_form7_association",
+            vec![
+                OwnedTestEntity::new(402, 7, "GROUPA", "00000000", "402,1,5;"),
+                OwnedTestEntity::new(402, 7, "GROUPB", "00000000", "402,1,5;"),
+                OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,7,3,3,1,3,3,1,3,0;"),
+            ],
+            "iges:entity:directory#5",
+            "iges:entity:directory#3",
+        ),
+    ] {
+        let result = decode(owned_test_file(&entities));
+        assert!(!reports_ambiguous_boundary(&result), "{name}");
+        assert_unambiguous_association(&result, source_id, assoc_id);
     }
-}
-
-#[test]
-fn decode_uses_type102_entity_boundary_for_form7_association() {
-    let result = decode(owned_test_file(&[
-        OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,7;"),
-        OwnedTestEntity::new(110, 0, "LINEA", "00010000", "110,0,0,0,1,0,0;"),
-        OwnedTestEntity::new(110, 0, "LINEB", "00010000", "110,1,0,0,2,0,0;"),
-        OwnedTestEntity::new(102, 0, "COMPOS", "00000000", "102,2,3,5,1,1,0;"),
-    ]));
-
-    assert_unambiguous_association(
-        &result,
-        "iges:entity:directory#7",
-        "iges:entity:directory#1",
-    );
-}
-
-#[test]
-fn decode_uses_type106_entity_boundary_for_form7_association() {
-    let result = decode(owned_test_file(&[
-        OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
-        OwnedTestEntity::new(106, 11, "PATH", "00000000", "106,1,2,0,0,0,1,0,1,1,0;"),
-    ]));
-
-    assert_unambiguous_association(
-        &result,
-        "iges:entity:directory#3",
-        "iges:entity:directory#1",
-    );
-}
-
-#[test]
-fn decode_uses_type123_entity_boundary_for_form7_association() {
-    let result = decode(owned_test_file(&[
-        OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
-        OwnedTestEntity::new(123, 0, "DIRECT", "00010000", "123,0,0,2,1,1,0;"),
-    ]));
-
-    assert_unambiguous_association(
-        &result,
-        "iges:entity:directory#3",
-        "iges:entity:directory#1",
-    );
-}
-
-#[test]
-fn decode_uses_type110_entity_boundary_for_form7_association() {
-    let result = decode(owned_test_file(&[
-        OwnedTestEntity::new(402, 7, "GROUPA", "00000000", "402,1,5;"),
-        OwnedTestEntity::new(402, 7, "GROUPB", "00000000", "402,1,5;"),
-        OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,7,3,3,1,3,3,1,3,0;"),
-    ]));
-
-    assert_unambiguous_association(
-        &result,
-        "iges:entity:directory#5",
-        "iges:entity:directory#3",
-    );
 }
 
 #[test]

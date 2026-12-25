@@ -1,548 +1,291 @@
-use super::assert_boundary_without_recovery;
-use super::assert_no_groups;
+// SPDX-License-Identifier: Apache-2.0
+
+use super::assert_case_sole_groups;
+use super::assert_case_wrong_and_truncated;
 use super::assert_sole_boundary;
-use super::assert_sole_groups;
-use super::boundary_entries;
 use super::by_sequence;
+use super::dir_entries;
 use super::directory_target_with_form;
-use super::integer_parameter_record;
-use super::token_parameter_record;
+use super::parsed_record;
 use super::valid_generic_starts;
-use crate::parameter::TokenValue;
-use crate::test_support::directory_target;
 
 #[test]
-fn type100_form0_boundary_follows_seven_primary_fields() {
-    let entries = boundary_entries(1, 5, directory_target(9, 100));
-    let directory = by_sequence(&entries);
-    let record = integer_parameter_record(9, &[100, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 5]);
-
-    assert_sole_groups(&record, &directory, 8, &[1], &[5]);
-}
-
-#[test]
-fn type100_table_boundary_precedes_valid_generic_alternative() {
-    let association_1 = directory_target(1, 212);
-    let association_3 = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(9, 100);
-    let directory = by_sequence([&association_1, &association_3, &property, &source]);
-    let record = integer_parameter_record(9, &[100, 0, 0, 0, 1, 0, 1, 2, 1, 3, 1, 5]);
-    assert_eq!(valid_generic_starts(&record, &directory), [7, 8]);
-
-    assert_sole_groups(&record, &directory, 8, &[3], &[5]);
-}
-
-#[test]
-fn type100_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let entries = boundary_entries(1, 5, directory_target(9, 100));
-    let directory = by_sequence(&entries);
-    let wrong_field = token_parameter_record(
-        9,
-        vec![
-            100.into(),
-            TokenValue::String(b"bad-z".to_vec().into()),
-            0.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            5.into(),
-        ],
+fn legacy_entity_boundaries_follow_primary_fields() {
+    type Row<'a> = (
+        &'a str,
+        u32,
+        i64,
+        &'a [i64],
+        &'a [(u32, i64, i64)],
+        usize,
+        &'a [u32],
+        &'a [u32],
+        &'a [&'a str],
     );
-    assert_boundary_without_recovery(
-        &wrong_field,
-        &directory,
-        8,
-        &[
-            &[100, 0, 0, 0, 1, 0, 1],
-            &[100, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1],
-        ],
-    );
-}
-
-#[test]
-fn type104_forms_share_eleven_field_boundary() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    for form in 0..=3 {
-        let source = directory_target_with_form(9, 104, form);
-        let directory = by_sequence([&association, &property, &source]);
-        let record =
-            integer_parameter_record(9, &[104, 1, 0, 1, 0, 0, -1, 0, 2, 0, 0, 1, 1, 1, 1, 5]);
-
-        assert_sole_groups(&record, &directory, 12, &[1], &[5]);
-    }
-}
-
-#[test]
-fn type104_table_boundary_precedes_valid_generic_alternative() {
-    let entries = boundary_entries(1, 5, directory_target_with_form(9, 104, 1));
-    let directory = by_sequence(&entries);
-    let record = integer_parameter_record(9, &[104, 1, 0, 1, 0, 0, -1, 0, 2, 0, 3, 1, 1, 1, 1, 5]);
-
-    assert_eq!(valid_generic_starts(&record, &directory), [10, 12]);
-
-    assert_sole_boundary(&record, &directory, 12);
-}
-
-#[test]
-fn type104_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let entries = boundary_entries(1, 5, directory_target(9, 104));
-    let directory = by_sequence(&entries);
-    let wrong_fields = token_parameter_record(
-        9,
-        vec![
-            104.into(),
-            1.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-            0.into(),
-            (-1).into(),
-            0.into(),
-            2.into(),
-            0.into(),
-            TokenValue::String(b"bad-x".to_vec().into()),
-            TokenValue::String(b"bad-y".to_vec().into()),
-            1.into(),
-            1.into(),
-            1.into(),
-            5.into(),
-        ],
-    );
-    assert_boundary_without_recovery(
-        &wrong_fields,
-        &directory,
-        12,
-        &[
-            &[104, 1, 0, 1, 0, 0, -1, 0, 2, 0],
-            &[104, 1, 0, 1, 0, 0, -1, 0, 2, 0, 0, 1, 1, 1, 1],
-        ],
-    );
-}
-
-#[test]
-fn type108_forms_share_nine_field_boundary() {
-    let association = directory_target(1, 212);
-    let boundary = directory_target(7, 100);
-    let property = directory_target(5, 406);
-    for form in [-1, 0, 1] {
-        let source = directory_target_with_form(9, 108, form);
-        let pointer = if form == 0 { 0 } else { 7 };
-        let directory = by_sequence([&association, &property, &boundary, &source]);
-        let record =
-            integer_parameter_record(9, &[108, 0, 0, 1, 2, pointer, 0, 0, 0, 1, 1, 1, 1, 5]);
-
-        assert_sole_groups(&record, &directory, 10, &[1], &[5]);
-    }
-}
-
-#[test]
-fn type108_table_boundary_precedes_valid_generic_alternative() {
-    let association = directory_target(1, 212);
-    let boundary = directory_target(7, 100);
-    let property = directory_target(5, 406);
-    let source = directory_target_with_form(9, 108, 1);
-    let directory = by_sequence([&association, &property, &boundary, &source]);
-    let record = integer_parameter_record(9, &[108, 0, 0, 1, 2, 7, 0, 0, 3, 1, 1, 1, 1, 5]);
-
-    assert_eq!(valid_generic_starts(&record, &directory), [8, 10]);
-
-    assert_sole_boundary(&record, &directory, 10);
-}
-
-#[test]
-fn type108_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let association = directory_target(1, 212);
-    let boundary = directory_target(7, 100);
-    let property = directory_target(5, 406);
-    let source = directory_target(9, 108);
-    let directory = by_sequence([&association, &property, &boundary, &source]);
-    let wrong_fields = token_parameter_record(
-        9,
-        vec![
-            108.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            2.into(),
-            7.into(),
-            0.into(),
-            0.into(),
-            TokenValue::String(b"bad-z".to_vec().into()),
-            TokenValue::String(b"bad-size".to_vec().into()),
-            1.into(),
-            1.into(),
-            1.into(),
-            5.into(),
-        ],
-    );
-    assert_boundary_without_recovery(
-        &wrong_fields,
-        &directory,
-        10,
-        &[
-            &[108, 0, 0, 1, 2, 7, 0, 0, 0],
-            &[108, 0, 0, 1, 2, 7, 0, 0, 0, 1, 1, 1],
-        ],
-    );
-}
-
-#[test]
-fn type312_forms_share_ten_field_boundary() {
-    let association = directory_target(1, 212);
-    let property = directory_target(3, 406);
-    for (form, values) in [
-        (0, vec![312, 4, 2, 1, 0, 0, 0, 0, 10, 20, 0, 1, 1, 1, 3]),
-        (1, vec![312, 3, 1, 18, 0, 0, 1, 1, 2, -1, 0, 1, 1, 1, 3]),
-    ] {
-        let source = directory_target_with_form(5, 312, form);
-        let directory = by_sequence([&association, &property, &source]);
-        let record = integer_parameter_record(5, &values);
-        assert_sole_groups(&record, &directory, 11, &[1], &[3]);
-    }
-}
-
-#[test]
-fn type312_table_boundary_precedes_valid_generic_alternative() {
-    let association = directory_target(1, 212);
-    let property_a = directory_target(3, 406);
-    let property_b = directory_target(7, 406);
-    let property_c = directory_target(9, 406);
-    let source = directory_target(5, 312);
-    let directory = by_sequence([&association, &property_a, &source, &property_b, &property_c]);
-    let record =
-        integer_parameter_record(5, &[312, 4, 2, 1, 1, 0, 0, 0, 10, 20, 2, 1, 1, 3, 3, 7, 9]);
-
-    assert_eq!(valid_generic_starts(&record, &directory), [10, 11]);
-
-    assert_sole_groups(&record, &directory, 11, &[1], &[3, 7, 9]);
-}
-
-#[test]
-fn type312_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let association = directory_target(1, 212);
-    let property = directory_target(3, 406);
-    for (form, mut values) in [
-        (0, vec![312, 4, 2, 1, 0, 0, 0, 0, 10, 20, 0]),
-        (1, vec![312, 3, 1, 18, 0, 0, 1, 1, 2, -1, 0]),
-    ] {
-        let source = directory_target_with_form(5, 312, form);
-        let directory = by_sequence([&association, &property, &source]);
-        let wrong_fields = token_parameter_record(
-            5,
-            values
-                .iter()
-                .enumerate()
-                .map(|(index, value)| {
-                    if index == 4 {
-                        TokenValue::String(b"bad-slant".to_vec().into())
-                    } else {
-                        TokenValue::Integer(*value)
-                    }
-                })
-                .chain([1, 1, 1, 3].into_iter().map(TokenValue::Integer))
-                .collect(),
-        );
-        assert_sole_boundary(&wrong_fields, &directory, 11);
-
-        values.truncate(10);
-        let truncated_primary = integer_parameter_record(5, &values);
-        assert_no_groups(&truncated_primary, &directory);
-
-        values.push(0);
-        values.extend([1, 1, 1]);
-        let truncated_group = integer_parameter_record(5, &values);
-        assert_no_groups(&truncated_group, &directory);
-    }
-}
-
-#[test]
-fn type314_form0_boundary_follows_optional_color_name_slot() {
-    let entries = boundary_entries(1, 3, directory_target(5, 314));
-    let directory = by_sequence(&entries);
-    for name in [
-        TokenValue::String(b"orange".to_vec().into()),
-        TokenValue::Omitted,
-    ] {
-        let record = token_parameter_record(
-            5,
-            vec![
-                314.into(),
-                10.into(),
-                20.into(),
-                30.into(),
-                name,
-                1.into(),
-                1.into(),
-                1.into(),
-                3.into(),
-            ],
-        );
-        assert_sole_groups(&record, &directory, 5, &[1], &[3]);
-    }
-}
-
-#[test]
-fn type314_table_boundary_precedes_valid_generic_alternative() {
-    let association = directory_target(1, 212);
-    let property_a = directory_target(3, 406);
-    let property_b = directory_target(7, 406);
-    let property_c = directory_target(9, 406);
-    let source = directory_target(5, 314);
-    let directory = by_sequence([&association, &property_a, &source, &property_b, &property_c]);
-    let record = integer_parameter_record(5, &[314, 10, 20, 30, 2, 1, 1, 3, 3, 7, 9]);
-
-    assert_eq!(valid_generic_starts(&record, &directory), [4, 5]);
-
-    assert_sole_groups(&record, &directory, 5, &[1], &[3, 7, 9]);
-}
-
-#[test]
-fn type314_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let entries = boundary_entries(1, 3, directory_target(5, 314));
-    let directory = by_sequence(&entries);
-    let wrong_field = token_parameter_record(
-        5,
-        vec![
-            314.into(),
-            10.into(),
-            20.into(),
-            30.into(),
-            7.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            3.into(),
-        ],
-    );
-    assert_boundary_without_recovery(
-        &wrong_field,
-        &directory,
-        5,
-        &[&[314, 10, 20, 30], &[314, 10, 20, 30, 1, 1, 1]],
-    );
-}
-
-#[test]
-fn type130_fixed_primary_boundary_follows_fourteen_fields() {
-    let entries = boundary_entries(1, 3, directory_target(7, 130));
-    let directory = by_sequence(&entries);
-    for values in [
-        vec![
-            130.into(),
-            5.into(),
-            1.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            TokenValue::real(0.5),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            3.into(),
-        ],
-        vec![
-            130.into(),
-            5.into(),
-            2.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            TokenValue::real(0.25),
-            TokenValue::real(0.25),
-            TokenValue::real(0.75),
-            TokenValue::real(0.75),
-            0.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            3.into(),
-        ],
-        vec![
-            130.into(),
-            5.into(),
-            3.into(),
-            9.into(),
-            2.into(),
-            2.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            3.into(),
-        ],
-    ] {
-        let record = token_parameter_record(7, values);
-        assert_sole_groups(&record, &directory, 15, &[1], &[3]);
-    }
-}
-
-#[test]
-fn type130_table_boundary_precedes_valid_generic_alternative() {
-    let entries = boundary_entries(1, 3, directory_target(7, 130));
-    let directory = by_sequence(&entries);
-    let record = token_parameter_record(
-        7,
-        vec![
-            130.into(),
-            5.into(),
-            1.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            TokenValue::real(0.5),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-            2.into(),
-            1.into(),
-            1.into(),
-            3.into(),
-            3.into(),
-            3.into(),
-            3.into(),
-        ],
-    );
-    assert_eq!(valid_generic_starts(&record, &directory), [14, 15]);
-
-    assert_sole_groups(&record, &directory, 15, &[1], &[3, 3, 3]);
-}
-
-#[test]
-fn type130_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let entries = boundary_entries(1, 3, directory_target(7, 130));
-    let directory = by_sequence(&entries);
-    let wrong_fields = token_parameter_record(
-        7,
-        vec![
-            130.into(),
-            5.into(),
-            1.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            TokenValue::String(b"bad-distance".to_vec().into()),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            3.into(),
-        ],
-    );
-    assert_sole_boundary(&wrong_fields, &directory, 15);
-
-    for values in [
-        vec![
-            130.into(),
-            5.into(),
-            1.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            TokenValue::real(0.5),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-        ],
-        vec![
-            130.into(),
-            5.into(),
-            1.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            TokenValue::real(0.5),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            0.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-        ],
-    ] {
-        let record = token_parameter_record(7, values);
-        assert_no_groups(&record, &directory);
-    }
-}
-
-#[test]
-fn type124_forms_follow_twelve_primary_fields() {
-    for form in [0_i64, 1, 10, 11, 12] {
-        let entries = boundary_entries(3, 7, directory_target_with_form(9, 124, form));
-        let directory = by_sequence(&entries);
-        let explicit =
-            integer_parameter_record(9, &[124, 1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 1, 3, 1, 7]);
-        let omitted = token_parameter_record(
+    let cases: &[Row<'_>] = &[
+        (
+            "type100_form0_boundary_follows_seven_primary_fields",
             9,
-            vec![
-                124.into(),
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                TokenValue::Omitted,
-                1.into(),
-                3.into(),
-                1.into(),
-                7.into(),
+            100,
+            &[0],
+            &[(1, 212, 0), (5, 406, 0)],
+            8,
+            &[1],
+            &[5],
+            &["100, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 5"],
+        ),
+        (
+            "type104_forms_share_eleven_field_boundary",
+            9,
+            104,
+            &[0, 1, 2, 3],
+            &[(1, 212, 0), (5, 406, 0)],
+            12,
+            &[1],
+            &[5],
+            &["104, 1, 0, 1, 0, 0, -1, 0, 2, 0, 0, 1, 1, 1, 1, 5"],
+        ),
+        (
+            "type108_forms_share_nine_field_boundary (form 0)",
+            9,
+            108,
+            &[0],
+            &[(1, 212, 0), (5, 406, 0), (7, 100, 0)],
+            10,
+            &[1],
+            &[5],
+            &["108, 0, 0, 1, 2, 0, 0, 0, 0, 1, 1, 1, 1, 5"],
+        ),
+        (
+            "type108_forms_share_nine_field_boundary (forms -1, 1)",
+            9,
+            108,
+            &[-1, 1],
+            &[(1, 212, 0), (5, 406, 0), (7, 100, 0)],
+            10,
+            &[1],
+            &[5],
+            &["108, 0, 0, 1, 2, 7, 0, 0, 0, 1, 1, 1, 1, 5"],
+        ),
+        (
+            "type312_forms_share_ten_field_boundary (form 0)",
+            5,
+            312,
+            &[0],
+            &[(1, 212, 0), (3, 406, 0)],
+            11,
+            &[1],
+            &[3],
+            &["312, 4, 2, 1, 0, 0, 0, 0, 10, 20, 0, 1, 1, 1, 3"],
+        ),
+        (
+            "type312_forms_share_ten_field_boundary (form 1)",
+            5,
+            312,
+            &[1],
+            &[(1, 212, 0), (3, 406, 0)],
+            11,
+            &[1],
+            &[3],
+            &["312, 3, 1, 18, 0, 0, 1, 1, 2, -1, 0, 1, 1, 1, 3"],
+        ),
+        (
+            "type314_form0_boundary_follows_optional_color_name_slot",
+            5,
+            314,
+            &[0],
+            &[(1, 212, 0), (3, 406, 0)],
+            5,
+            &[1],
+            &[3],
+            &[
+                "314, 10, 20, 30, 'orange', 1, 1, 1, 3",
+                "314, 10, 20, 30, , 1, 1, 1, 3",
             ],
-        );
+        ),
+        (
+            "type130_fixed_primary_boundary_follows_fourteen_fields",
+            7,
+            130,
+            &[0],
+            &[(1, 212, 0), (3, 406, 0)],
+            15,
+            &[1],
+            &[3],
+            &[
+                "130, 5, 1, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 3",
+                "130, 5, 2, 0, 0, 1, 0.25, 0.25, 0.75, 0.75, 0, 0, 1, 0, 1, 1, 1, 1, 3",
+                "130, 5, 3, 9, 2, 2, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 3",
+            ],
+        ),
+    ];
 
-        for record in [explicit, omitted] {
-            assert_sole_groups(&record, &directory, 13, &[3], &[7]);
+    for &(name, seq, entity_type, forms, base_dir, start, assocs, props, records) in cases {
+        for &form in forms {
+            let mut entries = dir_entries(base_dir);
+            entries.push(directory_target_with_form(seq, entity_type, form));
+            let directory = by_sequence(&entries);
+            for &spec in records {
+                assert_case_sole_groups(
+                    name,
+                    &parsed_record(seq, spec),
+                    &directory,
+                    start,
+                    assocs,
+                    props,
+                );
+            }
         }
+    }
+}
+
+#[test]
+fn legacy_entity_table_boundaries_precede_valid_generic_alternatives() {
+    type Row<'a> = (
+        &'a str,
+        u32,
+        &'a [(u32, i64, i64)],
+        &'a str,
+        &'a [usize],
+        usize,
+        Option<(&'a [u32], &'a [u32])>,
+    );
+    let cases: &[Row<'_>] = &[
+        (
+            "type100_table_boundary_precedes_valid_generic_alternative",
+            9,
+            &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (9, 100, 0)],
+            "100, 0, 0, 0, 1, 0, 1, 2, 1, 3, 1, 5",
+            &[7, 8],
+            8,
+            Some((&[3], &[5])),
+        ),
+        (
+            "type104_table_boundary_precedes_valid_generic_alternative",
+            9,
+            &[(1, 212, 0), (5, 406, 0), (9, 104, 1)],
+            "104, 1, 0, 1, 0, 0, -1, 0, 2, 0, 3, 1, 1, 1, 1, 5",
+            &[10, 12],
+            12,
+            None,
+        ),
+        (
+            "type108_table_boundary_precedes_valid_generic_alternative",
+            9,
+            &[(1, 212, 0), (5, 406, 0), (7, 100, 0), (9, 108, 1)],
+            "108, 0, 0, 1, 2, 7, 0, 0, 3, 1, 1, 1, 1, 5",
+            &[8, 10],
+            10,
+            None,
+        ),
+        (
+            "type312_table_boundary_precedes_valid_generic_alternative",
+            5,
+            &[
+                (1, 212, 0),
+                (3, 406, 0),
+                (5, 312, 0),
+                (7, 406, 0),
+                (9, 406, 0),
+            ],
+            "312, 4, 2, 1, 1, 0, 0, 0, 10, 20, 2, 1, 1, 3, 3, 7, 9",
+            &[10, 11],
+            11,
+            Some((&[1], &[3, 7, 9])),
+        ),
+        (
+            "type314_table_boundary_precedes_valid_generic_alternative",
+            5,
+            &[
+                (1, 212, 0),
+                (3, 406, 0),
+                (5, 314, 0),
+                (7, 406, 0),
+                (9, 406, 0),
+            ],
+            "314, 10, 20, 30, 2, 1, 1, 3, 3, 7, 9",
+            &[4, 5],
+            5,
+            Some((&[1], &[3, 7, 9])),
+        ),
+        (
+            "type130_table_boundary_precedes_valid_generic_alternative",
+            7,
+            &[(1, 212, 0), (3, 406, 0), (7, 130, 0)],
+            "130, 5, 1, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 1, 0, 2, 1, 1, 3, 3, 3, 3",
+            &[14, 15],
+            15,
+            Some((&[1], &[3, 3, 3])),
+        ),
+    ];
+
+    for &(name, seq, dir, spec, expected_generic, start, groups) in cases {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        let record = parsed_record(seq, spec);
+        assert_eq!(
+            valid_generic_starts(&record, &directory),
+            expected_generic,
+            "{name}"
+        );
+        match groups {
+            Some((assocs, props)) => {
+                assert_case_sole_groups(name, &record, &directory, start, assocs, props)
+            }
+            None => {
+                assert_sole_boundary(&record, &directory, start);
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_entity_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
+    type Row<'a> = (
+        &'a str,
+        u32,
+        &'a [(u32, i64, i64)],
+        usize,
+        &'a str,
+        &'a [&'a str],
+    );
+    let cases: &[Row<'_>] = &[
+        ("type100_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover", 9,
+            &[(1, 212, 0), (5, 406, 0), (9, 100, 0)], 8,
+            "100, 'bad-z', 0, 0, 1, 0, 1, 0, 1, 1, 1, 5",
+            &["100, 0, 0, 0, 1, 0, 1", "100, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1"]),
+        ("type104_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover", 9,
+            &[(1, 212, 0), (5, 406, 0), (9, 104, 0)], 12,
+            "104, 1, 0, 1, 0, 0, -1, 0, 2, 0, 'bad-x', 'bad-y', 1, 1, 1, 5",
+            &["104, 1, 0, 1, 0, 0, -1, 0, 2, 0", "104, 1, 0, 1, 0, 0, -1, 0, 2, 0, 0, 1, 1, 1, 1"]),
+        ("type108_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover", 9,
+            &[(1, 212, 0), (5, 406, 0), (7, 100, 0), (9, 108, 0)], 10,
+            "108, 0, 0, 1, 2, 7, 0, 0, 'bad-z', 'bad-size', 1, 1, 1, 5",
+            &["108, 0, 0, 1, 2, 7, 0, 0, 0", "108, 0, 0, 1, 2, 7, 0, 0, 0, 1, 1, 1"]),
+        ("type312_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover (form 0)", 5,
+            &[(1, 212, 0), (3, 406, 0), (5, 312, 0)], 11,
+            "312, 4, 2, 1, 'bad-slant', 0, 0, 0, 10, 20, 0, 1, 1, 1, 3",
+            &["312, 4, 2, 1, 0, 0, 0, 0, 10, 20", "312, 4, 2, 1, 0, 0, 0, 0, 10, 20, 0, 1, 1, 1"]),
+        ("type312_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover (form 1)", 5,
+            &[(1, 212, 0), (3, 406, 0), (5, 312, 1)], 11,
+            "312, 3, 1, 18, 'bad-slant', 0, 1, 1, 2, -1, 0, 1, 1, 1, 3",
+            &["312, 3, 1, 18, 0, 0, 1, 1, 2, -1", "312, 3, 1, 18, 0, 0, 1, 1, 2, -1, 0, 1, 1, 1"]),
+        ("type314_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover", 5,
+            &[(1, 212, 0), (3, 406, 0), (5, 314, 0)], 5,
+            "314, 10, 20, 30, 7, 1, 1, 1, 3",
+            &["314, 10, 20, 30", "314, 10, 20, 30, 1, 1, 1"]),
+        ("type130_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover", 7,
+            &[(1, 212, 0), (3, 406, 0), (7, 130, 0)], 15,
+            "130, 5, 1, 0, 0, 0, 'bad-distance', 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 3",
+            &[
+                "130, 5, 1, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 1, 0",
+                "130, 5, 1, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1",
+            ]),
+    ];
+
+    for &(name, seq, dir, start, wrong, truncated) in cases {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        assert_case_wrong_and_truncated(name, seq, &directory, start, &[wrong], truncated);
     }
 }

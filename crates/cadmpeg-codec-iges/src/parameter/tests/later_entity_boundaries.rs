@@ -1,37 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+
 use super::assert_candidate_counts;
-use super::assert_no_groups;
-use super::assert_sole_groups;
+use super::assert_case_no_groups;
+use super::assert_case_sole_groups;
 use super::boundary_case;
-use super::boundary_entries;
 use super::by_sequence;
-use super::directory_target_with_form;
-use super::integer_parameter_record;
-use super::token_parameter_record;
+use super::dir_entries;
+use super::parsed_record;
 use super::valid_generic_starts;
 use crate::directory::DirectoryEntry;
 use crate::parameter::analyze_trailing_pointer_groups_with_records_for_global_table;
 use crate::parameter::entity_primary_end_with_records;
 use crate::parameter::ParameterRecord;
-use crate::parameter::TokenValue;
 use crate::parameter::TrailingPointerAnalysis;
-use crate::test_support::directory_target;
 use std::collections::BTreeMap;
-
-/// The Type 322 definition at sequence 9, whose one attribute ends in `value_count`.
-fn attribute_definition_record(value_count: TokenValue) -> ParameterRecord {
-    token_parameter_record(
-        9,
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            10_i64.into(),
-            1_i64.into(),
-            value_count,
-        ],
-    )
-}
 
 /// Analyzes the Type 422 instance `record` with its definition record under the
 /// 5.x entity table, where the candidate count and the valid candidate count
@@ -55,7 +37,7 @@ fn analyzed_instance(
     analysis
 }
 
-/// [`assert_sole_groups`] for a Type 422 instance and its definition record.
+/// [`assert_case_sole_groups`] for a Type 422 instance and its definition record.
 #[track_caller]
 fn assert_sole_instance_groups(
     definition: &ParameterRecord,
@@ -88,7 +70,7 @@ fn assert_sole_instance_groups(
     );
 }
 
-/// [`assert_no_groups`] for a Type 422 instance and its definition record.
+/// [`assert_case_no_groups`] for a Type 422 instance and its definition record.
 #[track_caller]
 fn assert_no_instance_groups(
     definition: &ParameterRecord,
@@ -105,505 +87,212 @@ fn assert_no_instance_groups(
 }
 
 #[test]
-fn type308_malformed_counts_or_spans_do_not_enable_generic_recovery() {
-    let entries = boundary_entries(1, 5, directory_target(11, 308));
-    let directory = by_sequence(&entries);
-    let malformed = [
-        vec![
-            308.into(),
-            0.into(),
-            TokenValue::String(b"FIG".to_vec().into()),
-            (-1_i64).into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            5.into(),
-        ],
-        vec![
-            308.into(),
-            0.into(),
-            TokenValue::String(b"FIG".to_vec().into()),
-            i64::MAX.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            5.into(),
-        ],
-        vec![
-            308.into(),
-            0.into(),
-            TokenValue::String(b"FIG".to_vec().into()),
-            TokenValue::String(b"bad-count".to_vec().into()),
-            1.into(),
-            1.into(),
-            1.into(),
-            5.into(),
-        ],
-        vec![
-            308.into(),
-            0.into(),
-            TokenValue::String(b"FIG".to_vec().into()),
-        ],
-        vec![
-            308.into(),
-            0.into(),
-            TokenValue::String(b"FIG".to_vec().into()),
-            2.into(),
-            7.into(),
-        ],
-    ];
-    for values in malformed {
-        let record = token_parameter_record(11, values);
-        assert_no_groups(&record, &directory);
-    }
-}
-
-#[test]
-fn type302_entity_table_boundary_follows_variable_class_grammar() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-
-    for item_counts in [vec![1_usize], vec![2], vec![1, 2]] {
-        let expected_start = 2 + item_counts
-            .iter()
-            .map(|item_count| 3 + item_count)
-            .sum::<usize>();
-        let source = directory_target_with_form(11, 302, 5001);
-        let directory = by_sequence([&association, &property, &source]);
-        let class_count = i64::try_from(item_counts.len()).expect("test class count fits");
-        let mut values: Vec<TokenValue> = vec![302_i64.into(), class_count.into()];
-        for item_count in item_counts {
-            values.extend([
-                1_i64.into(),
-                1_i64.into(),
-                i64::try_from(item_count)
-                    .expect("test item count fits")
-                    .into(),
-            ]);
-            values.extend((0..item_count).map(|_| 1_i64.into()));
-        }
-        values.extend([1_i64.into(), 1_i64.into(), 1_i64.into(), 5_i64.into()]);
-
-        let record = token_parameter_record(11, values);
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
-    }
-}
-
-#[test]
-fn type302_table_boundary_precedes_valid_generic_alternative() {
-    let association_1 = directory_target(1, 212);
-    let association_3 = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target_with_form(11, 302, 5001);
-    let directory = by_sequence([&association_1, &association_3, &property, &source]);
-    let record = integer_parameter_record(11, &[302, 1, 1, 1, 2, 1, 2, 1, 3, 1, 5]);
-    assert_eq!(valid_generic_starts(&record, &directory), [6, 7]);
-
-    assert_sole_groups(&record, &directory, 7, &[3], &[5]);
-}
-
-#[test]
-fn type302_malformed_class_counts_or_spans_do_not_enable_generic_recovery() {
-    let entries = boundary_entries(1, 5, directory_target_with_form(11, 302, 5001));
-    let directory = by_sequence(&entries);
-    let malformed: Vec<Vec<TokenValue>> = vec![
-        vec![
-            302_i64.into(),
-            0_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            302_i64.into(),
-            (-1_i64).into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            302_i64.into(),
-            i64::MAX.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            302_i64.into(),
-            TokenValue::String(b"bad-class-count".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            302_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            0_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            302_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            TokenValue::String(b"bad-item-count".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            302_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            2_i64.into(),
-            1_i64.into(),
-        ],
-    ];
-    for values in malformed {
-        let record = token_parameter_record(11, values);
-        assert_no_groups(&record, &directory);
-    }
-}
-
-#[test]
-fn type316_entity_table_boundary_follows_unit_entry_count() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-
-    for (count, expected_start) in [(1_usize, 5_usize), (2, 8)] {
-        let source = directory_target(9, 316);
-        let directory = by_sequence([&association, &property, &source]);
-        let mut values: Vec<TokenValue> = vec![
-            316_i64.into(),
-            (i64::try_from(count).expect("test count fits i64")).into(),
-        ];
-        for _ in 0..count {
-            values.extend([
-                TokenValue::String(b"LENGTH".to_vec().into()),
-                TokenValue::String(b"M".to_vec().into()),
-                1.0_f64.into(),
-            ]);
-        }
-        values.extend([1_i64.into(), 1_i64.into(), 1_i64.into(), 5_i64.into()]);
-
-        let record = token_parameter_record(9, values);
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
-    }
-}
-
-#[test]
-fn type316_table_boundary_precedes_valid_generic_alternative() {
-    let association_1 = directory_target(1, 212);
-    let association_3 = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(9, 316);
-    let directory = by_sequence([&association_1, &association_3, &property, &source]);
-    let record = token_parameter_record(
-        9,
-        vec![
-            316_i64.into(),
-            1_i64.into(),
-            TokenValue::String(b"LENGTH".to_vec().into()),
-            TokenValue::String(b"M".to_vec().into()),
-            2_i64.into(),
-            1_i64.into(),
-            3_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
+fn later_entity_boundaries_follow_declared_counts_and_precede_generic_alternatives() {
+    type Row<'a> = (
+        &'a str,
+        u32,
+        &'a [(u32, i64, i64)],
+        &'a [u32],
+        &'a [u32],
+        &'a [(&'a str, usize)],
     );
-    assert_eq!(valid_generic_starts(&record, &directory), [4, 5]);
-
-    assert_sole_groups(&record, &directory, 5, &[3], &[5]);
-}
-
-#[test]
-fn type316_malformed_count_or_span_does_not_enable_generic_recovery() {
-    let entries = boundary_entries(1, 5, directory_target(9, 316));
-    let directory = by_sequence(&entries);
-    let malformed: Vec<Vec<TokenValue>> = vec![
-        vec![
-            316_i64.into(),
-            0_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            316_i64.into(),
-            (-1_i64).into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            316_i64.into(),
-            i64::MAX.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            316_i64.into(),
-            TokenValue::String(b"bad-count".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            316_i64.into(),
-            1_i64.into(),
-            TokenValue::String(b"LENGTH".to_vec().into()),
-            TokenValue::String(b"M".to_vec().into()),
-        ],
+    let cases: &[Row<'_>] = &[
+        (
+            "type302_entity_table_boundary_follows_variable_class_grammar",
+            11,
+            &[(1, 212, 0), (5, 406, 0), (11, 302, 5001)],
+            &[1],
+            &[5],
+            &[
+                ("302, 1, 1, 1, 1, 1, 1, 1, 1, 5", 6),
+                ("302, 1, 1, 1, 2, 1, 1, 1, 1, 1, 5", 7),
+                ("302, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 5", 11),
+            ],
+        ),
+        (
+            "type316_entity_table_boundary_follows_unit_entry_count",
+            9,
+            &[(1, 212, 0), (5, 406, 0), (9, 316, 0)],
+            &[1],
+            &[5],
+            &[
+                ("316, 1, 'LENGTH', 'M', 1.0, 1, 1, 1, 5", 5),
+                (
+                    "316, 2, 'LENGTH', 'M', 1.0, 'LENGTH', 'M', 1.0, 1, 1, 1, 5",
+                    8,
+                ),
+            ],
+        ),
+        (
+            "type322_entity_table_boundary_follows_form_specific_attribute_values (0)",
+            11,
+            &[(1, 212, 0), (5, 406, 0), (11, 322, 0)],
+            &[1],
+            &[5],
+            &[("322, 'ATTR', 1, 2, 1, 1, 0, 2, 1, 2, 1, 1, 1, 5", 10)],
+        ),
+        (
+            "type322_entity_table_boundary_follows_form_specific_attribute_values (1)",
+            11,
+            &[(1, 212, 0), (5, 406, 0), (11, 322, 1)],
+            &[1],
+            &[5],
+            &[("322, 'ATTR', 1, 2, 1, 1, 0, 2, 1, 2, 1, 2, 1, 1, 1, 5", 12)],
+        ),
+        (
+            "type322_entity_table_boundary_follows_form_specific_attribute_values (2)",
+            11,
+            &[(1, 212, 0), (5, 406, 0), (11, 322, 2)],
+            &[1],
+            &[5],
+            &[("322, 'ATTR', 1, 2, 1, 1, 1, 1, 2, 2, 1, 0, 1, 1, 1, 5", 12)],
+        ),
     ];
-    for values in malformed {
-        let record = token_parameter_record(9, values);
-        assert_no_groups(&record, &directory);
-    }
-}
 
-#[test]
-fn type322_entity_table_boundary_follows_form_specific_attribute_values() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-
-    for (form, value_counts, value_stride) in [
-        (0_i64, vec![0_usize, 2], 0_usize),
-        (1, vec![0, 2], 1),
-        (2, vec![1, 0], 2),
-    ] {
-        let expected_start = 4 + value_counts
-            .iter()
-            .map(|count| 3 + count * value_stride)
-            .sum::<usize>();
-        let source = directory_target_with_form(11, 322, form);
-        let directory = by_sequence([&association, &property, &source]);
-        let attribute_count = i64::try_from(value_counts.len()).expect("test count fits");
-        let mut values: Vec<TokenValue> = vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            attribute_count.into(),
-        ];
-        for (attribute_index, value_count) in value_counts.into_iter().enumerate() {
-            values.extend([
-                i64::try_from(attribute_index + 1)
-                    .expect("test attribute type fits")
-                    .into(),
-                1_i64.into(),
-                i64::try_from(value_count)
-                    .expect("test value count fits")
-                    .into(),
-            ]);
-            for value_index in 0..value_count * value_stride {
-                values.push(
-                    i64::try_from(value_index + 1)
-                        .expect("test value fits")
-                        .into(),
-                );
-            }
+    for &(name, seq, dir, assocs, props, records) in cases {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        for &(spec, start) in records {
+            assert_case_sole_groups(
+                name,
+                &parsed_record(seq, spec),
+                &directory,
+                start,
+                assocs,
+                props,
+            );
         }
-        values.extend([1_i64.into(), 1_i64.into(), 1_i64.into(), 5_i64.into()]);
+    }
 
-        let record = token_parameter_record(11, values);
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
+    type GenericRow<'a> = (
+        &'a str,
+        u32,
+        &'a [(u32, i64, i64)],
+        &'a str,
+        &'a [usize],
+        usize,
+    );
+    let generic_cases: &[GenericRow<'_>] = &[
+        (
+            "type302_table_boundary_precedes_valid_generic_alternative",
+            11,
+            &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (11, 302, 5001)],
+            "302, 1, 1, 1, 2, 1, 2, 1, 3, 1, 5",
+            &[6, 7],
+            7,
+        ),
+        (
+            "type316_table_boundary_precedes_valid_generic_alternative",
+            9,
+            &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (9, 316, 0)],
+            "316, 1, 'LENGTH', 'M', 2, 1, 3, 1, 5",
+            &[4, 5],
+            5,
+        ),
+        (
+            "type322_table_boundary_precedes_valid_generic_alternative",
+            11,
+            &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (11, 322, 1)],
+            "322, 'ATTR', 1, 1, 10, 1, 2, 1, 2, 1, 3, 1, 5",
+            &[8, 9],
+            9,
+        ),
+    ];
+
+    for &(name, seq, dir, spec, expected_generic, start) in generic_cases {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        let record = parsed_record(seq, spec);
+        assert_eq!(
+            valid_generic_starts(&record, &directory),
+            expected_generic,
+            "{name}"
+        );
+        assert_case_sole_groups(name, &record, &directory, start, &[3], &[5]);
     }
 }
 
 #[test]
-fn type322_table_boundary_precedes_valid_generic_alternative() {
-    let association_1 = directory_target(1, 212);
-    let association_3 = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target_with_form(11, 322, 1);
-    let directory = by_sequence([&association_1, &association_3, &property, &source]);
-    let record = token_parameter_record(
-        11,
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            10_i64.into(),
-            1_i64.into(),
-            2_i64.into(),
-            1_i64.into(),
-            2_i64.into(),
-            1_i64.into(),
-            3_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-    );
-    assert_eq!(valid_generic_starts(&record, &directory), [8, 9]);
-
-    assert_sole_groups(&record, &directory, 9, &[3], &[5]);
-}
-
-#[test]
-fn type322_malformed_counts_or_spans_do_not_enable_generic_recovery() {
-    let entries = boundary_entries(1, 5, directory_target_with_form(11, 322, 1));
-    let directory = by_sequence(&entries);
-    let malformed: Vec<Vec<TokenValue>> = vec![
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            0_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            (-1_i64).into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            TokenValue::String(b"bad-count".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            i64::MAX.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            (-1_i64).into(),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            TokenValue::String(b"bad-value-count".to_vec().into()),
-            1_i64.into(),
-            5_i64.into(),
-        ],
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-        ],
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            1_i64.into(),
-            2_i64.into(),
-            7_i64.into(),
-        ],
+fn later_entity_malformed_counts_or_spans_do_not_enable_generic_recovery() {
+    type Row<'a> = (&'a str, u32, &'a [(u32, i64, i64)], &'a [&'a str]);
+    let cases: &[Row<'_>] = &[
+        (
+            "type308_malformed_counts_or_spans_do_not_enable_generic_recovery",
+            11,
+            &[(1, 212, 0), (5, 406, 0), (11, 308, 0)],
+            &[
+                "308, 0, 'FIG', -1, 1, 1, 1, 5",
+                "308, 0, 'FIG', i64::MAX, 1, 1, 1, 5",
+                "308, 0, 'FIG', 'bad-count', 1, 1, 1, 5",
+                "308, 0, 'FIG'",
+                "308, 0, 'FIG', 2, 7",
+            ],
+        ),
+        (
+            "type302_malformed_class_counts_or_spans_do_not_enable_generic_recovery",
+            11,
+            &[(1, 212, 0), (5, 406, 0), (11, 302, 5001)],
+            &[
+                "302, 0, 1, 1, 1, 1, 1, 5",
+                "302, -1, 1, 1, 1, 1, 1, 5",
+                "302, i64::MAX, 1, 1, 1, 1, 1, 5",
+                "302, 'bad-class-count', 1, 1, 1, 1, 1, 5",
+                "302, 1, 1, 1, 0, 1, 1, 1, 5",
+                "302, 1, 1, 1, 'bad-item-count', 1, 1, 1, 5",
+                "302, 1, 1, 1, 2, 1",
+            ],
+        ),
+        (
+            "type316_malformed_count_or_span_does_not_enable_generic_recovery",
+            9,
+            &[(1, 212, 0), (5, 406, 0), (9, 316, 0)],
+            &[
+                "316, 0, 1, 1, 1, 5",
+                "316, -1, 1, 1, 1, 5",
+                "316, i64::MAX, 1, 1, 1, 5",
+                "316, 'bad-count', 1, 1, 1, 5",
+                "316, 1, 'LENGTH', 'M'",
+            ],
+        ),
+        (
+            "type322_malformed_counts_or_spans_do_not_enable_generic_recovery",
+            11,
+            &[(1, 212, 0), (5, 406, 0), (11, 322, 1)],
+            &[
+                "322, 'ATTR', 1, 0, 1, 1, 1, 1, 5",
+                "322, 'ATTR', 1, -1, 1, 1, 1, 1, 5",
+                "322, 'ATTR', 1, 'bad-count', 1, 1, 1, 1, 5",
+                "322, 'ATTR', 1, i64::MAX, 1, 1, 1, 5",
+                "322, 'ATTR', 1, 1, 1, 1, -1, 1, 5",
+                "322, 'ATTR', 1, 1, 1, 1, 'bad-value-count', 1, 5",
+                "322, 'ATTR', 1, 1, 1, 1",
+                "322, 'ATTR', 1, 1, 1, 1, 2, 7",
+            ],
+        ),
     ];
-    for values in malformed {
-        let record = token_parameter_record(11, values);
-        assert_no_groups(&record, &directory);
+
+    for &(name, seq, dir, records) in cases {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        for &spec in records {
+            assert_case_no_groups(name, &parsed_record(seq, spec), &directory);
+        }
     }
 }
 
 #[test]
 fn type422_entity_table_boundary_follows_referenced_definition_shape() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let definition = directory_target(9, 322);
-    let definition_record = attribute_definition_record(2_i64.into());
-    for (form, values, expected_start) in [
-        (
-            0_i64,
-            vec![
-                422_i64.into(),
-                7_i64.into(),
-                8_i64.into(),
-                1_i64.into(),
-                1_i64.into(),
-                1_i64.into(),
-                5_i64.into(),
-            ],
-            3_usize,
-        ),
-        (
-            1_i64,
-            vec![
-                422_i64.into(),
-                2_i64.into(),
-                7_i64.into(),
-                8_i64.into(),
-                9_i64.into(),
-                10_i64.into(),
-                1_i64.into(),
-                1_i64.into(),
-                1_i64.into(),
-                5_i64.into(),
-            ],
-            6,
-        ),
+    let definition_record = parsed_record(9, "322, 'ATTR', 1, 1, 10, 1, 2");
+    for (form, spec, expected_start) in [
+        (0_i64, "422, 7, 8, 1, 1, 1, 5", 3_usize),
+        (1, "422, 2, 7, 8, 9, 10, 1, 1, 1, 5", 6),
     ] {
-        let mut instance = directory_target(11, 422);
-        instance.form = form;
-        instance.structure = -9;
-        let directory = by_sequence([&association, &property, &definition, &instance]);
-        let instance_record = token_parameter_record(11, values);
+        let mut entries = dir_entries(&[(1, 212, 0), (5, 406, 0), (9, 322, 0), (11, 422, form)]);
+        entries[3].structure = -9;
+        let directory = by_sequence(&entries);
         assert_sole_instance_groups(
             &definition_record,
-            &instance_record,
+            &parsed_record(11, spec),
             &directory,
             expected_start,
             &[1],
@@ -614,70 +303,42 @@ fn type422_entity_table_boundary_follows_referenced_definition_shape() {
 
 #[test]
 fn type422_table_boundary_precedes_valid_generic_alternative() {
-    let association_1 = directory_target(1, 212);
-    let association_3 = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let definition = directory_target(9, 322);
-    let mut instance = directory_target(11, 422);
-    instance.form = 1;
-    instance.structure = -9;
-    let directory = by_sequence([
-        &association_1,
-        &association_3,
-        &property,
-        &definition,
-        &instance,
+    let mut entries = dir_entries(&[
+        (1, 212, 0),
+        (3, 212, 0),
+        (5, 406, 0),
+        (9, 322, 0),
+        (11, 422, 1),
     ]);
-    let definition_record = attribute_definition_record(2_i64.into());
-    let record = integer_parameter_record(11, &[422, 1, 7, 2, 1, 3, 1, 5]);
+    entries[4].structure = -9;
+    let directory = by_sequence(&entries);
+    let definition_record = parsed_record(9, "322, 'ATTR', 1, 1, 10, 1, 2");
+    let record = parsed_record(11, "422, 1, 7, 2, 1, 3, 1, 5");
     assert_eq!(valid_generic_starts(&record, &directory), [3, 4]);
-
     assert_sole_instance_groups(&definition_record, &record, &directory, 4, &[3], &[5]);
 }
 
 #[test]
 fn type422_malformed_definition_or_value_span_does_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let definition = directory_target(9, 322);
-    let mut instance = directory_target(11, 422);
-    instance.form = 1;
-    instance.structure = -9;
-    let directory = by_sequence([&association, &property, &definition, &instance]);
-    let definitions = [
-        attribute_definition_record(2_i64.into()),
-        attribute_definition_record(TokenValue::String(b"bad-count".to_vec().into())),
-    ];
-    let instances = [
-        integer_parameter_record(11, &[422, -1, 7, 2, 1, 1, 1, 5]),
-        token_parameter_record(
-            11,
-            vec![
-                422_i64.into(),
-                TokenValue::String(b"bad-row-count".to_vec().into()),
-                7_i64.into(),
-                2_i64.into(),
-                1_i64.into(),
-                1_i64.into(),
-                1_i64.into(),
-                5_i64.into(),
-            ],
-        ),
-        integer_parameter_record(11, &[422, 1, 7, 1]),
-    ];
-    for (definition_record, instance_record) in [
-        (&definitions[0], &instances[0]),
-        (&definitions[0], &instances[1]),
-        (&definitions[0], &instances[2]),
-        (&definitions[1], &instances[2]),
+    let mut entries = dir_entries(&[(1, 212, 0), (5, 406, 0), (9, 322, 0), (11, 422, 1)]);
+    entries[3].structure = -9;
+    let directory = by_sequence(&entries);
+    let good_def = parsed_record(9, "322, 'ATTR', 1, 1, 10, 1, 2");
+    let bad_def = parsed_record(9, "322, 'ATTR', 1, 1, 10, 1, 'bad-count'");
+    for (def, inst) in [
+        (&good_def, "422, -1, 7, 2, 1, 1, 1, 5"),
+        (&good_def, "422, 'bad-row-count', 7, 2, 1, 1, 1, 5"),
+        (&good_def, "422, 1, 7, 1"),
+        (&bad_def, "422, 1, 7, 1"),
     ] {
-        assert_no_instance_groups(definition_record, instance_record, &directory);
+        assert_no_instance_groups(def, &parsed_record(11, inst), &directory);
     }
 
-    let mut unresolved_instance = instance;
-    unresolved_instance.structure = 0;
-    let unresolved_record = integer_parameter_record(11, &[422, 1, 7, 2, 1, 1, 1, 5]);
-    let unresolved_directory =
-        by_sequence([&association, &property, &definition, &unresolved_instance]);
-    assert_no_instance_groups(&definitions[0], &unresolved_record, &unresolved_directory);
+    entries[3].structure = 0;
+    let unresolved_dir = by_sequence(&entries);
+    assert_no_instance_groups(
+        &good_def,
+        &parsed_record(11, "422, 1, 7, 2, 1, 1, 1, 5"),
+        &unresolved_dir,
+    );
 }

@@ -1,687 +1,204 @@
-use super::assert_no_groups;
+// SPDX-License-Identifier: Apache-2.0
+
+use super::assert_case_no_groups;
+use super::assert_case_sole_groups;
 use super::assert_sole_boundary;
-use super::assert_sole_groups;
 use super::by_sequence;
-use super::directory_target_with_form;
+use super::dir_entries;
 use super::generic_starts;
-use super::integer_parameter_record;
-use super::property_table_entries;
-use super::token_parameter_record;
+use super::parsed_record;
 use super::valid_generic_starts;
 use crate::parameter::entity_primary_end;
-use crate::parameter::TokenValue;
-use crate::test_support::directory_target;
 
 #[test]
 fn type208_and_210_table_boundaries_precede_valid_generic_alternatives() {
-    let association_1 = directory_target(1, 212);
-    let association_3 = directory_target(3, 212);
-    let property_5 = directory_target(5, 406);
-    let property_7 = directory_target(7, 406);
-    let source_208 = directory_target(9, 208);
-    let source_210 = directory_target(11, 210);
-    let directory = by_sequence([
-        &association_1,
-        &association_3,
-        &property_5,
-        &property_7,
-        &source_208,
-        &source_210,
+    let entries = dir_entries(&[
+        (1, 212, 0),
+        (3, 212, 0),
+        (5, 406, 0),
+        (7, 406, 0),
+        (9, 208, 0),
+        (11, 210, 0),
     ]);
+    let directory = by_sequence(&entries);
 
-    for (source, values, expected_start) in [
-        (
-            &source_208,
-            vec![
-                208.into(),
-                0.into(),
-                0.into(),
-                0.into(),
-                0.into(),
-                1.into(),
-                0.into(),
-                2.into(),
-                1.into(),
-                3.into(),
-                2.into(),
-                5.into(),
-                7.into(),
-            ],
-            7_usize,
-        ),
-        (
-            &source_210,
-            vec![
-                210.into(),
-                1.into(),
-                1.into(),
-                3.into(),
-                2.into(),
-                1.into(),
-                3.into(),
-                2.into(),
-                5.into(),
-                7.into(),
-            ],
-            4,
-        ),
+    for (seq, spec, expected_start) in [
+        (9_u32, "208, 0, 0, 0, 0, 1, 0, 2, 1, 3, 2, 5, 7", 7_usize),
+        (11, "210, 1, 1, 3, 2, 1, 3, 2, 5, 7", 4),
     ] {
-        let record = token_parameter_record(source.sequence, values);
+        let record = parsed_record(seq, spec);
         let valid_starts = valid_generic_starts(&record, &directory);
-        assert!(
-            valid_starts.contains(&expected_start),
-            "Type {} generic starts {valid_starts:?}",
-            source.entity_type
-        );
+        assert!(valid_starts.contains(&expected_start), "{valid_starts:?}");
         assert!(
             valid_starts.contains(&(expected_start + 1)),
-            "Type {} generic starts {valid_starts:?}",
-            source.entity_type
+            "{valid_starts:?}"
         );
-        assert_sole_groups(&record, &directory, expected_start, &[1, 3], &[5, 7]);
+        assert_case_sole_groups(
+            "type208_and_210_table_boundaries_precede_valid_generic_alternatives",
+            &record,
+            &directory,
+            expected_start,
+            &[1, 3],
+            &[5, 7],
+        );
     }
 }
 
 #[test]
 fn type208_and_210_malformed_leader_counts_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(3, 406);
-    let source_208 = directory_target(9, 208);
-    let source_210 = directory_target(11, 210);
-    let directory = by_sequence([&association, &property, &source_208, &source_210]);
+    let entries = dir_entries(&[(1, 212, 0), (3, 406, 0), (9, 208, 0), (11, 210, 0)]);
+    let directory = by_sequence(&entries);
 
-    let mut cases = Vec::new();
-    for count in [TokenValue::real(0.0), TokenValue::Omitted, (-1_i64).into()] {
-        let mut values: Vec<TokenValue> = vec![
-            208.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            2.into(),
-            1.into(),
-            3.into(),
-            1.into(),
-            3.into(),
-        ];
-        values[6] = count;
-        cases.push((source_208.sequence, values));
-    }
-    let mut truncated: Vec<TokenValue> = vec![210.into(), 1.into(), 1.into(), 3.into()];
-    truncated.truncate(3);
-    cases.push((source_210.sequence, truncated));
-    for count in [0.into(), TokenValue::Omitted, (-1_i64).into()] {
-        let mut values: Vec<TokenValue> = vec![
-            210.into(),
-            1.into(),
-            1.into(),
-            3.into(),
-            1.into(),
-            1.into(),
-            3.into(),
-        ];
-        values[2] = count;
-        cases.push((source_210.sequence, values));
-    }
-
-    for (sequence, values) in cases {
-        let record = token_parameter_record(sequence, values);
+    for (seq, spec) in [
+        (9_u32, "208, 0, 0, 0, 0, 1, 0.0, 1, 3, 1, 3"),
+        (9, "208, 0, 0, 0, 0, 1, , 1, 3, 1, 3"),
+        (9, "208, 0, 0, 0, 0, 1, -1, 1, 3, 1, 3"),
+        (11, "210, 1, 1"),
+        (11, "210, 1, 0, 3, 1, 1, 3"),
+        (11, "210, 1, , 3, 1, 1, 3"),
+        (11, "210, 1, -1, 3, 1, 1, 3"),
+    ] {
+        let record = parsed_record(seq, spec);
         assert_eq!(
             entity_primary_end(&record, &directory),
             Some(record.tokens.len())
         );
-        assert_no_groups(&record, &directory);
+        assert_case_no_groups(
+            "type208_and_210_malformed_leader_counts_do_not_enable_generic_recovery",
+            &record,
+            &directory,
+        );
     }
 }
 
 #[test]
 fn type214_forms_share_count_driven_boundary() {
-    let association = directory_target(3, 212);
-    let n1 = vec![
-        TokenValue::Integer(214),
-        TokenValue::Integer(1),
-        TokenValue::Integer(2),
-        TokenValue::Integer(1),
-        TokenValue::Integer(0),
-        TokenValue::Integer(0),
-        TokenValue::Integer(6),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(0),
-    ];
-    let n2 = vec![
-        TokenValue::Integer(214),
-        TokenValue::Integer(2),
-        TokenValue::Integer(2),
-        TokenValue::Integer(1),
-        TokenValue::Integer(0),
-        TokenValue::Integer(0),
-        TokenValue::Integer(6),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(0),
-    ];
-    let mut wrong_field = n1.clone();
-    wrong_field[7] = TokenValue::String(b"1HX".to_vec().into());
-
     for form in 1_i64..=12 {
-        let source = directory_target_with_form(1, 214, form);
-        let directory = by_sequence([&source, &association]);
-        for (values, expected_start) in [
-            (n1.clone(), 9_usize),
-            (n2.clone(), 11_usize),
-            (wrong_field.clone(), 9_usize),
+        let entries = dir_entries(&[(1, 214, form), (3, 212, 0)]);
+        let directory = by_sequence(&entries);
+        for (spec, expected_start) in [
+            ("214, 1, 2, 1, 0, 0, 6, 3, 3, 3, 3, 3, 3, 0", 9_usize),
+            ("214, 2, 2, 1, 0, 0, 6, 3, 3, 3, 3, 3, 3, 3, 3, 0", 11),
+            ("214, 1, 2, 1, 0, 0, 6, '1HX', 3, 3, 3, 3, 3, 0", 9),
         ] {
-            let record = token_parameter_record(1, values);
-            assert_sole_groups(&record, &directory, expected_start, &[3, 3, 3], &[]);
+            assert_case_sole_groups(
+                "type214_forms_share_count_driven_boundary",
+                &parsed_record(1, spec),
+                &directory,
+                expected_start,
+                &[3, 3, 3],
+                &[],
+            );
         }
     }
 }
 
 #[test]
 fn type214_table_boundary_precedes_generic_candidate() {
-    let source = directory_target_with_form(1, 214, 1);
-    let association = directory_target(3, 212);
-    let directory = by_sequence([&source, &association]);
-    let record = token_parameter_record(
-        1,
-        vec![
-            TokenValue::Integer(214),
-            TokenValue::Integer(1),
-            TokenValue::Integer(2),
-            TokenValue::Integer(1),
-            TokenValue::Integer(0),
-            TokenValue::Integer(0),
-            TokenValue::Integer(6),
-            TokenValue::Integer(3),
-            TokenValue::Integer(3),
-            TokenValue::Integer(3),
-            TokenValue::Integer(3),
-            TokenValue::Integer(3),
-            TokenValue::Integer(3),
-            TokenValue::Integer(0),
-        ],
-    );
+    let entries = dir_entries(&[(1, 214, 1), (3, 212, 0)]);
+    let directory = by_sequence(&entries);
+    let record = parsed_record(1, "214, 1, 2, 1, 0, 0, 6, 3, 3, 3, 3, 3, 3, 0");
     assert_eq!(generic_starts(&record), [6, 9]);
-
-    assert_sole_groups(&record, &directory, 9, &[3, 3, 3], &[]);
+    assert_case_sole_groups(
+        "type214_table_boundary_precedes_generic_candidate",
+        &record,
+        &directory,
+        9,
+        &[3, 3, 3],
+        &[],
+    );
 }
 
 #[test]
 fn type214_malformed_count_or_span_does_not_enable_generic_recovery() {
-    let source = directory_target_with_form(1, 214, 1);
-    let association = directory_target(3, 212);
-    let directory = by_sequence([&source, &association]);
-    let n1 = vec![
-        TokenValue::Integer(214),
-        TokenValue::Integer(1),
-        TokenValue::Integer(2),
-        TokenValue::Integer(1),
-        TokenValue::Integer(0),
-        TokenValue::Integer(0),
-        TokenValue::Integer(6),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(3),
-        TokenValue::Integer(0),
-    ];
-    let mut wrong_type = n1.clone();
-    wrong_type[1] = TokenValue::real(1.0);
-    let mut omitted = n1.clone();
-    omitted[1] = TokenValue::Omitted;
-    let mut zero = n1.clone();
-    zero[1] = TokenValue::Integer(0);
-    let mut negative = n1.clone();
-    negative[1] = TokenValue::Integer(-1);
-    let mut overflowing = n1.clone();
-    overflowing[1] = TokenValue::Integer(i64::MAX);
-    let mut truncated = n1;
-    truncated.truncate(9);
-
-    for values in [wrong_type, omitted, zero, negative, overflowing, truncated] {
-        let record = token_parameter_record(1, values);
-        assert_no_groups(&record, &directory);
+    let entries = dir_entries(&[(1, 214, 1), (3, 212, 0)]);
+    let directory = by_sequence(&entries);
+    for spec in [
+        "214, 1.0, 2, 1, 0, 0, 6, 3, 3, 3, 3, 3, 3, 0",
+        "214, , 2, 1, 0, 0, 6, 3, 3, 3, 3, 3, 3, 0",
+        "214, 0, 2, 1, 0, 0, 6, 3, 3, 3, 3, 3, 3, 0",
+        "214, -1, 2, 1, 0, 0, 6, 3, 3, 3, 3, 3, 3, 0",
+        "214, i64::MAX, 2, 1, 0, 0, 6, 3, 3, 3, 3, 3, 3, 0",
+        "214, 1, 2, 1, 0, 0, 6, 3, 3",
+    ] {
+        assert_case_no_groups(
+            "type214_malformed_count_or_span_does_not_enable_generic_recovery",
+            &parsed_record(1, spec),
+            &directory,
+        );
     }
 }
 
 #[test]
 fn type218_forms_share_fixed_primary_boundary() {
-    let association = directory_target(3, 212);
-    for (form, values, expected_start) in [
-        (
-            0_i64,
-            vec![
-                TokenValue::Integer(218),
-                TokenValue::Integer(3),
-                TokenValue::Integer(5),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-            3_usize,
-        ),
-        (
-            1_i64,
-            vec![
-                TokenValue::Integer(218),
-                TokenValue::Integer(3),
-                TokenValue::Integer(5),
-                TokenValue::Integer(7),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-            4,
-        ),
+    for (form, spec, expected_start, check_props) in [
+        (0_i64, "218, 3, 5, 1, 3, 0", 3_usize, true),
+        (1, "218, 3, 5, 7, 1, 3, 0", 4, true),
+        (0, "218, 3, 5.0, 1, 3, 0", 3, false),
+        (0, "218, 3, , 1, 3, 0", 3, false),
+        (1, "218, 3, 5, 7.0, 1, 3, 0", 4, false),
+        (1, "218, 3, 5, , 1, 3, 0", 4, false),
     ] {
-        let source = directory_target_with_form(1, 218, form);
-        let directory = by_sequence([&source, &association]);
-        let record = token_parameter_record(1, values);
-        assert_sole_groups(&record, &directory, expected_start, &[3], &[]);
-    }
-
-    for (form, values, expected_start) in [
-        (
-            0_i64,
-            vec![
-                TokenValue::Integer(218),
-                TokenValue::Integer(3),
-                TokenValue::real(5.0),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-            3_usize,
-        ),
-        (
-            0,
-            vec![
-                TokenValue::Integer(218),
-                TokenValue::Integer(3),
-                TokenValue::Omitted,
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-            3,
-        ),
-        (
-            1,
-            vec![
-                TokenValue::Integer(218),
-                TokenValue::Integer(3),
-                TokenValue::Integer(5),
-                TokenValue::real(7.0),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-            4,
-        ),
-        (
-            1,
-            vec![
-                TokenValue::Integer(218),
-                TokenValue::Integer(3),
-                TokenValue::Integer(5),
-                TokenValue::Omitted,
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-            4,
-        ),
-    ] {
-        let source = directory_target_with_form(1, 218, form);
-        let directory = by_sequence([&source, &association]);
-        let record = token_parameter_record(1, values);
-        let groups = assert_sole_boundary(&record, &directory, expected_start);
-        assert_eq!(
-            groups.associations().copied().collect::<Vec<_>>(),
-            vec![3],
-            "Form {form}"
-        );
+        let entries = dir_entries(&[(1, 218, form), (3, 212, 0)]);
+        let directory = by_sequence(&entries);
+        let record = parsed_record(1, spec);
+        if check_props {
+            assert_case_sole_groups(
+                "type218_forms_share_fixed_primary_boundary",
+                &record,
+                &directory,
+                expected_start,
+                &[3],
+                &[],
+            );
+        } else {
+            let groups = assert_sole_boundary(&record, &directory, expected_start);
+            assert_eq!(
+                groups.associations().copied().collect::<Vec<_>>(),
+                vec![3],
+                "Form {form}"
+            );
+        }
     }
 }
 
 #[test]
 fn type218_table_boundary_precedes_generic_candidates() {
-    let association = directory_target(3, 212);
-    for (form, values, expected_start, alternative_start) in [
-        (
-            0_i64,
-            vec![218, 3, 5, 6, 3, 3, 3, 3, 3, 3, 0],
-            3_usize,
-            6_usize,
-        ),
-        (1, vec![218, 3, 5, 7, 6, 3, 3, 3, 3, 3, 3, 0], 4, 7),
+    for (form, spec, expected_start, alternative_start) in [
+        (0_i64, "218, 3, 5, 6, 3, 3, 3, 3, 3, 3, 0", 3_usize, 6_usize),
+        (1, "218, 3, 5, 7, 6, 3, 3, 3, 3, 3, 3, 0", 4, 7),
     ] {
-        let source = directory_target_with_form(1, 218, form);
-        let directory = by_sequence([&source, &association]);
-        let record = integer_parameter_record(1, &values);
+        let entries = dir_entries(&[(1, 218, form), (3, 212, 0)]);
+        let directory = by_sequence(&entries);
+        let record = parsed_record(1, spec);
         let generic = generic_starts(&record);
         assert!(generic.contains(&expected_start));
         assert!(generic.contains(&alternative_start));
-
-        assert_sole_groups(&record, &directory, expected_start, &[3; 6], &[]);
+        assert_case_sole_groups(
+            "type218_table_boundary_precedes_generic_candidates",
+            &record,
+            &directory,
+            expected_start,
+            &[3; 6],
+            &[],
+        );
     }
 }
 
 #[test]
 fn type218_truncated_primary_or_group_does_not_enable_generic_recovery() {
-    let association = directory_target(3, 212);
-    for (form, values) in [
-        (0_i64, vec![218, 3]),
-        (0, vec![218, 3, 5, 1, 3]),
-        (1, vec![218, 3, 5]),
-        (1, vec![218, 3, 5, 7, 1, 3]),
+    for (form, spec) in [
+        (0_i64, "218, 3"),
+        (0, "218, 3, 5, 1, 3"),
+        (1, "218, 3, 5"),
+        (1, "218, 3, 5, 7, 1, 3"),
     ] {
-        let source = directory_target_with_form(1, 218, form);
-        let directory = by_sequence([&source, &association]);
-        assert_no_groups(&integer_parameter_record(1, &values), &directory);
-    }
-}
-
-#[test]
-fn type406_form1_entity_table_boundary_follows_level_list() {
-    let entries = property_table_entries(1);
-    let directory = by_sequence(&entries);
-    for values in [
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(1),
-            TokenValue::Integer(5),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(1),
-            TokenValue::String(b"5".to_vec().into()),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-            TokenValue::Integer(0),
-        ],
-    ] {
-        let record = token_parameter_record(1, values);
-        assert_sole_groups(&record, &directory, 3, &[3], &[]);
-    }
-}
-
-#[test]
-fn type406_form1_table_boundary_precedes_generic_candidate() {
-    let source = directory_target_with_form(1, 406, 1);
-    let association = directory_target(3, 212);
-    let property_a = directory_target(5, 406);
-    let property_b = directory_target(7, 406);
-    let directory = by_sequence([&source, &association, &property_a, &property_b]);
-    let values = vec![
-        TokenValue::Integer(406),
-        TokenValue::Integer(1),
-        TokenValue::Integer(1),
-        TokenValue::Integer(1),
-        TokenValue::Integer(3),
-        TokenValue::Integer(2),
-        TokenValue::Integer(5),
-        TokenValue::Integer(7),
-    ];
-    let record = token_parameter_record(1, values);
-    let generic = generic_starts(&record);
-    assert!(generic.contains(&2));
-
-    assert_sole_groups(&record, &directory, 3, &[3], &[5, 7]);
-}
-
-#[test]
-fn type406_form1_malformed_np_or_span_does_not_enable_generic_recovery() {
-    let entries = property_table_entries(1);
-    let directory = by_sequence(&entries);
-    for values in [
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::real(1.0),
-            TokenValue::Integer(5),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Omitted,
-            TokenValue::Integer(5),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(0),
-            TokenValue::Integer(5),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(5),
-            TokenValue::Integer(5),
-            TokenValue::Integer(1),
-            TokenValue::Integer(3),
-            TokenValue::Integer(0),
-        ],
-        vec![
-            TokenValue::Integer(406),
-            TokenValue::Integer(4),
-            TokenValue::Integer(5),
-            TokenValue::Integer(6),
-        ],
-    ] {
-        let record = token_parameter_record(1, values);
-        assert_no_groups(&record, &directory);
-    }
-}
-
-#[test]
-fn type406_drawing_properties_share_fixed_primary_boundary() {
-    for (form, values) in [
-        (
-            16_i64,
-            vec![
-                TokenValue::Integer(406),
-                TokenValue::Integer(2),
-                TokenValue::Integer(10),
-                TokenValue::Integer(20),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-        ),
-        (
-            17_i64,
-            vec![
-                TokenValue::Integer(406),
-                TokenValue::Integer(2),
-                TokenValue::Integer(2),
-                TokenValue::String(b"MM".to_vec().into()),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-        ),
-        (
-            16,
-            vec![
-                TokenValue::Integer(406),
-                TokenValue::Integer(2),
-                TokenValue::String(b"X".to_vec().into()),
-                TokenValue::Integer(20),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-        ),
-        (
-            17,
-            vec![
-                TokenValue::Integer(406),
-                TokenValue::Integer(2),
-                TokenValue::Integer(2),
-                TokenValue::Integer(1),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(0),
-            ],
-        ),
-    ] {
-        let entries = property_table_entries(form);
+        let entries = dir_entries(&[(1, 218, form), (3, 212, 0)]);
         let directory = by_sequence(&entries);
-        let record = token_parameter_record(1, values);
-        assert_sole_groups(&record, &directory, 4, &[3], &[]);
-    }
-}
-
-#[test]
-fn type406_drawing_property_boundary_precedes_generic_candidate() {
-    let association = directory_target(3, 212);
-    let property_a = directory_target(5, 406);
-    let property_b = directory_target(7, 406);
-    for (form, values) in [
-        (
-            16_i64,
-            vec![
-                TokenValue::Integer(406),
-                TokenValue::Integer(2),
-                TokenValue::Integer(10),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(2),
-                TokenValue::Integer(5),
-                TokenValue::Integer(7),
-            ],
-        ),
-        (
-            17_i64,
-            vec![
-                TokenValue::Integer(406),
-                TokenValue::Integer(2),
-                TokenValue::Integer(2),
-                TokenValue::Integer(1),
-                TokenValue::Integer(3),
-                TokenValue::Integer(2),
-                TokenValue::Integer(5),
-                TokenValue::Integer(7),
-            ],
-        ),
-    ] {
-        let source = directory_target_with_form(1, 406, form);
-        let directory = by_sequence([&source, &association, &property_a, &property_b]);
-        let record = token_parameter_record(1, values);
-        assert!(
-            generic_starts(&record).contains(&3),
-            "Form {form} generic candidate"
+        assert_case_no_groups(
+            "type218_truncated_primary_or_group_does_not_enable_generic_recovery",
+            &parsed_record(1, spec),
+            &directory,
         );
-        assert_no_groups(&record, &directory);
-    }
-}
-
-#[test]
-fn type406_drawing_property_malformed_np_or_span_does_not_enable_generic_recovery() {
-    for (form, cases) in [
-        (
-            16_i64,
-            vec![
-                vec![
-                    TokenValue::Integer(406),
-                    TokenValue::real(2.0),
-                    TokenValue::Integer(10),
-                    TokenValue::Integer(20),
-                    TokenValue::Integer(1),
-                    TokenValue::Integer(3),
-                    TokenValue::Integer(0),
-                ],
-                vec![
-                    TokenValue::Integer(406),
-                    TokenValue::Omitted,
-                    TokenValue::Integer(10),
-                    TokenValue::Integer(20),
-                    TokenValue::Integer(1),
-                    TokenValue::Integer(3),
-                    TokenValue::Integer(0),
-                ],
-                vec![
-                    TokenValue::Integer(406),
-                    TokenValue::Integer(0),
-                    TokenValue::Integer(10),
-                    TokenValue::Integer(20),
-                    TokenValue::Integer(1),
-                    TokenValue::Integer(3),
-                    TokenValue::Integer(0),
-                ],
-                vec![
-                    TokenValue::Integer(406),
-                    TokenValue::Integer(2),
-                    TokenValue::Integer(10),
-                ],
-            ],
-        ),
-        (
-            17_i64,
-            vec![
-                vec![
-                    TokenValue::Integer(406),
-                    TokenValue::real(2.0),
-                    TokenValue::Integer(2),
-                    TokenValue::String(b"MM".to_vec().into()),
-                    TokenValue::Integer(1),
-                    TokenValue::Integer(3),
-                    TokenValue::Integer(0),
-                ],
-                vec![
-                    TokenValue::Integer(406),
-                    TokenValue::Omitted,
-                    TokenValue::Integer(2),
-                    TokenValue::String(b"MM".to_vec().into()),
-                    TokenValue::Integer(1),
-                    TokenValue::Integer(3),
-                    TokenValue::Integer(0),
-                ],
-                vec![
-                    TokenValue::Integer(406),
-                    TokenValue::Integer(0),
-                    TokenValue::Integer(2),
-                    TokenValue::String(b"MM".to_vec().into()),
-                    TokenValue::Integer(1),
-                    TokenValue::Integer(3),
-                    TokenValue::Integer(0),
-                ],
-                vec![
-                    TokenValue::Integer(406),
-                    TokenValue::Integer(2),
-                    TokenValue::Integer(2),
-                ],
-            ],
-        ),
-    ] {
-        let entries = property_table_entries(form);
-        let directory = by_sequence(&entries);
-        for values in cases {
-            let record = token_parameter_record(1, values);
-            assert_no_groups(&record, &directory);
-        }
     }
 }

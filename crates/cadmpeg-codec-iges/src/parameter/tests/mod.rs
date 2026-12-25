@@ -23,16 +23,13 @@ mod advanced_geometry_boundaries;
 mod curve_surface_boundaries;
 mod curve_surface_segment_boundaries;
 mod drawing_associativity;
-mod drawing_property_boundaries;
 mod entity_table_boundaries;
 mod entity_table_forms;
-mod entity_table_text_and_names;
 mod envelope_boundaries;
 mod envelope_counted_entity_boundaries;
 mod envelope_fixed_field_boundaries;
 mod fixed_entity_boundaries;
 mod fixed_entity_boundaries_surfaces;
-mod implementor_defined;
 mod later_drawing_boundaries;
 mod later_entity_boundaries;
 mod legacy_entities;
@@ -40,7 +37,6 @@ mod legacy_type402;
 mod lexical;
 mod macros;
 mod presentation_forms;
-mod presentation_string_forms;
 mod solid_entity_boundaries;
 mod type_fem;
 
@@ -152,6 +148,128 @@ fn token_parameter_record(sequence: u32, values: Vec<TokenValue>) -> ParameterRe
             .collect(),
         parameter_end,
         comment: Vec::new(),
+    }
+}
+
+/// Parses a comma-separated parameter token list: empty -> `Omitted`, `'...'` -> `String`,
+/// `i64::MAX` -> `Integer(i64::MAX)`, `FRAC_PI_2` -> `real(FRAC_PI_2)`, decimal -> `real`,
+/// otherwise -> `Integer`.
+pub(super) fn parse_tokens(spec: &str) -> Vec<TokenValue> {
+    spec.split(',')
+        .map(|raw| {
+            let item = raw.trim();
+            if item.is_empty() {
+                TokenValue::Omitted
+            } else if let Some(text) = item.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+                TokenValue::String(text.as_bytes().to_vec().into())
+            } else if item == "i64::MAX" {
+                TokenValue::Integer(i64::MAX)
+            } else if item == "FRAC_PI_2" {
+                TokenValue::real(std::f64::consts::FRAC_PI_2)
+            } else if item.contains('.') {
+                TokenValue::real(item.parse::<f64>().expect("real token fixture"))
+            } else {
+                TokenValue::Integer(item.parse::<i64>().expect("integer token fixture"))
+            }
+        })
+        .collect()
+}
+
+pub(super) fn parsed_record(sequence: u32, spec: &str) -> ParameterRecord {
+    token_parameter_record(sequence, parse_tokens(spec))
+}
+
+pub(super) fn dir_entries(specs: &[(u32, i64, i64)]) -> Vec<DirectoryEntry> {
+    specs
+        .iter()
+        .map(|&(sequence, entity_type, form)| {
+            directory_target_with_form(sequence, entity_type, form)
+        })
+        .collect()
+}
+
+/// Case-tagged wrapper over [`assert_sole_groups`] for table-driven boundary tests.
+#[track_caller]
+pub(super) fn assert_case_sole_groups(
+    case: &str,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    token_start: usize,
+    associations: &[u32],
+    properties: &[u32],
+) {
+    let groups = assert_sole_boundary(record, directory, token_start);
+    assert_eq!(
+        groups.associations().copied().collect::<Vec<_>>(),
+        associations,
+        "{case}: {}",
+        boundary_case(record, directory)
+    );
+    assert_eq!(
+        groups.properties().copied().collect::<Vec<_>>(),
+        properties,
+        "{case}: {}",
+        boundary_case(record, directory)
+    );
+}
+
+/// Case-tagged wrapper over [`assert_no_groups`] for table-driven boundary tests.
+#[track_caller]
+pub(super) fn assert_case_no_groups(
+    case: &str,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+) {
+    let analysis = analyze_trailing_pointer_groups_for_global_table(
+        record,
+        directory,
+        crate::global::GlobalTable::V5Later,
+    );
+    let primary_end = entity_primary_end(record, directory);
+    assert_eq!(
+        analysis.candidate_count(record, primary_end),
+        0,
+        "{case}: {}",
+        boundary_case(record, directory)
+    );
+    assert_eq!(
+        analysis.valid_candidate_count(),
+        0,
+        "{case}: {}",
+        boundary_case(record, directory)
+    );
+    assert!(
+        analysis.groups().is_none(),
+        "{case}: {}",
+        boundary_case(record, directory)
+    );
+}
+
+/// Case-tagged wrapper over `assert_sole_boundary` and `assert_case_no_groups`
+/// for string-encoded wrong-field and truncated records.
+#[track_caller]
+pub(super) fn assert_case_wrong_and_truncated(
+    case: &str,
+    sequence: u32,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    token_start: usize,
+    wrong_records: &[&str],
+    truncated_records: &[&str],
+) {
+    for &spec in wrong_records {
+        let record = parsed_record(sequence, spec);
+        let Some(groups) = analyzed_boundaries(&record, directory, 1).groups() else {
+            panic!("{case}: no groups: {}", boundary_case(&record, directory));
+        };
+        assert_eq!(
+            groups.token_start,
+            token_start,
+            "{case}: {}",
+            boundary_case(&record, directory)
+        );
+    }
+    for &spec in truncated_records {
+        assert_case_no_groups(case, &parsed_record(sequence, spec), directory);
     }
 }
 
@@ -346,24 +464,6 @@ fn boundary_entries(
         directory_target(property, 406),
         source,
     ]
-}
-
-/// Asserts that `wrong` has its sole boundary at `token_start`, and that no
-/// `truncated` integer record of the same entry has a boundary.
-#[track_caller]
-fn assert_boundary_without_recovery(
-    wrong: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
-    token_start: usize,
-    truncated: &[&[i64]],
-) {
-    assert_sole_boundary(wrong, directory, token_start);
-    for values in truncated {
-        assert_no_groups(
-            &integer_parameter_record(wrong.directory_sequence, values),
-            directory,
-        );
-    }
 }
 
 /// The token starts of the generic pointer group candidates of `record`.

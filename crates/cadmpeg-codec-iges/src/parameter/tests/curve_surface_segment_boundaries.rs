@@ -1,16 +1,17 @@
-use super::assert_boundary_without_recovery;
-use super::assert_no_groups;
-use super::assert_sole_groups;
+// SPDX-License-Identifier: Apache-2.0
+
+use super::assert_case_no_groups;
+use super::assert_case_sole_groups;
+use super::assert_case_wrong_and_truncated;
 use super::association_links;
 use super::boundary_entries;
 use super::by_sequence;
-use super::directory_target_with_form;
+use super::dir_entries;
 use super::integer_parameter_record;
+use super::parsed_record;
 use super::reports_ambiguous_boundary;
-use super::token_parameter_record;
 use super::valid_generic_starts;
 use crate::parameter::ParameterRecord;
-use crate::parameter::TokenValue;
 use crate::test_support::decode;
 use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
@@ -34,11 +35,10 @@ fn type114_record(u_segments: i64, v_segments: i64) -> ParameterRecord {
 }
 
 #[test]
-fn type114_entity_table_boundary_uses_segment_dimensions() {
+fn type114_and_128_segment_boundaries_follow_declared_dimensions() {
+    let entries_114 = dir_entries(&[(1, 212, 0), (3, 114, 0)]);
+    let dir_114 = by_sequence(&entries_114);
     for ((u_segments, v_segments), expected_start) in [((1_i64, 1_i64), 201_usize), ((2, 1), 298)] {
-        let association = directory_target(1, 212);
-        let surface = directory_target(3, 114);
-        let directory = by_sequence([&association, &surface]);
         let mut values = vec![0_i64; expected_start + 3];
         values[0] = 114;
         values[1] = 3;
@@ -47,33 +47,241 @@ fn type114_entity_table_boundary_uses_segment_dimensions() {
         values[4] = v_segments;
         values[expected_start] = 1;
         values[expected_start + 1] = 1;
-        values[expected_start + 2] = 0;
-        let record = integer_parameter_record(3, &values);
-
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
+        assert_case_sole_groups(
+            "type114_entity_table_boundary_uses_segment_dimensions",
+            &integer_parameter_record(3, &values),
+            &dir_114,
+            expected_start,
+            &[1],
+            &[],
+        );
     }
-}
-
-#[test]
-fn type114_entity_table_boundary_precedes_valid_generic_alternative() {
-    let association = directory_target(1, 212);
-    let surface = directory_target(3, 114);
-    let directory = by_sequence([&association, &surface]);
-    let record = type114_record(1, 1);
-
-    assert_sole_groups(&record, &directory, 201, &[1], &[]);
-}
-
-#[test]
-fn type114_malformed_segment_dimensions_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let surface = directory_target(3, 114);
-    let directory = by_sequence([&association, &surface]);
+    assert_case_sole_groups(
+        "type114_entity_table_boundary_precedes_valid_generic_alternative",
+        &type114_record(1, 1),
+        &dir_114,
+        201,
+        &[1],
+        &[],
+    );
     for (u_segments, v_segments) in [(0_i64, 1_i64), (-1, 1), (1, 0)] {
-        let record = type114_record(u_segments, v_segments);
-
-        assert_no_groups(&record, &directory);
+        assert_case_no_groups(
+            "type114_malformed_segment_dimensions_do_not_enable_generic_recovery",
+            &type114_record(u_segments, v_segments),
+            &dir_114,
+        );
     }
+
+    let entries_128 = dir_entries(&[(1, 212, 0), (3, 128, 9)]);
+    let dir_128 = by_sequence(&entries_128);
+    for ((k1, k2, m1, m2), expected_start) in
+        [((1_i64, 1_i64, 1_i64, 1_i64), 38_usize), ((2, 1, 1, 0), 46)]
+    {
+        let mut values = vec![0_i64; expected_start + 3];
+        values[0] = 128;
+        values[1] = k1;
+        values[2] = k2;
+        values[3] = m1;
+        values[4] = m2;
+        values[expected_start] = 1;
+        values[expected_start + 1] = 1;
+        assert_case_sole_groups(
+            "type128_entity_table_boundary_uses_surface_indices",
+            &integer_parameter_record(3, &values),
+            &dir_128,
+            expected_start,
+            &[1],
+            &[],
+        );
+    }
+
+    let entries_128_gen = dir_entries(&[(1, 212, 0), (3, 212, 0), (5, 128, 0)]);
+    let dir_128_gen = by_sequence(&entries_128_gen);
+    let base_128 = [
+        128, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 3, 4, 0, 1, 3, 4, 21, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1, 0,
+    ];
+    assert_case_sole_groups(
+        "type128_entity_table_boundary_precedes_valid_generic_alternative",
+        &integer_parameter_record(5, &base_128),
+        &dir_128_gen,
+        38,
+        &[1],
+        &[],
+    );
+    for (k1, k2, m1, m2) in [(0_i64, 1_i64, 1_i64, 1_i64), (-1, 1, 0, 0), (1, 0, 2, 0)] {
+        let mut values = base_128;
+        values[1] = k1;
+        values[2] = k2;
+        values[3] = m1;
+        values[4] = m2;
+        let record = integer_parameter_record(5, &values);
+        assert_eq!(valid_generic_starts(&record, &dir_128_gen), [18, 38]);
+        assert_case_no_groups(
+            "type128_malformed_indices_do_not_enable_generic_recovery",
+            &record,
+            &dir_128_gen,
+        );
+    }
+}
+
+#[test]
+fn surface_and_subfigure_segment_boundaries_follow_declared_counts() {
+    type Row<'a> = (
+        &'a str,
+        u32,
+        &'a [(u32, i64, i64)],
+        &'a [u32],
+        &'a [u32],
+        &'a [(&'a str, usize)],
+    );
+    let cases: &[Row<'_>] = &[
+        (
+            "type144_entity_table_boundary_uses_inner_boundary_count",
+            3,
+            &[(1, 212, 0), (3, 144, 0)],
+            &[1],
+            &[],
+            &[
+                ("144, 1, 0, 0, 0, 1, 1, 0", 5),
+                ("144, 1, 1, 1, 0, 0, 1, 1, 0", 6),
+            ],
+        ),
+        (
+            "type144_entity_table_boundary_precedes_valid_generic_alternative",
+            5,
+            &[(1, 212, 0), (3, 212, 0), (5, 144, 0)],
+            &[3],
+            &[],
+            &[("144, 1, 1, 1, 3, 2, 1, 3, 0", 6)],
+        ),
+        (
+            "type143_entity_table_boundary_uses_boundary_count",
+            3,
+            &[(1, 212, 0), (3, 143, 0)],
+            &[1],
+            &[],
+            &[
+                ("143, 1, 1, 0, 1, 1, 0", 4),
+                ("143, 1, 1, 1, 0, 1, 1, 0", 5),
+                ("143, 1, 1, 2, 0, 0, 1, 1, 0", 6),
+            ],
+        ),
+        (
+            "type143_entity_table_boundary_precedes_valid_generic_alternative",
+            5,
+            &[(1, 212, 0), (3, 212, 0), (5, 143, 0)],
+            &[3],
+            &[],
+            &[("143, 1, 1, 1, 2, 1, 3, 0", 5)],
+        ),
+        (
+            "type140_form0_follows_five_primary_fields",
+            9,
+            &[(1, 212, 0), (5, 406, 0), (9, 140, 0)],
+            &[1],
+            &[5],
+            &[("140, 0, 0, 1, 2, 3, 1, 1, 1, 5", 6)],
+        ),
+        (
+            "type308_form0_entity_table_boundary_follows_member_count",
+            11,
+            &[(1, 212, 0), (5, 406, 0), (11, 308, 0)],
+            &[1],
+            &[5],
+            &[
+                ("308, 0, 'FIG', 0, 1, 1, 1, 5", 4),
+                ("308, 0, 'FIG', 1, 7, 1, 1, 1, 5", 5),
+                ("308, 0, 'FIG', 2, 7, 9, 1, 1, 1, 5", 6),
+            ],
+        ),
+    ];
+
+    for &(name, seq, dir, assocs, props, records) in cases {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        for &(spec, start) in records {
+            assert_case_sole_groups(
+                name,
+                &parsed_record(seq, spec),
+                &directory,
+                start,
+                assocs,
+                props,
+            );
+        }
+    }
+
+    // type140_table_boundary_precedes_valid_generic_alternative & type308_table_boundary_precedes_valid_generic_alternative
+    for (name, seq, dir, spec, expected_generic, start) in [
+        (
+            "type140_table_boundary_precedes_valid_generic_alternative",
+            9_u32,
+            &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (9, 140, 0)][..],
+            "140, 0, 0, 1, 2, 2, 1, 3, 1, 5",
+            &[5_usize, 6][..],
+            6_usize,
+        ),
+        (
+            "type308_table_boundary_precedes_valid_generic_alternative",
+            11,
+            &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (11, 308, 0)][..],
+            "308, 0, 'FIG', 2, 7, 2, 1, 3, 1, 5",
+            &[5, 6][..],
+            6,
+        ),
+    ] {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        let record = parsed_record(seq, spec);
+        assert_eq!(
+            valid_generic_starts(&record, &directory),
+            expected_generic,
+            "{name}"
+        );
+        assert_case_sole_groups(name, &record, &directory, start, &[3], &[5]);
+    }
+
+    // malformed counts for 144 & 143, wrong fields & truncation for 140
+    for (name, seq, dir, records) in [
+        (
+            "type144_malformed_inner_counts_do_not_enable_generic_recovery",
+            3_u32,
+            &[(1, 212, 0), (3, 144, 0)][..],
+            &[
+                "144, 1, 0, -1, 0, 1, 1, 0",
+                "144, 1, 0, 100, 0, 1, 1, 0",
+                "144, 1, 0",
+            ][..],
+        ),
+        (
+            "type143_malformed_boundary_counts_do_not_enable_generic_recovery",
+            3,
+            &[(1, 212, 0), (3, 143, 0)][..],
+            &[
+                "143, 1, 1, -1, 0, 1, 1, 0",
+                "143, 1, 1, 100, 0, 1, 1, 0",
+                "143, 1, 1",
+            ][..],
+        ),
+    ] {
+        let entries = dir_entries(dir);
+        let directory = by_sequence(&entries);
+        for &spec in records {
+            assert_case_no_groups(name, &parsed_record(seq, spec), &directory);
+        }
+    }
+
+    let entries_140 = boundary_entries(1, 5, directory_target(9, 140));
+    let dir_140 = by_sequence(&entries_140);
+    assert_case_wrong_and_truncated(
+        "type140_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover",
+        9,
+        &dir_140,
+        6,
+        &["140, 'bad-nx', 0, 1, 2, 3, 1, 1, 1, 5"],
+        &["140, 0, 0, 1, 2", "140, 0, 0, 1, 2, 3, 1, 1, 1"],
+    );
 }
 
 #[test]
@@ -103,66 +311,6 @@ fn decode_uses_type114_entity_boundary_for_form7_association() {
         association_links(&result, "iges:entity:directory#3"),
         cadmpeg_core::json!(["iges:entity:directory#1"])
     );
-}
-
-#[test]
-fn type128_entity_table_boundary_uses_surface_indices() {
-    for ((k1, k2, m1, m2), expected_start) in
-        [((1_i64, 1_i64, 1_i64, 1_i64), 38_usize), ((2, 1, 1, 0), 46)]
-    {
-        let association = directory_target(1, 212);
-        let surface = directory_target_with_form(3, 128, 9);
-        let directory = by_sequence([&association, &surface]);
-        let mut values = vec![0_i64; expected_start + 3];
-        values[0] = 128;
-        values[1] = k1;
-        values[2] = k2;
-        values[3] = m1;
-        values[4] = m2;
-        values[expected_start] = 1;
-        values[expected_start + 1] = 1;
-        values[expected_start + 2] = 0;
-        let record = integer_parameter_record(3, &values);
-
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
-    }
-}
-
-#[test]
-fn type128_entity_table_boundary_precedes_valid_generic_alternative() {
-    let target_1 = directory_target(1, 212);
-    let target_3 = directory_target(3, 212);
-    let surface = directory_target(5, 128);
-    let directory = by_sequence([&target_1, &target_3, &surface]);
-    let values = [
-        128, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 3, 4, 0, 1, 3, 4, 21, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-        1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1, 0,
-    ];
-    let record = integer_parameter_record(5, &values);
-
-    assert_sole_groups(&record, &directory, 38, &[1], &[]);
-}
-
-#[test]
-fn type128_malformed_indices_do_not_enable_generic_recovery() {
-    let target_1 = directory_target(1, 212);
-    let target_3 = directory_target(3, 212);
-    let surface = directory_target(5, 128);
-    let directory = by_sequence([&target_1, &target_3, &surface]);
-    for (k1, k2, m1, m2) in [(0_i64, 1_i64, 1_i64, 1_i64), (-1, 1, 0, 0), (1, 0, 2, 0)] {
-        let mut values = [
-            128, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 3, 4, 0, 1, 3, 4, 21, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1, 0,
-        ];
-        values[1] = k1;
-        values[2] = k2;
-        values[3] = m1;
-        values[4] = m2;
-        let record = integer_parameter_record(5, &values);
-
-        assert_eq!(valid_generic_starts(&record, &directory), [18, 38]);
-        assert_no_groups(&record, &directory);
-    }
 }
 
 #[test]
@@ -197,54 +345,6 @@ fn decode_uses_type128_entity_boundary_for_form7_association() {
         association_links(&result, "iges:entity:directory#5"),
         cadmpeg_core::json!(["iges:entity:directory#1"])
     );
-}
-
-#[test]
-fn type144_entity_table_boundary_uses_inner_boundary_count() {
-    for (inner_count, expected_start) in [(0_i64, 5_usize), (1, 6)] {
-        let association = directory_target(1, 212);
-        let surface = directory_target(3, 144);
-        let directory = by_sequence([&association, &surface]);
-        let mut values = vec![0_i64; expected_start + 3];
-        values[0] = 144;
-        values[1] = 1;
-        values[2] = i64::from(inner_count > 0);
-        values[3] = inner_count;
-        values[expected_start] = 1;
-        values[expected_start + 1] = 1;
-        values[expected_start + 2] = 0;
-        let record = integer_parameter_record(3, &values);
-
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
-    }
-}
-
-#[test]
-fn type144_entity_table_boundary_precedes_valid_generic_alternative() {
-    let target_1 = directory_target(1, 212);
-    let target_3 = directory_target(3, 212);
-    let source = directory_target(5, 144);
-    let directory = by_sequence([&target_1, &target_3, &source]);
-    let values = [144, 1, 1, 1, 3, 2, 1, 3, 0];
-    let record = integer_parameter_record(5, &values);
-
-    assert_sole_groups(&record, &directory, 6, &[3], &[]);
-}
-
-#[test]
-fn type144_malformed_inner_counts_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let source = directory_target(3, 144);
-    let directory = by_sequence([&association, &source]);
-    for values in [
-        vec![144, 1, 0, -1, 0, 1, 1, 0],
-        vec![144, 1, 0, 100, 0, 1, 1, 0],
-        vec![144, 1, 0],
-    ] {
-        let record = integer_parameter_record(3, &values);
-
-        assert_no_groups(&record, &directory);
-    }
 }
 
 #[test]
@@ -302,148 +402,4 @@ fn decode_uses_type144_entity_boundary_for_form0_association() {
         association_links(&result, "iges:entity:directory#15"),
         cadmpeg_core::json!(["iges:entity:directory#17"])
     );
-}
-
-#[test]
-fn type143_entity_table_boundary_uses_boundary_count() {
-    for (boundary_count, expected_start) in [(0_i64, 4_usize), (1, 5), (2, 6)] {
-        let association = directory_target(1, 212);
-        let source = directory_target(3, 143);
-        let directory = by_sequence([&association, &source]);
-        let mut values = vec![0_i64; expected_start + 3];
-        values[0] = 143;
-        values[1] = 1;
-        values[2] = 1;
-        values[3] = boundary_count;
-        values[expected_start] = 1;
-        values[expected_start + 1] = 1;
-        values[expected_start + 2] = 0;
-        let record = integer_parameter_record(3, &values);
-
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
-    }
-}
-
-#[test]
-fn type143_entity_table_boundary_precedes_valid_generic_alternative() {
-    let target_1 = directory_target(1, 212);
-    let target_3 = directory_target(3, 212);
-    let source = directory_target(5, 143);
-    let directory = by_sequence([&target_1, &target_3, &source]);
-    let values = [143, 1, 1, 1, 2, 1, 3, 0];
-    let record = integer_parameter_record(5, &values);
-
-    assert_sole_groups(&record, &directory, 5, &[3], &[]);
-}
-
-#[test]
-fn type143_malformed_boundary_counts_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let source = directory_target(3, 143);
-    let directory = by_sequence([&association, &source]);
-    for values in [
-        vec![143, 1, 1, -1, 0, 1, 1, 0],
-        vec![143, 1, 1, 100, 0, 1, 1, 0],
-        vec![143, 1, 1],
-    ] {
-        let record = integer_parameter_record(3, &values);
-
-        assert_no_groups(&record, &directory);
-    }
-}
-
-#[test]
-fn type140_form0_follows_five_primary_fields() {
-    let entries = boundary_entries(1, 5, directory_target(9, 140));
-    let directory = by_sequence(&entries);
-    let record = integer_parameter_record(9, &[140, 0, 0, 1, 2, 3, 1, 1, 1, 5]);
-
-    assert_sole_groups(&record, &directory, 6, &[1], &[5]);
-}
-
-#[test]
-fn type140_table_boundary_precedes_valid_generic_alternative() {
-    let association_1 = directory_target(1, 212);
-    let association_3 = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(9, 140);
-    let directory = by_sequence([&association_1, &association_3, &property, &source]);
-    let record = integer_parameter_record(9, &[140, 0, 0, 1, 2, 2, 1, 3, 1, 5]);
-    assert_eq!(valid_generic_starts(&record, &directory), [5, 6]);
-
-    assert_sole_groups(&record, &directory, 6, &[3], &[5]);
-}
-
-#[test]
-fn type140_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let entries = boundary_entries(1, 5, directory_target(9, 140));
-    let directory = by_sequence(&entries);
-    let wrong_field = token_parameter_record(
-        9,
-        vec![
-            140.into(),
-            TokenValue::String(b"bad-nx".to_vec().into()),
-            0.into(),
-            1.into(),
-            2.into(),
-            3.into(),
-            1.into(),
-            1.into(),
-            1.into(),
-            5.into(),
-        ],
-    );
-    assert_boundary_without_recovery(
-        &wrong_field,
-        &directory,
-        6,
-        &[&[140, 0, 0, 1, 2], &[140, 0, 0, 1, 2, 3, 1, 1, 1]],
-    );
-}
-
-#[test]
-fn type308_form0_entity_table_boundary_follows_member_count() {
-    let entries = boundary_entries(1, 5, directory_target(11, 308));
-    let directory = by_sequence(&entries);
-
-    for (members, expected_start) in [(Vec::new(), 4_usize), (vec![7_i64], 5), (vec![7, 9], 6)] {
-        let member_count = i64::try_from(members.len()).expect("test member count fits");
-        let mut values = vec![
-            308.into(),
-            0.into(),
-            TokenValue::String(b"FIG".to_vec().into()),
-            member_count.into(),
-        ];
-        values.extend(members.into_iter().map(TokenValue::from));
-        values.extend([1.into(), 1.into(), 1.into(), 5.into()]);
-        let record = token_parameter_record(11, values);
-        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
-    }
-}
-
-#[test]
-fn type308_table_boundary_precedes_valid_generic_alternative() {
-    let association_1 = directory_target(1, 212);
-    let association_3 = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(11, 308);
-    let directory = by_sequence([&association_1, &association_3, &property, &source]);
-    let record = token_parameter_record(
-        11,
-        vec![
-            308.into(),
-            0.into(),
-            TokenValue::String(b"FIG".to_vec().into()),
-            2.into(),
-            7.into(),
-            2.into(),
-            1.into(),
-            3.into(),
-            1.into(),
-            5.into(),
-        ],
-    );
-    assert_eq!(valid_generic_starts(&record, &directory), [5, 6]);
-
-    assert_sole_groups(&record, &directory, 6, &[3], &[5]);
 }
