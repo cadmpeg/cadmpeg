@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::math::minimum::{sampled, Minimum};
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Coedge;
@@ -24,7 +25,7 @@ use crate::report::UvSource;
 const MAX_NESTING_SAMPLES_PER_PIECE: usize = 1 << 10;
 
 // resource-cap: MAX_SINGULAR_APPROACH_STEPS = 4
-const MAX_SINGULAR_APPROACH_STEPS: usize = 64;
+const MAX_SINGULAR_APPROACH_STEPS: u32 = 64;
 
 // resource-cap: MAX_SINGULAR_ENTRY_STEPS = 4
 const MAX_SINGULAR_ENTRY_STEPS: usize = 64;
@@ -1149,7 +1150,10 @@ fn singular_jump(
         let jumps = (0..2).any(|axis| {
             periods[axis].is_some_and(|period| (lifted[axis] - a[axis]).abs() >= period / 4.0)
         });
-        if jumps && golden_minimum(eval, &distance, [ta, tb])?.1 <= alpha {
+        if jumps
+            && closest_approach(eval, &distance, [ta, tb], alpha)?
+                .is_some_and(|closest| closest.value <= alpha)
+        {
             return Ok(Some([(ta, a), (tb, b)]));
         }
     }
@@ -1193,46 +1197,30 @@ fn crossing(
     }
     let singular: Vec<Point3> = chart.singular_points().collect();
     let distance = |t: f64| singular_distance(eval, curve, &singular, t);
-    let (t, distance) = golden_minimum(eval, &distance, [ta, tb])?;
-    let inside = t0.min(t1) < t && t < t0.max(t1);
-    if !inside || distance > alpha {
-        return Err(failed(
-            "the curve's pass near a singular point of the surface has no parameter inside its interval within the allowance",
-        ));
-    }
-    Ok(t)
+    let least = closest_approach(eval, &distance, [ta, tb], f64::NEG_INFINITY)?;
+    let inside = |t: f64| t0.min(t1) < t && t < t0.max(t1);
+    least
+        .filter(|least| least.value <= alpha && inside(least.parameter))
+        .map(|least| least.parameter)
+        .ok_or_else(|| {
+            failed(
+                "the curve's pass near a singular point of the surface has no parameter inside its interval within the allowance",
+            )
+        })
 }
 
-fn golden_minimum(
+/// The least of `distance` over `range`, both ends included. The search ends at
+/// a distance of `enough` or less.
+fn closest_approach(
     eval: &Eval<'_, '_>,
-    value: &dyn Fn(f64) -> Measure<f64>,
-    [low, high]: [f64; 2],
-) -> Measure<(f64, f64)> {
-    let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
-    let (mut lower, mut upper) = (low, high);
-    let keep = |best: (f64, f64), t: f64, at: f64| if at < best.1 { (t, at) } else { best };
-    let mut best = keep((lower, value(lower)?), upper, value(upper)?);
-    let mut left = upper - ratio * (upper - lower);
-    let mut right = lower + ratio * (upper - lower);
-    let (mut at_left, mut at_right) = (value(left)?, value(right)?);
-    for _ in 0..MAX_SINGULAR_APPROACH_STEPS {
+    distance: &dyn Fn(f64) -> Measure<f64>,
+    range: [f64; 2],
+    enough: f64,
+) -> Measure<Option<Minimum>> {
+    sampled(range, 1, MAX_SINGULAR_APPROACH_STEPS, enough, |t| {
         eval.charge(1)?;
-        best = keep(keep(best, left, at_left), right, at_right);
-        if at_left <= at_right {
-            upper = right;
-            right = left;
-            at_right = at_left;
-            left = upper - ratio * (upper - lower);
-            at_left = value(left)?;
-        } else {
-            lower = left;
-            left = right;
-            at_left = at_right;
-            right = lower + ratio * (upper - lower);
-            at_right = value(right)?;
-        }
-    }
-    Ok(keep(keep(best, left, at_left), right, at_right))
+        distance(t)
+    })
 }
 
 fn nearest(periods: [Option<f64>; 2], raw: [f64; 2], reference: [f64; 2]) -> [f64; 2] {
