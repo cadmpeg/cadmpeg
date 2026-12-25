@@ -38,8 +38,11 @@ fn charge_identity_start<P: IndexQuery>(
     hash: &'static str,
     slot: &'static str,
 ) -> Result<(), P::Error> {
-    query.work(text_work, hash)?;
-    query.work(1, slot)
+    if P::CHARGES_WORK {
+        query.work(text_work, hash)?;
+        query.work(1, slot)?;
+    }
+    Ok(())
 }
 
 #[inline]
@@ -49,9 +52,12 @@ fn charge_identity_found<P: IndexQuery>(
     collision: &'static str,
     comparison: &'static str,
 ) -> Result<(), P::Error> {
-    query.work(1, collision)?;
-    query.work(1, comparison)?;
-    query.work(text_work, comparison)
+    if P::CHARGES_WORK {
+        query.work(1, collision)?;
+        query.work(1, comparison)?;
+        query.work(text_work, comparison)?;
+    }
+    Ok(())
 }
 
 struct BorrowedIdentityIndex<'ir, V> {
@@ -101,14 +107,18 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
         query: &P,
         operation: &'static str,
     ) -> Result<Option<&V>, P::Error> {
-        query.work(identity_text_work(identity), operation)?;
-        query.work(1, operation)?;
+        if P::CHARGES_WORK {
+            query.work(identity_text_work(identity), operation)?;
+            query.work(1, operation)?;
+        }
         let Some(value) = self.slots.get_with_hash(identity, hash) else {
             return Ok(None);
         };
-        query.work(1, operation)?;
-        query.work(1, operation)?;
-        query.work(identity_text_work(identity), operation)?;
+        if P::CHARGES_WORK {
+            query.work(1, operation)?;
+            query.work(1, operation)?;
+            query.work(identity_text_work(identity), operation)?;
+        }
         Ok(Some(value))
     }
 
@@ -134,7 +144,7 @@ impl IdentityUniverse<'_> {
 
 const PARALLEL_UNIVERSE: usize = 1 << 16;
 
-const UNIVERSE_SHARDS: usize = 4;
+const UNIVERSE_SHARDS: usize = 16;
 
 #[inline]
 fn shard_of_hash(hash: u64, count: usize) -> usize {
@@ -186,17 +196,21 @@ fn lookup_identity<'a, T: EntitySchema, S: IndexQuery>(
     storage: &S,
 ) -> Result<Option<&'a T>, S::Error> {
     let index = index.get_or_init(|| build_identity_index(entities));
-    storage.work(identity_text_work(identity), "model identity lookup hash")?;
-    storage.work(1, "model identity lookup slot")?;
+    if S::CHARGES_WORK {
+        storage.work(identity_text_work(identity), "model identity lookup hash")?;
+        storage.work(1, "model identity lookup slot")?;
+    }
     let Some(entity) = index.get(identity).and_then(|slot| entities.get(*slot)) else {
         return Ok(None);
     };
-    storage.work(1, "model identity lookup collision")?;
-    storage.work(1, "model identity lookup comparison")?;
-    storage.work(
-        identity_text_work(identity),
-        "model identity lookup comparison",
-    )?;
+    if S::CHARGES_WORK {
+        storage.work(1, "model identity lookup collision")?;
+        storage.work(1, "model identity lookup comparison")?;
+        storage.work(
+            identity_text_work(identity),
+            "model identity lookup comparison",
+        )?;
+    }
     Ok(Some(entity))
 }
 
@@ -220,6 +234,8 @@ impl crate::ids::comparison::TextWork for StandardIndex {
 
 /// Work policy for one borrowed model identity query.
 pub trait IndexQuery: sealed::IndexQuery {
+    /// Whether this query charges identity text work units.
+    const CHARGES_WORK: bool = true;
     /// The refusal type selected by this policy.
     type Error;
     /// An infallible value or a value carrying the resource refusal.
@@ -231,6 +247,7 @@ pub trait IndexQuery: sealed::IndexQuery {
 }
 
 impl IndexQuery for StandardIndex {
+    const CHARGES_WORK: bool = false;
     type Error = std::convert::Infallible;
     type Output<T> = T;
     fn finish<T>(&self, result: Result<T, Self::Error>) -> T {
@@ -522,8 +539,10 @@ macro_rules! define_model_index {
 
             fn build_identity_universe(&self, count: usize) -> IdentityUniverse<'a> {
                 let slots = self.identity_slots();
+                let per_shard = slots.div_ceil(count);
+                let shard_cap = per_shard + per_shard / 64 + 128;
                 let build = |shard: usize| {
-                    let mut identities = BorrowedIdentityIndex::with_capacity(slots.div_ceil(count));
+                    let mut identities = BorrowedIdentityIndex::with_capacity(shard_cap);
                     $(for entity in &self.ir.$home.$field {
                         let identity = entity.identity();
                         let hash = hash_str(identity);

@@ -1549,11 +1549,124 @@ fn bezier_span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBa
     }
 }
 
+// Exact de Boor evaluation order for `fraction = [-2, -1, 0, 1, 2, 3]` so every
+// coefficient matches `span_basis_of` bit-for-bit (0 ULP), including signed zero.
+const UNIFORM_CUBIC_INV_3: f64 = 1.0 / 3.0;
+const UNIFORM_CUBIC_R0_0: f64 = 0.5 * UNIFORM_CUBIC_INV_3;
+const UNIFORM_CUBIC_R0_1: f64 = -UNIFORM_CUBIC_INV_3;
+const UNIFORM_CUBIC_R0_2: f64 = 0.5 * UNIFORM_CUBIC_INV_3;
+const UNIFORM_CUBIC_R1_0: f64 = 0.5 * UNIFORM_CUBIC_INV_3;
+const UNIFORM_CUBIC_R1_1: f64 = UNIFORM_CUBIC_INV_3;
+const UNIFORM_CUBIC_R1_2: f64 = -UNIFORM_CUBIC_INV_3;
+const UNIFORM_CUBIC_R2_2: f64 = 0.5 * UNIFORM_CUBIC_INV_3;
+
+#[inline]
+fn uniform_span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis> {
+    let in_range = |value: f64| {
+        value == 0.0 || (SPAN_POWER_RANGE[0]..=SPAN_POWER_RANGE[1]).contains(&value.abs())
+    };
+    let (low, high) = (*knots.get(span)?, *knots.get(span + 1)?);
+    let width = high - low;
+    if !(low.is_finite()
+        && high.is_finite()
+        && in_range(low)
+        && in_range(high)
+        && width > 0.0
+        && in_range(width))
+    {
+        return None;
+    }
+    let scale = 1.0 / width;
+    if width * scale != 1.0 {
+        return None;
+    }
+    match degree {
+        2 => {
+            let local = knots.get(span.checked_sub(1)?..=span + 2)?;
+            if !(local[0].is_finite()
+                && local[3].is_finite()
+                && in_range(local[0])
+                && in_range(local[3]))
+            {
+                return None;
+            }
+            if (local[0] - low) * scale == -1.0
+                && (local[3] - low) * scale == 2.0
+                && (local[2] - local[0]) * scale == 2.0
+                && (local[3] - local[1]) * scale == 2.0
+            {
+                Some([
+                    [0.5, -1.0, 0.5, 0.0],
+                    [0.5, 1.0, -1.0, 0.0],
+                    [0.0, -0.0, 0.5, 0.0],
+                    [0.0; 4],
+                ])
+            } else {
+                None
+            }
+        }
+        3 => {
+            let local = knots.get(span.checked_sub(2)?..=span + 3)?;
+            if !(local[0].is_finite()
+                && local[1].is_finite()
+                && local[4].is_finite()
+                && local[5].is_finite()
+                && in_range(local[0])
+                && in_range(local[1])
+                && in_range(local[4])
+                && in_range(local[5]))
+            {
+                return None;
+            }
+            if (local[0] - low) * scale == -2.0
+                && (local[1] - low) * scale == -1.0
+                && (local[4] - low) * scale == 2.0
+                && (local[5] - low) * scale == 3.0
+                && (local[3] - local[1]) * scale == 2.0
+                && (local[4] - local[2]) * scale == 2.0
+                && (local[3] - local[0]) * scale == 3.0
+                && (local[4] - local[1]) * scale == 3.0
+                && (local[5] - local[2]) * scale == 3.0
+            {
+                Some([
+                    [
+                        UNIFORM_CUBIC_R0_0,
+                        UNIFORM_CUBIC_R0_1 - UNIFORM_CUBIC_R0_0,
+                        UNIFORM_CUBIC_R0_2 - UNIFORM_CUBIC_R0_1,
+                        -UNIFORM_CUBIC_R0_2,
+                    ],
+                    [
+                        2.0 * UNIFORM_CUBIC_R0_0 + 2.0 * UNIFORM_CUBIC_R1_0,
+                        2.0 * UNIFORM_CUBIC_R0_1 + UNIFORM_CUBIC_R0_0 + 2.0 * UNIFORM_CUBIC_R1_1
+                            - UNIFORM_CUBIC_R1_0,
+                        2.0 * UNIFORM_CUBIC_R0_2 + UNIFORM_CUBIC_R0_1 + 2.0 * UNIFORM_CUBIC_R1_2
+                            - UNIFORM_CUBIC_R1_1,
+                        UNIFORM_CUBIC_R0_2 - UNIFORM_CUBIC_R1_2,
+                    ],
+                    [
+                        UNIFORM_CUBIC_R1_0,
+                        UNIFORM_CUBIC_R1_1 + UNIFORM_CUBIC_R1_0,
+                        UNIFORM_CUBIC_R1_2 + UNIFORM_CUBIC_R1_1 + 3.0 * UNIFORM_CUBIC_R2_2,
+                        UNIFORM_CUBIC_R1_2 - UNIFORM_CUBIC_R2_2,
+                    ],
+                    [-0.0, 0.0, -0.0, UNIFORM_CUBIC_R2_2],
+                ])
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis> {
     if degree > 3 {
         return None;
     }
     if let Some(basis) = bezier_span_basis(knots, degree, span) {
+        return Some(basis);
+    }
+    if let Some(basis) = uniform_span_basis(knots, degree, span) {
         return Some(basis);
     }
     let first = span.checked_sub(degree.max(1) - 1)?;
@@ -4776,7 +4889,10 @@ pub(crate) const CURVE_SPAN_CACHE_LIMIT: usize = 64;
 pub(crate) enum CurveSpanCache {
     None,
     Single(std::sync::OnceLock<Box<CurveSpanPower>>),
-    Table(Box<[std::sync::OnceLock<Box<CurveSpanPower>>]>),
+    Table {
+        slots: Box<[std::sync::OnceLock<Box<CurveSpanPower>>]>,
+        last_slot: std::sync::atomic::AtomicUsize,
+    },
     Unindexed,
 }
 
@@ -4788,7 +4904,7 @@ impl Clone for CurveSpanCache {
                 Some(power) => Self::Single(std::sync::OnceLock::from(power.clone())),
                 None => Self::Single(std::sync::OnceLock::new()),
             },
-            Self::Table(slots) => {
+            Self::Table { slots, last_slot } => {
                 let cloned = slots
                     .iter()
                     .map(|cell| match cell.get() {
@@ -4797,7 +4913,12 @@ impl Clone for CurveSpanCache {
                     })
                     .collect::<Vec<_>>()
                     .into_boxed_slice();
-                Self::Table(cloned)
+                Self::Table {
+                    slots: cloned,
+                    last_slot: std::sync::atomic::AtomicUsize::new(
+                        last_slot.load(std::sync::atomic::Ordering::Relaxed),
+                    ),
+                }
             }
             Self::Unindexed => Self::Unindexed,
         }
@@ -4824,7 +4945,10 @@ impl CurveSpanCache {
                     .map(|_| std::sync::OnceLock::new())
                     .collect::<Vec<_>>()
                     .into_boxed_slice();
-                Self::Table(slots)
+                Self::Table {
+                    slots,
+                    last_slot: std::sync::atomic::AtomicUsize::new(0),
+                }
             }
             _ => Self::Unindexed,
         }
@@ -4861,8 +4985,10 @@ impl CurveSpanCache {
                 let power = cell.get_or_init(|| Box::new(Self::build_span(curve, degree)));
                 Some(f(power))
             }
-            Self::Table(slots) => {
-                let slot = slots.get(span_idx.checked_sub(degree)?)?;
+            Self::Table { slots, last_slot } => {
+                let idx = span_idx.checked_sub(degree)?;
+                let slot = slots.get(idx)?;
+                last_slot.store(idx, std::sync::atomic::Ordering::Relaxed);
                 let power = slot.get_or_init(|| Box::new(Self::build_span(curve, span_idx)));
                 Some(f(power))
             }
@@ -4938,6 +5064,23 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
     cache: &CurveSpanCache,
     local: &mut Option<CurveSpanPower>,
 ) -> Measure<Option<(Point3, Vector3)>> {
+    Ok(
+        nurbs_curve_point_and_tangent_cached_with_charge(eval, curve, t, placement, cache, local)?
+            .map(|(point, tangent, _)| (point, tangent)),
+    )
+}
+
+/// Fast binary64 point and first derivative for a NURBS curve using `cache`
+/// for degree `1..=3`, also returning the exact work units charged by this
+/// call when it succeeded.
+pub(crate) fn nurbs_curve_point_and_tangent_cached_with_charge(
+    eval: &Eval<'_, '_>,
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    t: f64,
+    placement: Placement,
+    cache: &CurveSpanCache,
+    local: &mut Option<CurveSpanPower>,
+) -> Measure<Option<(Point3, Vector3, usize)>> {
     if !matches!(cache, CurveSpanCache::None) {
         if let Ok(degree) = usize::try_from(curve.degree()) {
             if (1..=3).contains(&degree) {
@@ -4957,6 +5100,38 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
                                     .then(|| power.sample_local(t_eval))
                                     .flatten()
                                     .map(|val| (val, power.degree))
+                            }
+                            CurveSpanCache::Table { slots, last_slot } => {
+                                let idx = last_slot.load(std::sync::atomic::Ordering::Relaxed);
+                                if let Some(power) = slots
+                                    .get(idx)
+                                    .and_then(std::sync::OnceLock::get)
+                                    .filter(|p| p.contains(t_eval))
+                                {
+                                    power
+                                        .usable
+                                        .then(|| power.sample_local(t_eval))
+                                        .flatten()
+                                        .map(|val| (val, power.degree))
+                                } else {
+                                    span(knots, degree, count, t_eval)
+                                        .and_then(|span_idx| {
+                                            cache.with_span(
+                                                curve,
+                                                degree,
+                                                span_idx,
+                                                local,
+                                                |power| {
+                                                    power
+                                                        .usable
+                                                        .then(|| power.sample_local(t_eval))
+                                                        .flatten()
+                                                        .map(|val| (val, power.degree))
+                                                },
+                                            )
+                                        })
+                                        .flatten()
+                                }
                             }
                             CurveSpanCache::Unindexed
                                 if local.as_ref().is_some_and(|p| p.contains(t_eval)) =>
@@ -4979,15 +5154,29 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
                                 .flatten(),
                         };
                         if let Some(((at, tangent), power_degree)) = sampled {
-                            eval.charge((power_degree + 1) * (power_degree + 2))?;
-                            return Ok(Some((placement.point(at), placement.vector(tangent))));
+                            let charge_units = (power_degree + 1) * (power_degree + 2);
+                            eval.charge(charge_units)?;
+                            return Ok(Some((
+                                placement.point(at),
+                                placement.vector(tangent),
+                                charge_units,
+                            )));
                         }
                     }
                 }
             }
         }
     }
-    nurbs_curve_point_and_tangent_fast(eval, curve, t, placement)
+    let Ok(degree) = usize::try_from(curve.degree()) else {
+        return Ok(None);
+    };
+    if degree > MAX_COLUMN_DEGREE {
+        return Ok(None);
+    }
+    Ok(
+        nurbs_curve_point_and_tangent_fast(eval, curve, t, placement)?
+            .map(|(point, tangent)| (point, tangent, (degree + 1) * (degree + 2))),
+    )
 }
 
 #[cfg(test)]
@@ -7277,6 +7466,63 @@ mod batch_curve_tests {
                 assert!(rel_err(wt.z, ft.z) <= 1.0e-12);
             }
         }
+    }
+
+    #[test]
+    fn uniform_span_basis_matches_span_basis_of_bit_identically() {
+        let widths = [
+            1.0,
+            0.5,
+            2.0,
+            0.25,
+            4.0,
+            0.1,
+            0.3,
+            1.0 / 3.0,
+            1.0 / 7.0,
+            10.0,
+        ];
+        let starts = [-5.0, -1.0, 0.0, 0.5, 3.0, 100.0];
+        let mut matched_deg2 = 0usize;
+        let mut matched_deg3 = 0usize;
+        for &start in &starts {
+            for &width in &widths {
+                let knots2: Vec<f64> = (0..6).map(|i| start + f64::from(i) * width).collect();
+                for span in 1..4 {
+                    if let Some(fast) = super::uniform_span_basis(&knots2, 2, span) {
+                        let slow = super::span_basis_of(&knots2, 2, span).expect("reference deg2");
+                        for r in 0..4 {
+                            for c in 0..4 {
+                                assert_eq!(
+                                    fast[r][c].to_bits(),
+                                    slow[r][c].to_bits(),
+                                    "deg2 mismatch at start={start} width={width} span={span} [{r}][{c}]"
+                                );
+                            }
+                        }
+                        matched_deg2 += 1;
+                    }
+                }
+                let knots3: Vec<f64> = (0..8).map(|i| start + f64::from(i) * width).collect();
+                for span in 2..5 {
+                    if let Some(fast) = super::uniform_span_basis(&knots3, 3, span) {
+                        let slow = super::span_basis_of(&knots3, 3, span).expect("reference deg3");
+                        for r in 0..4 {
+                            for c in 0..4 {
+                                assert_eq!(
+                                    fast[r][c].to_bits(),
+                                    slow[r][c].to_bits(),
+                                    "deg3 mismatch at start={start} width={width} span={span} [{r}][{c}]"
+                                );
+                            }
+                        }
+                        matched_deg3 += 1;
+                    }
+                }
+            }
+        }
+        assert!(matched_deg2 > 0, "expected deg2 uniform fast-path hits");
+        assert!(matched_deg3 > 0, "expected deg3 uniform fast-path hits");
     }
 }
 

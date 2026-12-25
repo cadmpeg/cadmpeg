@@ -78,15 +78,15 @@ pub(crate) fn hash_str(key: &str) -> u64 {
     hasher.finish()
 }
 
-struct FlatStrSlot<'a, V> {
-    hash: u64,
+struct FlatStrEntry<'a, V> {
     key: &'a str,
+    hash_hi: u32,
     value: V,
 }
 
 pub(crate) struct FlatStrMap<'a, V> {
-    slots: Vec<Option<FlatStrSlot<'a, V>>>,
-    len: usize,
+    table: Vec<Option<std::num::NonZeroU32>>,
+    entries: Vec<FlatStrEntry<'a, V>>,
 }
 
 impl<V> Default for FlatStrMap<'_, V> {
@@ -98,8 +98,8 @@ impl<V> Default for FlatStrMap<'_, V> {
 impl<'a, V> FlatStrMap<'a, V> {
     pub(crate) const fn new() -> Self {
         Self {
-            slots: Vec::new(),
-            len: 0,
+            table: Vec::new(),
+            entries: Vec::new(),
         }
     }
 
@@ -112,9 +112,12 @@ impl<'a, V> FlatStrMap<'a, V> {
             .and_then(|n| n.checked_add(1))
             .map_or(8, |n| n.max(8));
         let cap = target.checked_next_power_of_two().unwrap_or(8);
-        let mut slots = Vec::with_capacity(cap);
-        slots.resize_with(cap, || None);
-        Self { slots, len: 0 }
+        let mut table = Vec::with_capacity(cap);
+        table.resize_with(cap, || None);
+        Self {
+            table,
+            entries: Vec::with_capacity(capacity),
+        }
     }
 
     #[inline]
@@ -123,43 +126,63 @@ impl<'a, V> FlatStrMap<'a, V> {
         usize::try_from(hash & mask_u64).unwrap_or(0)
     }
 
+    #[inline]
+    fn hash_hi(hash: u64) -> u32 {
+        u32::try_from(hash >> 32).unwrap_or(0)
+    }
+
+    #[inline]
+    fn entry_slot(index: usize) -> Option<std::num::NonZeroU32> {
+        let plus_one = index.checked_add(1)?;
+        let raw = u32::try_from(plus_one).ok()?;
+        std::num::NonZeroU32::new(raw)
+    }
+
+    #[inline]
+    fn entry_index(slot: std::num::NonZeroU32) -> usize {
+        usize::try_from(slot.get() - 1).unwrap_or(0)
+    }
+
     fn grow(&mut self) {
-        let new_cap = if self.slots.is_empty() {
+        let new_cap = if self.table.is_empty() {
             8
-        } else if let Some(cap) = self.slots.len().checked_mul(2) {
+        } else if let Some(cap) = self.table.len().checked_mul(2) {
             cap
         } else {
             return;
         };
-        let mut new_slots = Vec::with_capacity(new_cap);
-        new_slots.resize_with(new_cap, || None);
+        let mut new_table = Vec::with_capacity(new_cap);
+        new_table.resize_with(new_cap, || None);
         let mask = new_cap - 1;
-        for slot in self.slots.drain(..).flatten() {
-            let mut idx = Self::slot_index(slot.hash, mask);
-            while new_slots[idx].is_some() {
+        for (entry_idx, entry) in self.entries.iter().enumerate() {
+            let Some(slot) = Self::entry_slot(entry_idx) else {
+                break;
+            };
+            let mut idx = Self::slot_index(hash_str(entry.key), mask);
+            while new_table[idx].is_some() {
                 idx = (idx + 1) & mask;
             }
-            new_slots[idx] = Some(slot);
+            new_table[idx] = Some(slot);
         }
-        self.slots = new_slots;
+        self.table = new_table;
     }
 
     #[inline]
     fn ensure_space(&mut self) {
-        let cap = self.slots.len();
-        if cap == 0 || self.len >= (cap / 4) * 3 {
+        let cap = self.table.len();
+        if cap == 0 || self.entries.len() >= (cap / 4) * 3 {
             self.grow();
         }
     }
 
     #[inline]
     pub(crate) fn len(&self) -> usize {
-        self.len
+        self.entries.len()
     }
 
     #[inline]
     pub(crate) fn get(&self, key: &str) -> Option<&V> {
-        if self.slots.is_empty() {
+        if self.table.is_empty() {
             return None;
         }
         self.get_with_hash(key, hash_str(key))
@@ -167,18 +190,20 @@ impl<'a, V> FlatStrMap<'a, V> {
 
     #[inline]
     pub(crate) fn get_with_hash(&self, key: &str, hash: u64) -> Option<&V> {
-        if self.slots.is_empty() {
+        if self.table.is_empty() {
             return None;
         }
-        let mask = self.slots.len() - 1;
+        let mask = self.table.len() - 1;
+        let hash_hi = Self::hash_hi(hash);
         let mut idx = Self::slot_index(hash, mask);
         loop {
-            let slot = self.slots[idx].as_ref()?;
-            if slot.hash == hash
-                && slot.key.len() == key.len()
-                && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key)
+            let slot = self.table[idx]?;
+            let entry = &self.entries[Self::entry_index(slot)];
+            if entry.hash_hi == hash_hi
+                && entry.key.len() == key.len()
+                && (std::ptr::eq(entry.key.as_ptr(), key.as_ptr()) || entry.key == key)
             {
-                return Some(&slot.value);
+                return Some(&entry.value);
             }
             idx = (idx + 1) & mask;
         }
@@ -191,21 +216,31 @@ impl<'a, V> FlatStrMap<'a, V> {
 
     pub(crate) fn insert_with_hash(&mut self, key: &'a str, hash: u64, value: V) -> Option<V> {
         self.ensure_space();
-        let mask = self.slots.len() - 1;
+        let mask = self.table.len() - 1;
+        let hash_hi = Self::hash_hi(hash);
         let mut idx = Self::slot_index(hash, mask);
         loop {
-            match &mut self.slots[idx] {
-                Some(slot)
-                    if slot.hash == hash
-                        && slot.key.len() == key.len()
-                        && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key) =>
-                {
-                    return Some(std::mem::replace(&mut slot.value, value));
+            match self.table[idx] {
+                Some(slot) => {
+                    let entry = &mut self.entries[Self::entry_index(slot)];
+                    if entry.hash_hi == hash_hi
+                        && entry.key.len() == key.len()
+                        && (std::ptr::eq(entry.key.as_ptr(), key.as_ptr()) || entry.key == key)
+                    {
+                        return Some(std::mem::replace(&mut entry.value, value));
+                    }
+                    idx = (idx + 1) & mask;
                 }
-                Some(_) => idx = (idx + 1) & mask,
-                empty @ None => {
-                    *empty = Some(FlatStrSlot { hash, key, value });
-                    self.len += 1;
+                None => {
+                    let entry_idx = self.entries.len();
+                    if let Some(slot) = Self::entry_slot(entry_idx) {
+                        self.entries.push(FlatStrEntry {
+                            key,
+                            hash_hi,
+                            value,
+                        });
+                        self.table[idx] = Some(slot);
+                    }
                     return None;
                 }
             }
@@ -229,46 +264,50 @@ impl<'a, V> FlatStrMap<'a, V> {
         value: impl FnOnce() -> V,
     ) -> &mut V {
         self.ensure_space();
-        let mask = self.slots.len() - 1;
+        let mask = self.table.len() - 1;
+        let hash_hi = Self::hash_hi(hash);
         let mut idx = Self::slot_index(hash, mask);
-        let target_idx = loop {
-            match &self.slots[idx] {
-                Some(slot)
-                    if slot.hash == hash
-                        && slot.key.len() == key.len()
-                        && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key) =>
-                {
-                    break idx;
+        let existing = loop {
+            match self.table[idx] {
+                Some(slot) => {
+                    let entry_idx = Self::entry_index(slot);
+                    let entry = &self.entries[entry_idx];
+                    if entry.hash_hi == hash_hi
+                        && entry.key.len() == key.len()
+                        && (std::ptr::eq(entry.key.as_ptr(), key.as_ptr()) || entry.key == key)
+                    {
+                        break Some(entry_idx);
+                    }
+                    idx = (idx + 1) & mask;
                 }
-                Some(_) => idx = (idx + 1) & mask,
-                None => break idx,
+                None => break None,
             }
         };
-        let slot = &mut self.slots[target_idx];
-        if slot.is_none() {
-            self.len += 1;
+        if let Some(entry_idx) = existing {
+            return &mut self.entries[entry_idx].value;
         }
-        &mut slot
-            .get_or_insert_with(|| FlatStrSlot {
-                hash,
-                key,
-                value: value(),
-            })
-            .value
+        let entry_idx = self.entries.len();
+        self.entries.push(FlatStrEntry {
+            key,
+            hash_hi,
+            value: value(),
+        });
+        if let Some(slot) = Self::entry_slot(entry_idx) {
+            self.table[idx] = Some(slot);
+        }
+        &mut self.entries[entry_idx].value
     }
 
     pub(crate) fn keys(&self) -> impl Iterator<Item = &'a str> + '_ {
-        self.slots
-            .iter()
-            .filter_map(|slot| slot.as_ref().map(|entry| entry.key))
+        self.entries.iter().map(|entry| entry.key)
     }
 }
 
-pub(crate) trait IdentitySet {
+pub(crate) trait IdentitySet: Sync {
     fn contains(&self, id: &str) -> bool;
 }
 
-impl<T> IdentitySet for BorrowedIdentities<'_, T> {
+impl<T: Sync> IdentitySet for BorrowedIdentities<'_, T> {
     fn contains(&self, id: &str) -> bool {
         self.slots.contains_key(id)
     }
@@ -499,5 +538,32 @@ mod tests {
             assert_eq!(map.get(&copy), Some(&value));
         }
         assert_eq!(map.keys().count(), 129);
+    }
+
+    #[test]
+    fn flat_str_map_sentinel_and_standard_index_parity() {
+        use crate::index::{IndexQuery, ModelIndex, StandardIndex};
+
+        const { assert!(!StandardIndex::CHARGES_WORK) };
+        let mut map = super::FlatStrMap::new();
+        assert_eq!(map.insert("", 7_u32), None);
+        assert_eq!(map.get(""), Some(&7));
+        assert_eq!(map.insert("id:1", 1_u32), None);
+        assert_eq!(map.get("id:1"), Some(&1));
+        assert_eq!(map.insert("", 9_u32), Some(7));
+        assert_eq!(map.get(""), Some(&9));
+        assert_eq!(map.len(), 2);
+        let mut seen: Vec<&str> = map.keys().collect();
+        seen.sort_unstable();
+        assert_eq!(seen, vec!["", "id:1"]);
+
+        let ir = crate::examples::unit_cube().unwrap();
+        let index = ModelIndex::build(&ir);
+        for face in &ir.geometry.faces {
+            assert!(index.contains(face.id.as_str(), StandardIndex));
+            assert!(index.faces(face.id.as_str(), StandardIndex).is_some());
+        }
+        assert!(!index.contains("missing:entity#0", StandardIndex));
+        assert!(index.faces("missing:entity#0", StandardIndex).is_none());
     }
 }

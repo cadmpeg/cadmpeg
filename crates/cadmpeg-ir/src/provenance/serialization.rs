@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrow provenance location and tag data during serialization.
 
-use super::{AnnotationLocation, Provenance, SourceLocation, StreamName};
+use super::{AnnotationLocation, AnnotationTag, Provenance, SourceLocation, StreamName};
 use serde::{Serialize, Serializer};
 
 impl Serialize for StreamName {
@@ -10,7 +10,7 @@ impl Serialize for StreamName {
     }
 }
 
-impl Serialize for Provenance<AnnotationLocation, Option<u64>> {
+impl Serialize for Provenance<AnnotationLocation, Option<u64>, AnnotationTag> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Wire<'a> {

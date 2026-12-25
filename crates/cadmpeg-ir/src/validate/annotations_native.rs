@@ -68,7 +68,7 @@ crate::document::classified_arena_registry!(define_entity_projection);
 
 struct Unindexed<'ir> {
     ir: &'ir CadIr,
-    records: std::cell::OnceCell<HashSet<&'ir str, FastBuildHasher>>,
+    records: std::sync::OnceLock<HashSet<&'ir str, FastBuildHasher>>,
     ids: HashMap<&'ir str, HashSet<&'ir str, FastBuildHasher>, FastBuildHasher>,
     resolved: HashMap<(&'ir str, &'ir str), Option<Vec<bool>>, FastBuildHasher>,
 }
@@ -81,7 +81,7 @@ impl<'ir> Unindexed<'ir> {
     ) -> Result<Self, CodecError> {
         let mut unindexed = Self {
             ir,
-            records: std::cell::OnceCell::new(),
+            records: std::sync::OnceLock::new(),
             ids: HashMap::default(),
             resolved: HashMap::default(),
         };
@@ -169,6 +169,8 @@ impl<'ir> Unindexed<'ir> {
     }
 }
 
+const PROVENANCE_CHUNK: usize = 16_384;
+
 pub(super) fn check_annotations(
     ctx: &DecodeContext<'_>,
     view: NativeView<'_>,
@@ -203,18 +205,49 @@ pub(super) fn check_annotations(
         entity_projection(ctx, view.ir, &mut wanted)?;
     }
     let mut unindexed = Unindexed::of(ctx, view.ir, annotations)?;
-    for key in annotations.provenance.keys() {
-        if !unindexed.resolves(key, all_ids) {
-            super::record_finding(
-                findings,
-                Check::Annotations,
-                Severity::Error,
-                Some(key.as_str()),
-                crate::rule!(
-                    "annotations_native.provenance-key-does-not-resolve-entity",
-                    "provenance key does not resolve to an entity"
-                ),
-            );
+    if annotations.provenance.len() >= PROVENANCE_CHUNK && cadmpeg_core::parallelism() > 1 {
+        let keys: Vec<&AnnotationKey> = annotations.provenance.keys().collect();
+        let chunk_count = keys.len().div_ceil(PROVENANCE_CHUNK);
+        let unresolved_chunks =
+            Schedule::at_once(cadmpeg_core::parallelism()).map(chunk_count, |chunk_idx| {
+                let start = chunk_idx * PROVENANCE_CHUNK;
+                let end = (start + PROVENANCE_CHUNK).min(keys.len());
+                let mut missing = Vec::new();
+                for &key in &keys[start..end] {
+                    if !unindexed.resolves(key, all_ids) {
+                        missing.push(key.as_str());
+                    }
+                }
+                missing
+            });
+        for missing in unresolved_chunks {
+            for key in missing {
+                super::record_finding(
+                    findings,
+                    Check::Annotations,
+                    Severity::Error,
+                    Some(key),
+                    crate::rule!(
+                        "annotations_native.provenance-key-does-not-resolve-entity",
+                        "provenance key does not resolve to an entity"
+                    ),
+                );
+            }
+        }
+    } else {
+        for key in annotations.provenance.keys() {
+            if !unindexed.resolves(key, all_ids) {
+                super::record_finding(
+                    findings,
+                    Check::Annotations,
+                    Severity::Error,
+                    Some(key.as_str()),
+                    crate::rule!(
+                        "annotations_native.provenance-key-does-not-resolve-entity",
+                        "provenance key does not resolve to an entity"
+                    ),
+                );
+            }
         }
     }
     for (key, note) in annotations.exactness() {
@@ -469,3 +502,63 @@ fn check_native_record_link(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod h16c_tests {
+    use super::check_annotations;
+    use crate::annotations::{AnnotationBuilder, StreamHandle};
+    use crate::native::view::NativeView;
+    use crate::report::check::Check;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    #[test]
+    fn annotations_native_parallel_provenance_order() {
+        let ir = crate::examples::unit_cube().unwrap();
+        let stream = StreamHandle::new(crate::stream_name!("source"));
+        let total = 17_000_usize;
+        let mut builder = AnnotationBuilder::new();
+        let valid_ids: Vec<&str> = ir.geometry.faces.iter().map(|f| f.id.as_str()).collect();
+        let mut expected = Vec::new();
+        for i in 0..total {
+            if i % 251 == 0 {
+                let id = format!("missing:entity#{i:05}");
+                expected.push(id.clone());
+                builder.note(&id, &stream, u64::try_from(i).unwrap(), Some("face"));
+            } else {
+                let id = format!("valid:entity#{i:05}");
+                builder.note(&id, &stream, u64::try_from(i).unwrap(), Some("face"));
+            }
+        }
+        let annotations = builder.build();
+        let all_ids = super::BorrowedIdentities::build(|add| {
+            for &id in &valid_ids {
+                add(id, ());
+            }
+            for key in annotations.provenance.keys() {
+                if key.as_str().starts_with("valid:") {
+                    add(key.as_str(), ());
+                }
+            }
+        });
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut findings = Vec::new();
+        check_annotations(
+            &ctx,
+            NativeView::new(&ir, None),
+            &annotations,
+            &all_ids,
+            &mut findings,
+        )
+        .unwrap();
+        let got: Vec<String> = findings
+            .into_iter()
+            .filter(|f| f.check == Check::Annotations)
+            .filter_map(|f| f.entity)
+            .collect();
+        expected.sort();
+        assert_eq!(got, expected);
+        assert!(!got.is_empty());
+    }
+}

@@ -92,6 +92,15 @@ fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CachedCurveEval {
+    pub(crate) point: Point3,
+    pub(crate) tangent: Vector3,
+    /// Exact work units charged by a single `point` or `tangent` evaluation on
+    /// this curve path (`0` for analytic/degenerate curves).
+    pub(crate) charge_units: usize,
+}
+
 impl<'ir> CurveChart<'ir> {
     pub(crate) fn new(curve: &'ir Curve, body: Placement) -> Measure<Self> {
         let (kind, placement, shape, nurbs) = match &curve.geometry {
@@ -363,7 +372,7 @@ impl<'ir> CurveChart<'ir> {
         self.point_and_tangent_with_local(eval, t, &mut local)
     }
 
-    fn point_and_tangent_with_local(
+    pub(crate) fn point_and_tangent_with_local(
         &self,
         eval: &Eval<'_, '_>,
         t: f64,
@@ -392,18 +401,93 @@ impl<'ir> CurveChart<'ir> {
             CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
-                    if let Some(evaluated) = super::column::nurbs_curve_point_and_tangent_cached(
-                        eval,
-                        nurbs,
-                        t,
-                        self.placement,
-                        &self.span_cache,
-                        local,
-                    )? {
-                        return Ok(evaluated);
+                    if let Some((pt, tg, _)) =
+                        super::column::nurbs_curve_point_and_tangent_cached_with_charge(
+                            eval,
+                            nurbs,
+                            t,
+                            self.placement,
+                            &self.span_cache,
+                            local,
+                        )?
+                    {
+                        return Ok((pt, tg));
                     }
                 }
                 Ok((self.point(eval, t)?, self.tangent(eval, t)?))
+            }
+            CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
+                *reason,
+                Some(self.id()),
+                "the curve has no parameterization",
+            )),
+        }
+    }
+
+    pub(crate) fn point_and_tangent_matched_charge(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        local: &mut Option<super::column::CurveSpanPower>,
+    ) -> Measure<(Point3, Vector3)> {
+        match &self.shape {
+            CurveShape::Line { .. } | CurveShape::Conic { .. } | CurveShape::Degenerate { .. } => {
+                self.point_and_tangent_with_local(eval, t, local)
+            }
+            CurveShape::Evaluated => {
+                if let Some(nurbs) = self.nurbs {
+                    if let Some((pt, tg, charge_units)) =
+                        super::column::nurbs_curve_point_and_tangent_cached_with_charge(
+                            eval,
+                            nurbs,
+                            t,
+                            self.placement,
+                            &self.span_cache,
+                            local,
+                        )?
+                    {
+                        // Match the separate charge that `self.tangent(eval, t)` would apply.
+                        eval.charge(charge_units)?;
+                        return Ok((pt, tg));
+                    }
+                }
+                Ok((self.point(eval, t)?, self.tangent(eval, t)?))
+            }
+            CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
+                *reason,
+                Some(self.id()),
+                "the curve has no parameterization",
+            )),
+        }
+    }
+
+    fn point_and_tangent_with_cache_info(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        local: &mut Option<super::column::CurveSpanPower>,
+    ) -> Measure<(Point3, Vector3, Option<usize>)> {
+        match &self.shape {
+            CurveShape::Line { .. } | CurveShape::Conic { .. } | CurveShape::Degenerate { .. } => {
+                let (pt, tg) = self.point_and_tangent_with_local(eval, t, local)?;
+                Ok((pt, tg, Some(0)))
+            }
+            CurveShape::Evaluated => {
+                if let Some(nurbs) = self.nurbs {
+                    if let Some((pt, tg, charge_units)) =
+                        super::column::nurbs_curve_point_and_tangent_cached_with_charge(
+                            eval,
+                            nurbs,
+                            t,
+                            self.placement,
+                            &self.span_cache,
+                            local,
+                        )?
+                    {
+                        return Ok((pt, tg, Some(charge_units)));
+                    }
+                }
+                Ok((self.point(eval, t)?, self.tangent(eval, t)?, None))
             }
             CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
                 *reason,
@@ -612,9 +696,32 @@ impl<'ir> CurveChart<'ir> {
         tolerance: f64,
         inverter: Option<&mut CurveInverter<'_>>,
     ) -> Measure<Option<f64>> {
+        let mut local = None;
+        Ok(self
+            .parameter_with_eval(eval, point, seed, tolerance, inverter, &mut local)?
+            .map(|(t, _)| t))
+    }
+
+    pub(crate) fn parameter_with_eval(
+        &self,
+        eval: &Eval<'_, '_>,
+        point: Point3,
+        seed: f64,
+        tolerance: f64,
+        inverter: Option<&mut CurveInverter<'_>>,
+        local_span: &mut Option<super::column::CurveSpanPower>,
+    ) -> Measure<Option<(f64, Option<CachedCurveEval>)>> {
         if let Some(parameter) = self.closed_form_parameter(point) {
-            let reached = self.point(eval, parameter)?;
-            return Ok((reached.distance(point) <= tolerance).then_some(parameter));
+            let (reached, tangent) =
+                self.point_and_tangent_with_local(eval, parameter, local_span)?;
+            return Ok((reached.distance(point) <= tolerance).then_some((
+                parameter,
+                Some(CachedCurveEval {
+                    point: reached,
+                    tangent,
+                    charge_units: 0,
+                }),
+            )));
         }
         match self.shape {
             CurveShape::Evaluated => {
@@ -638,7 +745,7 @@ impl<'ir> CurveChart<'ir> {
                     }
                     .map_err(MeasureFailure::from_codec)?;
                     return found
-                        .map(|t| self.foot_parameter(eval, point, t.get()))
+                        .map(|t| self.foot_parameter_with_eval(eval, point, t.get(), local_span))
                         .transpose();
                 }
                 let Some(local) = self.body.inverse_point(point) else {
@@ -656,7 +763,7 @@ impl<'ir> CurveChart<'ir> {
                     )
                     .map_err(MeasureFailure::from_codec)?;
                 found
-                    .map(|t| self.foot_parameter(eval, point, t.get()))
+                    .map(|t| self.foot_parameter_with_eval(eval, point, t.get(), local_span))
                     .transpose()
             }
             _ => Ok(None),
@@ -664,19 +771,25 @@ impl<'ir> CurveChart<'ir> {
     }
 
     /// The parameter nearest to `point`, by Gauss-Newton steps from an
-    /// accepted parameter `t` within the curve domain.
-    fn foot_parameter(&self, eval: &Eval<'_, '_>, point: Point3, t: f64) -> Measure<f64> {
+    /// accepted parameter `t` within the curve domain, along with the cached
+    /// point/tangent evaluation at the returned parameter when available.
+    fn foot_parameter_with_eval(
+        &self,
+        eval: &Eval<'_, '_>,
+        point: Point3,
+        t: f64,
+        last_span: &mut Option<super::column::CurveSpanPower>,
+    ) -> Measure<(f64, Option<CachedCurveEval>)> {
         if matches!(
             self.curve.geometry,
             CurveGeometry::Procedural { cache: None, .. }
         ) {
-            return Ok(t);
+            return Ok((t, None));
         }
         let domain = self.domain();
         let clamp = |value: f64| domain.map_or(value, |[lower, upper]| value.clamp(lower, upper));
-        let mut last_span = None;
-        let (mut cur_point, mut cur_tangent) =
-            self.point_and_tangent_with_local(eval, t, &mut last_span)?;
+        let (mut cur_point, mut cur_tangent, mut cur_charge) =
+            self.point_and_tangent_with_cache_info(eval, t, last_span)?;
         let mut residual = cur_point.vector_from(point);
         let mut best_sq = residual.dot(residual);
         let mut best_t = t;
@@ -690,8 +803,8 @@ impl<'ir> CurveChart<'ir> {
             if !next.is_finite() || next == current {
                 break;
             }
-            let (next_point, next_tangent) =
-                self.point_and_tangent_with_local(eval, next, &mut last_span)?;
+            let (next_point, next_tangent, next_charge) =
+                self.point_and_tangent_with_cache_info(eval, next, last_span)?;
             let next_residual = next_point.vector_from(point);
             let next_sq = next_residual.dot(next_residual);
             let improved =
@@ -709,8 +822,118 @@ impl<'ir> CurveChart<'ir> {
             current = next;
             cur_point = next_point;
             cur_tangent = next_tangent;
+            cur_charge = next_charge;
             residual = next_residual;
         }
-        Ok(best_t)
+        let cached = cur_charge.map(|charge_units| CachedCurveEval {
+            point: cur_point,
+            tangent: cur_tangent,
+            charge_units,
+        });
+        Ok((best_t, cached))
+    }
+}
+
+#[cfg(test)]
+mod h16c_tests {
+    use super::CurveChart;
+    use crate::budget::{PassAllowance, WorkProfile};
+    use crate::canonical::placement::Placement;
+    use crate::context::Eval;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, Identity};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::CadIr;
+
+    #[test]
+    fn pcurve_witness_fused_eval_matches_separate_and_budget() {
+        let nurbs = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0],
+            NurbsPoles3::Polynomial {
+                points: vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.5, 0.2),
+                    Point3::new(2.0, 0.5, 0.8),
+                    Point3::new(3.0, 2.0, 0.4),
+                    Point3::new(4.0, 1.0, 1.0),
+                ],
+            },
+            false,
+        )
+        .expect("nurbs curve");
+        let curve = Curve {
+            id: CurveId::from(Identity::try_from("test:model:curve#0").expect("id")),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            parameter_range: None,
+            source_object: None,
+        };
+        let chart = CurveChart::new(&curve, Placement::identity()).expect("chart");
+        let ir = CadIr::empty();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("ctx");
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+
+        let pass_sep = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).expect("budget"));
+        let slice_sep = pass_sep.face_slice();
+        let eval_sep = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice_sep,
+        };
+        let pass_fused =
+            PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).expect("budget"));
+        let slice_fused = pass_fused.face_slice();
+        let eval_fused = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice_fused,
+        };
+
+        let mut inv_sep = chart.inverter();
+        let mut inv_fused = chart.inverter();
+        let mut local_span = None;
+        for t_seed in [0.1, 0.35, 0.5, 0.72, 0.9] {
+            let target = chart.point(&eval_sep, t_seed).expect("seed pt");
+            let rem_sep_before = eval_sep.work.remaining();
+            let found_sep = chart
+                .parameter(&eval_sep, target, t_seed, 1.0e-4, inv_sep.as_mut())
+                .expect("sep param")
+                .expect("sep found");
+            let pt_sep = chart.point(&eval_sep, found_sep).expect("sep pt");
+            let tg_sep = chart.tangent(&eval_sep, found_sep).expect("sep tg");
+            let spent_sep = rem_sep_before - eval_sep.work.remaining();
+
+            let rem_fused_before = eval_fused.work.remaining();
+            let (found_fused, cached) = chart
+                .parameter_with_eval(
+                    &eval_fused,
+                    target,
+                    t_seed,
+                    1.0e-4,
+                    inv_fused.as_mut(),
+                    &mut local_span,
+                )
+                .expect("fused param")
+                .expect("fused found");
+            let cached = cached.expect("cached eval present for nurbs curve");
+            if cached.charge_units > 0 {
+                eval_fused.charge(cached.charge_units).expect("pt charge");
+                eval_fused.charge(cached.charge_units).expect("tg charge");
+            }
+            let spent_fused = rem_fused_before - eval_fused.work.remaining();
+
+            assert_eq!(found_fused.to_bits(), found_sep.to_bits());
+            assert_eq!(cached.point.x.to_bits(), pt_sep.x.to_bits());
+            assert_eq!(cached.point.y.to_bits(), pt_sep.y.to_bits());
+            assert_eq!(cached.point.z.to_bits(), pt_sep.z.to_bits());
+            assert_eq!(cached.tangent.x.to_bits(), tg_sep.x.to_bits());
+            assert_eq!(cached.tangent.y.to_bits(), tg_sep.y.to_bits());
+            assert_eq!(cached.tangent.z.to_bits(), tg_sep.z.to_bits());
+            assert_eq!(spent_fused, spent_sep);
+        }
     }
 }

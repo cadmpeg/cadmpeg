@@ -32,6 +32,40 @@ const INLINE_SPLIT_CAP: usize = 16;
 #[derive(Default)]
 struct SplitScratch {
     work: Vec<Control>,
+    pool: Vec<Box<[Control]>>,
+}
+
+impl SplitScratch {
+    fn take(&mut self, len: usize) -> Box<[Control]> {
+        if let Some(pos) = self.pool.iter().rposition(|buf| buf.len() == len) {
+            return self.pool.swap_remove(pos);
+        }
+        let mut buf = Vec::with_capacity(len);
+        buf.resize_with(len, || [0.0; 4]);
+        buf.into_boxed_slice()
+    }
+
+    fn recycle(&mut self, buf: Box<[Control]>) {
+        if self.pool.len() < 32 {
+            self.pool.push(buf);
+        }
+    }
+
+    fn recycle_patch(&mut self, patch: Patch) {
+        self.recycle(patch.controls);
+    }
+
+    fn clone_patch(&mut self, patch: &Patch) -> Patch {
+        let mut controls = self.take(patch.controls.len());
+        controls.copy_from_slice(&patch.controls);
+        Patch {
+            domain: patch.domain,
+            nu: patch.nu,
+            nv: patch.nv,
+            controls,
+            axis: patch.axis,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -116,7 +150,7 @@ impl Patch {
         }
         let nu = self.nu;
         let nv = self.nv;
-        let mut right_controls = vec![[0.0; 4]; self.controls.len()].into_boxed_slice();
+        let mut right_controls = scratch.take(self.controls.len());
         if self.axis == 0 {
             let mut stack_col = [[0.0; 4]; INLINE_SPLIT_CAP];
             for v in 0..nv {
@@ -216,11 +250,15 @@ impl Patch {
             }
             self.axis = axis;
             if high < self.domain[axis][1] {
-                self = self.split_at(high, scratch)?.0;
+                let (low_part, high_part) = self.split_at(high, scratch)?;
+                scratch.recycle_patch(high_part);
+                self = low_part;
             }
             self.axis = axis;
             if low > self.domain[axis][0] {
-                self = self.split_at(low, scratch)?.1;
+                let (low_part, high_part) = self.split_at(low, scratch)?;
+                scratch.recycle_patch(low_part);
+                self = high_part;
             }
         }
         Ok(Some(self))
@@ -513,6 +551,7 @@ fn refine(
         }
         let outer = patch.hull();
         if result.is_some_and(|inner| within(outer, inner, precision)) {
+            scratch.recycle_patch(patch);
             continue;
         }
         if patch.domain.iter().any(|range| {
@@ -520,7 +559,7 @@ fn refine(
         }) {
             return Err(no_bound());
         }
-        let mut alternate = patch.clone();
+        let mut alternate = scratch.clone_patch(&patch);
         alternate.axis = 1 - patch.axis;
         let first = patch.split(&mut scratch)?;
         let second = alternate.split(&mut scratch)?;
@@ -545,12 +584,24 @@ fn refine(
         let (second_score, second_reached) = score(&second)?;
         let (first_score, first_reached) = score(&first)?;
         let ((a, b), [a_reached, b_reached]) = if second_score < first_score {
+            scratch.recycle_patch(first.0);
+            scratch.recycle_patch(first.1);
             (second, second_reached)
         } else {
+            scratch.recycle_patch(second.0);
+            scratch.recycle_patch(second.1);
             (first, first_reached)
         };
-        pending.extend(a_reached.map(|middle_inside| (a, middle_inside)));
-        pending.extend(b_reached.map(|middle_inside| (b, middle_inside)));
+        if let Some(middle_inside) = a_reached {
+            pending.push((a, middle_inside));
+        } else {
+            scratch.recycle_patch(a);
+        }
+        if let Some(middle_inside) = b_reached {
+            pending.push((b, middle_inside));
+        } else {
+            scratch.recycle_patch(b);
+        }
     }
     Ok((result.ok_or_else(no_bound)?, precision))
 }
@@ -566,3 +617,54 @@ fn split_polygon(points: &[Control], fraction: f64) -> Measure<(Vec<Control>, Ve
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod h16c_tests {
+    use super::{Control, Patch, SplitScratch};
+
+    #[test]
+    fn nurbs_box_pooled_split_bit_identical() {
+        let nu = 4;
+        let nv = 4;
+        let mut controls = Vec::with_capacity(nu * nv);
+        for u in 0..nu {
+            for v in 0..nv {
+                let x = f64::from(u32::try_from(u).unwrap());
+                let y = f64::from(u32::try_from(v).unwrap());
+                let w = 1.0 + 0.1 * (x + y);
+                controls.push([x * w, y * w, (x * y * 0.25) * w, w]);
+            }
+        }
+        let base = Patch {
+            domain: [[0.0, 1.0], [0.0, 1.0]],
+            nu,
+            nv,
+            controls: controls.into_boxed_slice(),
+            axis: 0,
+        };
+        let mut fresh_scratch = SplitScratch::default();
+        let (fl, fr) = base.clone().split(&mut fresh_scratch).unwrap();
+
+        let mut pooled_scratch = SplitScratch::default();
+        let poison: Box<[Control]> = vec![[123.0, -456.0, 789.0, 42.0]; nu * nv].into_boxed_slice();
+        pooled_scratch.recycle(poison);
+        let (pl, pr) = base.split(&mut pooled_scratch).unwrap();
+        assert_eq!(pooled_scratch.pool.len(), 0);
+        for (a, b) in fl.controls.iter().zip(pl.controls.iter()) {
+            for k in 0..4 {
+                assert_eq!(a[k].to_bits(), b[k].to_bits());
+            }
+        }
+        for (a, b) in fr.controls.iter().zip(pr.controls.iter()) {
+            for k in 0..4 {
+                assert_eq!(a[k].to_bits(), b[k].to_bits());
+            }
+        }
+        let pooled_ptr = pr.controls.as_ptr();
+        pooled_scratch.recycle_patch(pr);
+        let reused = pooled_scratch.take(nu * nv);
+        assert_eq!(reused.as_ptr(), pooled_ptr);
+        pooled_scratch.recycle(reused);
+        pooled_scratch.recycle_patch(pl);
+    }
+}
