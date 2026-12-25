@@ -16,6 +16,36 @@ use crate::units::{FinitePoint3, UnitVector3};
 
 const AXIS_POLE_DISTANCE_SQUARED: f64 = 1.0e-24;
 
+impl NurbsCurve {
+    /// The distances along `direction` over which this curve sweeps past each
+    /// of `points`, wherever on the curve the point lies. `None` for no points,
+    /// and for weights of both signs, whose curve can leave the hull of its
+    /// poles.
+    #[must_use]
+    pub fn sweep_window(&self, direction: UnitVector3, points: &[Point3]) -> Option<[f64; 2]> {
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let height = |point: Point3| point.vector_from(origin).dot(*direction.as_raw());
+        let hull = |heights: &mut dyn Iterator<Item = f64>| {
+            heights
+                .map(|height| [height; 2])
+                .reduce(|[low, high], [height, _]| [low.min(height), high.max(height)])
+        };
+        let poles = match self.pole_rows() {
+            NurbsPoles3::Polynomial { points } => {
+                hull(&mut points.iter().map(|pole| height(pole.get())))
+            }
+            NurbsPoles3::Rational { points } => {
+                let one_sign = points
+                    .windows(2)
+                    .all(|pair| (pair[0].weight.get() < 0.0) == (pair[1].weight.get() < 0.0));
+                hull(&mut points.iter().map(|pole| height(pole.point.get()))).filter(|_| one_sign)
+            }
+        }?;
+        let points = hull(&mut points.iter().map(|point| height(*point)))?;
+        Some([points[0] - poles[1], points[1] - poles[0]])
+    }
+}
+
 impl NurbsSurface {
     /// The surface that `profile` sweeps about the line through `origin`
     /// along `axis`. `u` is the profile parameter, and `v` is the spline

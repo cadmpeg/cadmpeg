@@ -3,12 +3,13 @@
 
 use super::axes::model_feature_ids;
 use super::dependencies::{
-    agreed_feature_replay_edge_ids, agreed_feature_replay_geometry_ids, has_feature_affected_ids,
+    agreed_else_replay, agreed_feature_replay_edge_ids, agreed_feature_replay_geometry_ids,
+    has_named_ids, AffectedSource,
 };
 use super::outputs::CommaList;
 use crate::container::ContainerScan;
 use crate::decode::operation::Edges;
-use crate::feature::rows::agreed_feature_affected_ids;
+use crate::feature::rows::AffectedIdKind;
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -17,7 +18,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::EdgeId;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn edge_selection_native(namespace: &'static str, feature_id: u32, ids: &[u32]) -> String {
+fn native_ids(namespace: &'static str, feature_id: u32, ids: &[u32]) -> String {
     format!("{namespace}#{feature_id}:{}", CommaList(ids))
 }
 
@@ -26,58 +27,37 @@ pub(in super::super) fn feature_edge_selection(
     ir: &CadIr,
     feature_id: u32,
 ) -> Result<Option<Edges>, CodecError> {
-    let (ids, native) = if let Some(ids) = agreed_feature_affected_ids(
+    let affected = agreed_else_replay(
         &scan.features.affected_ids,
         feature_id,
-        crate::feature::rows::AffectedIdKind::Edges,
+        AffectedIdKind::Edges,
+        || agreed_feature_replay_edge_ids(&scan.features.replay_affected_ids, feature_id),
+    );
+    let (ids, namespace) = if let Some((ids, source)) = affected {
+        let namespace = match source {
+            AffectedSource::Named => "creo:allfeatur:edgs_affected",
+            AffectedSource::Replay => "creo:allfeatur:replay_edgs_affected",
+        };
+        (ids, namespace)
+    } else if has_named_ids(
+        &scan.features.affected_ids,
+        feature_id,
+        AffectedIdKind::Edges,
     ) {
-        if ids.is_empty() {
-            let native = edge_selection_native("creo:allfeatur:edgs_affected", feature_id, ids);
-            return Ok(Some(Edges::Current {
-                entities: Vec::new(),
-                native,
-            }));
-        }
-        let native = edge_selection_native("creo:allfeatur:edgs_affected", feature_id, ids);
-        (ids, native)
+        return Ok(None);
     } else {
-        if has_feature_affected_ids(
-            &scan.features.affected_ids,
-            feature_id,
-            crate::feature::rows::AffectedIdKind::Edges,
-        ) {
+        let Some(ids) = scan
+            .features
+            .legacy_rounds
+            .iter()
+            .find(|round| round.feature_id == feature_id)
+            .and_then(|round| round.edge_ids.as_deref())
+        else {
             return Ok(None);
-        }
-        if let Some(ids) =
-            agreed_feature_replay_edge_ids(&scan.features.replay_affected_ids, feature_id)
-        {
-            if ids.is_empty() {
-                let native =
-                    edge_selection_native("creo:allfeatur:replay_edgs_affected", feature_id, ids);
-                return Ok(Some(Edges::Current {
-                    entities: Vec::new(),
-                    native,
-                }));
-            }
-            let native =
-                edge_selection_native("creo:allfeatur:replay_edgs_affected", feature_id, ids);
-            (ids, native)
-        } else {
-            let Some(round) = scan
-                .features
-                .legacy_rounds
-                .iter()
-                .find(|round| round.feature_id == feature_id)
-            else {
-                return Ok(None);
-            };
-            let Some(ids) = round.edge_ids.as_deref() else {
-                return Ok(None);
-            };
-            let native = edge_selection_native("creo:legacy_ascii:feature_edges", feature_id, ids);
-            (ids, native)
-        }
+        };
+        (ids, "creo:legacy_ascii:feature_edges")
     };
+    let native = native_ids(namespace, feature_id, ids);
     let mut edges = Vec::new();
     let mut seen = BTreeSet::new();
     let mut unique = true;
@@ -133,14 +113,18 @@ pub(in super::super) fn feature_face_selection(
 ) -> Result<crate::decode::operation::Faces, CodecError> {
     use super::knit::feature_result_surface_ids_by_feature;
     use crate::decode::operation::Faces;
-    let Some(ids) = agreed_feature_geometry_ids(
+    let Some((ids, source)) = affected_geometry(
         &scan.features.affected_ids,
         &scan.features.replay_affected_ids,
         feature_id,
     ) else {
         return Ok(Faces::Unread);
     };
-    let native = edge_selection_native("creo:allfeatur:geoms_affected", feature_id, ids);
+    let namespace = match source {
+        AffectedSource::Named => "creo:allfeatur:geoms_affected",
+        AffectedSource::Replay => "creo:allfeatur:replay_geoms_affected",
+    };
+    let native = native_ids(namespace, feature_id, ids);
     if !ids.is_empty() && ids.iter().all(|id| is_input_surface(scan, feature_id, *id)) {
         if let Some(faces) = generated_entity_refs(
             ids,
@@ -263,20 +247,15 @@ pub(in super::super) fn agreed_feature_geometry_ids<'a>(
     replay_affected_ids: &'a [crate::feature::rows::FeatureReplayAffectedIds],
     feature_id: u32,
 ) -> Option<&'a [u32]> {
-    let named = agreed_feature_affected_ids(
-        affected_ids,
-        feature_id,
-        crate::feature::rows::AffectedIdKind::Geometry,
-    );
-    if named.is_some() {
-        return named;
-    }
-    if has_feature_affected_ids(
-        affected_ids,
-        feature_id,
-        crate::feature::rows::AffectedIdKind::Geometry,
-    ) {
-        return None;
-    }
-    agreed_feature_replay_geometry_ids(replay_affected_ids, feature_id)
+    affected_geometry(affected_ids, replay_affected_ids, feature_id).map(|(ids, _)| ids)
+}
+
+fn affected_geometry<'a>(
+    affected_ids: &'a [crate::feature::rows::FeatureAffectedIds],
+    replay_affected_ids: &'a [crate::feature::rows::FeatureReplayAffectedIds],
+    feature_id: u32,
+) -> Option<(&'a [u32], AffectedSource)> {
+    agreed_else_replay(affected_ids, feature_id, AffectedIdKind::Geometry, || {
+        agreed_feature_replay_geometry_ids(replay_affected_ids, feature_id)
+    })
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Scaled geometric least-squares solves.
+//! Scaled geometric least-squares solves and dense linear systems.
 
 use super::Vector3;
 use crate::scalar::FiniteReal;
@@ -54,22 +54,27 @@ pub fn least_squares_step(
     if residual.x == 0.0 && residual.y == 0.0 && residual.z == 0.0 {
         return Some((FiniteReal::ZERO, FiniteReal::ZERO));
     }
+    let du_residual =
+        plain_dot3([du.x, du.y, du.z], [residual.x, residual.y, residual.z]).or_else(|| {
+            super::sum::fast_dot(
+                [du.x, du.y, du.z],
+                [residual.x, residual.y, residual.z],
+                [du.x * residual.x, du.y * residual.y, du.z * residual.z],
+            )
+            .map(FiniteReal::get)
+        });
+    let dv_residual =
+        plain_dot3([dv.x, dv.y, dv.z], [residual.x, residual.y, residual.z]).or_else(|| {
+            super::sum::fast_dot(
+                [dv.x, dv.y, dv.z],
+                [residual.x, residual.y, residual.z],
+                [dv.x * residual.x, dv.y * residual.y, dv.z * residual.z],
+            )
+            .map(FiniteReal::get)
+        });
     let fast = (|| {
-        let residual_components = [residual.x, residual.y, residual.z];
-        let du_components = [du.x, du.y, du.z];
-        let dv_components = [dv.x, dv.y, dv.z];
-        let du_residual = super::sum::fast_dot(
-            du_components,
-            residual_components,
-            std::array::from_fn(|index| du_components[index] * residual_components[index]),
-        )?
-        .get();
-        let dv_residual = super::sum::fast_dot(
-            dv_components,
-            residual_components,
-            std::array::from_fn(|index| dv_components[index] * residual_components[index]),
-        )?
-        .get();
+        let du_residual = du_residual?;
+        let dv_residual = dv_residual?;
         let (u_numerator, v_numerator) = if mixed == 0.0 {
             let u = dv_squared * du_residual;
             let v = du_squared * dv_residual;
@@ -82,18 +87,22 @@ pub fn least_squares_step(
             }
             (u, v)
         } else {
-            let u = super::sum::fast_dot(
-                [dv_squared, -mixed],
-                [du_residual, dv_residual],
-                [dv_squared * du_residual, -mixed * dv_residual],
-            )?
-            .get();
-            let v = super::sum::fast_dot(
-                [du_squared, -mixed],
-                [dv_residual, du_residual],
-                [du_squared * dv_residual, -mixed * du_residual],
-            )?
-            .get();
+            let u = plain_dot2([dv_squared, -mixed], [du_residual, dv_residual]).or_else(|| {
+                super::sum::fast_dot(
+                    [dv_squared, -mixed],
+                    [du_residual, dv_residual],
+                    [dv_squared * du_residual, -mixed * dv_residual],
+                )
+                .map(FiniteReal::get)
+            })?;
+            let v = plain_dot2([du_squared, -mixed], [dv_residual, du_residual]).or_else(|| {
+                super::sum::fast_dot(
+                    [du_squared, -mixed],
+                    [dv_residual, du_residual],
+                    [du_squared * dv_residual, -mixed * du_residual],
+                )
+                .map(FiniteReal::get)
+            })?;
             (u, v)
         };
         let u_denominator = determinant * du_scale;
@@ -144,6 +153,45 @@ pub fn least_squares_step(
     Some((u, v))
 }
 
+/// Exact left-to-right IEEE-754 2-lane dot product when every product is
+/// normal-or-exact-zero and the sum does not cancel below `scale * EPSILON`.
+#[inline]
+fn plain_dot2(a: [f64; 2], b: [f64; 2]) -> Option<f64> {
+    let p0 = a[0] * b[0];
+    let p1 = a[1] * b[1];
+    let abs0 = p0.abs();
+    let abs1 = p1.abs();
+    if (abs0 < f64::MIN_POSITIVE && a[0] != 0.0 && b[0] != 0.0)
+        || (abs1 < f64::MIN_POSITIVE && a[1] != 0.0 && b[1] != 0.0)
+    {
+        return None;
+    }
+    let scale = abs0.max(abs1);
+    let sum = (0.0 + p0) + p1;
+    (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+}
+
+/// Exact left-to-right IEEE-754 3-lane dot product when every product is
+/// normal-or-exact-zero and the sum does not cancel below `scale * EPSILON`.
+#[inline]
+fn plain_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
+    let p0 = a[0] * b[0];
+    let p1 = a[1] * b[1];
+    let p2 = a[2] * b[2];
+    let abs0 = p0.abs();
+    let abs1 = p1.abs();
+    let abs2 = p2.abs();
+    if (abs0 < f64::MIN_POSITIVE && a[0] != 0.0 && b[0] != 0.0)
+        || (abs1 < f64::MIN_POSITIVE && a[1] != 0.0 && b[1] != 0.0)
+        || (abs2 < f64::MIN_POSITIVE && a[2] != 0.0 && b[2] != 0.0)
+    {
+        return None;
+    }
+    let scale = abs0.max(abs1).max(abs2);
+    let sum = ((0.0 + p0) + p1) + p2;
+    (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+}
+
 /// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754
 /// binary64, avoiding `ExactSignedSum` stalls when `du · r ≈ 0` at
 /// convergence. Falls back to [`least_squares_step`] for extreme scales or
@@ -166,13 +214,24 @@ pub fn fast_gauss_newton_step(
         if res_s == 0.0 {
             return Some((FiniteReal::ZERO, FiniteReal::ZERO));
         }
-        let juu = du_v.dot(du_v);
-        let juv = du_v.dot(dv_v);
-        let jvv = dv_v.dot(dv_v);
+        let du_a = [du_v.x, du_v.y, du_v.z];
+        let dv_a = [dv_v.x, dv_v.y, dv_v.z];
+        let r_a = [residual.x, residual.y, residual.z];
+        let juu = if (1.0e-70..=1.0e70).contains(&du_s) {
+            (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z
+        } else {
+            plain_dot3(du_a, du_a).unwrap_or_else(|| du_v.exact_dot(du_v))
+        };
+        let juv = plain_dot3(du_a, dv_a).unwrap_or_else(|| du_v.exact_dot(dv_v));
+        let jvv = if (1.0e-70..=1.0e70).contains(&dv_s) {
+            (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z
+        } else {
+            plain_dot3(dv_a, dv_a).unwrap_or_else(|| dv_v.exact_dot(dv_v))
+        };
         let j_det = juu * jvv - juv * juv;
         if j_det > 1.0e-14 * (juu * jvv) {
-            let gu = du_v.dot(residual);
-            let gv = dv_v.dot(residual);
+            let gu = plain_dot3(du_a, r_a).unwrap_or_else(|| du_v.exact_dot(residual));
+            let gv = plain_dot3(dv_a, r_a).unwrap_or_else(|| dv_v.exact_dot(residual));
             let step_u = (jvv * gu - juv * gv) / j_det;
             let step_v = (juu * gv - juv * gu) / j_det;
             if let (Some(step_u), Some(step_v)) = (FiniteReal::new(step_u), FiniteReal::new(step_v))
@@ -182,6 +241,70 @@ pub fn fast_gauss_newton_step(
         }
     }
     least_squares_step(du, dv, residual)
+}
+
+/// Solves `matrix · x = rhs` in place by elimination with partial pivoting.
+/// Each row of `rhs` holds the right-hand sides of its equation, and the row of
+/// an unknown holds its solutions after the call.
+///
+/// `None` for a system that is not square, for rows of unequal width, for a
+/// pivot of magnitude `least_pivot` or less, and for a solution that is not
+/// finite. `matrix` and `rhs` are then of no use.
+pub fn solve_dense<M, R>(matrix: &mut [M], rhs: &mut [R], least_pivot: f64) -> Option<()>
+where
+    M: AsRef<[f64]> + AsMut<[f64]>,
+    R: AsRef<[f64]> + AsMut<[f64]>,
+{
+    let size = matrix.len();
+    let width = rhs.first().map_or(0, |row| row.as_ref().len());
+    if rhs.len() != size
+        || matrix.iter().any(|row| row.as_ref().len() != size)
+        || rhs.iter().any(|row| row.as_ref().len() != width)
+    {
+        return None;
+    }
+    for column in 0..size {
+        let pivot = (column..size).max_by(|&left, &right| {
+            let magnitude = |row: usize| matrix[row].as_ref()[column].abs();
+            magnitude(left).total_cmp(&magnitude(right))
+        })?;
+        let magnitude = matrix[pivot].as_ref()[column].abs();
+        if !magnitude.is_finite() || magnitude <= least_pivot {
+            return None;
+        }
+        matrix.swap(column, pivot);
+        rhs.swap(column, pivot);
+        let (solved, below) = matrix.split_at_mut(column + 1);
+        let (solved_rhs, below_rhs) = rhs.split_at_mut(column + 1);
+        let pivot_row = &solved[column].as_ref()[column..];
+        let pivot_rhs = solved_rhs[column].as_ref();
+        for (row, target) in below.iter_mut().zip(below_rhs) {
+            let row = &mut row.as_mut()[column..];
+            let factor = row[0] / pivot_row[0];
+            for (value, pivot) in row.iter_mut().zip(pivot_row) {
+                *value -= factor * pivot;
+            }
+            for (value, pivot) in target.as_mut().iter_mut().zip(pivot_rhs) {
+                *value -= factor * pivot;
+            }
+        }
+    }
+    for row in (0..size).rev() {
+        let coefficients = matrix[row].as_ref();
+        let (unsolved, solved) = rhs.split_at_mut(row + 1);
+        for (lane, value) in unsolved[row].as_mut().iter_mut().enumerate() {
+            let known: f64 = coefficients[row + 1..]
+                .iter()
+                .zip(&*solved)
+                .map(|(coefficient, solution)| coefficient * solution.as_ref()[lane])
+                .sum();
+            *value = (*value - known) / coefficients[row];
+            if !value.is_finite() {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
 
 #[cfg(test)]
@@ -238,5 +361,70 @@ mod tests {
                 .map(FiniteReal::get),
             None
         );
+    }
+
+    #[test]
+    fn plain_dot_helpers_match_vector_dot_and_least_squares_edges() {
+        for (a, b) in [
+            ([1.0, 2.0, 3.0], [4.0, -5.0, 6.0]),
+            ([1.0, 1.0e-16, -1.0], [1.0, 1.0, 1.0]),
+            ([1.0e-200, 0.0, 0.0], [1.0e-200, 0.0, 0.0]),
+            ([f64::MAX, 0.0, 0.0], [2.0, 0.0, 0.0]),
+        ] {
+            if let Some(p) = super::plain_dot3(a, b) {
+                let d = Vector3::new(a[0], a[1], a[2]).dot(Vector3::new(b[0], b[1], b[2]));
+                assert_eq!(p.to_bits(), d.to_bits());
+            }
+        }
+        // Nearly collinear tangent pair near epsilon boundary.
+        let du = Vector3::new(1.0, 0.0, 0.0);
+        let dv_ok = Vector3::new(1.0, 1.0e-6, 0.0);
+        let dv_bad = Vector3::new(1.0, 1.0e-12, 0.0);
+        assert!(step(du, dv_ok, Vector3::new(0.0, 1.0e-6, 0.0)).is_some());
+        assert_eq!(step(du, dv_bad, Vector3::new(0.0, 1.0e-12, 0.0)), None);
+        // Zero residual returns exact zero step.
+        assert_eq!(
+            step(du, dv_ok, Vector3::new(0.0, 0.0, 0.0)),
+            Some((0.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn a_dense_system_solves_every_right_hand_side_with_row_exchange() {
+        let expected = [[1.0, 2.0], [-1.0, 0.5], [3.0, -2.0]];
+        let mut matrix = vec![
+            vec![0.0, 2.0, 1.0],
+            vec![1.0, -2.0, -3.0],
+            vec![2.0, 3.0, 1.0],
+        ];
+        let mut rhs = [[1.0, -1.0], [-6.0, 7.0], [2.0, 3.5]];
+        assert_eq!(super::solve_dense(&mut matrix, &mut rhs, 0.0), Some(()));
+        for (actual, expected) in rhs.iter().flatten().zip(expected.iter().flatten()) {
+            assert!((actual - expected).abs() < 1.0e-14);
+        }
+    }
+
+    #[test]
+    fn a_dense_system_refuses_a_small_pivot_and_a_shape_that_is_not_square() {
+        let solve = |mut matrix: Vec<Vec<f64>>, mut rhs: Vec<Vec<f64>>, least_pivot| {
+            super::solve_dense(&mut matrix, &mut rhs, least_pivot).map(|()| rhs)
+        };
+        let one = || vec![vec![1.0], vec![1.0]];
+        assert_eq!(
+            solve(vec![vec![1.0, 2.0], vec![2.0, 4.0]], one(), 0.0),
+            None
+        );
+        let diagonal = |last: f64| vec![vec![1.0, 0.0], vec![0.0, last]];
+        assert_eq!(solve(diagonal(1.0e-12), one(), 1.0e-12), None);
+        assert_eq!(
+            solve(diagonal(0.5), one(), 1.0e-12),
+            Some(vec![vec![1.0], vec![2.0]])
+        );
+        assert_eq!(solve(diagonal(f64::NAN), one(), 0.0), None);
+        assert_eq!(solve(diagonal(f64::MIN_POSITIVE / 4.0), one(), 0.0), None);
+        assert_eq!(solve(vec![vec![1.0, 0.0]], one(), 0.0), None);
+        assert_eq!(solve(vec![vec![1.0], vec![1.0]], one(), 0.0), None);
+        let uneven = vec![vec![1.0], vec![1.0, 2.0]];
+        assert_eq!(solve(diagonal(1.0), uneven, 0.0), None);
     }
 }

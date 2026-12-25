@@ -225,20 +225,7 @@ impl Homogeneous {
         match grid {
             NurbsPoleGrid::Polynomial { rows: grid } => {
                 let rows_slice = grid.get(rows)?;
-                if u_values.iter().all(|&x| x == 0.0) || v_values.iter().all(|&x| x == 0.0) {
-                    if rows_slice
-                        .iter()
-                        .any(|row| row.get(columns.clone()).is_none())
-                    {
-                        return None;
-                    }
-                    let work = if charged {
-                        Some(u_values.len().checked_mul(v_values.len())?)
-                    } else {
-                        None
-                    };
-                    return Self::zero_charged(scratch, work);
-                }
+                let mut any_term = false;
                 for (row, &u_value) in rows_slice.iter().zip(u_values) {
                     let row = row.get(columns.clone())?;
                     if u_value == 0.0 {
@@ -248,7 +235,8 @@ impl Homogeneous {
                         if v_value == 0.0 {
                             continue;
                         }
-                        pass.add_polynomial(u_value, v_value, point);
+                        any_term = true;
+                        pass.add_polynomial_nonzero(u_value, v_value, point);
                     }
                 }
                 let work = if charged {
@@ -256,6 +244,9 @@ impl Homogeneous {
                 } else {
                     None
                 };
+                if !any_term {
+                    return Self::zero_charged(scratch, work);
+                }
                 let (lanes, replays) = pass.finish_lanes();
                 if let Some(traversal_work) = work {
                     let total = traversal_work.checked_mul(5 + replays)?;
@@ -270,20 +261,7 @@ impl Homogeneous {
             }
             NurbsPoleGrid::Rational { rows: grid } => {
                 let rows_slice = grid.get(rows)?;
-                if u_values.iter().all(|&x| x == 0.0) || v_values.iter().all(|&x| x == 0.0) {
-                    if rows_slice
-                        .iter()
-                        .any(|row| row.get(columns.clone()).is_none())
-                    {
-                        return None;
-                    }
-                    let work = if charged {
-                        Some(u_values.len().checked_mul(v_values.len())?)
-                    } else {
-                        None
-                    };
-                    return Self::zero_charged(scratch, work);
-                }
+                let mut any_term = false;
                 for (row, &u_value) in rows_slice.iter().zip(u_values) {
                     let row = row.get(columns.clone())?;
                     if u_value == 0.0 {
@@ -293,7 +271,8 @@ impl Homogeneous {
                         if v_value == 0.0 {
                             continue;
                         }
-                        pass.add([u_value, v_value], pole.weight.get(), pole.point);
+                        any_term = true;
+                        pass.add_nonzero([u_value, v_value], pole.weight.get(), pole.point);
                     }
                 }
                 let work = if charged {
@@ -301,6 +280,9 @@ impl Homogeneous {
                 } else {
                     None
                 };
+                if !any_term {
+                    return Self::zero_charged(scratch, work);
+                }
                 let (lanes, replays) = pass.finish_lanes();
                 if let Some(traversal_work) = work {
                     let total = traversal_work.checked_mul(5 + replays)?;
@@ -430,6 +412,7 @@ impl Homogeneous {
 pub(super) struct LanePass {
     lanes: LaneProductSums<4>,
     constant: [Option<FiniteReal>; 3],
+    constant_mask: u8,
     started: bool,
 }
 
@@ -440,32 +423,65 @@ impl LanePass {
             [basis[0], basis[1], weight],
             [point.x, point.y, point.z, 1.0],
         );
-        self.record_constant(basis, weight, point);
+        if basis[0] != 0.0 && basis[1] != 0.0 && weight != 0.0 {
+            self.record_constant_nonzero(point);
+        }
+    }
+
+    /// Add a term whose blends are already known nonzero and finite.
+    #[inline]
+    pub(super) fn add_nonzero(&mut self, basis: [f64; 2], weight: f64, point: FinitePoint3) {
+        self.lanes.add_finite(
+            [basis[0], basis[1], weight],
+            [point.x, point.y, point.z, 1.0],
+        );
+        if weight != 0.0 {
+            self.record_constant_nonzero(point);
+        }
     }
 
     #[inline]
     pub(super) fn add_polynomial(&mut self, u_value: f64, v_value: f64, point: FinitePoint3) {
         self.lanes
             .add_finite([u_value, v_value], [point.x, point.y, point.z, 1.0]);
-        self.record_constant([u_value, v_value], 1.0, point);
+        if u_value != 0.0 && v_value != 0.0 {
+            self.record_constant_nonzero(point);
+        }
+    }
+
+    /// Add a polynomial term (`weight == 1.0`) whose blends are already known
+    /// nonzero and finite.
+    #[inline]
+    pub(super) fn add_polynomial_nonzero(
+        &mut self,
+        u_value: f64,
+        v_value: f64,
+        point: FinitePoint3,
+    ) {
+        self.lanes
+            .add_finite([u_value, v_value], [point.x, point.y, point.z, 1.0]);
+        self.record_constant_nonzero(point);
     }
 
     #[inline]
-    fn record_constant(&mut self, basis: [f64; 2], weight: f64, point: FinitePoint3) {
-        if self.started && self.constant.iter().all(Option::is_none) {
+    fn record_constant_nonzero(&mut self, point: FinitePoint3) {
+        if !self.started {
+            self.constant = point.coordinates().map(Some);
+            self.constant_mask = 0b111;
+            self.started = true;
             return;
         }
-        if basis.contains(&0.0) || weight == 0.0 {
+        if self.constant_mask == 0 {
             return;
         }
-        for (axis, coordinate) in point.coordinates().into_iter().enumerate() {
-            if !self.started {
-                self.constant[axis] = Some(coordinate);
-            } else if self.constant[axis] != Some(coordinate) {
+        let coords = point.coordinates();
+        for (axis, coordinate) in coords.into_iter().enumerate() {
+            let bit = 1_u8 << axis;
+            if self.constant_mask & bit != 0 && self.constant[axis] != Some(coordinate) {
                 self.constant[axis] = None;
+                self.constant_mask &= !bit;
             }
         }
-        self.started = true;
     }
 
     pub(super) fn finish_lanes(&self) -> ([LaneSum; 4], usize) {

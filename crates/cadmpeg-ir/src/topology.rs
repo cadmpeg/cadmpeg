@@ -1766,6 +1766,20 @@ impl Edge {
         self.ends.iter().flat_map(|ends| [&ends.start, &ends.end])
     }
 
+    /// Whether the edge is one point: it starts and ends at one vertex, and it
+    /// has no curve, or `curve` gives a curve that is a point.
+    pub fn is_point<'a>(
+        &self,
+        curve: impl FnOnce(&CurveId) -> Option<&'a crate::geometry::Curve>,
+    ) -> bool {
+        (self.ends.as_ref()).is_some_and(|ends| ends.start == ends.end)
+            && self.curve().is_none_or(|id| {
+                curve(id)
+                    .and_then(|curve| curve.geometry.solved())
+                    .is_some_and(|curve| curve.single_point().is_some())
+            })
+    }
+
     /// Map the carrier identity without changing its presence or parameter range.
     pub fn map_curve(&mut self, map: impl FnOnce(&CurveId) -> CurveId) {
         self.carrier.map_curve(map);
@@ -2695,6 +2709,7 @@ pub mod body_reach;
 pub mod edge_balance;
 mod identity_rewrite;
 pub mod loop_order;
+pub mod owners;
 pub mod radial_rings;
 pub mod reversal;
 pub mod shell_components;

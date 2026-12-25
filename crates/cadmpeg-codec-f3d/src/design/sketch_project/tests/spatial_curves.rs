@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::sketches::{SpatialSketchConstraintDefinition, SpatialSketchGeometry};
+use crate::design::sketches::{
+    SpatialSketchConstraintDefinition, SpatialSketchEntity, SpatialSketchGeometry,
+};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
-#[test]
-fn every_curve_of_a_spatial_sketch_is_an_entity() {
-    let placement = DesignSketchPlacement {
+fn placement() -> DesignSketchPlacement {
+    DesignSketchPlacement {
         frame: crate::records::sketch_placement::DesignSketchFrame::new(
             100,
             crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
@@ -30,8 +31,15 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
         record_index: 100,
         paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
             .unwrap(),
-    };
-    let curve = |record_index: u32, primary_id, geometry| SketchCurveIdentity {
+    }
+}
+
+fn curve(
+    record_index: u32,
+    primary_id: u64,
+    geometry: Option<SketchCurveGeometry>,
+) -> SketchCurveIdentity {
+    SketchCurveIdentity {
         id: format!("f3d:Design/BulkStream.dat:curve#{record_index}"),
         record_index,
         owner_reference: Some(42),
@@ -47,7 +55,45 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
         tail_marker: None,
         construction: None,
         fixed: None,
-    };
+    }
+}
+
+fn relation(state: u64, members: [u32; 2]) -> SketchRelation {
+    SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+        id: "f3d:Design/BulkStream.dat:relation#205".into(),
+        record_index: 205,
+        class_tag: crate::records::references::DesignClassTag::try_from("303".to_owned()).unwrap(),
+        byte_offset: 205,
+        state_offset: 0,
+        owner_reference: 42,
+        owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("Sketch_42").unwrap()),
+        auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
+        rectangular_counted_reference_count: None,
+        members: members
+            .map(SketchRelationMember::from_index)
+            .to_vec()
+            .try_into()
+            .expect("uniform member resolution"),
+        owner_reference_offset: 0,
+        definition: crate::records::sketch_relations::SketchRelationDefinition::new(state, None)
+            .expect("valid relation definition"),
+        entity_genesis: None,
+        return_members: members
+            .map(SketchRelationReturnMember::from_index)
+            .to_vec()
+            .try_into()
+            .expect("uniform member resolution"),
+        raw_bytes: vec![0; 160],
+    })
+    .unwrap()
+}
+
+/// Every curve record of a spatial sketch is one entity of it: an ellipse in
+/// model space, and a native entity where the record gives no spatial curve.
+/// A relation names that entity.
+#[test]
+fn every_curve_of_a_spatial_sketch_is_an_entity() {
+    let placement = placement();
     let ellipse = |range| {
         SketchCurveGeometry::ellipse(
             Point3::new(1.0, 2.0, 3.0),
@@ -70,35 +116,7 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
         curve(203, 3, None),
         curve(204, 4, Some(short_line)),
     ];
-    let relation = SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-        id: "f3d:Design/BulkStream.dat:relation#205".into(),
-        record_index: 205,
-        class_tag: crate::records::references::DesignClassTag::try_from("303".to_owned()).unwrap(),
-        byte_offset: 205,
-        state_offset: 0,
-        owner_reference: 42,
-        owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("Sketch_42").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
-        rectangular_counted_reference_count: None,
-        members: (vec![
-            SketchRelationMember::from_index(202),
-            SketchRelationMember::from_index(203),
-        ])
-        .try_into()
-        .expect("uniform member resolution"),
-        owner_reference_offset: 0,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(0x100, None)
-            .expect("valid relation definition"),
-        entity_genesis: None,
-        return_members: (vec![
-            SketchRelationReturnMember::from_index(202),
-            SketchRelationReturnMember::from_index(203),
-        ])
-        .try_into()
-        .expect("uniform member resolution"),
-        raw_bytes: vec![0; 160],
-    })
-    .unwrap();
+    let relation = relation(0x100, [202, 203]);
 
     let SpatialSketchDesign {
         sketches, entities, ..
@@ -172,4 +190,56 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
             second: id(3),
         }
     );
+}
+
+#[test]
+fn a_concentric_relation_of_a_spatial_sketch_names_its_circles() {
+    let placement = placement();
+    let sketch = crate::record_ids::neutral_spatial_sketch_id(&placement);
+    let curves = [curve(201, 1, None), curve(202, 2, None)];
+    let circles = |second_center: Point3| {
+        [
+            (1, Point3::new(1.0, 2.0, 3.0), 4.0),
+            (2, second_center, 2.0),
+        ]
+        .map(|(primary, center, radius)| {
+            SpatialSketchEntity::new(
+                crate::ids::neutral_spatial_sketch_curve_id(&sketch, primary, 0),
+                sketch.clone(),
+                SpatialSketchGeometry::circle(
+                    center,
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+                )
+                .unwrap(),
+            )
+            .with_native_ref(Some(format!(
+                "f3d:Design/BulkStream.dat:curve#{}",
+                200 + primary
+            )))
+        })
+    };
+    let constraints = |entities: &[SpatialSketchEntity]| {
+        project_spatial_sketch_constraints(
+            std::slice::from_ref(&placement),
+            &[relation(0x4, [201, 202])],
+            &[],
+            &curves,
+            &[],
+            entities,
+        )
+    };
+    let entities = circles(Point3::new(1.0, 2.0, 3.0));
+    let [constraint] = &constraints(&entities)[..] else {
+        panic!("one concentric relation");
+    };
+    assert_eq!(
+        constraint.definition,
+        SpatialSketchConstraintDefinition::Concentric {
+            first: entities[0].id().clone(),
+            second: entities[1].id().clone(),
+        }
+    );
+    assert!(constraints(&circles(Point3::new(1.0, 2.0, 4.0))).is_empty());
 }

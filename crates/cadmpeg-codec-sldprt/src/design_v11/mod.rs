@@ -48,7 +48,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
@@ -78,6 +78,7 @@ use crate::rollback::{Reading, StoredMarks, Unread};
 use crate::sole::sole;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
+pub(crate) use configurations::values::state_samples;
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{displayed_length, DisplayedLength};
@@ -578,7 +579,7 @@ pub(crate) fn project(
     }
     let instances = &typed.sketches.block_instances;
     let restated = |feature: &FeatureId| instances.contains_key(feature);
-    let (folders, emptied) = order::keep_folders(
+    let (folders, emptied) = Folder::keep_members(
         &timeline.folders,
         timeline
             .features
@@ -669,15 +670,7 @@ pub(crate) fn project(
     losses.extend(equations::link(&mut parameters, &linking));
     let flanges = edge_flange::project(
         &mut timeline.features,
-        &edge_flange::Brep {
-            surfaces: &ir.geometry.surfaces,
-            faces: &ir.geometry.faces,
-            loops: &ir.geometry.loops,
-            coedges: &ir.geometry.coedges,
-            edges: &ir.geometry.edges,
-            vertices: &ir.geometry.vertices,
-            points: &ir.geometry.points,
-        },
+        &cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
         &edge_flange::Inputs {
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
@@ -927,7 +920,6 @@ pub(crate) fn project(
             (
                 states::States {
                     retired: states::retired_records(
-                        ctx,
                         ir,
                         &read.configurations,
                         histories,
@@ -1258,14 +1250,7 @@ pub(crate) fn state_current_model(
     let mut losses = Vec::new();
     let retired = if listed {
         let Ok(retired) = ctx.run_part(|| {
-            states::retired_records(
-                ctx,
-                ir,
-                &read.configurations,
-                histories,
-                &bodies,
-                &mut losses,
-            )
+            states::retired_records(ir, &read.configurations, histories, &bodies, &mut losses)
         })?
         else {
             return Ok(CurrentModel::default());

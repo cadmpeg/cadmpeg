@@ -1734,6 +1734,7 @@ pub(crate) fn project(
         }],
         ..DesignScope::new(definition.clone())
     });
+    ir.separate_unproduced_bodies();
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));

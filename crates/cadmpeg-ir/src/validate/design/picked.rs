@@ -23,8 +23,7 @@ use crate::design::ops::sheet_metal::{
     BendSet, Convert, ConvertBend, ConvertFrom, FlangeWidth, SheetMetalKind, StampForm,
     StampOutline,
 };
-use crate::design::refs::EntityRef;
-use crate::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
+use crate::design::selection::{Anchor, MemberOrder, Picked, Picks, Selection};
 use crate::disjoint_set;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::ids::VertexId;
@@ -93,37 +92,23 @@ enum Entity<'a> {
 }
 
 impl<'a> Entity<'a> {
-    fn of_ref(entity: &'a EntityRef) -> Self {
-        match entity {
-            EntityRef::Body(id) => Self::Body(id.as_str()),
-            EntityRef::Face(id) => Self::Face(id.as_str()),
-            EntityRef::Edge(id) => Self::Edge(id.as_str()),
-            EntityRef::Vertex(id) => Self::Vertex(id.as_str()),
-            EntityRef::Surface(_) | EntityRef::Curve(_) | EntityRef::Subd(_) => Self::Other,
-        }
-    }
-
-    fn held(self, topology: &StateTopology<'_>) -> bool {
-        match self {
-            Self::Body(id) => topology.bodies.contains_key(id),
-            Self::Face(id) => topology.faces.contains_key(id),
-            Self::Edge(id) => topology.edges.contains_key(id),
-            Self::Vertex(id) => topology.vertices.contains_key(id),
-            Self::Other => true,
-        }
-    }
-
-    fn of_id(topology: &StateTopology<'a>, id: &'a str) -> Self {
+    /// The entity `id` where the state holds it.
+    fn of_id(topology: &StateTopology<'a>, id: &'a str) -> Option<Self> {
         if topology.bodies.contains_key(id) {
-            Self::Body(id)
+            Some(Self::Body(id))
         } else if topology.faces.contains_key(id) {
-            Self::Face(id)
+            Some(Self::Face(id))
         } else if topology.edges.contains_key(id) {
-            Self::Edge(id)
+            Some(Self::Edge(id))
         } else if topology.vertices.contains_key(id) {
-            Self::Vertex(id)
+            Some(Self::Vertex(id))
+        } else if topology.surfaces.contains_key(id)
+            || topology.curves.contains_key(id)
+            || topology.subds.contains_key(id)
+        {
+            Some(Self::Other)
         } else {
-            Self::Other
+            None
         }
     }
 }
@@ -140,27 +125,18 @@ fn picks<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
     }
 }
 
+/// The entities of the state that `pick` resolves to without a context.
+/// `None` where there is none.
 fn entities<'a>(
     matcher: &Matcher<'a>,
     topology: &StateTopology<'a>,
     pick: &'a Picked,
 ) -> Option<Vec<Entity<'a>>> {
-    if pick.context.is_some() {
-        return None;
-    }
-    let found: Vec<Entity<'a>> = match (&pick.resolved, &pick.target) {
-        (Some(resolved), _) => resolved
-            .iter()
-            .map(Entity::of_ref)
-            .filter(|entity| entity.held(topology))
-            .collect(),
-        (None, PickTarget::Entity(name)) => matcher
-            .matched(name)
-            .into_iter()
-            .map(|id| Entity::of_id(topology, id))
-            .collect(),
-        (None, _) => return None,
-    };
+    let found: Vec<_> = matcher
+        .picked(pick)?
+        .into_iter()
+        .filter_map(|id| Entity::of_id(topology, id))
+        .collect();
     (!found.is_empty()).then_some(found)
 }
 

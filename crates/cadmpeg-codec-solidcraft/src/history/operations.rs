@@ -70,7 +70,8 @@ pub(super) struct Inputs<'i> {
     pub(super) faces: super::names::FaceCatalog<'i>,
     pub(super) integers: &'i BTreeSet<String>,
     pub(super) replays: &'i BTreeMap<u64, crate::seed_replay::SeedReplay>,
-    pub(super) bodies: &'i BTreeMap<String, u64>,
+    /// The names of the bodies that the features so far make.
+    pub(super) bodies: &'i super::bind::BodyNames,
 }
 
 fn picked<O: cadmpeg_ir::design::selection::MemberOrder>(
@@ -86,15 +87,6 @@ fn picked<O: cadmpeg_ir::design::selection::MemberOrder>(
     make::unread(source.to_string())
 }
 
-fn bodies<O: cadmpeg_ir::design::selection::MemberOrder>(names: &Value) -> Option<Selection<O>> {
-    let names = match names {
-        Value::String(name) => vec![Value::String(name.clone())],
-        Value::Array(names) if !names.is_empty() => names.clone(),
-        _ => return None,
-    };
-    make::unread(Value::Array(names).to_string())
-}
-
 fn length(scope: &Scope, value: Option<&Value>) -> Option<f64> {
     scope
         .eval_json(value?, Kind::Length)
@@ -107,6 +99,21 @@ fn unit(vector: V3) -> Option<V3> {
 }
 
 impl Inputs<'_> {
+    /// The selection of named bodies, by the features that make them where the
+    /// names say which.
+    fn bodies<O: cadmpeg_ir::design::selection::MemberOrder>(
+        &self,
+        names: &Value,
+    ) -> Option<Selection<O>> {
+        let names = match names {
+            Value::String(_) => std::slice::from_ref(names),
+            Value::Array(names) if !names.is_empty() => names,
+            _ => return None,
+        };
+        make::named_bodies(names, self.bodies)
+            .or_else(|| make::unread(Value::Array(names.to_vec()).to_string()))
+    }
+
     fn positive(&self, value: Option<&Value>) -> Option<Dimension<PositiveLength>> {
         bind::positive_length(self.scope, value?)
     }
@@ -123,14 +130,14 @@ impl Inputs<'_> {
             "shell" => self.shell(record),
             "move" => self.motion(record),
             "remove" => Some(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-                bodies: bodies(record.get("bodies")?)?,
+                bodies: self.bodies(record.get("bodies")?)?,
                 retain: Some(Retention::DeleteSelected),
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             }))),
             "combine" => Some(FeatureOperation::Combine(Box::new(Combine {
-                target: Some(bodies(record.get("target")?)?),
-                tools: bodies(record.get("tools")?)?,
+                target: Some(self.bodies(record.get("target")?)?),
+                tools: self.bodies(record.get("tools")?)?,
                 op: Some(make::boolean_op(record)?),
                 tools_after: Some(
                     if record.get("keep_tools").and_then(Value::as_bool) == Some(true) {
@@ -149,7 +156,7 @@ impl Inputs<'_> {
             "sweep" => self.sweep(record),
             "coil" => self.coil(record),
             "hole" => self.hole(record),
-            "split_body" => self.split(bodies(record.get("body")?)?, record),
+            "split_body" => self.split(self.bodies(record.get("body")?)?, record),
             "split_face" => self.split(
                 record
                     .get("face_names")
@@ -478,7 +485,7 @@ impl Inputs<'_> {
             None => make::selection(Vec::new())?,
         };
         Some(FeatureOperation::Shell(Box::new(ShellFeature {
-            bodies: record.get("body").and_then(bodies),
+            bodies: record.get("body").and_then(|name| self.bodies(name)),
             removed,
             thickness: Some(Thickness::OneSide {
                 value: Some(self.positive(record.get("thickness"))?),
@@ -531,7 +538,7 @@ impl Inputs<'_> {
         };
         Some(FeatureOperation::TransformBodies(Box::new(
             TransformBodies {
-                bodies: bodies(record.get("bodies")?)?,
+                bodies: self.bodies(record.get("bodies")?)?,
                 transformation: Transformation {
                     steps,
                     resolved: None,
@@ -566,7 +573,7 @@ impl Inputs<'_> {
         let origin = sketch::numbers3(record.get("origin")).unwrap_or([0.0; 3]);
         Some(FeatureOperation::TransformBodies(Box::new(
             TransformBodies {
-                bodies: bodies(record.get("bodies")?)?,
+                bodies: self.bodies(record.get("bodies")?)?,
                 transformation: Transformation {
                     steps: vec![TransformStep::Scale {
                         center: Some(Locus::Point(Box::new(make::point(origin)?))),
@@ -587,7 +594,7 @@ impl Inputs<'_> {
             .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
         {
             return Some(PatternSeeds::Bodies {
-                bodies: bodies(names)?,
+                bodies: self.bodies(names)?,
                 join: None,
             });
         }

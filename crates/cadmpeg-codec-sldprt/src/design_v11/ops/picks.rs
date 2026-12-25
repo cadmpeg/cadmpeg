@@ -24,6 +24,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use super::super::names::native;
 use super::super::read::selections::Stored;
 use super::Reader;
+use crate::axis_tail::AxisTail;
 use crate::carchive::reader::{
     ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity, WalkedFaceHop, WalkedLine,
 };
@@ -257,7 +258,11 @@ impl<'a> Reader<'a> {
 
     pub(super) fn sketch_line(&self, line: &WalkedLine) -> Option<Picked> {
         let placed = self.placed_sketch(line.sketch)?;
-        let [length, x, y, z, along @ ..] = line.held;
+        let AxisTail {
+            length,
+            point: [x, y, z],
+            direction: along,
+        } = line.held;
         let start = placed.at([x, y, z])?;
         let end = placed.at([
             x + length * along[0],
