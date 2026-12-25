@@ -358,7 +358,7 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) primitives: PrimitiveScan,
     /// Model-space reference entities decoded from `MdlRefInfo`.
     pub(crate) references: ReferenceScan,
-    /// The `NeuAsmSld` component table, when the file holds one.
+    /// The component records of an assembly, when the file holds them.
     pub(crate) assembly: Option<assembly::Components>,
     /// Typed surface rows, parameter bodies, and prototypes across the model,
     /// non-visible, and cross-section namespaces.
