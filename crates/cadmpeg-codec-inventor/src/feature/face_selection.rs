@@ -17,12 +17,14 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::HistoricalFaceId;
 
-use super::edge_selection::{generated_family, matched_qualified, source_names, values};
+use super::edge_selection::source_names;
+use super::naming_attribute::{owner, NamingAttribute};
 use super::node::Node;
 use super::operation::operands::{FaceRead, InputFace};
 use super::operation::{Operation, Operations};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
-use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcReference};
+use crate::pmdc::{state_content_header, u32_list, PmDcReference};
+use crate::reader::Cursor;
 
 /// Type of a face naming selector record.
 pub(super) const SELECTOR_TYPE: [u8; 16] = [
@@ -201,8 +203,8 @@ pub(crate) fn parse_with_states(
     {
         return Ok(None);
     }
-    let generators = u32_list_with_context(ctx, &mut cursor, 8, "face selector generators")?;
-    let secondary = u32_list_with_context(ctx, &mut cursor, 8, "face selector secondary names")?;
+    let generators = u32_list(&mut cursor, 8, "face selector generators")?;
+    let secondary = u32_list(&mut cursor, 8, "face selector secondary names")?;
     if generators.values().is_empty()
         || generators.values().contains(&0)
         || secondary.values().contains(&0)
@@ -245,58 +247,28 @@ pub(crate) fn parse_with_states(
 }
 
 /// Parses a direct face selector, or `None` for another selector form. The
-/// direct form has the field order of the direct edge selector and ends with a
-/// face-item reference, a context reference, and the key.
+/// direct form has the fields of the direct edge selector, and its item is a
+/// face item.
 pub(super) fn parse_direct(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
     version: u8,
 ) -> Result<Option<FaceSelector>, CodecError> {
-    let mut cursor = Cursor::new(payload);
-    let header = state_content_header(&mut cursor, version)?;
-    if cursor.i32("direct face selector state")? != -1
-        || cursor.u8("direct face selector enabled")? != 1
-        || cursor.u8("direct face selector form")? != 5
-    {
-        return Ok(None);
-    }
-    let body = cursor.reference("direct face selector body")?;
-    let body_source = cursor.u32("direct face selector topology")?;
-    if (super::edge_selection::selector_has_qualifier(version)
-        && cursor.u32("direct face selector qualifier")? != 0)
-        || cursor.u32("direct face selector naming form")? != body_source
-    {
-        return Ok(None);
-    }
-    let generators = u32_list_with_context(ctx, &mut cursor, 8, "direct face selector generators")?;
-    let secondary = u32_list_with_context(ctx, &mut cursor, 8, "direct face selector secondary")?;
-    let mut distinct = HashSet::new();
-    if !(1..=DIRECT_GENERATOR_LIMIT).contains(&generators.values().len())
-        || generators.values().contains(&0)
-        || secondary.values().contains(&0)
-        || !generators
-            .values()
-            .iter()
-            .chain(secondary.values())
-            .all(|value| distinct.insert(*value))
-        || cursor.u8("direct face selector suffix form")? != 0
-    {
-        return Ok(None);
-    }
-    let item = cursor.reference("direct face selector item")?;
-    let context = cursor.reference("direct face selector context")?;
-    let key = cursor.u32("direct face selector key")?;
-    cursor.finish("direct face selector")?;
-    let names = generators.retained_values(ctx, "retain Inventor face selector generators")?;
-    Ok(Some(FaceSelector {
-        source: header.source_index,
+    let stored = super::edge_selection::historical::parse_direct(
+        ctx,
+        payload,
+        version,
+        DIRECT_GENERATOR_LIMIT,
+    )?;
+    Ok(stored.map(|stored| FaceSelector {
+        source: stored.source,
         state: -1,
-        generators: names,
-        key,
-        body_source,
-        body,
-        item,
-        context,
+        generators: stored.generators,
+        key: stored.key,
+        body_source: stored.body_source,
+        body: stored.body,
+        item: stored.item,
+        context: stored.context,
         direct: true,
     }))
 }
@@ -481,21 +453,15 @@ pub(super) fn selected(
             .iter()
             .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
     );
-    let mut matches = super::edge_selection::MatchedOwners::default();
+    let matches =
+        super::edge_selection::MatchedOwners::of(records, schema, FACE_QUALIFIER, |_| true);
     let mut generated = HashMap::<i64, HashMap<&str, HashSet<u32>>>::new();
     let mut tagged = HashMap::<i64, HashSet<u32>>::new();
     for record in records {
-        if let Some(matched) = matched_qualified(record, schema) {
-            matches.add(matched, FACE_QUALIFIER);
-        }
-        let fields = values(record);
-        if let Some((owner, sources)) = feature_tag_sources(record, &fields, schema) {
+        if let Some((owner, sources)) = feature_tag_sources(record, schema) {
             tagged.entry(owner).or_default().extend(sources);
         }
-        if let (Some((owner, sources)), Some(family)) = (
-            source_names(record, &fields, schema),
-            generated_family(record, &fields),
-        ) {
+        if let Some((owner, family, sources)) = source_names(record, schema) {
             if !face_name_family(family) {
                 continue;
             }
@@ -624,35 +590,19 @@ fn face_name_family(family: &str) -> bool {
 
 /// The owner and the feature source indexes of an `NMx_Brep_Feature_tag` or
 /// `NMx_tweak_reblend_tag` attribute in a class-chain naming carrier.
-/// After the five common fields the attribute stores the schema, a
-/// positive pair count, and that many `(feature_source_index, name_value)`
-/// pairs of integers.
-fn feature_tag_sources(record: &Record, fields: &[&Token], schema: u32) -> Option<(i64, Vec<u32>)> {
+fn feature_tag_sources(record: &Record, schema: u32) -> Option<(i64, Vec<u32>)> {
     if !super::edge_selection::class_chain_matched_schema(schema) {
         return None;
     }
-    let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Long(stored_schema), Token::Long(count), values @ ..] =
-        fields
-    else {
-        return None;
-    };
+    let naming = NamingAttribute::of_record(record)?;
     if !matches!(
-        super::edge_selection::legacy_family(record)?,
+        naming.family,
         "NMx_Brep_Feature_tag" | "NMx_tweak_reblend_tag"
-    ) || *stored_schema != i64::from(schema)
+    ) || naming.schema != i64::from(schema)
     {
         return None;
     }
-    let count = usize::try_from(*count).ok().filter(|count| *count > 0)?;
-    let pairs = values.get(..count.checked_mul(2)?)?;
-    pairs
-        .chunks_exact(2)
-        .map(|pair| match pair {
-            [Token::Long(source), Token::Long(_)] => u32::try_from(*source).ok(),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()
-        .map(|sources| (*owner, sources))
+    Some((owner(record)?, naming.sources()?))
 }
 
 pub(in crate::feature) fn face_id(

@@ -57,6 +57,7 @@ mod fusion_double_tags;
 mod fusion_drafts;
 mod fusion_edge_flange_width;
 mod fusion_edge_recipe_nodes;
+mod fusion_emboss;
 mod fusion_extrude_cylinder_sides;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_extents;

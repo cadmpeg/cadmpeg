@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::container::InventorContainer;
+use crate::test_support::test_fixtures::{
+    acis_sphere_kernel_stream, primary_envelope_fixture_with_design_version,
+};
+use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
 /// A count binding record of `version`: the header without stamps, the marker,
 /// the parameter reference, and the count reference.
@@ -86,6 +91,32 @@ fn count_binding_admits_a_repeated_count_once() {
     assert_eq!(operands.count_parameter("generated", 1304), None);
 }
 
+#[test]
+fn a_segment_with_either_pattern_family_reads_its_count_bindings() {
+    for (family, read) in [
+        (crate::feature::CIRCULAR_PATTERN_FEATURE_TYPE, true),
+        (crate::feature::RECTANGULAR_PATTERN_FEATURE_TYPE, true),
+        (crate::feature::FEATURE_TYPE, false),
+    ] {
+        let bytes = primary_envelope_fixture_with_design_version(
+            &acis_sphere_kernel_stream(21_800),
+            &[
+                (family, Vec::new()),
+                (COUNT_BINDING_TYPE, count_binding(18, 411, 1305)),
+            ],
+            18,
+        );
+        let arena = DecodeArena::new();
+        let (ctx, source) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                .expect("envelope view");
+        let container = InventorContainer::open(&ctx, source).expect("framed envelope");
+        let inventory =
+            crate::test_support::features(&ctx, &container.rse).expect("feature inventory");
+        assert_eq!(!inventory.pattern_operands.count_bindings.is_empty(), read);
+    }
+}
+
 /// The count property ordinal of the fixture pattern's first direction, and the
 /// parameter record that ordinal 70 holds.
 const FIXTURE_COUNT: u32 = 86;
@@ -112,13 +143,13 @@ fn a_bound_count_resolves_to_its_parameter() {
         .insert(("generated".into(), FIXTURE_COUNT), Some(reference(71)));
     let source = pattern(21, false);
     assert_eq!(
-        count_parameter(&source, 18, 3, &index, &operands),
+        count_parameter(&source, FIXTURE_COUNT, 3, &index, &operands),
         Some(cadmpeg_ir::design::ids::ParameterId::compose(
             &cadmpeg_ir::identity_namespace!("inventor", "design", "parameter"),
             raw.identity.key().expect("identity key"),
         ))
     );
-    assert!(count_parameter(&source, 18, 4, &index, &operands).is_none());
+    assert!(count_parameter(&source, FIXTURE_COUNT, 4, &index, &operands).is_none());
 }
 
 #[test]
@@ -134,5 +165,5 @@ fn a_count_bound_to_a_length_parameter_stays_a_literal() {
         .count_bindings
         .insert(("generated".into(), FIXTURE_COUNT), Some(reference(71)));
     let source = pattern(21, false);
-    assert!(count_parameter(&source, 18, 3, &index, &operands).is_none());
+    assert!(count_parameter(&source, FIXTURE_COUNT, 3, &index, &operands).is_none());
 }
