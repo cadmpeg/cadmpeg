@@ -15,7 +15,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::geometry_records::{normalize_periodic_surface, read_curve, read_curve2d, read_surface};
+use super::geometry_records::{
+    normalize_periodic_knots, normalize_periodic_surface, read_curve, read_curve2d, read_surface,
+};
 use super::record_source::{BinaryCursor, TextLexer};
 use super::topology_records::{read_edge_representation, read_tshape, RecordLayout, TableRows};
 use super::{
@@ -1493,7 +1495,7 @@ fn transfers_a_signed_cone_half_angle_without_moving_the_frame() {
 
 #[test]
 fn numerical_seventh_periodic_knots_keep_finite_exterior_knots() {
-    let (knots, padding) = super::normalize_periodic_knots(
+    let (knots, padding) = normalize_periodic_knots(
         vec![-1e308, -9e307, 9e307, 1e308]
             .into_iter()
             .map(|value| FiniteReal::new(value).unwrap())
@@ -1505,7 +1507,7 @@ fn numerical_seventh_periodic_knots_keep_finite_exterior_knots() {
     assert_eq!(padding, 1);
     assert!((knots[0].get() / 1e308 + 1.1).abs() <= 4.0 * f64::EPSILON);
     assert!((knots[5].get() / 1e308 - 1.1).abs() <= 4.0 * f64::EPSILON);
-    assert!(super::normalize_periodic_knots(
+    assert!(normalize_periodic_knots(
         vec![-1e308, 0.0, 1e308]
             .into_iter()
             .map(|value| FiniteReal::new(value).unwrap())

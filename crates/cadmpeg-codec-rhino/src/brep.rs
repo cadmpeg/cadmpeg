@@ -1008,7 +1008,7 @@ pub(crate) fn parse(
     let version_offset = reader.position();
     let version = reader.u8()?;
     if version >> 4 == 2 {
-        return parse_legacy_major2(ctx, bytes, range, archive, version, reader);
+        return parse_legacy_major2(ctx, bytes, archive, version, reader);
     }
     if version >> 4 != 3 {
         return Err(GeometryError::unsupported(
@@ -1194,7 +1194,6 @@ fn scaled_mean(sum: f64, count: usize) -> Option<f64> {
 fn parse_legacy_major2(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-    range: Range<usize>,
     archive: ArchiveVersion,
     version: u8,
     mut reader: BoundedReader<'_>,
@@ -2629,11 +2628,12 @@ fn validate_rings(raw: &RawBrep, resolved: &ResolvedBrep) -> Result<(), Geometry
 }
 
 fn validate_regions(raw: &RawBrep) -> Result<Vec<ResolvedFaceSide>, GeometryError> {
+    let offset = raw
+        .regions
+        .first()
+        .map_or(0, |region| region.source_range.start);
     if raw.faces.len().checked_mul(2) != Some(raw.face_sides.len()) {
-        return Err(error(
-            raw.source_range.start,
-            "region side count is invalid",
-        ));
+        return Err(error(offset, "region side count is invalid"));
     }
     let mut infinite = 0;
     let mut sides = Vec::new();
@@ -2696,16 +2696,10 @@ fn validate_regions(raw: &RawBrep) -> Result<Vec<ResolvedFaceSide>, GeometryErro
         .enumerate()
         .any(|(index, side)| side.region.is_some() && !listed_sides.contains(&index))
     {
-        return Err(error(
-            raw.source_range.start,
-            "region membership is not reciprocal",
-        ));
+        return Err(error(offset, "region membership is not reciprocal"));
     }
     if infinite != 1 {
-        return Err(error(
-            raw.source_range.start,
-            "region topology needs one infinite region",
-        ));
+        return Err(error(offset, "region topology needs one infinite region"));
     }
     Ok(sides)
 }

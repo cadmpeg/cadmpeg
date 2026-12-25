@@ -566,7 +566,7 @@ fn parameter_curve_knot_bound<S: RecordSource>(
     Ok(knot_vector_length(poles, degree)?.max(S::KEPT_PCURVE_KNOTS))
 }
 
-fn normalize_periodic_knots(
+pub(super) fn normalize_periodic_knots(
     knots: Vec<FiniteReal>,
     degree: u32,
     periodic: bool,

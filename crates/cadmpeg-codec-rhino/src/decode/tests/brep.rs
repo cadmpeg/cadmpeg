@@ -844,12 +844,11 @@ fn a_trim_on_a_revolution_keeps_its_source_angle() {
     data.extend(crate::surfaces::tests::valid_revolution_payload(0x20));
     raw.surfaces = vec![Some(child(crate::surfaces::REV_SURFACE, start..data.len()))];
     let corners = [[4.0, 6.0], [9.0, 6.0], [4.0, 8.0]];
+    let class_uuid = super::object_at(&raw.c2, 0).class_uuid;
     for (index, slot) in raw.c2.iter_mut().enumerate() {
         let [from, to] = [corners[index], corners[(index + 1) % 3]];
         let line = append_line_payload(&mut data, [from[0], from[1], 0.0], [to[0], to[1], 0.0], 2);
-        let slot = slot.as_mut().expect("a C2 child");
-        slot.source_range = line.clone();
-        slot.class_data_range = line;
+        *slot = Some(child(class_uuid, line));
     }
     let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate the Brep");
     let association = SourceObjectAssociation {
