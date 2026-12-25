@@ -2257,6 +2257,21 @@ Parsed by:
 | 0 | 2 | `marker` | `bytes[2]` | little | spec | definition := 7C 06 <definition_len:u32le> · value `[124, 6]` |
 | 2 | 4 | `definition_len` | `u32` | little | spec | definition := 7C 06 <definition_len:u32le> |
 
+## `compact_definition_prefix_header`
+
+Spec §7.3.2 · layout: byte offsets · size: 2 B
+
+First two bytes of a compact `7C06` definition prefix before the class and second field tokens.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/wire/tokens.rs`
+- `crates/cadmpeg-codec-catia/src/native/entity_record.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `lead` | `u8` | little | spec | \| `lead` \| 0 \| a value below `20` \| |
+| 1 | 1 | `flags` | `u8` | little | spec | bit `04` marks a record that waits for an update |
+
 ## `entity_value_7c07_header`
 
 Spec §7.3 · layout: byte offsets · size: 6 B

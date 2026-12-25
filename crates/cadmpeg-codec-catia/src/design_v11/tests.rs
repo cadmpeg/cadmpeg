@@ -1889,6 +1889,7 @@ mod constraint_tests;
 mod ownership_tests;
 mod profile_tests;
 mod roster_curve_tests;
+mod stale;
 
 /// A part root that lists the first of `count` sets, each of which lists the
 /// next one.

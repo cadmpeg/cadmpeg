@@ -2516,6 +2516,7 @@ fn finish_decode(
     let mds = scan.main_data_stream();
     let scene = mds.and_then(container::scene_tree::SceneTree::read);
     let mut selected = crate::appearance::SelectedFaces::new();
+    let stale = crate::design_v11::stale_records(&named, &modeling_graph_scope);
     if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
         let symbols = scene
             .as_ref()
@@ -2544,6 +2545,7 @@ fn finish_decode(
                         table: formula_transfer.table.as_ref(),
                         constraints: &design_feature_transfer.constraints,
                         operations: &design_feature_transfer.operations,
+                        stale: &stale,
                     },
                     losses,
                 )
@@ -2640,6 +2642,7 @@ fn finish_decode(
             owners: &owners,
             producers: &producers,
         },
+        &stale,
     )?);
     let mut decoded = decode_result(
         ctx,

@@ -6378,6 +6378,32 @@ source = "spec"
 anchor = "definition := 7C 06 <definition_len:u32le>"
 
 [[record]]
+name = "compact_definition_prefix_header"
+parsed_by = [
+  "crates/cadmpeg-codec-catia/src/wire/tokens.rs",
+  "crates/cadmpeg-codec-catia/src/native/entity_record.rs",
+]
+kind = "byte"
+section = "7.3.2"
+anchor = "its complete definition prefix is `<lead> <flags> <class> <second>`"
+size = 2
+note = "First two bytes of a compact `7C06` definition prefix before the class and second field tokens."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "| `lead` | 0 | a value below `20` |"
+
+[[record.field]]
+name = "flags"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "bit `04` marks a record that waits for an update"
+
+[[record]]
 name = "entity_value_7c07_header"
 parsed_by = "crates/cadmpeg-codec-catia/src/entity_table.rs"
 kind = "byte"

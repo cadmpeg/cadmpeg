@@ -22,6 +22,7 @@ pub(super) fn sketch(
     record: &SketchRecord,
     support: Option<&Target>,
     native_options: NativeOptions,
+    status: EvaluationStatus,
     reach: Reach<'_>,
 ) -> Result<Sketch, CodecError> {
     let frame = record.frame.and_then(SketchFrame::design);
@@ -48,7 +49,7 @@ pub(super) fn sketch(
         origin: None,
         solve: SketchSolve {
             state: None,
-            status: EvaluationStatus::Current,
+            status,
         },
         native_options,
         source_settings: BTreeMap::new(),

@@ -40,6 +40,17 @@ current levels require those matrices and representative fixtures.
 
 ## Implemented slices above the score
 
+- A compact `7C06` definition prefix with update-pending flag bit `04` on a
+  `PRTSketch` or `Sketch` record sets `Sketch.solve.status` to `Stale`; on a
+  body or set (`MechanicalTool`, `HybridBody`, `GSMTool`, or `Open_body`) or a
+  non-suppressed body-producing feature other than `Solid`, it sets the
+  affected `CurrentState.status` to `Stale` while keeping the transferred
+  geometry unchanged. One `design.state-stale` warning lists those items.
+  Bookkeeping, property, `MechanicalPart`, `Solid`, and sketch primitive
+  records do not trigger staleness. A solid feature whose `Activity` `Boolean`
+  record is false and whose `ResultOUT` is `FD <self> ResultIN` sets
+  `Feature.suppressed` to true, charges `design.suppression-assumed` (DI-23),
+  and is excluded from staleness.
 - A standard face-local roster admits a 47-byte freeform core whose mid-bytes
   are `00 00` or `ff ff`, and a `0x60` spline row whose discriminator is
   `00 00` or `ff ff`. The decoder charges

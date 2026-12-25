@@ -400,6 +400,14 @@ pub(crate) enum CatiaLossCode {
     /// that lists the feature state different persistent identities for one
     /// sketch.
     DesignProfileIdentityMismatch,
+    /// A solid feature whose `Activity` record is false and whose `ResultOUT`
+    /// passes `ResultIN` through is stated as suppressed. The rule stays below
+    /// the multi-design evidence bar (DI-23).
+    DesignSuppressionAssumed,
+    /// One or more solid features, bodies, sets, or sketches carry the
+    /// update-pending flag `0x04` in their compact `7C06` prefix. Stored
+    /// geometry can differ from the stated parameters.
+    DesignStateStale,
     /// A compact sketch still holds a ConstraintDYS record that did not transfer.
     DesignSketchConstraintsUnstated,
     /// A limit kind other than a length is read as the last material, as a
@@ -934,6 +942,8 @@ impl CatiaLossCode {
             Self::DesignProfileContoursAssumed => "design.profile-contours-assumed",
             Self::DesignProfileUnread => "design.profile-unread",
             Self::DesignProfileIdentityMismatch => "design.profile-identity-mismatch",
+            Self::DesignSuppressionAssumed => "design.suppression-assumed",
+            Self::DesignStateStale => "design.state-stale",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
             Self::DesignLimitKindAssumed => "design.limit-kind-assumed",
             Self::DesignLimitUnread => "design.limit-unread",
@@ -1230,6 +1240,8 @@ impl CatiaLossCode {
             | Self::DesignRollbackUnread
             | Self::DesignSketchEntitiesUnread
             | Self::DesignSketchSplineConditionsUnread
+            | Self::DesignSuppressionAssumed
+            | Self::DesignStateStale
             | Self::DesignSketchConstraintsUnstated
             | Self::DesignLimitKindAssumed
             | Self::DesignLimitUnread
@@ -1432,6 +1444,8 @@ mod tests {
                 "design.profile-contours-assumed",
                 "design.profile-unread",
                 "design.profile-identity-mismatch",
+                "design.suppression-assumed",
+                "design.state-stale",
                 "design.sketch-constraints-unstated",
                 "design.limit-kind-assumed",
                 "design.limit-unread",

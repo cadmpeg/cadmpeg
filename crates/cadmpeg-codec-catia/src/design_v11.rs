@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -25,7 +27,9 @@ use crate::families::stored_elements::StoredElement;
 use crate::formula::record::{Parameter, Program, Table};
 use crate::loss::{identity_statement, CatiaLossCode};
 use crate::naming_report::NamingReports;
-use crate::native::named_records::NamedRecords;
+use crate::native::feature_tree::BODY_CLASSES;
+use crate::native::named_records::{NamedRecord, NamedRecords};
+use crate::native::named_value::{named_value, StoredValue};
 use crate::native::CatiaNative;
 use crate::operation::Record as OperationRecord;
 use crate::sketch::record::ConstraintRecord;
@@ -63,6 +67,7 @@ pub(crate) struct Records<'a, 'n> {
     pub(crate) table: Option<&'a Table>,
     pub(crate) constraints: &'a [ConstraintRecord],
     pub(crate) operations: &'a [OperationRecord],
+    pub(crate) stale: &'a StaleRecords,
 }
 
 /// Project the decoded design records of `ir` into its v11 design layer, and
@@ -277,20 +282,90 @@ pub(crate) fn mark_inferred_booleans(
     Ok(())
 }
 
+/// Object-record IDs in a modeling scope whose compact `7C06` prefix sets the
+/// update-pending flag `0x04`.
+#[derive(Default)]
+pub(crate) struct StaleRecords {
+    /// Stale `MechanicalTool`, `HybridBody`, `GSMTool`, and `Open_body` records.
+    pub(crate) containers: BTreeSet<String>,
+    /// Stale non-`Solid` body-producing feature records that are not inactive
+    /// bypasses.
+    pub(crate) solid_features: BTreeSet<String>,
+    /// Stale `PRTSketch` and `Sketch` records (both object-record and
+    /// design-object IDs, since sketch `native_ref` prefers the design object).
+    pub(crate) sketches: BTreeSet<String>,
+}
+
+/// Collect the update-pending containers, active solid features, and sketches
+/// of `scope`. Bookkeeping, property, `MechanicalPart`, `Solid`, and sketch
+/// primitive records are excluded.
+pub(crate) fn stale_records(named: &NamedRecords<'_>, scope: &ModelingGraphScope) -> StaleRecords {
+    let mut stale = StaleRecords::default();
+    for graph in named.graphs().iter().filter(|g| scope.contains(g.id)) {
+        for record in named.records(graph) {
+            if !record.entity.is_stale() {
+                continue;
+            }
+            let Some(class) = record.entity.compact_class.as_ref() else {
+                continue;
+            };
+            let name = class.name.as_str();
+            if BODY_CLASSES.contains(&name) {
+                stale.containers.insert(record.object.id.clone());
+            } else if classes::is_sketch(name) {
+                stale.sketches.insert(record.object.id.clone());
+                stale.sketches.insert(crate::native::design_object_id(
+                    graph.byte_offset,
+                    record.entity.entity_id,
+                ));
+            } else if current::is_solid_feature(name) && !is_inactive_bypass(named, record) {
+                stale.solid_features.insert(record.object.id.clone());
+            }
+        }
+    }
+    stale
+}
+
+/// Whether `record` is a solid feature whose `Activity` record stores `false`
+/// and whose `ResultOUT` field passes `ResultIN` through (DI-23).
+pub(super) fn is_inactive_bypass(named: &NamedRecords<'_>, record: &NamedRecord<'_>) -> bool {
+    let Some(class) = record.entity.compact_class.as_ref() else {
+        return false;
+    };
+    if !current::is_solid_feature(&class.name) {
+        return false;
+    }
+    if record.fields().field_of("ResultOUT", "ResultIN") != Some(record.entity.entity_id) {
+        return false;
+    }
+    named.target(record, "Activity").is_some_and(|activity| {
+        named_value(activity.entity, activity.catalog)
+            .is_some_and(|value| value.value == StoredValue::Boolean(false))
+    })
+}
+
 /// State the current state of each body whose stored result the decoder
 /// reads, then list as unproduced each body of a definition the scope spans
 /// that no current state holds (§5.5). Returns the losses that name the
-/// unread results and the unstated face names.
+/// unread results, the unstated face names, and the stale features, bodies, or
+/// sketches.
 pub(crate) fn state_unproduced(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     token: cadmpeg_ir::native::NativeToken,
     origins: current::Origins<'_>,
+    stale: &StaleRecords,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let assigned = current::assign(ir, token, origins);
-    let mut losses = Vec::from_iter(unbuilt::settle(ctx, ir)?);
+    let assigned = current::assign(ir, token, origins, stale);
+    let mut losses = Vec::from_iter(unbuilt::settle(
+        ctx,
+        ir,
+        &assigned.container_objects,
+        stale,
+    )?);
     losses.extend(names::settle(ir)?);
     losses.extend(stored_losses(ir, &assigned.by_count));
+    losses.extend(stale_loss(ir, &assigned.container_objects, stale));
     let Some(scope) = ir.design.scopes.first() else {
         return Ok(losses);
     };
@@ -304,6 +379,81 @@ pub(crate) fn state_unproduced(
         "no feature result of the part is read; {count} body(ies) of its scope are unproduced"
     )));
     Ok(losses)
+}
+
+/// One warning loss naming every non-suppressed stale solid feature, stale
+/// sketch, and stale body or set that has no stale solid feature listed.
+fn stale_loss(
+    ir: &CadIr,
+    container_objects: &BTreeMap<ContainerId, String>,
+    stale: &StaleRecords,
+) -> Option<LossNote> {
+    let mut items = BTreeSet::new();
+    let mut stale_feature_ids = BTreeSet::new();
+    for feature in &ir.design.features {
+        if feature.suppressed == Some(Dimension::Literal(true)) {
+            continue;
+        }
+        if feature
+            .native_ref
+            .as_ref()
+            .is_some_and(|nat| stale.solid_features.contains(nat.as_str()))
+        {
+            stale_feature_ids.insert(&feature.id);
+            items.insert(feature.id.as_str().to_owned());
+        }
+    }
+    for sketch in &ir.design.sketches {
+        if sketch.solve.status == EvaluationStatus::Stale {
+            items.insert(sketch.id.as_str().to_owned());
+        }
+    }
+    for container in &ir.design.containers {
+        let id = container.id();
+        let container_stale = container_objects
+            .get(id)
+            .is_some_and(|obj| stale.containers.contains(obj.as_str()));
+        if !container_stale {
+            continue;
+        }
+        let has_stale_feature = match container {
+            cadmpeg_ir::design::container::Container::Ordered { members, .. } => {
+                members.iter().any(|member| {
+                    matches!(
+                        member,
+                        cadmpeg_ir::design::refs::Member::Feature(feature)
+                            if stale_feature_ids.contains(feature)
+                    )
+                })
+            }
+            cadmpeg_ir::design::container::Container::Unordered { members, .. } => {
+                members.iter().any(|member| {
+                    matches!(
+                        member,
+                        cadmpeg_ir::design::refs::Member::Feature(feature)
+                            if stale_feature_ids.contains(feature)
+                    )
+                })
+            }
+            cadmpeg_ir::design::container::Container::Unstated { .. } => false,
+        };
+        if !has_stale_feature {
+            items.insert(id.as_str().to_owned());
+        }
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let items = items.into_iter().collect::<Vec<_>>();
+    Some(
+        CatiaLossCode::DesignStateStale
+            .note(format!(
+                "{} feature(s), body(ies), or sketch(es) wait for an update (stored geometry may differ from parameters): {}",
+                items.len(),
+                identity_statement(&items),
+            ))
+            .with_count(u64_from_index(items.len())),
+    )
 }
 
 /// The losses of the stored results: those whose body follows from the count of
