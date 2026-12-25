@@ -5,6 +5,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
@@ -80,9 +81,17 @@ impl SpatialSketchEntity {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SpatialSketchGeometryDefinition<P = Point3> {
-    Point { position: P },
-    Line { start: P, end: P },
+    Point {
+        position: P,
+    },
+    Line {
+        start: P,
+        end: P,
+    },
     Arc(SpatialArc),
+    Nurbs(NurbsCurve),
+    /// A spline whose record gives no curve.
+    UnreadSpline,
 }
 
 /// An arc about `center` from `start` to `end`, counterclockwise about the unit
@@ -141,6 +150,14 @@ impl SpatialSketchGeometry {
         Self(SpatialSketchGeometryDefinition::Arc(arc))
     }
 
+    pub(crate) fn unread_spline() -> Self {
+        Self(SpatialSketchGeometryDefinition::UnreadSpline)
+    }
+
+    pub(crate) fn nurbs(curve: NurbsCurve) -> Self {
+        Self(SpatialSketchGeometryDefinition::Nurbs(curve))
+    }
+
     pub(crate) fn try_line_from_parts(
         start: FinitePoint3,
         end: FinitePoint3,
@@ -172,6 +189,8 @@ impl TryFrom<SpatialSketchGeometryDefinition> for SpatialSketchGeometry {
                 Self::try_line_from_parts(point(start)?, point(end)?)
             }
             SpatialSketchGeometryDefinition::Arc(arc) => Ok(Self::arc(arc)),
+            SpatialSketchGeometryDefinition::Nurbs(curve) => Ok(Self::nurbs(curve)),
+            SpatialSketchGeometryDefinition::UnreadSpline => Ok(Self::unread_spline()),
         }
     }
 }

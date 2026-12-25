@@ -472,17 +472,17 @@ impl Projection<'_> {
         Dimension::Parameter(self.parameters[parameter].clone())
     }
 
-    fn face_pick(&self, signature: &str, frame: &Frame) -> Option<Picked> {
+    fn face_pick(&self, signature: &str, frame: &Frame, at: usize) -> Option<Picked> {
         self.selections
             .as_ref()
-            .and_then(|selections| selections.face(signature, Some(frame)))
+            .and_then(|selections| selections.face(signature, Some(frame), at))
     }
 
-    fn edge_picks(&self, signatures: &[String]) -> Option<Vec<Picked>> {
+    fn edge_picks(&self, signatures: &[String], at: usize) -> Option<Vec<Picked>> {
         let selections = self.selections.as_ref()?;
         let picks = signatures
             .iter()
-            .map(|signature| selections.edge(signature))
+            .map(|signature| selections.edge(signature, at))
             .collect::<Option<Vec<_>>>()?;
         (!picks.is_empty()).then_some(picks)
     }
@@ -578,9 +578,10 @@ impl Projection<'_> {
         &self,
         signature: &str,
         frame: &Frame,
+        at: usize,
     ) -> Result<Selection<O>, CodecError> {
         let native = vec![signature_text(signature)];
-        match self.face_pick(signature, frame) {
+        match self.face_pick(signature, frame, at) {
             Some(pick) => picks_of(vec![pick], native),
             None => unread(native),
         }
@@ -622,13 +623,14 @@ impl Projection<'_> {
 
     fn sketch(
         &self,
+        at: usize,
         sketch: &HistorySketch,
         id: &SketchId,
         owner: &FeatureId,
     ) -> Result<Sketch, CodecError> {
         let reference = match &sketch.support {
             Support::Plane(feature) => self.datum_pick(*feature)?,
-            Support::Face(signature) => self.face_selection(signature, &sketch.frame)?,
+            Support::Face(signature) => self.face_selection(signature, &sketch.frame, at)?,
         };
         Ok(Sketch {
             loops: Vec::new(),
@@ -922,7 +924,7 @@ impl Projection<'_> {
                             .iter()
                             .map(|text| signature_text(text))
                             .collect();
-                        match self.edge_picks(edge_signatures) {
+                        match self.edge_picks(edge_signatures, at) {
                             Some(picks) => picks_of(picks, native)?,
                             None => unread(native)?,
                         }
@@ -984,7 +986,7 @@ impl Projection<'_> {
                     .iter()
                     .map(|text| signature_text(text))
                     .collect();
-                let edges = match self.edge_picks(edge_signatures) {
+                let edges = match self.edge_picks(edge_signatures, at) {
                     Some(picks) => picks_of(picks, native)?,
                     None => unread(native)?,
                 };
@@ -1052,7 +1054,7 @@ impl Projection<'_> {
                 };
                 let start = match &hole_sketch.support {
                     Support::Face(signature) => {
-                        Some(self.face_selection(signature, &hole_sketch.frame)?)
+                        Some(self.face_selection(signature, &hole_sketch.frame, at)?)
                     }
                     Support::Plane(_) => None,
                 };
@@ -1491,18 +1493,18 @@ pub(crate) fn project(
     projection.selections =
         autograph.map(|autograph| Selections::new(ir, autograph, history, &projection.features));
     projection.radii = projection.variable_radii(ir)?;
-    for feature in &history.features {
+    for (at, feature) in history.features.iter().enumerate() {
         match &feature.operation {
             Operation::Sketch(sketch) => {
                 if let Support::Face(signature) = &sketch.support {
-                    if projection.face_pick(signature, &sketch.frame).is_none() {
+                    if projection.face_pick(signature, &sketch.frame, at).is_none() {
                         let split = projection
                             .selections
                             .as_ref()
                             .and_then(|selections| selections.split_into(signature));
                         notes.push(AlibreLossCode::HistoryFaceSelectionUnresolved.note(match split {
                             Some(pieces) => format!(
-                                "sketch {} lies on the face that topology signature {signature} names, which a later feature split into {pieces} faces of the body",
+                                "sketch {} lies on the face that topology signature {signature} names, which was split into {pieces} faces of the body",
                                 sketch.name
                             ),
                             None => format!(
@@ -1518,7 +1520,7 @@ pub(crate) fn project(
             }
             | Operation::Chamfer {
                 edge_signatures, ..
-            } if projection.edge_picks(edge_signatures).is_none() => {
+            } if projection.edge_picks(edge_signatures, at).is_none() => {
                 notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
                     "state {} selects its edges by topology signature, which names no edge between two faces of the body",
                     feature.name
@@ -1634,7 +1636,7 @@ pub(crate) fn project(
         }
         if let Operation::Sketch(sketch) = &feature.operation {
             let id = &projection.sketches[&at];
-            sketches.push(projection.sketch(sketch, id, &projection.features[at])?);
+            sketches.push(projection.sketch(at, sketch, id, &projection.features[at])?);
             let (entities, constraints) = Projection::entities(sketch, id)?;
             ctx.charge_entities(
                 cadmpeg_core::decode::u64_from_index(entities.len() + constraints.len()),

@@ -285,6 +285,13 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     derived_intersection_curves.extend(topology_carriers);
     append_borrowed_curve_ids(&mut derived_intersection_curves, &analytic_pcurve_carriers);
+    crate::decode::analytic::pcurves::settle_admitted_sampled_pcurve_losses(
+        ctx,
+        scan,
+        ir,
+        transfer_losses,
+        source_carriers,
+    )?;
     let NativeBrepTransferSummary {
         topological_point_count,
         native_topological_edge_count,
