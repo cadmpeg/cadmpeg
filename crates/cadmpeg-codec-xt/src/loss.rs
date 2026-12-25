@@ -469,6 +469,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::IntersectionLimitAbsent { .. }
         | XtLoss::IntersectionOffEdgeBoundaryAssumed { .. }
         | XtLoss::CarrierBlendSectionOrderAssumed { .. }
+        | XtLoss::ChartParametersAssumed { .. }
         | XtLoss::ChartTrimBounded { .. }
         | XtLoss::PcurveDomainExtended { .. } => Code::GeometryCarrierAssumed,
         XtLoss::SurfaceCurveUnserialized { .. }

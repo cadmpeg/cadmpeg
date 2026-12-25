@@ -7,11 +7,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::SourceMeta;
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
+use cadmpeg_ir::ids::{BodyId, CurveId, ProceduralCurveId};
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::{decode, XtHost, XtHostHooks, XtLossFacts, XtSelection, XtStats};
+use crate::xt::carrier::intersection::chart_samples::ChartSamples;
 use crate::xt::graph::ParsedStreams;
 use crate::xt::issue::XtLoss;
 use crate::xt::layout::{ChartLayout, NurbsLayout};
@@ -680,4 +687,98 @@ fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
             source_object: None,
         },
     );
+}
+
+/// A straight chart of three points with the accumulated chords `0, 1, 3` as
+/// parameters, a support pcurve on its first side and its pending rows.
+fn chart_with_lane() -> (Curve, ProceduralCurve, ChartSamples) {
+    let knots = super::linear_knots(&[0.0, 1.0, 3.0]);
+    let points = [0.0, 1.0, 3.0].map(|x| Point3::new(1000.0 * x, 0.0, 0.0));
+    let chart =
+        NurbsCurve::from_lanes(1, knots.clone(), points.to_vec(), None, false).expect("a polyline");
+    let lane = PcurveNurbs::new(
+        1,
+        knots,
+        PcurveNurbsPoles::Polynomial {
+            points: vec![Point2::new(0.0, 0.0); 3],
+        },
+        false,
+    )
+    .expect("a lane");
+    let side = |pcurve: Option<SupportPcurve>| IntcurveSupportSide {
+        surface: None,
+        pcurve,
+    };
+    let context = IntcurveSupportContext::without_discontinuities(
+        [
+            side(Some(SupportPcurve {
+                geometry: PcurveGeometry::Nurbs { nurbs: lane },
+                parameter_range: None,
+            })),
+            side(None),
+        ],
+        [0.0, 3.0],
+    )
+    .expect("a context");
+    let construction = ProceduralCurveId::mint("test:chart:construction#1").expect("an identity");
+    (
+        Curve {
+            id: CurveId::mint("test:chart:curve#1").expect("an identity"),
+            geometry: CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: Some(SolvedCurveGeometry::Nurbs(chart)),
+            },
+            parameter_range: None,
+            source_object: None,
+        },
+        ProceduralCurve::new(
+            construction,
+            ProceduralCurveDefinition::Intersection {
+                context,
+                asm: None,
+                cache: None,
+            },
+        ),
+        ChartSamples::from_test_values(points.to_vec(), vec![0.0, 1.0, 3.0]).expect("samples"),
+    )
+}
+
+/// The curve, its support pcurve, its interval and its pending rows take the
+/// same parameters, or none of them does.
+#[test]
+fn all_that_reads_a_chart_takes_its_native_parameters() {
+    let (mut curve, mut construction, mut samples) = chart_with_lane();
+    let before = (curve.clone(), construction.clone(), samples.clone());
+    let mut restate = |parameters: &[f64]| {
+        let stated = super::restate_chart(
+            Some(&mut curve),
+            Some(&mut construction),
+            Some(&mut samples),
+            parameters,
+        );
+        (stated, curve.clone(), construction.clone(), samples.clone())
+    };
+    let (stated, curve, construction, samples) = restate(&[0.0, 1.0, 2.0, 3.0]);
+    assert!(stated.is_none());
+    assert_eq!((curve, construction, samples), before);
+
+    let native = [0.0, 1.0, 2.5];
+    let knots = super::linear_knots(&native);
+    let (stated, curve, mut construction, samples) = restate(&native);
+    assert!(stated.is_some());
+    let Some(SolvedCurveGeometry::Nurbs(chart)) = curve.geometry.solved() else {
+        panic!("a spline");
+    };
+    assert_eq!(chart.knots().as_slice(), knots);
+    let context = construction.intersection_context_mut().expect("a context");
+    let Some(PcurveGeometry::Nurbs { nurbs }) = context.sides()[0]
+        .pcurve
+        .as_ref()
+        .map(|lane| &lane.geometry)
+    else {
+        panic!("a support lane");
+    };
+    assert_eq!(nurbs.knots().as_slice(), knots);
+    assert_eq!(context.parameter_range().endpoints(), [0.0, 2.5]);
+    assert_eq!(samples.parameters(), native);
 }

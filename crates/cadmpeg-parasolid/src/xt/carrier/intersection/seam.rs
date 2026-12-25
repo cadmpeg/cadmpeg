@@ -186,6 +186,7 @@ fn rotated(curve: &IntersectionCurve, seam: usize) -> Option<IntersectionCurve> 
     };
     Some(IntersectionCurve {
         samples,
+        point_chart: curve.point_chart.clone().map(|chart| chart.read_from(seam)),
         support_uv: rotate(&curve.support_uv),
         ext_support_uv: rotate(&curve.ext_support_uv),
         ..curve.clone()

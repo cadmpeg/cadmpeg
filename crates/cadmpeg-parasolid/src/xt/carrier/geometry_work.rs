@@ -55,6 +55,16 @@ pub(crate) const MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK: usize = 8_000_000;
 // resource-cap: MAX_COUPLED_SUPPORT_UV_GEOMETRY_WORK = 4
 pub(crate) const MAX_COUPLED_SUPPORT_UV_GEOMETRY_WORK: usize = 8_000_000;
 
+/// Geometry evaluation work admitted for the tangent at one inner point of a
+/// chart that stores points alone. A chart has the work of its own points, so
+/// a chart whose supports are costly does not take the work of the next.
+pub(crate) const CHART_POINT_GEOMETRY_WORK: usize = 1 << 19;
+
+/// Geometry evaluation work admitted for the tangents of all charts of one
+/// decoded or written model that store points alone.
+// resource-cap: MAX_POINT_CHART_GEOMETRY_WORK = 4
+pub(crate) const MAX_POINT_CHART_GEOMETRY_WORK: usize = 1 << 29;
+
 /// Geometry work each selected Parasolid record adds to a model-wide budget.
 pub(super) const GEOMETRY_WORK_PER_RECORD: usize = 4096;
 

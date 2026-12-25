@@ -1648,7 +1648,7 @@ fn model_surface_difference(
 
 /// The point and first partials of `surface`, the partials by differences
 /// within `domain` where the carrier states none.
-fn model_surface_jet(
+pub(super) fn model_surface_jet(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     parameters: Point2,

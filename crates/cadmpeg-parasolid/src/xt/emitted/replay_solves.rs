@@ -64,6 +64,8 @@ const PARSED_NURBS_CACHE_BYTES: u64 = 1024 * 1024;
 const PARSED_NURBS_CACHE_ENTRIES: usize = 512;
 const SUPPORT_UV_MEMO_BYTES: u64 = 1024 * 1024;
 const SUPPORT_UV_MEMO_ENTRIES: usize = 2048;
+const POINT_CHART_MEMO_BYTES: u64 = 8 * 1024 * 1024;
+const POINT_CHART_MEMO_ENTRIES: usize = 8192;
 #[cfg(test)]
 const KEY_WORDS: usize = 32 * 1024;
 
@@ -79,6 +81,10 @@ pub struct ReplaySolves {
     shared: Arc<SharedSolves>,
     state: Option<StateVersion>,
 }
+
+/// The native parameters of a chart that stores points alone, where its
+/// supports give them, and the geometry work that the search took.
+pub(crate) type PointChartSolve = (Option<Arc<[f64]>>, usize);
 
 type RestateEdgeMemo = RwLock<Memo<(Option<[f64; 2]>, f64), CompactInputKey>>;
 type RestatePcurveMemo = RwLock<Memo<(f64, Option<(PcurveGeometry, f64)>), CompactInputKey>>;
@@ -125,6 +131,8 @@ struct SharedSolves {
     parsed_nurbs_budget: Budget,
     intersection_support_uvs: RwLock<Memo<(SupportUv, usize), CompactInputKey>>,
     intersection_support_uv_budget: Budget,
+    point_charts: RwLock<Memo<PointChartSolve, CompactInputKey>>,
+    point_chart_budget: Budget,
     waiting_flights: Arc<AtomicUsize>,
     fin_dispatch_shift: AtomicUsize,
     compact_state: AtomicU64,
@@ -176,6 +184,8 @@ impl Default for SharedSolves {
                 SUPPORT_UV_MEMO_BYTES,
                 SUPPORT_UV_MEMO_ENTRIES,
             ),
+            point_charts: RwLock::default(),
+            point_chart_budget: Budget::with_caps(POINT_CHART_MEMO_BYTES, POINT_CHART_MEMO_ENTRIES),
             waiting_flights: Arc::default(),
             fin_dispatch_shift: AtomicUsize::default(),
             compact_state: AtomicU64::default(),
@@ -1163,6 +1173,7 @@ impl ReplaySolves {
             &self.shared.compact_edges,
             &self.shared.parsed_nurbs_budget,
             &self.shared.intersection_support_uv_budget,
+            &self.shared.point_chart_budget,
         ] {
             visit(budget);
         }
@@ -1594,6 +1605,28 @@ impl ReplaySolves {
                 held.entries += 1;
             }
         }
+    }
+
+    /// The native parameters that `run` finds for the chart of `key`, reused
+    /// from an earlier decode of the site.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the error of `run`, which no other decode reuses.
+    pub(crate) fn point_chart<E>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> Result<PointChartSolve, E>,
+    ) -> Result<PointChartSolve, E> {
+        let memo = &self.shared.point_charts;
+        self.shared
+            .point_chart_budget
+            .solve(ctx, &[memo], memo, key, run, |(parameters, _)| {
+                parameters.as_ref().map_or(Some(0), |parameters| {
+                    u64_from_index(parameters.len()).checked_mul(8)
+                })
+            })
     }
 
     /// Whether every point lies within `allowed` of `cache`, as

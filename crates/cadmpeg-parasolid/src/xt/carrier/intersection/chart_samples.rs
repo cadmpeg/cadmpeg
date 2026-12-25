@@ -87,6 +87,10 @@ impl ChartSamples {
     pub(super) fn iter_points(&self) -> impl DoubleEndedIterator<Item = Point3> + '_ {
         self.samples.iter().map(|sample| sample.0.get())
     }
+    /// The checked model-space chart points in sample order.
+    pub(super) fn iter_finite_points(&self) -> impl Iterator<Item = FinitePoint3> + '_ {
+        self.samples.iter().map(|sample| sample.0)
+    }
     /// The number of chart samples.
     pub(crate) fn len(&self) -> usize {
         self.samples.len()
@@ -139,6 +143,21 @@ impl ChartSamples {
             samples.last_mut()?
         };
         terminal.0 = point;
+        cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
+    }
+
+    /// The samples with `parameters` in place of their own. `None` when the
+    /// counts differ or a value is not finite.
+    pub(crate) fn with_parameters(&self, parameters: &[f64]) -> Option<Self> {
+        if self.samples.len() != parameters.len() {
+            return None;
+        }
+        let samples = self
+            .samples
+            .iter()
+            .zip(parameters)
+            .map(|(sample, parameter)| Some((sample.0, FiniteReal::new(*parameter)?)))
+            .collect::<Option<Vec<_>>>()?;
         cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
     }
 

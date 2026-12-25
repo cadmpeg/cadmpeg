@@ -270,6 +270,15 @@ pub enum XtLoss {
         /// Extended pcurve count.
         count: usize,
     },
+    /// Intersection charts of one stream that state points alone, whose
+    /// supports give no tangent at one of the points, and that a trimmed curve
+    /// or a blend spine reads. They keep the accumulated chords as parameters.
+    ChartParametersAssumed {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Chart count.
+        count: usize,
+    },
     /// Trimmed curves of one stream whose stored parameters leave the knot
     /// domain of their degree-1 intersection chart take the chart between
     /// those parameters, with the stored points as end poles.
@@ -1007,6 +1016,7 @@ impl XtLoss {
             | Self::EdgeIntervalOffChart { stream, .. }
             | Self::EdgeIntervalDropped { stream, .. }
             | Self::PcurveDomainExtended { stream, .. }
+            | Self::ChartParametersAssumed { stream, .. }
             | Self::ChartTrimBounded { stream, .. }
             | Self::CoedgeCurveOwnerAbsent { stream, .. }
             | Self::CoedgeCurveIntervalDegenerate { stream, .. }
@@ -1205,6 +1215,13 @@ impl std::fmt::Display for XtLoss {
                 f,
                 "{count} degree-1 pcurve(s) extend linearly past their knot domain to cover \
                  their trim intervals"
+            ),
+            Self::ChartParametersAssumed { count, .. } => write!(
+                f,
+                "{count} intersection chart(s) that state points without parameters keep \
+                 accumulated chords in place of the native parameters, because the decoder \
+                 finds no tangent of their supports at each point; a trimmed curve or a \
+                 blend spine on such a chart can miss its stored place"
             ),
             Self::ChartTrimBounded { count, .. } => write!(
                 f,

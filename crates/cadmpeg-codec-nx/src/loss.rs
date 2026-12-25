@@ -95,6 +95,9 @@ cadmpeg_ir::loss_codes! {
     /// The stored senses run an edge through the seam of its closed
     /// intersection chart, and the edge takes that arc.
     IntersectionSeamArcAssumed => ("intersection.seam-arc-assumed", Warning, ObjectRecordsUntransferred),
+    /// An intersection chart that states points without parameters keeps the
+    /// accumulated chords, because its supports give no tangent at each point.
+    IntersectionChartParametersAssumed => ("intersection.chart-parameters-assumed", Warning, ObjectRecordsUntransferred),
     /// A trimmed curve whose stored parameters leave the knot domain of its
     /// intersection chart takes the chart between those parameters.
     IntersectionChartTrimBoundAssumed => ("intersection.chart-trim-bound-assumed", Warning, ObjectRecordsUntransferred),
@@ -385,6 +388,7 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::EdgeIntervalReanchored { .. } => NxLossCode::EdgeIntervalReanchored,
         XtLoss::EdgeIntervalOffChart { .. } => NxLossCode::EdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => NxLossCode::EdgeIntervalDropped,
+        XtLoss::ChartParametersAssumed { .. } => NxLossCode::IntersectionChartParametersAssumed,
         XtLoss::ChartTrimBounded { .. } => NxLossCode::IntersectionChartTrimBoundAssumed,
         XtLoss::PcurveDomainExtended { .. } => NxLossCode::CarrierLinearPcurveExtensionAssumed,
     };
@@ -471,6 +475,7 @@ mod tests {
                 "intersection.chart-count-assumed",
                 "intersection.limit-absent-assumed",
                 "intersection.seam-arc-assumed",
+                "intersection.chart-parameters-assumed",
                 "intersection.chart-trim-bound-assumed",
                 "intersection.off-edge-boundary-assumed",
                 "intersection.cache-tolerance-unverified",

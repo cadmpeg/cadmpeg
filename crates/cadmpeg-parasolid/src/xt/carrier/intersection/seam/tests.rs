@@ -33,6 +33,7 @@ fn square_chart() -> IntersectionCurve {
         pos: 0,
         samples: ChartSamples::from_test_values(points.to_vec(), parameters.to_vec())
             .expect("samples"),
+        point_chart: None,
         fit_tolerance: None,
         support_uv: [lane, None],
         ext_support_uv: [None, None],
