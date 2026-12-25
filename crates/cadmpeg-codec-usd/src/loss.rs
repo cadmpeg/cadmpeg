@@ -21,6 +21,9 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum UsdLossCode {
     /// The header names no declared text version.
     SourceDialectUnverified,
+    /// The ZIP central directory did not read, and the members come from
+    /// their local headers.
+    ContainerDirectoryRecovered,
     /// A source attribute leaves out the control characters that its text holds.
     HeaderControlsOmitted,
     /// Sublayers of the layer were not composed.
@@ -204,6 +207,11 @@ impl UsdLossCode {
                 "source.dialect-unverified",
                 Warning,
                 T::SourceDialectUnverified,
+            ),
+            Self::ContainerDirectoryRecovered => (
+                "container.directory-recovered",
+                Warning,
+                T::NoncanonicalSourceSyntax,
             ),
             Self::CompositionSublayersNotComposed => (
                 "composition.sublayers-not-composed",
@@ -508,7 +516,8 @@ impl UsdLossCode {
     /// recovery from input that breaks the format pins Warning.
     const fn strict_floor(self) -> Option<Severity> {
         match self {
-            Self::CompositionTargetMissing
+            Self::ContainerDirectoryRecovered
+            | Self::CompositionTargetMissing
             | Self::AttributeValueMalformed
             | Self::XformMalformed
             | Self::MeshFaceRejected

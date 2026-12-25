@@ -15,7 +15,7 @@ use cadmpeg_registry::InputCatalog;
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value};
 
-use super::item::{did_you_mean, ArenaTarget, ParsedArena};
+use super::item::{unknown_arena, ArenaTarget, ParsedArena};
 use super::{cell, print_json};
 use crate::application::refusal::ApplicationError;
 
@@ -159,20 +159,24 @@ fn compile_run(spec: Option<&str>, json: bool) -> Result<()> {
                     arena_table(&homes, home, &arena, &known, defs, json)
                 }
                 ParsedArena::UnknownBare(name) => {
-                    let hint = did_you_mean(&name, &known)
-                        .map(|suggestion| format!(" {suggestion};"))
-                        .unwrap_or_default();
-                    bail!(
-                        "unknown arena {name};{hint} the IR defines: {}; a document's \
-                         actual arenas come from `cadmpeg query counts FILE`",
-                        known.join(", ")
-                    );
+                    bail!("{}", undefined_arena(&name, &known));
                 }
             }
         }
     }
 }
 
+fn undefined_arena(requested: &str, known: &[String]) -> String {
+    format!(
+        "{} the IR defines: {}; a document's actual arenas come from \
+         `cadmpeg query counts FILE`",
+        unknown_arena(requested, known),
+        known.join(", ")
+    )
+}
+
+/// A home's arena schemas and the arenas its schema requires. A home with no
+/// arenas has an object schema without `properties`.
 type HomeArenas<'a> = (&'a Map<String, Value>, std::collections::BTreeSet<&'a str>);
 
 fn arena_properties(schema: &Map<String, Value>) -> HomeArenas<'_> {
@@ -236,15 +240,7 @@ fn arena_table(
         .find(|(candidate, _)| *candidate == home)
         .and_then(|(_, (properties, _))| properties.get(arena));
     let Some(node) = node else {
-        let requested = format!("{home}.{arena}");
-        let hint = did_you_mean(&requested, known)
-            .map(|suggestion| format!(" {suggestion};"))
-            .unwrap_or_default();
-        bail!(
-            "unknown {home} arena {arena:?};{hint} the IR defines: {}; a document's \
-             actual arenas come from `cadmpeg query counts FILE`",
-            known.join(", ")
-        );
+        bail!("{}", undefined_arena(&format!("{home}.{arena}"), known));
     };
     let items = node.get("items").context(SHAPE)?;
     let element = resolve(defs, items);

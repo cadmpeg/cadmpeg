@@ -23,6 +23,7 @@ use crate::design::decode::scopes::extrude::{
 use crate::layout::{
     assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
+use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
 use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
 use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
@@ -65,8 +66,28 @@ pub(super) fn extrude_profile_places_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
 ) -> bool {
+    let selects = design::decode::operands::limit_places::selects_profile;
+    places_hold(scope.extrude_profile_places(), groups, selects)
+}
+
+/// Whether each pair of operand components names one operand group of `scope`
+/// with two locators, and the two components differ in their occurrences.
+pub(super) fn operand_places_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    use crate::design::decode::operands::limit_places::{places_operands, selects_operand};
+    (scope.operand_places.is_empty() || places_operands(scope))
+        && places_hold(&scope.operand_places, groups, selects_operand)
+}
+
+fn places_hold<'a>(
+    stored: &[DesignProfilePlaces],
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+    selects: fn(&DesignConstructionOperandGroup) -> bool,
+) -> bool {
     let mut held = HashSet::new();
-    scope.extrude_profile_places().iter().all(|places| {
+    stored.iter().all(|places| {
         let mut named = groups
             .clone()
             .filter(|group| group.record_index == places.group_record_index);
@@ -74,7 +95,7 @@ pub(super) fn extrude_profile_places_hold<'a>(
             return false;
         };
         held.insert(places.group_record_index)
-            && design::decode::operands::limit_places::selects_profile(group)
+            && selects(group)
             && group.frame.auxiliary_records.len() == 2
             && places.own.keys != places.source.keys
     })
@@ -2017,6 +2038,7 @@ pub(super) fn validate_parameter_scopes(
                     .is_some_and(|prologue| opposed_normal_admitted(opposed, prologue))
             })
             && extrude_profile_places_hold(scope, &scope_groups)
+            && operand_places_hold(scope, &scope_groups)
             && unique_index;
         if !valid {
             push_constant_finding(

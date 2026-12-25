@@ -5,8 +5,10 @@
 //! writes an edge with no stated range over the range its vertices fix on its
 //! curve. [`unstated_edge_ranges`] finds that range and
 //! [`EdgeRangePlan::apply`] states it; the writer charges the plan's report
-//! entries in its own loss vocabulary.
+//! entries in its own loss vocabulary. [`state_edge_ranges`] does all of it for
+//! a writer that changes nothing else in the plan.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -147,6 +149,48 @@ impl EdgeRangePlan {
             )
         })
     }
+}
+
+/// How a writer reports what stating the edge ranges changed.
+pub struct EdgeRangeNotes {
+    /// The entry of a vertex whose tolerance was raised.
+    pub widened: fn(String) -> LossNote,
+    /// The entry of an edge whose arc was chosen.
+    pub assumed: fn(String) -> LossNote,
+}
+
+/// `ir` with a range stated for each edge whose curve and vertices fix one
+/// (CADIR §3.4), for a writer that stores the range each edge's curve runs
+/// over. `losses` receives the report entries of the plan, which `notes` makes.
+/// `unit` follows each distance, with its leading space.
+///
+/// # Errors
+///
+/// As [`unstated_edge_ranges`].
+pub fn state_edge_ranges<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    names_edge_uses: impl Fn(&Edge) -> bool,
+    unit: &str,
+    notes: &EdgeRangeNotes,
+    losses: &mut Vec<LossNote>,
+) -> Result<Cow<'ir, CadIr>, CodecError> {
+    let index = ModelIndex::new_model_only(ir);
+    let Some(plan) = unstated_edge_ranges(ctx, &index, &ir.geometry, names_edge_uses)? else {
+        return Ok(Cow::Borrowed(ir));
+    };
+    losses.extend(
+        plan.widened_texts(unit)
+            .map(|(vertex, text)| (notes.widened)(format!("vertex {vertex}: {text}"))),
+    );
+    losses.extend(
+        plan.assumed_arc_texts()
+            .map(|(edge, text)| (notes.assumed)(format!("edge {edge}: {text}"))),
+    );
+    losses.extend(plan.off_curve_loss(unit));
+    let mut ranged = ir.clone();
+    plan.apply(&mut ranged);
+    Ok(Cow::Owned(ranged))
 }
 
 /// The edges whose direction a coedge fixes: it states a use curve, or the

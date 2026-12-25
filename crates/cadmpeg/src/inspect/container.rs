@@ -41,8 +41,13 @@ fn allocation_label(allocation: Option<CompoundAllocation>) -> Option<&'static s
 }
 
 pub(in crate::inspect) enum Listing {
-    /// ZIP central-directory entries.
-    Zip(Vec<EntryRecord>),
+    /// ZIP members.
+    Zip {
+        entries: Vec<EntryRecord>,
+        /// Why the members come from their local headers and not from the
+        /// central directory.
+        recovered: Option<String>,
+    },
     /// CFB directory rows (storages and streams).
     Cfb(Vec<CompoundEntry>),
 }
@@ -67,7 +72,10 @@ pub(super) fn list(bytes: &[u8], limits: ResourceLimits) -> Result<Listing> {
         ContainerKind::Zip => {
             let snapshot =
                 ArchiveSnapshot::new(&ctx, root).context("reading the ZIP central directory")?;
-            Ok(Listing::Zip(snapshot.entries().to_vec()))
+            Ok(Listing::Zip {
+                entries: snapshot.entries().to_vec(),
+                recovered: snapshot.recovery_note(),
+            })
         }
     }
 }
@@ -123,7 +131,7 @@ fn missing_compound_member_message(snapshot: &CompoundSnapshot<'_>, name: &str) 
     format!(
         "no stream is named exactly {}; {}; run `cadmpeg inspect FILE` for the full list",
         shell_quote(name),
-        suggestions(streams, name, "close stream names", "streams include")
+        suggestions(streams, name, ["close stream names", "streams include"])
     )
 }
 
@@ -133,32 +141,25 @@ fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String 
         "no entry is named exactly {}; {}; run `cadmpeg inspect container FILE` \
          for the full list",
         shell_quote(name),
-        suggestions(entries, name, "close names", "entries include")
+        suggestions(entries, name, ["close names", "entries include"])
     )
 }
 
+/// The member names to suggest for the absent `name`: those near it and those
+/// whose final path component it is, or all. Every name is shell-quoted the way
+/// the listing prints it.
 fn suggestions<'a>(
     members: impl Iterator<Item = &'a str> + Clone,
     name: &str,
-    close: &str,
-    any: &str,
+    labels: [&str; 2],
 ) -> String {
-    const SHOWN: usize = 10;
-    let lower = name.to_lowercase();
-    let mut label = close;
-    let mut names: Vec<String> = members
-        .clone()
-        .filter(|member| {
-            member.to_lowercase().contains(&lower) || member.rsplit('/').next() == Some(name)
-        })
-        .take(SHOWN)
-        .map(shell_quote)
-        .collect();
-    if names.is_empty() {
-        label = any;
-        names = members.take(SHOWN).map(shell_quote).collect();
-    }
-    format!("{label}: {}", names.join(", "))
+    let is_near = crate::selection::near(name);
+    crate::selection::suggestions(
+        members,
+        |member| is_near(member) || member.rsplit('/').next() == Some(name),
+        shell_quote,
+        labels,
+    )
 }
 
 /// Quotes an entry name so it survives a POSIX shell verbatim.
@@ -181,9 +182,10 @@ pub(super) fn shell_quote(name: &str) -> String {
 }
 
 pub(super) fn render_json(listing: &Listing) -> Result<String> {
-    let (container_kind, entries): (&str, Vec<serde_json::Value>) = match listing {
-        Listing::Zip(entries) => (
+    let (container_kind, recovered, entries): (_, _, Vec<serde_json::Value>) = match listing {
+        Listing::Zip { entries, recovered } => (
             "zip",
+            recovered.as_deref(),
             entries
                 .iter()
                 .map(|entry| {
@@ -202,6 +204,7 @@ pub(super) fn render_json(listing: &Listing) -> Result<String> {
         ),
         Listing::Cfb(rows) => (
             "cfb",
+            None,
             rows.iter()
                 .map(|entry| match entry {
                     CompoundEntry::Storage(storage) => cadmpeg_core::json!({
@@ -225,6 +228,7 @@ pub(super) fn render_json(listing: &Listing) -> Result<String> {
     let payload = cadmpeg_core::json!({
         "subcommand": "container",
         "container_kind": container_kind,
+        "directory_recovered": recovered,
         "entries": entries,
     });
     let mut rendered = crate::commands::reporting::command_report_json("inspect", &payload)?;
@@ -235,7 +239,7 @@ pub(super) fn render_json(listing: &Listing) -> Result<String> {
 pub(super) fn render(listing: &Listing) -> String {
     let mut rows = Vec::new();
     match listing {
-        Listing::Zip(entries) => {
+        Listing::Zip { entries, .. } => {
             rows.push(format!(
                 "{:>10}  {:>10}  {:>12}  {:>12}  {:>8}  {:>10}  name",
                 "header", "data", "packed", "unpacked", "method", "crc32"
@@ -287,7 +291,7 @@ pub(super) fn render(listing: &Listing) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract, list, shell_quote, Listing};
+    use super::{extract, list, render_json, shell_quote, Listing};
     use cadmpeg_container::compound::CompoundEntry;
     use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_test_support::compound::compound_fixture;
@@ -340,6 +344,24 @@ mod tests {
                 && message.ends_with("per-expansion allowance"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_listing_from_local_headers_says_so() {
+        let file = cadmpeg_test_support::zip_fixture::stored_archive(&[("a.bin", b"payload")]);
+        for (bytes, recovered) in [
+            (file.as_slice(), false),
+            (
+                cadmpeg_test_support::zip_fixture::local_members(&file),
+                true,
+            ),
+        ] {
+            let listing = list(bytes, ResourceLimits::desktop()).expect("the ZIP lists");
+            let json: serde_json::Value =
+                serde_json::from_str(&render_json(&listing).expect("JSON")).expect("valid JSON");
+            assert_eq!(json["entries"][0]["name"], "a.bin");
+            assert_eq!(json["directory_recovered"].is_string(), recovered);
+        }
     }
 
     #[test]

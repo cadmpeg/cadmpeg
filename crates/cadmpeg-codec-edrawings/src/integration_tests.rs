@@ -18,8 +18,7 @@ use crate::test_support::{
 };
 use crate::EdrawingsCodec;
 
-/// Signature of a ZIP central directory header.
-const CENTRAL_SIGNATURE: &[u8] = b"PK";
+/// Cuts at or below this length leave no complete local file header.
 const MIN_HEADER_LEN: usize = 4;
 
 fn inspect(bytes: &[u8]) -> Result<ContainerSummary, CodecError> {
@@ -266,11 +265,7 @@ fn hostile_packages_are_errors_and_never_panics() {
 #[test]
 fn members_recovered_from_local_headers_are_charged() {
     let package = part_package(b"z");
-    let central = package
-        .windows(CENTRAL_SIGNATURE.len())
-        .position(|window| window == CENTRAL_SIGNATURE)
-        .unwrap();
-    let cut = package.get(..central).unwrap();
+    let cut = cadmpeg_test_support::zip_fixture::local_members(&package);
     let result = decode(cut).unwrap();
     assert_eq!(
         loss_kinds(&result),

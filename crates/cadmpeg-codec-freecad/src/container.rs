@@ -101,7 +101,11 @@ pub(crate) fn scan<'a>(
             "ZIP has no root Document.xml".into(),
         ));
     }
-    let mut losses = Vec::new();
+    let mut losses: Vec<_> = archive
+        .recovery_note()
+        .map(|note| crate::loss::FreecadLossCode::ContainerDirectoryRecovered.note(note))
+        .into_iter()
+        .collect();
     let mut persistence = None;
     let opened = ctx.run_part(|| {
         let view = archive.open(ctx, "Document.xml")?;

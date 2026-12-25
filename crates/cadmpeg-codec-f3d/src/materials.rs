@@ -295,6 +295,13 @@ impl<'a> ProteinArchive<'a> {
         })
     }
 
+    /// The loss of a directory that did not read, for the archive member `name`.
+    fn recovery_loss(&self, name: &str) -> Option<LossNote> {
+        self.index
+            .recovery_note()
+            .map(|note| F3dLossCode::ContainerDirectoryRecovered.note(format!("{name}: {note}")))
+    }
+
     fn open(&self, ctx: &DecodeContext<'a>, name: &str) -> Result<ProteinMember<'a>, CodecError> {
         let Some(reads) = &self.reads else {
             return self.index.open(ctx, name).map(ProteinMember::View);
@@ -703,15 +710,18 @@ pub(crate) struct DecodedMaterialAssets {
     phys_defs: BTreeMap<String, DecodedPhysicalMaterial>,
     untyped_distance_properties: usize,
     given_up: Vec<GivenUpPart>,
+    losses: Vec<LossNote>,
     face_appearances: FaceAppearances,
     bulkstreams: Vec<ScannedDesignBulkStream>,
 }
 
+#[derive(Default)]
 struct DecodedProteinEntry {
     appearances: Vec<Appearance>,
     phys_defs: Vec<DecodedPhysicalMaterial>,
     untyped_distance_properties: usize,
     given_up: Vec<GivenUpPart>,
+    losses: Vec<LossNote>,
 }
 
 pub(crate) fn protein_source<'a>(
@@ -735,26 +745,28 @@ fn decode_protein_entry<'a>(
     let mut phys_defs = Vec::new();
     let mut untyped_distance_properties = 0usize;
     let source = protein_source(ctx, scan, &entry.name);
+    let losses: Vec<_> = source
+        .iter()
+        .filter_map(|source| source.recovery_loss(&entry.name))
+        .collect();
     let (source, instance_name, record_frames) = match source.and_then(|source| {
         Ok(instance_records(ctx, &source)?.map(|(name, frames)| (source, name, frames)))
     }) {
         Ok(Some(found)) => found,
         Ok(None) => {
             return Ok(DecodedProteinEntry {
-                appearances: Vec::new(),
-                phys_defs,
-                untyped_distance_properties,
                 given_up,
+                losses,
+                ..DecodedProteinEntry::default()
             });
         }
         Err(error) => {
             let cause = Cause::Unreadable.of(&error);
             given_up.extend(scan.give_up_entry(ctx, &entry.name, cause, error)?);
             return Ok(DecodedProteinEntry {
-                appearances: Vec::new(),
-                phys_defs,
-                untyped_distance_properties,
                 given_up,
+                losses,
+                ..DecodedProteinEntry::default()
             });
         }
     };
@@ -871,6 +883,7 @@ fn decode_protein_entry<'a>(
         phys_defs,
         untyped_distance_properties,
         given_up,
+        losses,
     })
 }
 
@@ -914,6 +927,7 @@ pub(crate) fn decode_assets<'a>(
     let mut out = Vec::new();
     let mut phys_defs = BTreeMap::<String, DecodedPhysicalMaterial>::new();
     let mut given_up = Vec::new();
+    let mut losses = Vec::new();
     let mut untyped_distance_properties = 0usize;
     for mut entry in decoded_entries {
         untyped_distance_properties = untyped_distance_properties
@@ -925,6 +939,7 @@ pub(crate) fn decode_assets<'a>(
             insert_physical_material_def(&mut phys_defs, phys)?;
         }
         given_up.append(&mut entry.given_up);
+        losses.append(&mut entry.losses);
         out.append(&mut entry.appearances);
     }
     out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
@@ -944,6 +959,7 @@ pub(crate) fn decode_assets<'a>(
         phys_defs,
         untyped_distance_properties,
         given_up,
+        losses,
         face_appearances,
         bulkstreams,
     })
@@ -963,6 +979,7 @@ pub(crate) fn bind_with_body_bindings(
         phys_defs,
         untyped_distance_properties,
         given_up,
+        mut losses,
         face_appearances,
         bulkstreams,
     } = assets;
@@ -1059,7 +1076,6 @@ pub(crate) fn bind_with_body_bindings(
     }
     let body_overrides =
         decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
-    let mut losses = Vec::new();
     if shared_presets != 0 {
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
             "{shared_presets} visual token(s) of material assignments name no decoded appearance, and several appearances that differ have the preset stored with them; the bodies state the name of the preset alone (DR-4246A)."

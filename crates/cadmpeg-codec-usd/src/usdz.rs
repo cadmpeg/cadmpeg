@@ -24,8 +24,9 @@ pub(crate) fn is_layer_name(name: &str) -> bool {
         .any(|extension| lower.ends_with(extension))
 }
 
-pub(crate) fn is_archive(prefix: &[u8]) -> bool {
-    prefix.starts_with(LOCAL_HEADER_MAGIC)
+/// Whether the bytes are a package and not a layer.
+pub(crate) fn is_archive(bytes: &[u8]) -> bool {
+    ArchiveSnapshot::is_archive(bytes, |bytes| crate::detect::header(bytes).is_some())
 }
 
 #[derive(Debug)]
@@ -61,7 +62,7 @@ pub(crate) fn open<'a>(
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<bool, CodecError> {
-    if !is_archive(prefix) && !ArchiveSnapshot::has_footer(prefix) {
+    if !is_archive(prefix) {
         return Ok(false);
     }
     match ArchiveSnapshot::new(ctx, View::over_retained(prefix)) {

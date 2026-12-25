@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compressed stream frame.
 
-use cadmpeg_container::compression::inflate_zlib_member;
+use cadmpeg_container::compression::inflate_zlib_exact;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
@@ -77,14 +77,7 @@ fn block<'a>(
             ))
         })?;
     let source = cursor.req_take_child(compressed.get())?;
-    let (inflated, consumed) =
-        inflate_zlib_member(ctx, source, ExpandSpec::Exact(u64::from(block_size)))?;
-    if consumed != source.window().len() {
-        return Err(CodecError::Malformed(
-            "frame zlib stream ends before its compressed length".into(),
-        ));
-    }
-    Ok(inflated)
+    inflate_zlib_exact(ctx, source, ExpandSpec::Exact(u64::from(block_size)))
 }
 
 #[cfg(test)]

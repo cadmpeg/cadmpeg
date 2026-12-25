@@ -343,6 +343,9 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) manifest_lineage_urn: Option<String>,
     /// Archive members by document identity, set on an F3Z member scan.
     lineage_members: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    /// The report of members that come from their local headers.
+    pub(crate) directory_recovery: Option<String>,
+    /// Optional archive entries the scan could not open.
     pub(crate) given_up: Vec<GivenUpPart>,
     /// The stream of the outer document that holds this archive, for a
     /// scanned F3Z member.
@@ -400,6 +403,7 @@ impl<'a> ContainerScan<'a> {
             manifest_reference_extension: self.manifest_reference_extension,
             manifest_lineage_urn: self.manifest_lineage_urn.clone(),
             lineage_members: self.lineage_members.clone(),
+            directory_recovery: self.directory_recovery.clone(),
             given_up: self.given_up.clone(),
             stream: self.stream.clone(),
             stored_ranges: self.stored_ranges.clone(),
@@ -1907,6 +1911,7 @@ fn scan_in_with_arena<'a, 'h: 'a>(
         u64_from_index(source_image.window().len()),
         |total, entry| total.checked_add(entry.uncompressed_size),
     );
+    let directory_recovery = archive.recovery_note();
     let archive = (matches!(kind, F3dContainerKind::MultiDocument { .. })
         || !deferred_breps.is_empty())
     .then_some(archive);
@@ -1921,6 +1926,7 @@ fn scan_in_with_arena<'a, 'h: 'a>(
         manifest_reference_extension,
         manifest_lineage_urn,
         lineage_members: None,
+        directory_recovery,
         given_up,
         stream: stream.cloned(),
         stored_ranges,

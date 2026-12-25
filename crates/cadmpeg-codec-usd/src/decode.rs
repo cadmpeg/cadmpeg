@@ -18,7 +18,7 @@ const ATTRIBUTE_METERS_PER_UNIT: &str = "meters_per_unit";
 const ATTRIBUTE_DEFAULT_PRIM: &str = "default_prim";
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
-    let mut source = crate::usdz::source::source(ctx, root)?;
+    let mut source = crate::usdz::source::source(ctx, root, None)?;
     let layer = crate::usdz::source::parse(ctx, &mut source)?;
     let metrics = crate::model::metrics(&layer);
     let mut attributes = BTreeMap::from([(

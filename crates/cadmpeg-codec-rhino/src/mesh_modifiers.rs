@@ -756,12 +756,12 @@ fn field_uuid(parent: roxmltree::Node<'_, '_>, name: &str) -> Option<Uuid> {
     if !(kind.eq_ignore_ascii_case("uuid") || kind.eq_ignore_ascii_case("string")) {
         return None;
     }
-    parse_uuid(node.text().unwrap_or_default().trim()).filter(|uuid| !uuid.is_nil())
+    Uuid::from_text(node.text().unwrap_or_default()).filter(|uuid| !uuid.is_nil())
 }
 
 fn field_uuid_untyped(parent: roxmltree::Node<'_, '_>, name: &str) -> Option<Uuid> {
     let node = direct_child(parent, name)?;
-    parse_uuid(node.text().unwrap_or_default().trim()).filter(|uuid| !uuid.is_nil())
+    Uuid::from_text(node.text().unwrap_or_default()).filter(|uuid| !uuid.is_nil())
 }
 
 fn field_bool_untyped(parent: roxmltree::Node<'_, '_>, name: &str, default: bool) -> bool {
@@ -823,20 +823,6 @@ fn field_cap_type(parent: roxmltree::Node<'_, '_>, name: &str) -> CapType {
         "dome" => CapType::Dome,
         _ => CapType::None,
     }
-}
-
-fn parse_uuid(value: &str) -> Option<Uuid> {
-    let value = value.trim_matches(|character| character == '{' || character == '}');
-    let mut bytes = [0_u8; 16];
-    let mut index = 0;
-    let mut digits = value.chars().filter(|character| *character != '-');
-    while index < bytes.len() {
-        let high = digits.next()?.to_digit(16)?;
-        let low = digits.next()?.to_digit(16)?;
-        bytes[index] = u8::try_from((high << 4) | low).ok()?;
-        index += 1;
-    }
-    digits.next().is_none().then(|| Uuid::from_canonical(bytes))
 }
 
 fn same_name(node: roxmltree::Node<'_, '_>, name: &str) -> bool {

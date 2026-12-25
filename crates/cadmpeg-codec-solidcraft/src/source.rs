@@ -13,9 +13,7 @@ use crate::document::{Document, Header};
 use crate::loss::SolidcraftLossCode;
 use crate::package::{Marker, MemberRole, Package, DOCUMENT_MEMBER};
 
-/// ZIP local file header signature: the first bytes of every container.
-const CONTAINER_MAGIC: &[u8; 4] = b"PK\x03\x04";
-
+/// The verdict on one blob member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlobCheck {
     /// The expanded bytes hash to the digest in the name.
@@ -42,7 +40,7 @@ pub(crate) struct Source<'a> {
 
 impl<'a> Source<'a> {
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
-        if root.window().starts_with(CONTAINER_MAGIC) {
+        if crate::detect::is_container(root.window()) {
             let package = Package::open(ctx, root)?;
             let (document, document_error) =
                 if *package.marker() != Marker::Drawing && package.contains(DOCUMENT_MEMBER) {

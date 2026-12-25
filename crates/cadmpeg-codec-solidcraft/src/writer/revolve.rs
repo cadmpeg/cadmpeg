@@ -7,7 +7,7 @@ use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{InputReference, PostStep};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch, SketchPlane};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{BodyForm, LoopNesting, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
@@ -188,14 +188,12 @@ pub(super) fn record(
                     EntityDefinition::Free(curve) => Some(curve),
                     EntityDefinition::Defined { solved, .. } => solved.as_ref(),
                 };
-                let Some(PlanarCurve::Line { start, end }) = geometry else {
+                let Some([a, b]) = geometry.and_then(super::sketch::line_points) else {
                     return Err(refuse("axis curve is not a line"));
                 };
                 let f = frame(axis_sketch)?;
-                let a = start.get();
-                let b = end.get();
-                let origin = world_point(f, [a.u, a.v]);
-                let dir = world_point(f, [b.u, b.v])
+                let origin = world_point(f, a);
+                let dir = world_point(f, b)
                     .vector_from(origin)
                     .unit()
                     .ok_or_else(|| refuse("axis line is degenerate"))?;

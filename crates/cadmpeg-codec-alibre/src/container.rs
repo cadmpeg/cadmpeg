@@ -4,6 +4,7 @@
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
@@ -71,10 +72,7 @@ pub(crate) fn document_kind(has: impl Fn(&str) -> bool) -> Option<DocumentKind> 
     }
 }
 
-pub(crate) fn has_alibre_evidence(has: impl Fn(&str) -> bool) -> bool {
-    document_kind(has).is_some()
-}
-
+/// One parsed Alibre compound container.
 pub(crate) struct AlibreContainer<'a> {
     snapshot: CompoundSnapshot<'a>,
     kind: DocumentKind,
@@ -83,13 +81,7 @@ pub(crate) struct AlibreContainer<'a> {
 impl<'a> AlibreContainer<'a> {
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
         let snapshot = CompoundSnapshot::new(ctx, root)?;
-        let has = |path: &str| {
-            snapshot
-                .entries()
-                .iter()
-                .any(|entry| entry.path().eq_ignore_ascii_case(path))
-        };
-        let Some(kind) = document_kind(has) else {
+        let Some(kind) = document_kind(|path| snapshot.entry(path).is_some()) else {
             return Err(CodecError::WrongFormat(
                 "not an Alibre document: the compound file lacks the SAB_DATA and STEP_DATA streams of a part and the CONSTITUENTS and STEP_DATA streams of an assembly"
                     .into(),
@@ -239,18 +231,8 @@ fn insert_attribute(entry: &mut ContainerEntry, key: &str, value: impl std::fmt:
 /// The GUID after the first bar of the text of a `VERSION` stream.
 fn version_document_guid(bytes: &[u8]) -> Option<String> {
     let bar = bytes.iter().position(|byte| *byte == b'|')?;
-    let candidate = bytes.get(bar + 1..bar + 1 + 36)?;
-    let shaped = candidate.iter().enumerate().all(|(at, byte)| match at {
-        8 | 13 | 18 | 23 => *byte == b'-',
-        _ => byte.is_ascii_hexdigit(),
-    });
-    shaped.then(|| {
-        candidate
-            .to_ascii_uppercase()
-            .iter()
-            .map(|b| char::from(*b))
-            .collect()
-    })
+    let candidate = std::str::from_utf8(bytes.get(bar + 1..bar + 1 + 36)?).ok()?;
+    is_guid_hyphenated(candidate).then(|| candidate.to_ascii_uppercase())
 }
 
 fn classify(entry: &CompoundEntry) -> ContainerRole {
@@ -278,7 +260,7 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_alibre_evidence, is_empty_form, version_document_guid};
+    use super::{document_kind, is_empty_form, version_document_guid};
 
     #[test]
     fn the_document_guid_follows_the_first_bar_of_the_version_text() {
@@ -314,21 +296,13 @@ mod tests {
 
     #[test]
     fn a_part_has_both_body_streams() {
-        assert!(has_alibre_evidence(paths(&[
-            "PROP_DATA",
-            "SAB_DATA",
-            "STEP_DATA"
-        ])));
-        assert!(has_alibre_evidence(paths(&["sab_data", "step_data"])));
+        assert!(document_kind(paths(&["PROP_DATA", "SAB_DATA", "STEP_DATA"])).is_some());
+        assert!(document_kind(paths(&["sab_data", "step_data"])).is_some());
     }
 
     #[test]
     fn an_assembly_has_the_component_stream_and_no_body_stream() {
-        assert!(has_alibre_evidence(paths(&[
-            "CONSTITUENTS",
-            "PROP_DATA",
-            "STEP_DATA"
-        ])));
+        assert!(document_kind(paths(&["CONSTITUENTS", "PROP_DATA", "STEP_DATA"])).is_some());
         assert_eq!(
             super::document_kind(paths(&["constituents", "step_data"])),
             Some(super::DocumentKind::Assembly)
@@ -341,12 +315,9 @@ mod tests {
 
     #[test]
     fn other_compound_files_are_not_claimed() {
-        assert!(!has_alibre_evidence(paths(&["CONSTITUENTS", "PROP_DATA"])));
-        assert!(!has_alibre_evidence(paths(&["STEP_DATA", "PROP_DATA"])));
-        assert!(!has_alibre_evidence(paths(&[
-            "RSeStorage",
-            "RSeStorage/RSeSegInfo"
-        ])));
-        assert!(!has_alibre_evidence(paths(&["SAB_DATA"])));
+        assert!(document_kind(paths(&["CONSTITUENTS", "PROP_DATA"])).is_none());
+        assert!(document_kind(paths(&["STEP_DATA", "PROP_DATA"])).is_none());
+        assert!(document_kind(paths(&["RSeStorage", "RSeStorage/RSeSegInfo"])).is_none());
+        assert!(document_kind(paths(&["SAB_DATA"])).is_none());
     }
 }

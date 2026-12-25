@@ -1538,7 +1538,8 @@ pub(crate) enum F3dLossCode {
     FeatureShellGroupRolesAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
     FeatureTrimMemberTypeAssumed,
-    /// The groups of a `BoundaryFill` scope that no read operand list names project as its tools.
+    /// The groups of a `BoundaryFill` scope that no read operand list names project as its tools,
+    /// or the two lists of the removal form name records that the fill does not state.
     FeatureBoundaryFillToolsAssumed,
     /// An Extrude bounded-face operand drops fallback faces that one recipe operand contradicts.
     FeatureFaceOperandFallbackContradicted,
@@ -1848,6 +1849,9 @@ pub(crate) enum F3dLossCode {
     /// A listed asset base resolves to its plain and its `[Active]` archive
     /// folder; the folder that holds `Manifest.dat` is the asset folder.
     ManifestAssetFolderInferred,
+    /// The ZIP central directory did not read, and the members come from
+    /// their local headers.
+    ContainerDirectoryRecovered,
     /// A Design `BulkStream` stores a record run after its last indexed
     /// record; the run is not decoded and its bytes are retained natively.
     UnindexedRecordsRetained,
@@ -3030,6 +3034,7 @@ impl F3dLossCode {
             Self::KernelHeaderMetadataUnresolved => "brep.header-metadata-unresolved",
             Self::ManifestMetadataUnresolved => "source.manifest-metadata-unresolved",
             Self::ManifestAssetFolderInferred => "source.manifest-asset-folder-inferred",
+            Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::UnindexedRecordsRetained => "source.unindexed-records-retained",
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
@@ -3858,6 +3863,7 @@ impl F3dLossCode {
             | Self::KernelHeaderMetadataUnresolved
             | Self::ManifestMetadataUnresolved
             | Self::ManifestAssetFolderInferred
+            | Self::ContainerDirectoryRecovered
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
             | Self::BodyDisplayNameAssumed
@@ -4722,6 +4728,7 @@ impl F3dLossCode {
             Self::KernelHeaderMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestAssetFolderInferred => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::UnindexedRecordsRetained => LossTaxonomy::RecordNotTyped,
         }
     }
@@ -4730,7 +4737,9 @@ impl F3dLossCode {
     /// from input that breaks the format, with the output kept, pins Warning.
     const fn strict_floor(self) -> Option<Severity> {
         match self {
-            Self::SketchOwnerConflict | Self::DesignIntentUnreadable => Some(Severity::Warning),
+            Self::SketchOwnerConflict
+            | Self::DesignIntentUnreadable
+            | Self::ContainerDirectoryRecovered => Some(Severity::Warning),
             _ => None,
         }
     }
@@ -4757,9 +4766,14 @@ mod tests {
     use super::F3dLossCode;
     use std::collections::BTreeSet;
 
-    const FLOOR_CODES: [F3dLossCode; 2] = [
+    /// The codes that record recovery from input that breaks the format,
+    /// with the output kept: sketch geometry whose stored owner joins
+    /// disagree, Design records that break the Design grammar, and a ZIP
+    /// whose central directory does not read.
+    const FLOOR_CODES: [F3dLossCode; 3] = [
         F3dLossCode::SketchOwnerConflict,
         F3dLossCode::DesignIntentUnreadable,
+        F3dLossCode::ContainerDirectoryRecovered,
     ];
 
     #[test]
@@ -5613,6 +5627,7 @@ mod tests {
                 "brep.header-metadata-unresolved",
                 "source.manifest-metadata-unresolved",
                 "source.manifest-asset-folder-inferred",
+                "container.directory-recovered",
                 "source.unindexed-records-retained",
                 "design.intent-undecoded",
                 "design.intent-unreadable",

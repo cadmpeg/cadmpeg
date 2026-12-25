@@ -102,6 +102,22 @@ fn listed_tools(operands: &DesignBoundaryFillOperands, source: &mut Source<'_>) 
         );
         records.extend(unlisted);
     }
+    let named = operands
+        .removal
+        .iter()
+        .flat_map(|removal| removal.references.iter().flatten().flatten())
+        .filter(|record| !operands.cells.contains(&Some(**record)))
+        .map(|record| record.get())
+        .filter(|record| !records.contains(record))
+        .collect::<Vec<_>>();
+    if !named.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureBoundaryFillToolsAssumed,
+            format_args!(
+                "the two lists before the body-group list of the scope name the records {named:?}; they are assumed to be no tools, and the fill does not state them (DR-597)"
+            ),
+        );
+    }
     source.listed(records, "the tools")
 }
 

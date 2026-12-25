@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{guid_bytes, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{PresetId, ToolId};
 use cadmpeg_ir::design::units::{AngularSpeed, Feed, Quantity};
@@ -214,8 +214,8 @@ pub(super) fn read_bit<'a>(
     let mut library = None;
     for name in ["ToolBitID", "File"] {
         if let Some(text) = fields.text(name) {
-            library = uuid(text)
-                .map(LibraryRef::Guid)
+            library = guid_bytes(text)
+                .map(|bytes| LibraryRef::Guid(Uuid(bytes)))
                 .or_else(|| NonBlankString::new(text).map(LibraryRef::Uri));
             fields.take(name);
             break;
@@ -248,23 +248,6 @@ pub(super) fn read_bit<'a>(
         native_ref: native_record_id(bit.id().clone()),
     });
     Ok(())
-}
-
-fn uuid(text: &str) -> Option<Uuid> {
-    let groups = text.split('-').map(str::len).collect::<Vec<_>>();
-    if groups != [8, 4, 4, 4, 12] {
-        return None;
-    }
-    let digits = text
-        .chars()
-        .filter(|digit| *digit != '-')
-        .map(|digit| u8::try_from(digit.to_digit(16)?).ok())
-        .collect::<Option<Vec<_>>>()?;
-    let mut bytes = [0; 16];
-    for (byte, pair) in bytes.iter_mut().zip(digits.chunks_exact(2)) {
-        *byte = pair[0] << 4 | pair[1];
-    }
-    Some(Uuid(bytes))
 }
 
 pub(super) fn positive(millimetres: f64) -> Option<Length> {

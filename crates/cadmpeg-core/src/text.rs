@@ -35,6 +35,20 @@ pub fn is_guid_hyphenated(value: &str) -> bool {
         })
 }
 
+/// The 16 bytes that `text` writes in the 8-4-4-4-12 GUID form with digits of
+/// either case, in the order of the text. [`guid_text`] writes them.
+pub fn guid_bytes(text: &str) -> Option<[u8; 16]> {
+    if !is_guid_hyphenated(text) {
+        return None;
+    }
+    let mut digits = text.bytes().filter_map(hex_value);
+    let mut bytes = [0; 16];
+    for byte in &mut bytes {
+        *byte = (digits.next()? << 4) | digits.next()?;
+    }
+    Some(bytes)
+}
+
 /// Whether `text` is one or more ASCII decimal digits and nothing else.
 pub fn is_decimal_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
@@ -121,13 +135,21 @@ pub fn guid_text(bytes: [u8; 16]) -> String {
     text
 }
 
-/// The text form of [`guid_text`] for a GUID that a file stores as Windows
-/// keeps it, with its first three fields little-endian.
-pub fn stored_guid_text(mut bytes: [u8; 16]) -> String {
+/// `bytes` with each of the first three fields of a GUID reversed: from the
+/// order of the text to the order in which Windows stores a GUID, with these
+/// fields little-endian, or back.
+#[must_use]
+pub fn swap_guid_fields(mut bytes: [u8; 16]) -> [u8; 16] {
     bytes[..4].reverse();
     bytes[4..6].reverse();
     bytes[6..8].reverse();
-    guid_text(bytes)
+    bytes
+}
+
+/// The text form of [`guid_text`] for a GUID that a file stores as Windows
+/// keeps it, with its first three fields little-endian.
+pub fn stored_guid_text(bytes: [u8; 16]) -> String {
+    guid_text(swap_guid_fields(bytes))
 }
 
 /// The value of one hexadecimal digit of either case.
@@ -675,7 +697,7 @@ fn ends_halfway(lowest_bit: i32, text: &str) -> bool {
 mod tests {
 
     use super::{
-        attribute_text_checked, guid_text, is_guid_hyphenated, named_entries,
+        attribute_text_checked, guid_bytes, guid_text, is_guid_hyphenated, named_entries,
         named_entries_reporting, number_length, percent_decoded, stored_guid_text, NamedEntryError,
         NonBlankString, NonWhitespaceChar,
     };
@@ -718,6 +740,23 @@ mod tests {
         );
         assert_eq!(guid_text(STORED), "e0859ff2-f94f-6810-ab91-08002b27b3d9");
         assert!(is_guid_hyphenated(&guid_text([0; 16])));
+    }
+
+    #[test]
+    fn a_guid_reads_from_its_hyphenated_text_only() {
+        let bytes = std::array::from_fn(|index| 0xa0 + u8::try_from(index).unwrap());
+        let text = guid_text(bytes);
+        assert_eq!(guid_bytes(&text), Some(bytes));
+        assert_eq!(guid_bytes(&text.to_uppercase()), Some(bytes));
+        for other in [
+            text.replace('-', ""),
+            format!("{{{text}}}"),
+            format!("{text}0"),
+            text.replacen("a0a1", "+0a1", 1),
+            text.replacen("a0a1a2a3-a4a5", "a0a1a2a-3a4a5", 1),
+        ] {
+            assert_eq!(guid_bytes(&other), None, "{other}");
+        }
     }
 
     #[test]

@@ -142,6 +142,11 @@ pub(crate) fn header_losses(
     scan: &ContainerScan<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    losses.extend(
+        scan.directory_recovery
+            .as_deref()
+            .map(|note| crate::loss::F3dLossCode::ContainerDirectoryRecovered.note(note)),
+    );
     losses.extend(scan.given_up.iter().map(GivenUpPart::loss));
     for (name, run, stored) in &scan.unindexed_record_runs {
         let retained = stored.checked_sub(run.start).ok_or_else(|| {

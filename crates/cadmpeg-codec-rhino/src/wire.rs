@@ -4,6 +4,7 @@
 use std::fmt;
 use std::hash::Hash;
 
+use cadmpeg_core::text::{hex_value, swap_guid_fields};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
@@ -23,31 +24,31 @@ impl Uuid {
         Self { bytes }
     }
 
+    /// The UUID that `text` writes. Braces, hyphens, and space around the text
+    /// have no meaning and can be absent, as `openNURBS` reads them.
+    pub(crate) fn from_text(text: &str) -> Option<Self> {
+        let mut digits = text
+            .trim()
+            .trim_matches(['{', '}'])
+            .bytes()
+            .filter(|byte| *byte != b'-')
+            .map(hex_value);
+        let mut bytes = [0; uuid_wire::LEN];
+        for byte in &mut bytes {
+            *byte = (digits.next()?? << 4) | digits.next()??;
+        }
+        digits.next().is_none().then_some(Self { bytes })
+    }
+
     /// Parses the mixed-endian UUID wire representation.
     pub(crate) fn from_wire(bytes: [u8; uuid_wire::LEN]) -> Self {
-        let mut canonical = [0; uuid_wire::LEN];
-        for index in 0..4 {
-            canonical[index] = bytes[3 - index];
+        Self {
+            bytes: swap_guid_fields(bytes),
         }
-        for index in 0..2 {
-            canonical[uuid_wire::DATA2 + index] = bytes[5 - index];
-            canonical[uuid_wire::DATA3 + index] = bytes[7 - index];
-        }
-        canonical[uuid_wire::DATA4..].copy_from_slice(&bytes[uuid_wire::DATA4..]);
-        Self { bytes: canonical }
     }
 
     pub(crate) fn to_wire(self) -> [u8; uuid_wire::LEN] {
-        let mut wire = [0; uuid_wire::LEN];
-        for index in 0..4 {
-            wire[3 - index] = self.bytes[index];
-        }
-        for index in 0..2 {
-            wire[5 - index] = self.bytes[uuid_wire::DATA2 + index];
-            wire[7 - index] = self.bytes[uuid_wire::DATA3 + index];
-        }
-        wire[uuid_wire::DATA4..].copy_from_slice(&self.bytes[uuid_wire::DATA4..]);
-        wire
+        swap_guid_fields(self.bytes)
     }
 
     pub(crate) const fn nil() -> Self {

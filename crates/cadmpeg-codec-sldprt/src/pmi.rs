@@ -982,18 +982,9 @@ fn candidate_maps(payload: &[u8]) -> impl Iterator<Item = (&str, usize)> {
 fn guid_before(payload: &[u8], offset: usize) -> Option<&str> {
     let start = offset.checked_sub(36)?;
     let bytes = payload.get(start..offset)?;
-    if bytes.get(8) != Some(&b'-')
-        || bytes.get(13) != Some(&b'-')
-        || bytes.get(18) != Some(&b'-')
-        || bytes.get(23) != Some(&b'-')
-        || !bytes
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| matches!(index, 8 | 13 | 18 | 23) || byte.is_ascii_hexdigit())
-    {
-        return None;
-    }
-    std::str::from_utf8(bytes).ok()
+    std::str::from_utf8(bytes)
+        .ok()
+        .filter(|text| cadmpeg_core::text::is_guid_hyphenated(text))
 }
 
 fn parse_value<'a>(

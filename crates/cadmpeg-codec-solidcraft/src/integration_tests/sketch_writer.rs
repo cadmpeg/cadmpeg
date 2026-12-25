@@ -14,7 +14,8 @@ fn generated_bytes(ir: &CadIr) -> Vec<u8> {
     bytes
 }
 
-fn generate(ir: &CadIr) -> serde_json::Value {
+/// The `solidcraft:json-v87` document that the encoder writes for `ir`.
+pub(super) fn generate(ir: &CadIr) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&generated_bytes(ir)).unwrap()
 }
 

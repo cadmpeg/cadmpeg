@@ -23,7 +23,7 @@ pub(crate) fn inspect<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<ContainerSummary, CodecError> {
-    let mut source = crate::usdz::source::source(ctx, root)?;
+    let mut source = crate::usdz::source::source(ctx, root, None)?;
     let layer = crate::usdz::source::parse(ctx, &mut source)?;
     let bytes = source.layer.window();
     let mut attributes = BTreeMap::new();

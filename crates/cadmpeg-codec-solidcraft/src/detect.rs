@@ -18,6 +18,15 @@ use crate::package::{is_design_member, DOCUMENT_MEMBER, MARKER_MEMBER};
 
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
+/// Whether `bytes` are a ZIP container and not a JSON document.
+pub(crate) fn is_container(bytes: &[u8]) -> bool {
+    ArchiveSnapshot::is_archive(bytes, |bytes| {
+        let text = bytes.strip_prefix(BOM).unwrap_or(bytes);
+        text.trim_ascii_start().starts_with(b"{")
+    })
+}
+
+/// How strongly a byte prefix names a `SolidCraft` design.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     Ok(
         match PackageEvidence::read(ctx, prefix, is_design_member, |_| false)? {

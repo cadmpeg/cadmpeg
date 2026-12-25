@@ -133,12 +133,9 @@ impl<'a> Package<'a> {
     }
 
     pub(crate) fn recovery_loss(&self) -> Option<LossNote> {
-        self.archive.recovery_reason().map(|reason| {
-            PvzLossCode::ContainerDirectoryRecovered.note(format!(
-                "the ZIP central directory is unreadable ({reason}); members were recovered \
-                 from their local headers"
-            ))
-        })
+        self.archive
+            .recovery_note()
+            .map(|note| PvzLossCode::ContainerDirectoryRecovered.note(note))
     }
 }
 

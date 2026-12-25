@@ -44,7 +44,7 @@ impl PackageEvidence {
         is_member: impl Fn(&str) -> bool,
         is_signed: impl Fn(&[u8]) -> bool,
     ) -> Result<Self, CodecError> {
-        if !prefix.starts_with(&LocalHeader::SIGNATURE) {
+        if !ArchiveSnapshot::starts_with_member(prefix) {
             return Ok(if ArchiveSnapshot::footer_lists(ctx, prefix, is_member)? {
                 Self::Listed
             } else {

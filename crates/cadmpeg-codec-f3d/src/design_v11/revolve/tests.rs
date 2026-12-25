@@ -375,3 +375,5 @@ fn the_direction_of_the_axis_is_derived_where_the_side_gives_it() {
     full["angle"] = PositiveAngle::FULL_TURN.get().into();
     assert!(stated(&full).marks.is_empty());
 }
+
+mod operand_places;

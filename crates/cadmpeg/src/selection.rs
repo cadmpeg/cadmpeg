@@ -134,28 +134,23 @@ fn miss(selector: &Selector<'_>, request: &str, candidates: &[Candidate]) -> Str
     if candidates.is_empty() {
         return format!("no {kind} matches \"{request}\" ({flag}); the document has no {kind}");
     }
-    let lower = request.to_lowercase();
-    let close: Vec<&Candidate> = candidates
-        .iter()
-        .filter(|candidate| {
-            !lower.is_empty()
-                && (candidate.id.to_lowercase().contains(&lower)
-                    || candidate
-                        .label
-                        .iter()
-                        .chain(&candidate.aliases)
-                        .any(|name| name.to_lowercase().contains(&lower)))
-        })
-        .collect();
-    let (heading, shown) = if close.is_empty() {
-        ("candidates", candidates.iter().collect::<Vec<_>>())
-    } else {
-        ("close candidates", close)
-    };
+    let is_near = near(request);
+    let shown = suggestions(
+        candidates.iter(),
+        |candidate| {
+            is_near(&candidate.id)
+                || candidate
+                    .label
+                    .iter()
+                    .chain(&candidate.aliases)
+                    .any(|name| is_near(name))
+        },
+        Candidate::text,
+        ["close candidates", "candidates"],
+    );
     let mut message = format!(
-        "no {kind} matches \"{request}\" ({flag}); {heading}: {}; pass an exact id, a name, or a \
-         unique id suffix",
-        listed(&shown)
+        "no {kind} matches \"{request}\" ({flag}); {shown}; pass an exact id, a name, or a \
+         unique id suffix"
     );
     if let Some(listing) = listing {
         message = format!("{message}; `{listing}` lists all {}", candidates.len());
@@ -174,25 +169,48 @@ fn ambiguity(
         .iter()
         .filter_map(|index| candidates.get(*index))
         .collect();
+    let shown = listed(&shown, |candidate| candidate.text());
     format!(
         "ambiguous {} \"{request}\" ({}): it matches {} by {step}: {}; pass the full id",
         selector.kind,
         selector.flag,
         hits.len(),
-        listed(&shown)
+        shown
     )
 }
 
-fn listed(candidates: &[&Candidate]) -> String {
-    let mut text: Vec<String> = candidates
-        .iter()
-        .take(SHOWN)
-        .map(|candidate| candidate.text())
-        .collect();
-    if candidates.len() > SHOWN {
-        text.push(format!("and {} more", candidates.len() - SHOWN));
+/// The first [`SHOWN`] of `items` as `text` writes them, and the count of the
+/// rest.
+pub(crate) fn listed<T>(items: &[T], text: impl Fn(&T) -> String) -> String {
+    let mut shown: Vec<String> = items.iter().take(SHOWN).map(text).collect();
+    if items.len() > SHOWN {
+        shown.push(format!("and {} more", items.len() - SHOWN));
     }
-    text.join(", ")
+    shown.join(", ")
+}
+
+/// The test that a name contains `request` in any case. An empty request is in
+/// no name.
+pub(crate) fn near(request: &str) -> impl Fn(&str) -> bool {
+    let lower = request.to_lowercase();
+    move |name| !lower.is_empty() && name.to_lowercase().contains(&lower)
+}
+
+/// The items to suggest for a name that selects none: those that `is_near`
+/// accepts, under the first label, or all items under the second.
+pub(crate) fn suggestions<T: Copy>(
+    items: impl Iterator<Item = T> + Clone,
+    is_near: impl Fn(T) -> bool,
+    text: impl Fn(T) -> String,
+    [close, any]: [&str; 2],
+) -> String {
+    let near: Vec<T> = items.clone().filter(|item| is_near(*item)).collect();
+    let (label, shown) = if near.is_empty() {
+        (any, items.collect())
+    } else {
+        (close, near)
+    };
+    format!("{label}: {}", listed(&shown, |item| text(*item)))
 }
 
 pub(crate) enum ResolveError {
@@ -228,38 +246,31 @@ pub(crate) fn miss_id_message(
     entry_count: u64,
     all_ids: &[String],
 ) -> String {
-    let lower = request.to_lowercase();
-    let mut label = "close ids";
-    let mut names: Vec<&str> = all_ids
-        .iter()
-        .filter(|id| id.to_lowercase().contains(&lower))
-        .take(SHOWN)
-        .map(String::as_str)
-        .collect();
-    if names.is_empty() {
-        label = "ids include";
-        names = all_ids.iter().take(SHOWN).map(String::as_str).collect();
-    }
-    if names.is_empty() {
+    if all_ids.is_empty() {
         format!(
             "no record in {arena} ({entry_count} entries) has string id {request:?}; \
              none of the entries carry a JSON-string `id` field"
         )
     } else {
+        let is_near = near(request);
+        let shown = suggestions(
+            all_ids.iter(),
+            |id| is_near(id),
+            String::clone,
+            ["close ids", "ids include"],
+        );
         format!(
-            "no record in {arena} ({entry_count} entries) has id {request:?}; {label}: {}; \
-             pass a longer suffix or the full id",
-            names.join(", ")
+            "no record in {arena} ({entry_count} entries) has id {request:?}; {shown}; \
+             pass a longer suffix or the full id"
         )
     }
 }
 
 pub(crate) fn ambiguous_message(request: &str, arena: &str, matches: &[String]) -> String {
-    let shown: Vec<&str> = matches.iter().take(SHOWN).map(String::as_str).collect();
     format!(
         "ambiguous id suffix {request:?} in {arena}; matches: {}; pass a longer \
          suffix or the full id",
-        shown.join(", ")
+        listed(matches, String::clone)
     )
 }
 

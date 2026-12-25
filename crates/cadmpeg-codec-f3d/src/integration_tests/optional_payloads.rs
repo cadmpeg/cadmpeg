@@ -238,6 +238,20 @@ fn alias_entry(bytes: &mut Vec<u8>, name: &str, alias: &str) {
     bytes.splice(eocd..eocd, record);
 }
 
+#[test]
+fn members_recovered_from_local_headers_are_charged() {
+    let name = "FusionAssetName[Active]/Previews/thumbnail.png";
+    let bytes = f3d_with_configuration(&synthetic_geometry_smbh(), name, b"preview");
+    let cut = cadmpeg_test_support::zip_fixture::local_members(&bytes).to_vec();
+    let recovered = super::decode(cut);
+    assert_same_model_and_design(recovered.ir(), super::decode(bytes).ir());
+    assert!(recovered
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code == crate::loss::F3dLossCode::ContainerDirectoryRecovered.kind() }));
+}
+
 /// §3.3: a part is given up once. Two directory entries that name one stored
 /// span that does not open make one stub and one `record.unreadable`.
 #[test]

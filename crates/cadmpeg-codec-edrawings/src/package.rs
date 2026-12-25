@@ -224,12 +224,9 @@ impl<'a> Package<'a> {
 
     pub(crate) fn recovery_loss(&self) -> Option<LossNote> {
         match self {
-            Self::Zip { archive, .. } => archive.recovery_reason().map(|reason| {
-                EdrawingsLossCode::ContainerDirectoryRecovered.note(format!(
-                    "the ZIP central directory is unreadable ({reason}); members were recovered \
-                     from their local headers"
-                ))
-            }),
+            Self::Zip { archive, .. } => archive
+                .recovery_note()
+                .map(|note| EdrawingsLossCode::ContainerDirectoryRecovered.note(note)),
             Self::RawModel { .. } => None,
         }
     }

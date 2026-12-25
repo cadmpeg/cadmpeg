@@ -3623,6 +3623,8 @@ rule, and the decoder reads past it:
 - `fcstd/metadata.persistence-side-entry-unresolved`: a property names an optional side entry that
   the archive directory does not list. A side entry that the decoder gives up records no such loss;
   its give-up states the loss.
+- `fcstd/container.directory-recovered`: the ZIP central directory does not read. The decoder reads
+  the members from their local headers.
 - `fcstd/element-map.string-reference-dangling`: a shape's `HasherIndex` names no document string
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 
@@ -3660,7 +3662,9 @@ container member, or a member, owner, sketch or parameter that a record names an
 does not hold. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
-`fcstd/writer.plane-assumed`. Omitted metadata fields in the represented design arenas
+`fcstd/writer.plane-assumed`. An infinite sketch line becomes a construction line segment
+of 100 mm about its stated point, and `fcstd/writer.line-length-assumed` names it.
+Omitted metadata fields in the represented design arenas
 (`scopes`, `containers`, `spreadsheets`, `parameters`, `features`, `sketches`,
 `sketch_entities`, and `sketch_constraints`) are reported with
 `fcstd/writer.record-omitted`; unrepresented arenas are reported through the export

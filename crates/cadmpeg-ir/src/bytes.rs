@@ -22,11 +22,9 @@ impl fmt::Display for Base64Text<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         const INPUT_CHUNK: usize = 768;
         const OUTPUT_CHUNK: usize = 1024;
-        if self.0.len() >= 1 << 20
-            && cadmpeg_core::parallelism() > 1
-            && !cfg!(target_arch = "wasm32")
-        {
-            return encode_parallel(self.0, cadmpeg_core::parallelism(), formatter);
+        let workers = cadmpeg_core::parallelism();
+        if encodes_in_parallel(self.0, workers) {
+            return encode_parallel(self.0, workers, 1 << 20, |text| formatter.write_str(text));
         }
         let mut output = [0u8; OUTPUT_CHUNK];
         for chunk in self.0.chunks(INPUT_CHUNK) {
@@ -40,20 +38,32 @@ impl fmt::Display for Base64Text<'_> {
     }
 }
 
-fn encode_parallel(bytes: &[u8], workers: usize, out: &mut dyn fmt::Write) -> fmt::Result {
-    let size = 3 * bytes.len().div_ceil(12).min(1 << 20);
+fn encodes_in_parallel(bytes: &[u8], workers: usize) -> bool {
+    bytes.len() >= 1 << 20 && workers > 1 && !cfg!(target_arch = "wasm32")
+}
+
+/// Encodes chunks of at most `triples` input triples on `workers` threads and
+/// gives their text to `write` in order, until it fails.
+fn encode_parallel<E>(
+    bytes: &[u8],
+    workers: usize,
+    triples: usize,
+    mut write: impl FnMut(&str) -> Result<(), E>,
+) -> Result<(), E> {
+    // Only the last chunk may need padding.
+    let size = 3 * bytes.len().div_ceil(12).min(triples);
     let mut written = Ok(());
     cadmpeg_core::parallelism::stream(
         bytes.len().div_ceil(size),
         workers,
         cadmpeg_core::parallelism::Window {
             items: 7,
-            weight: 32 << 20,
+            weight: 8 * 4 * triples,
         },
         |at| STANDARD.encode(&bytes[at * size..bytes.len().min((at + 1) * size)]),
         String::len,
         |_, text| {
-            written = out.write_str(&text);
+            written = write(&text);
             written.is_ok()
         },
     );
@@ -66,28 +76,10 @@ pub(crate) fn write_base64_streaming(
     workers: usize,
 ) -> std::io::Result<()> {
     const STREAM_INPUT_CHUNK: usize = 3 * (512 << 10);
-    if bytes.len() >= 1 << 20 && workers > 1 && !cfg!(target_arch = "wasm32") {
-        let size = 3 * bytes.len().div_ceil(12).min(512 << 10);
-        let mut outcome: std::io::Result<()> = Ok(());
-        cadmpeg_core::parallelism::stream(
-            bytes.len().div_ceil(size),
-            workers,
-            cadmpeg_core::parallelism::Window {
-                items: 7,
-                weight: 16 << 20,
-            },
-            |at| STANDARD.encode(&bytes[at * size..bytes.len().min((at + 1) * size)]),
-            String::len,
-            |_, text| {
-                if let Err(err) = writer.write_all(text.as_bytes()) {
-                    outcome = Err(err);
-                    false
-                } else {
-                    true
-                }
-            },
-        );
-        return outcome;
+    if encodes_in_parallel(bytes, workers) {
+        return encode_parallel(bytes, workers, 512 << 10, |text| {
+            writer.write_all(text.as_bytes())
+        });
     }
     let mut output = String::with_capacity(2 << 20);
     for chunk in bytes.chunks(STREAM_INPUT_CHUNK) {

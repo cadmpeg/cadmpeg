@@ -36,8 +36,7 @@ use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{
-    ExternalDocument, NestedOverride, Occurrence, Placements, ProductDefinition,
-    ProductDefinitionKind, Storage,
+    ExternalDocument, NestedOverride, Occurrence, Placements, ProductDefinition, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -340,7 +339,7 @@ impl super::Walk<'_, '_> {
             }
             self.ir.model.product_definitions.push(ProductDefinition {
                 id,
-                kind: Some(ProductDefinitionKind::Part),
+                kind: None,
                 source_name: label.map(str::to_owned),
                 label: label.map(str::to_owned),
                 description: None,

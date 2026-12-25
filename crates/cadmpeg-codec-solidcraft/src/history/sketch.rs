@@ -215,6 +215,14 @@ fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
+/// Whether a curve record is a line without ends.
+pub(super) fn infinite_line(curve: &Value) -> bool {
+    curve.get("type").and_then(Value::as_str) == Some("line")
+        && curve.get("infinite").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether a spline record is a fit spline of the natural interpolant: it has
+/// no tangent handles and is not periodic.
 fn fit_spline(curve: &Value) -> bool {
     curve.get("control").and_then(Value::as_bool) != Some(true)
         && curve.get("periodic").and_then(Value::as_bool) != Some(true)
@@ -251,6 +259,14 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         Some(points.get(index)?.as_ref()?.pos)
     };
     Some(match curve.get("type")?.as_str()? {
+        "line" if infinite_line(curve) => {
+            let (a, b) = (at("a")?, at("b")?);
+            let length = distance(a, b);
+            PlanarCurve::InfiniteLine {
+                through: make::point2(a)?,
+                direction: UnitVector2::new([(b[0] - a[0]) / length, (b[1] - a[1]) / length])?,
+            }
+        }
         "line" => PlanarCurve::Line {
             start: make::point2(at("a")?)?,
             end: make::point2(at("b")?)?,

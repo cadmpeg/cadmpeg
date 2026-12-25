@@ -1897,6 +1897,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     let group_places = crate::design::decode::operands::limit_places::read(
         scan,
+        &design.design_parameter_scopes,
         &design.design_construction_operand_groups,
     )?;
     let withdrawn = crate::history::extrude_target::other_component::withdraw(

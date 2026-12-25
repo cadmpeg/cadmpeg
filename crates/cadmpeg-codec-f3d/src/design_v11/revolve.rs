@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::{Angle, NonZeroAngle};
 use cadmpeg_ir::Exactness;
 
 use super::body::{output, Source};
-use super::extrude::{body_form, plane, profile, targets};
+use super::extrude::{body_form, plane, profile, profile_place, targets};
 use super::read::Read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
@@ -30,7 +30,7 @@ pub(super) fn revolve(
     stored: &DesignRevolveConstruction,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    let profile = profile(source);
+    let mut profile = profile(source);
     let axis = source.group(DesignOperandRole::ROLE_0X21);
     let mut line = ConstructionInput::coincident(source.members(axis, "the axis selection"));
     let selected = source.scope.swept_selection.as_ref();
@@ -62,6 +62,7 @@ pub(super) fn revolve(
             }
         }
     }
+    profile_place::state_revolve(&mut profile, &mut line, &mut native_options, source);
     let span = span(stored, &mut native_options, source);
     let body = body_form(stored.solid);
     let targets = targets(stored.operation, source);

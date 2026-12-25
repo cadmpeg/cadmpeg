@@ -20,6 +20,37 @@ fn a_package_stores_its_root_layer_aligned() {
 }
 
 #[test]
+fn members_recovered_from_local_headers_are_charged() {
+    let bytes = package(&[("root.usda", LAYER)]).0;
+    let cut = cadmpeg_test_support::zip_fixture::local_members(&bytes);
+    let decoded = crate::test_support::decode_bytes(cut);
+    let [loss] = decoded.report().losses.as_slice() else {
+        panic!("one loss: {:#?}", decoded.report().losses);
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::UsdLossCode::ContainerDirectoryRecovered.kind()
+    );
+}
+
+#[test]
+fn a_package_after_other_bytes_is_detected_and_opened() {
+    let mut bytes = b"stub".to_vec();
+    bytes.extend(package(&[("root.usda", LAYER)]).0);
+    with_root(&bytes, |ctx, root| {
+        assert!(detect(ctx, root.window()).expect("detect"));
+    });
+    crate::test_support::decode_bytes(&bytes);
+}
+
+#[test]
+fn a_layer_that_ends_with_a_zip_directory_is_a_layer() {
+    let mut bytes = b"#usda 1.0\n# ".to_vec();
+    bytes.extend(package(&[("root.usda", LAYER)]).0);
+    assert!(!super::is_archive(&bytes));
+}
+
+#[test]
 fn a_package_whose_first_member_is_no_layer_is_refused() {
     let bytes = package(&[("texture.png", LAYER)]).0;
     with_root(&bytes, |ctx, root| {

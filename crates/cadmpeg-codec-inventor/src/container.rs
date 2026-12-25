@@ -40,8 +40,8 @@ impl<'a> InventorContainer<'a> {
             snapshot.entry("RSeStorage"),
             Some(CompoundEntry::Storage(_))
         ) {
-            return Err(CodecError::Malformed(
-                "Inventor document has no RSeStorage storage".into(),
+            return Err(CodecError::WrongFormat(
+                "not an Inventor document: the compound file has no RSeStorage storage".into(),
             ));
         }
         let mut streams = StreamLedger::default();

@@ -9,6 +9,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 use cadmpeg_test_support::EditableDecodeResult;
 use serde_json::Value;
@@ -20,6 +21,15 @@ pub(crate) fn encoder() -> crate::SolidcraftEncoder {
 pub(crate) const STEP_TEXT: &[u8] =
     b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
 
+/// `losses` without the notes that the writer joins curve ends of a sketch.
+///
+/// The curves of a code-built sketch meet by position only.
+pub(crate) fn without_assumed_joints(mut losses: Vec<LossNote>) -> Vec<LossNote> {
+    losses.retain(|loss| loss.code.local_code() != "writer.sketch-joint-assumed");
+    losses
+}
+
+/// The blob member name of `bytes` with `extension`.
 pub(crate) fn blob_name(bytes: &[u8], extension: &str) -> String {
     format!("blobs/{}.{extension}", cadmpeg_ir::hash::sha256_hex(bytes))
 }

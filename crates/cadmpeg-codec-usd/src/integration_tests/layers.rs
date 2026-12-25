@@ -76,6 +76,22 @@ fn a_reference_to_a_package_composes_its_root_layer() {
     assert!(!has_loss(&result, UsdLossCode::CompositionLayerUnavailable));
 }
 
+#[test]
+fn a_recovered_package_that_a_layer_references_is_named() {
+    let package = crate::usdz::package(&[("bolt.usda", PART.as_bytes())]).0;
+    let package: &'static [u8] = Box::leak(package.into_boxed_slice());
+    let cut = cadmpeg_test_support::zip_fixture::local_members(package);
+    let root = CUBE_REFERENCE.replace("./cube.usdc", "./bolt.usdz");
+    let result = decode_with(&root, &Files(vec![("bolt.usdz", cut)]));
+    assert_eq!(result.ir().model.tessellations.len(), 1);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == UsdLossCode::ContainerDirectoryRecovered.kind()
+            && loss.message.starts_with("./bolt.usdz: ")
+    }));
+}
+
+/// A source that serves layers by URL, resolving a relative path against
+/// the URL of the layer that names it, and records each request.
 #[derive(Debug, Default)]
 struct Server {
     requests: std::cell::RefCell<Vec<(Option<String>, String)>>,

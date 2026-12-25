@@ -506,3 +506,27 @@ fn a_box_of_negative_height_runs_against_the_z_axis_of_its_frame() {
     );
     assert_eq!(origin(&stated), Some(Point3::new(0.0, 0.0, -40.0)));
 }
+
+#[test]
+fn a_placed_primitive_whose_frame_is_left_handed_loses_its_frame() {
+    let mirrored = [
+        [-1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    .try_into()
+    .unwrap();
+    for (transform, lost) in [(matrix(), false), (mirrored, true)] {
+        let construction = DesignCylinderConstruction {
+            placement_record_index: 44,
+            bodies: Some(DesignCylinderBodies::default()),
+            local_frame: None,
+        };
+        let stated = cylinder(2.0, Some(construction), Some(transform));
+        assert_eq!(stated.lost("the placement frame"), lost);
+        assert_eq!(origin(&stated).is_none(), lost);
+        let placement = primitive(&stated).placement.as_ref().unwrap();
+        assert_eq!(names(reference(&placement.inputs[0])), [44]);
+    }
+}
