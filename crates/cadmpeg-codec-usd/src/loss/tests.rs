@@ -10,6 +10,7 @@ fn code_strings_are_pinned() {
         codes,
         [
             "source.dialect-unverified",
+            "metadata.header-controls-omitted",
             "composition.sublayers-not-composed",
             "composition.external-arc",
             "composition.layer-unavailable",

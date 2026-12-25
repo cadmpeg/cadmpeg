@@ -207,6 +207,22 @@ fn cycles_and_extra_roots_are_reported() {
     );
 }
 
+/// A cycle that no root reaches does not vanish beside a good root.
+#[test]
+fn a_cycle_beside_a_root_is_reported() {
+    let (ir, losses) = expand(&structure(vec![
+        definition("ROOT", &[]),
+        definition("A", &[2]),
+        definition("B", &[1, 3]),
+        definition("LEAF", &[]),
+    ]));
+    assert!(ir.model.occurrences.is_empty());
+    assert_eq!(
+        losses,
+        vec![cadmpeg_ir::unknown::part::record_unreadable_kind(); 3]
+    );
+}
+
 #[test]
 fn definitions_that_all_place_each_other_are_reported() {
     let (ir, losses) = expand(&structure(vec![

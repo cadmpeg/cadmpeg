@@ -855,21 +855,35 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
         AsmDeltaState, AsmHistoricalEntityDelta, AsmHistoricalRowsDelta,
         AsmHistoricalTopologyDelta, AsmHistoricalTransition, AsmHistory,
     };
-    let state = |state_id, transition| AsmDeltaState {
+    let state = |state_id, [previous_ref, next_ref]: [Option<i64>; 2], transition| AsmDeltaState {
         id: format!("f3d:test:state#{state_id}"),
         parent: "f3d:test:history#1".into(),
         byte_offset: 0,
         state_id,
         version_flag: 0,
         state_flag: 0,
-        previous_ref: None,
-        next_ref: None,
-        node_index: 0,
+        previous_ref,
+        next_ref,
+        node_index: state_id,
         partner_ref: None,
         owner_ref: 0,
         bulletin_boards: Vec::new(),
         records: Vec::new(),
         transition,
+    };
+    let transition = |previous_state_id, updated| AsmHistoricalTransition {
+        geometry_unchanged: false,
+        previous_state_id,
+        records: AsmHistoricalEntityDelta::default(),
+        topology: AsmHistoricalTopologyDelta {
+            faces: AsmHistoricalEntityDelta {
+                updated,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        record_revisions: Vec::new(),
+        rows: AsmHistoricalRowsDelta::default(),
     };
     let history = AsmHistory::new(
         "f3d:test:history#1".into(),
@@ -877,24 +891,8 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
         None,
         false,
         vec![
-            state(1, None),
-            state(
-                2,
-                Some(AsmHistoricalTransition {
-                    geometry_unchanged: false,
-                    previous_state_id: Some(1),
-                    records: AsmHistoricalEntityDelta::default(),
-                    topology: AsmHistoricalTopologyDelta {
-                        faces: AsmHistoricalEntityDelta {
-                            updated: vec![10],
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    },
-                    record_revisions: Vec::new(),
-                    rows: AsmHistoricalRowsDelta::default(),
-                }),
-            ),
+            state(1, [Some(2), None], Some(transition(None, Vec::new()))),
+            state(2, [None, Some(1)], Some(transition(Some(1), vec![10]))),
         ],
     );
     let operand = member(21, "bounded_face", &[]);
