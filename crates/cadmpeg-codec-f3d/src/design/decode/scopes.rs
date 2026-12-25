@@ -19,6 +19,7 @@ mod combine;
 pub(crate) mod component_constructions;
 pub(crate) mod component_context;
 mod component_mirror;
+mod component_pattern;
 mod contour;
 mod convert;
 mod copy_paste_bodies;

@@ -405,16 +405,5 @@ pub(crate) enum DesignSplitFaceMethod {
     AlongVector,
 }
 
-rewrite_native_record!(DesignSplitFaceOperation, []; {method_offset, control, direction_reference, carrier_frame, direction, inputs, input_count, inputs_complete});
-rewrite_native_record!(DesignSplitFaceCarrierFrame, []; {primary_offset, secondary_offset, end_offset, version});
-rewrite_native_record!(DesignSplitFaceMethodControl, []; {family, projection, extension});
-rewrite_native_enum!(DesignSplitFaceDirectionReference, []; {
-    Unavailable,
-    Null,
-    Local { target, inline_type_guid },
-    CrossSegment { target, inline_type_guid, segment, same_document_asset },
-    CrossDocument { target, inline_type_guid, segment, asset_guid, target_type_guid, external_type_guid_present, link_name, version },
-});
-
 #[cfg(test)]
 mod tests;

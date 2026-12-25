@@ -553,17 +553,11 @@ fn register_generated_type(
 pub(super) fn dynamic_class_tag(
     type_ordinal: usize,
 ) -> Result<crate::records::references::DesignClassTag, CodecError> {
-    let tag = u32::try_from(type_ordinal)
-        .ok()
-        .and_then(|ordinal| ordinal.checked_add(256))
-        .filter(|tag| *tag <= 999)
-        .ok_or_else(|| {
-            CodecError::NotImplemented(
-                "source-less F3D Design type registry exceeds three-digit class tags".into(),
-            )
-        })?;
-    crate::records::references::DesignClassTag::try_from(tag.to_string())
-        .map_err(|error| CodecError::malformed(format_args!("generated Design type: {error}")))
+    crate::records::references::row_tag(type_ordinal).ok_or_else(|| {
+        CodecError::NotImplemented(
+            "source-less F3D Design type registry exceeds three-digit class tags".into(),
+        )
+    })
 }
 
 /// Build an RFC 9562 version-8 UUID from a domain-separated stable identity.

@@ -137,3 +137,9 @@ id = "xt"
 names = ["XtCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls XtCodec directly"
+
+[[crate]]
+id = "shapr3d"
+names = ["Shapr3dCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls Shapr3dCodec directly"
