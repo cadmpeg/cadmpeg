@@ -6,6 +6,7 @@ use super::composite::{
     curve_carrier_sequence, CompositeIndex,
 };
 use super::curve_conversion::turn_arc;
+use super::directrix_file_interval;
 use super::geometry::{
     declared_unit_vector, entry_transform, source_object, unit_vector, DeclaredInterval,
     ProjectionOutcome,
@@ -430,11 +431,8 @@ fn is_line_carrier(geometry: &SolvedCurveGeometry) -> bool {
 }
 
 fn source_parameter_interval(geometry: &CurveGeometry, carrier_interval: [f64; 2]) -> [f64; 2] {
-    if geometry.solved().is_some_and(is_line_carrier) {
-        [0.0, 1.0]
-    } else {
-        carrier_interval
-    }
+    let is_line = geometry.solved().is_some_and(is_line_carrier);
+    directrix_file_interval(is_line, None).unwrap_or(carrier_interval)
 }
 
 fn curve_geometry<'a>(ir: &'a CadIr, curve_id: &CurveId) -> Option<&'a CurveGeometry> {
@@ -1438,14 +1436,7 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let transform = match entry_transform(
-        entry,
-        entries,
-        records,
-        factor,
-        global.real_precision(),
-        ctx,
-    ) {
+    let transform = match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
         Ok(transform) => transform,
         Err(error) => {
             let message = error.non_resource()?;
@@ -1708,27 +1699,21 @@ pub(super) fn project(
             b * d / normal_squared * factor,
             c * d / normal_squared * factor,
         );
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some(u_axis) = transform
             .apply_vector(*local_u.as_raw())
             .and_then(|axis| UnitVector3::normalized_by_reciprocal(axis.get()))
@@ -2058,27 +2043,21 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some(directrix_id) = curve_carrier_id(directrix_sequence, &entries, &records) else {
             super::push_geometry_loss(
                 &mut losses,
@@ -2422,7 +2401,6 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 120 && entry.form == 0)
     {
-        let factor = global.length_factor_mm();
         let Some(record) = records.get(&entry.sequence).copied() else {
             super::push_geometry_loss(
                 &mut losses,
@@ -2474,27 +2452,21 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let axis_id = crate::ids::curve(&crate::ids::Stem::directory(axis_sequence));
         let Some(axis_curve) = composite_index.curve_by_id(ir, &axis_id) else {
             super::push_geometry_loss_needing(

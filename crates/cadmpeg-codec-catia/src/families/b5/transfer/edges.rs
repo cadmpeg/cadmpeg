@@ -501,9 +501,8 @@ pub(super) fn emit_edges(
 mod endpoint_admission_tests {
     use super::b5_support_endpoints;
     use crate::families::b5::transfer::SurfacePlan;
-    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use crate::test_support::test_geometry::{line_pcurve, xy_plane};
+    use cadmpeg_ir::math::{Point2, Point3};
     use std::collections::BTreeMap;
 
     #[test]
@@ -511,14 +510,7 @@ mod endpoint_admission_tests {
         let surfaces = BTreeMap::from([(
             10,
             SurfacePlan {
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
-                )),
+                geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
                 procedure: None,
             },
         )]);
@@ -526,10 +518,7 @@ mod endpoint_admission_tests {
         let pcurves = BTreeMap::from([(
             20,
             (
-                PcurveGeometry::Line(
-                    LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
-                        .expect("line"),
-                ),
+                line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
                 false,
                 range,
             ),
