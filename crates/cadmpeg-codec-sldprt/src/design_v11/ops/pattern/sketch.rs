@@ -2,11 +2,11 @@
 
 use super::{one, PatternLayout, PatternOperands, Reader};
 use crate::design_read::sketches::Helper;
-use crate::design_v11::sketch::{pick, selection};
+use crate::design_v11::sketch::selection;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
 use std::collections::HashMap;
 
 /// The points that records state, with their helper kinds.
@@ -74,7 +74,7 @@ fn points(
         if entity.construction == Some(true) || helper.is_some() || !entity.roles.is_empty() {
             return None;
         }
-        selected.push(pick(PickTarget::SketchEntity(entity.id.clone())));
+        selected.push(Picked::new(PickTarget::SketchEntity(entity.id.clone())));
     }
     if selected.is_empty() || instances.is_some_and(|count| count <= selected.len()) {
         return None;
