@@ -5,6 +5,7 @@ use crate::decode::section::{SectionCurve, SectionEntity, SectionGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_test_support::ids::mint;
 
 const EPS_QUARTER_CIRCLE_SEAM: f64 = 1.0e-12;
 
@@ -191,9 +192,8 @@ fn a_circle_in_a_circle_is_its_hole_whatever_their_stored_winding() {
 
 #[test]
 fn connected_profile_vertices_read_line_endpoints() {
-    let sketch_id = SketchId::mint("creo:model:sketch#71").expect("identity grammar");
-    let entity_id =
-        SketchEntityId::mint("creo:featdefs:sketch_entity#71:1").expect("identity grammar");
+    let sketch_id = mint::<SketchId>("creo:model:sketch#71");
+    let entity_id = mint::<SketchEntityId>("creo:featdefs:sketch_entity#71:1");
     let carriers = carriers(section(
         &sketch_id,
         vec![line_entity(&entity_id, [1.0, 0.0])],
@@ -211,9 +211,8 @@ fn connected_profile_vertices_read_line_endpoints() {
 
 #[test]
 fn stored_section_geometry_drives_profile_analysis() {
-    let sketch_id = SketchId::mint("creo:model:sketch#8").expect("identity grammar");
-    let entity_id =
-        SketchEntityId::mint("creo:featdefs:sketch_entity#8:1").expect("identity grammar");
+    let sketch_id = mint::<SketchId>("creo:model:sketch#8");
+    let entity_id = mint::<SketchEntityId>("creo:featdefs:sketch_entity#8:1");
     let stored = entity(
         &entity_id,
         SectionGeometry::circle(

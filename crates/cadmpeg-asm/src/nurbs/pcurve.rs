@@ -2,7 +2,6 @@
 //! Cached parameter-space curve (pcurve) block decoding, patch layouts, and cache entry points.
 
 use crate::kernel_header::RefWidth;
-use crate::nurbs::core::decode_unique_cache;
 use crate::nurbs::reader::{is_periodic, KnotLayout};
 use crate::nurbs::toks::{self, Cur, LexedPayload};
 use crate::sab::Token;
@@ -76,26 +75,6 @@ pub fn final_pcurve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<P
         knots: payload.knot_layout(start, &block.knots)?,
         periodic_value_offset: payload.value_offset(start + block.degree + 1)?,
     })
-}
-
-pub(super) fn take_pcurve_block(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<PcurveNurbs> {
-    toks::read_payload(bytes, position, int_width, |cur| {
-        let (pcurve, end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
-        cur.set_pos(end);
-        Some(pcurve)
-    })
-}
-
-/// Decode the unique well-formed 2D `nubs` block across both integer widths.
-///
-/// This generic entry point has no stream-width or owning-scope witness. It
-/// therefore withholds when more than one `(width, marker)` candidate decodes.
-pub fn decode_pcurve_cache(record_bytes: &[u8]) -> Option<PcurveNurbs> {
-    decode_unique_cache(record_bytes, take_pcurve_block)
 }
 
 struct PcurveBlock {

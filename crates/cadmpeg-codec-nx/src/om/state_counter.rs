@@ -165,17 +165,15 @@ impl StateCounterMap {
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::bytes::push_fields;
     #[test]
     fn operation_state_counter_map_anchors_to_the_longest_bounded_suffix() {
         let mut bytes = vec![0x41, 0x83, 0x20, 0x3f];
-        bytes.extend([
-            0x05, 0x01, 0x90, 0x12, 0x34, 0x56, 0x57, 0x4e, 0x05, 0x02, 0xa3, 0x1f, 0x85, 0x2a,
-            0x2b, 0x4e, 0x05, 0x01, 0x7d, 0x63, 0x63, 0x4e,
-        ]);
-        bytes.extend([
-            0xb8, 0x6e, 0x58, 0x81, 0xd8, 0xb9, 0x96, 0x62, 0xdf, 0x59, 0xb8, 0x59, 0xc0, 0xd1,
-            0xf1, 0xed,
-        ]);
+        push_fields(
+            &mut bytes,
+            "05 01 90 12 34 56 57 4e 05 02 a3 1f 85 2a 2b 4e 05 01 7d 63 63 4e b8 6e 58 81 d8 \
+                 b9 96 62 df 59 b8 59 c0 d1 f1 ed",
+        );
 
         let map = crate::om::state_counter::StateCounterMap::read(&bytes, 1000)
             .expect("counter-map suffix");

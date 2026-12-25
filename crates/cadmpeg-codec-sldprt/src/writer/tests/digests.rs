@@ -7,6 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::AttributeId;
+use cadmpeg_test_support::ids::mint;
 
 fn metadata_document() -> CadIr {
     let mut ir = CadIr::empty();
@@ -86,7 +87,7 @@ fn enclosure_metadata_is_not_generated_without_a_retained_opaque_prologue() {
     use cadmpeg_ir::attributes::AttributeValue;
     let mut ir = CadIr::empty();
     ir.model.attributes.push(SourceAttribute {
-        id: AttributeId::mint("sldprt:metadata:transformed_reference_enclosure#0:6").unwrap(),
+        id: mint::<AttributeId>("sldprt:metadata:transformed_reference_enclosure#0:6"),
         target: AttributeTarget::Document.into(),
         name: "transformed_reference_enclosure".into(),
         values: vec![

@@ -5,6 +5,7 @@ use super::super::reader::{Ptr, V};
 use crate::test_support::carchive::{put_f64s, put_u32};
 use crate::test_support::carchive::{read_whole, read_with, read_with_classes};
 use crate::test_support::put_cstring;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 #[test]
@@ -21,12 +22,7 @@ fn a_chain_component_reads_its_chain_and_identifier() {
 #[test]
 fn an_assembly_unit_component_reads_its_component_and_entity() {
     let mut body = 2_u16.to_le_bytes().to_vec();
-    body.extend_from_slice(&0_u16.to_le_bytes());
-    body.extend_from_slice(&[0; 39]);
-    body.extend_from_slice(&0x67_u32.to_le_bytes());
-    body.extend_from_slice(&0x1b_u32.to_le_bytes());
-    body.extend_from_slice(&[0xff; 8]);
-    body.extend_from_slice(&1_u32.to_le_bytes());
+    push_fields(&mut body, "u16:0 00*39 u32:0x67 u32:0x1b ff*8 u32:1");
     read_with(&body, Some(17000), |reader| {
         reader.st.mate = true;
         let value = super::super::rules::feature::unitcomponent(reader).expect("unit component");
@@ -159,16 +155,11 @@ fn a_composite_curve_body_reads_its_compressed_curve_and_trailer() {
     put_u32(&mut body, u32::try_from(payload + 5).expect("length"));
     body.push(0);
     put_u32(&mut body, u32::try_from(payload).expect("length"));
-    body.extend_from_slice(&[
-        0x23, 0x1d, 0xd5, 0x71, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
-        0x0c,
-    ]);
+    push_fields(&mut body, "23 1d d5 71 01 02 03 04 05 06 07 08 09 0a 0b 0c");
     put_u32(&mut body, 3);
     put_u32(&mut body, u32::try_from(ZLIB_ABC.len()).expect("length"));
     body.extend_from_slice(&ZLIB_ABC);
-    body.extend_from_slice(&[0; 8]);
-    body.extend_from_slice(&[5, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
-    body.extend_from_slice(&[0; 12]);
+    push_fields(&mut body, "00*8 05 00 00 00 00 00 01 00 00 00 00*12");
     read_whole(&body, |reader| {
         super::super::rules::feature::compositebody(reader).expect("composite curve body");
     });
@@ -211,10 +202,7 @@ fn a_part_unit_component_keeps_its_part_form_outside_a_mate() {
 #[test]
 fn a_unit_component_opening_with_four_writes_41_bytes_before_its_ff_run() {
     let mut body = 4_u16.to_le_bytes().to_vec();
-    body.extend_from_slice(&0x0401_u16.to_le_bytes());
-    body.extend_from_slice(&[0; 41]);
-    body.extend_from_slice(&[0xff; 16]);
-    body.extend_from_slice(&[0; 20]);
+    push_fields(&mut body, "u16:0x0401 00*41 ff*16 00*20");
     read_with(&body, Some(18000), |reader| {
         super::super::rules::feature::unitcomponent(reader).expect("unit component");
         assert_eq!(reader.p, body.len());
@@ -229,9 +217,7 @@ fn a_component_chain_reads_its_block_and_version() {
     body.extend_from_slice(&[0; 4]);
     put_u32(&mut body, 0x65);
     put_u32(&mut body, 0x65);
-    body.extend_from_slice(&[0; 28]);
-    body.extend_from_slice(&[0xff; 16]);
-    body.extend_from_slice(&[0; 20]);
+    push_fields(&mut body, "00*28 ff*16 00*20");
     put_u32(&mut body, 17_000);
     let value = read_whole(&body, |reader| {
         super::super::rules::ctx::chaincomp(reader).expect("component chain")
@@ -242,9 +228,7 @@ fn a_component_chain_reads_its_block_and_version() {
 #[test]
 fn an_inline_unit_component_names_its_instance_placement_and_entity() {
     let mut body = 2_u16.to_le_bytes().to_vec();
-    body.extend_from_slice(&0_u16.to_le_bytes());
-    body.extend_from_slice(&[0; 39]);
-    body.extend_from_slice(&[0xff; 12]);
+    push_fields(&mut body, "u16:0 00*39 ff*12");
     put_u32(&mut body, 3);
     put_u32(&mut body, 0);
     put_u32(&mut body, 1);
@@ -272,9 +256,7 @@ fn an_inline_unit_component_names_its_instance_placement_and_entity() {
 #[test]
 fn an_inline_unit_component_can_write_a_zero_third_word_and_a_large_kind() {
     let mut body = 2_u16.to_le_bytes().to_vec();
-    body.extend_from_slice(&0_u16.to_le_bytes());
-    body.extend_from_slice(&[0; 39]);
-    body.extend_from_slice(&[0xff; 8]);
+    push_fields(&mut body, "u16:0 00*39 ff*8");
     put_u32(&mut body, 0);
     put_u32(&mut body, 700);
     put_u32(&mut body, 0);
@@ -535,10 +517,10 @@ fn a_word_array_reads_its_counted_words() {
 fn a_mirrored_component_record_names_its_source_and_mirror() {
     let mut body = 0x28a_u16.to_le_bytes().to_vec();
     put_u32(&mut body, 2);
-    body.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00, 0xff, 0xfe, 0xff, 0x00]);
-    body.extend_from_slice(&0x13e_u16.to_le_bytes());
-    body.extend_from_slice(&0x1d1_u16.to_le_bytes());
-    body.extend_from_slice(&[0; 14]);
+    push_fields(
+        &mut body,
+        "ff fe ff 00 ff fe ff 00 u16:0x13e u16:0x1d1 00*14",
+    );
     let value = read_whole(&body, |reader| {
         super::super::rules::feature::mirrorcompdata(reader).expect("mirror data")
     });
@@ -590,17 +572,13 @@ fn a_selected_line_reads_its_range_line_and_direction() {
     body.extend_from_slice(&[0; 4]);
     put_u32(&mut body, 0);
     put_u32(&mut body, 0);
-    body.extend_from_slice(&[
-        0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
-    ]);
+    push_fields(&mut body, "c7 cf ff ff c7 cf ff ff c7 cf ff ff");
     put_u32(&mut body, 0);
     put_u32(&mut body, 16_000);
     body.extend_from_slice(&[0; 12]);
     put_u32(&mut body, 1);
     put_f64s(&mut body, &[0.0, 1.0, 0.1, 0.2, 0.3, 0.0, 0.0, -1.0]);
-    body.extend_from_slice(&[0; 21]);
-    body.extend_from_slice(&[1, 0]);
-    body.extend_from_slice(&[0; 6]);
+    push_fields(&mut body, "00*21 01 00 00*6");
     put_f64s(&mut body, &[0.0, 0.0, -1.0]);
     let value = read_whole(&body, |reader| {
         super::super::rules::ctx::mateselection(reader, "moLineRef_w", Ptr::Null)
@@ -642,10 +620,7 @@ fn a_reference_line_data_reads_its_ends_handle_block_and_line() {
     put_u32(&mut body, 1);
     put_u32(&mut body, 0);
     put_u32(&mut body, 0x107);
-    body.extend_from_slice(&[0; 12]);
-    body.extend_from_slice(&[
-        0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
-    ]);
+    push_fields(&mut body, "00*12 c7 cf ff ff c7 cf ff ff c7 cf ff ff");
     put_u32(&mut body, 0);
     put_u32(&mut body, 17_000);
     body.extend_from_slice(&[0; 12]);
@@ -689,10 +664,7 @@ fn a_reference_point_data_reads_its_handle_block_and_point() {
     put_u32(&mut body, 1);
     put_u32(&mut body, 0);
     put_u32(&mut body, 0x1dc);
-    body.extend_from_slice(&[0; 12]);
-    body.extend_from_slice(&[
-        0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
-    ]);
+    push_fields(&mut body, "00*12 c7 cf ff ff c7 cf ff ff c7 cf ff ff");
     put_u32(&mut body, 0);
     put_u32(&mut body, 17_000);
     body.extend_from_slice(&[0; 12]);

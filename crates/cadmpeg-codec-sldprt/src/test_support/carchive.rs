@@ -6,6 +6,7 @@ use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::favhandle::favhandle;
 use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -34,13 +35,10 @@ pub(crate) fn declare_at(bytes: &mut [u8], offset: usize, name: &str) {
 /// bodies.
 pub(crate) fn face_support_9000() -> Vec<u8> {
     let mut bytes = vec![0, 0];
-    bytes.extend([0; 4]);
-    bytes.extend(0x65_u32.to_le_bytes());
-    bytes.extend([0; 12]);
-    bytes.extend([0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    bytes.extend([0; 4]);
-    bytes.extend(9000_u32.to_le_bytes());
-    bytes.extend([0; 12]);
+    push_fields(
+        &mut bytes,
+        "00*4 u32:0x65 00*12 c7 cf ff ff c7 cf ff ff 00*4 u32:9000 00*12",
+    );
     for value in [-1.0_f64, 1.0, 1.0, -1.0] {
         bytes.extend(value.to_le_bytes());
     }
@@ -54,12 +52,7 @@ fn tag(index: u16) -> [u8; 2] {
 
 pub(crate) fn parameter_prefix() -> Vec<u8> {
     let mut body = vec![0x04, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
-    body.extend_from_slice(&[0; 4]);
-    body.extend_from_slice(&[0, 0, 0, 0x40]);
-    body.extend_from_slice(&[0xff; 4]);
-    body.extend_from_slice(&[0; 4]);
-    body.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-    body.extend_from_slice(&[0, 0]);
+    push_fields(&mut body, "00*4 00 00 00 40 ff*4 00*4 ff fe ff 00 00 00");
     body
 }
 
@@ -181,15 +174,11 @@ fn mark_record_stream(mark: u32, feature: &str, opening: &[u8]) -> Vec<u8> {
     stream.extend(declaration("moBaseBody_c"));
     stream.extend_from_slice(&tag(4));
     stream.extend(cstring(feature));
-    stream.extend_from_slice(&[0; 8]);
-    stream.extend_from_slice(&42_u32.to_le_bytes());
-    stream.extend_from_slice(&[0; 4]);
+    push_fields(&mut stream, "00*8 u32:42 00*4");
     stream.extend(cstring(""));
     stream.extend_from_slice(&[0; 8 + 12 + 35]);
     stream.extend(cstring(""));
-    stream.extend_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
-    stream.extend_from_slice(&[0; 49]);
-    stream.extend_from_slice(&[0x02, 0x00]);
+    push_fields(&mut stream, "00 ff ff 00 00 00*49 02 00");
     stream.extend_from_slice(&[0; 8 + 4]);
     stream.extend_from_slice(&[0; 32]);
     stream.extend_from_slice(&[0x01, 0x00]);
@@ -402,26 +391,15 @@ pub(crate) const AFTER_NAMED_OBJECT: [u8; 4] = [0xaa; 4];
 /// [`AFTER_NAMED_OBJECT`].
 pub(crate) fn named_feature_object(header_string: bool, tail_u32_60: bool) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&[0, 0x40]);
-    bytes.extend_from_slice(&77_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    push_fields(&mut bytes, "00*4 00*2 00 40 u32:77 00*4");
     if header_string {
         bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
     }
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&[0; 12]);
-    bytes.extend_from_slice(&[0; 35]);
-    bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend_from_slice(&[0, 0xff, 0xff, 0, 0, 1]);
-    bytes.extend_from_slice(&[0xff; 8]);
-    bytes.extend_from_slice(&[0, 0, 0x80, 0xbf]);
-    bytes.extend_from_slice(&[0; 24]);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&[2, 0]);
-    bytes.extend_from_slice(&[0; 4]);
+    push_fields(
+        &mut bytes,
+        "00*8 00*12 00*35 ff fe ff 00 00 ff ff 00 00 01 ff*8 00 00 80 bf 00*24 00*4 00*8 02 \
+             00 00*4",
+    );
     if tail_u32_60 {
         bytes.extend_from_slice(&[0; 4]);
     }
@@ -431,11 +409,7 @@ pub(crate) fn named_feature_object(header_string: bool, tail_u32_60: bool) -> Ve
 
 pub(crate) fn compact_mirror_plane_tail() -> Vec<u8> {
     let mut bytes = 0_u16.to_le_bytes().to_vec();
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend(1_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(71_u32.to_le_bytes());
-    bytes.extend([0; 16]);
+    push_fields(&mut bytes, "u32:2 u16:1 u16:0 u32:71 00*16");
     for _ in 0..2 {
         bytes.extend((-12345_i32).to_le_bytes());
     }
@@ -455,10 +429,7 @@ pub(crate) fn compact_mirror_plane_tail() -> Vec<u8> {
 
 pub(crate) fn compact_mirror_plane_component() -> Vec<u8> {
     let mut bytes = declaration("moUnitComponent_c");
-    bytes.extend(2_u16.to_le_bytes());
-    bytes.extend([0; 41]);
-    bytes.extend(101_u32.to_le_bytes());
-    bytes.extend(303_u32.to_le_bytes());
+    push_fields(&mut bytes, "u16:2 00*41 u32:101 u32:303");
     bytes.extend(compact_mirror_plane_tail());
     bytes
 }
@@ -569,11 +540,7 @@ pub(crate) fn flange_display() -> Vec<u8> {
     let mut head = vec![0_u8; 151];
     head[16..25].copy_from_slice(&[0xff, 0xff, 0, 0, 3, 0xff, 0xff, 0xff, 0xff]);
     bytes.extend(head);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 261]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0; 132]);
-    bytes.extend([0; 4]);
+    push_fields(&mut bytes, "u32:0 00*261 ff fe ff 00 00*132 00*4");
     bytes
 }
 

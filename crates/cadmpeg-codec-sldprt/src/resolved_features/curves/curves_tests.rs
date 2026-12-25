@@ -22,6 +22,8 @@ use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePol
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
+use cadmpeg_test_support::ids::mint;
 
 const EPS_ARC_CONNECT: f64 = 1.0e-9;
 const EPS_RADIUS: f64 = 1.0e-9;
@@ -81,15 +83,10 @@ fn compact_chain_payload() -> Vec<u8> {
     for address in [3u32, 2, 1, 4] {
         payload.extend(address.to_le_bytes());
     }
-    payload.extend(1u32.to_le_bytes());
-    payload.extend(0u16.to_le_bytes());
-    payload.extend(6u32.to_le_bytes());
-    payload.extend([0xff; 4]);
-    payload.extend([0; 8]);
-    payload.extend(5u32.to_le_bytes());
-    payload.extend(5u32.to_le_bytes());
-    payload.extend([0xff, 0xfe, 0xff, 0, 0, 0]);
-    payload.extend([0xff; 4]);
+    push_fields(
+        &mut payload,
+        "u32:1 u16:0 u32:6 ff*4 00*8 u32:5 u32:5 ff fe ff 00 00 00 ff*4",
+    );
     payload
 }
 
@@ -109,7 +106,7 @@ fn chain_addresses(payload: &[u8]) -> Option<Vec<u16>> {
 
 #[test]
 fn shared_endpoint_block_cycles_remain_profile_chains() {
-    let sketch = SketchId::mint("synthetic:test:id#block-sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#block-sketch");
     let line = |id, start: &str, end: &str| {
         let definition = SketchGeometryDefinition::Line {
             start: Point2::new(0.0, 0.0),
@@ -133,7 +130,7 @@ fn shared_endpoint_block_cycles_remain_profile_chains() {
 
 #[test]
 fn two_lines_between_the_same_markers_close_no_profile() {
-    let sketch = SketchId::mint("synthetic:test:id#two-lines").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#two-lines");
     let line = |id| {
         let definition = SketchGeometryDefinition::Line {
             start: Point2::new(0.0, 0.0),
@@ -204,14 +201,11 @@ fn indexed_line_cycle_carries_rectangle_from_known_vertices() {
         payload[offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
             .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
         payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-        payload[offset + 17..offset + 21].copy_from_slice(&1u32.to_le_bytes());
-        payload[offset + 23..offset + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-        payload[offset + 27..offset + 29].copy_from_slice(&1u16.to_le_bytes());
-        payload[offset + 29..offset + 31].copy_from_slice(&1u16.to_le_bytes());
-        payload[offset + 31..offset + 35].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-        payload[offset + 35..offset + 39].copy_from_slice(&[0x00, 0x00, 0x04, 0x00]);
-        payload[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
+        set_fields(
+            &mut payload[offset..],
+            "@13 00 00 80 bf u32:1 @23 04 00 02 00 u16:1 u16:1 00 00 80 bf 00 00 04 00 @48 \
+                 f64:1.0",
+        );
         payload[offset + 56..offset + 58].copy_from_slice(&edge[0].to_le_bytes());
         payload[offset + 58..offset + 60].copy_from_slice(&edge[1].to_le_bytes());
         payload[offset + 60..offset + 64].copy_from_slice(&1u32.to_le_bytes());
@@ -398,11 +392,10 @@ fn indexed_line_cycle_carries_rectangle_from_known_vertices() {
         wide[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
         wide[offset + 17..offset + 21]
             .copy_from_slice(&(if index == 3 { 2u32 } else { 1 }).to_le_bytes());
-        wide[offset + 23..offset + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-        wide[offset + 29..offset + 31].copy_from_slice(&1u16.to_le_bytes());
-        wide[offset + 31..offset + 39]
-            .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-        wide[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
+        set_fields(
+            &mut wide[offset..],
+            "@23 04 00 02 00 01 00 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0",
+        );
         wide[offset + 64..offset + 66].copy_from_slice(&edge[0].to_le_bytes());
         wide[offset + 66..offset + 68].copy_from_slice(&edge[1].to_le_bytes());
         wide[offset + 68..offset + 72].copy_from_slice(&1u32.to_le_bytes());
@@ -494,10 +487,10 @@ fn compact_legacy_object_index_cycle_carries_rectangle() {
         let offset = CURVE_START + index * 68;
         payload[offset..offset + LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
         payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&1u32.to_le_bytes());
-        payload[offset + 19..offset + 25].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-        payload[offset + 25..offset + 27].copy_from_slice(&1u16.to_le_bytes());
-        payload[offset + 31] = 4;
+        set_fields(
+            &mut payload[offset..],
+            "@13 u32:1 @19 04 00 02 00 01 00 u16:1 @31 04",
+        );
         payload[offset + 42..offset + 44].copy_from_slice(&edge[0].to_le_bytes());
         payload[offset + 44..offset + 46].copy_from_slice(&edge[1].to_le_bytes());
         payload[offset + 46..offset + 50].copy_from_slice(&1u32.to_le_bytes());
@@ -648,13 +641,11 @@ fn current_compact_line_cycle_infers_its_missing_rectangle_corner() {
         let offset = index * 84;
         payload[offset..offset + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
         payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-        payload[offset + 17..offset + 21].copy_from_slice(&1u32.to_le_bytes());
-        payload[offset + 23..offset + 31]
-            .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-        payload[offset + 31..offset + 39]
-            .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-        payload[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
+        set_fields(
+            &mut payload[offset..],
+            "@13 00 00 80 bf u32:1 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 \
+                 f64:1.0",
+        );
         payload[offset + 56..offset + 58].copy_from_slice(&endpoints[0].to_le_bytes());
         payload[offset + 58..offset + 60].copy_from_slice(&endpoints[1].to_le_bytes());
         payload[offset + 60..offset + 64].copy_from_slice(&1u32.to_le_bytes());
@@ -711,25 +702,16 @@ fn legacy_rectangle_diagonal_carries_one_endpoint_and_two_distinct_corner_links(
     let mut payload = vec![0; 146 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
     payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&[0x1e, 0x00]);
-    payload[58..66].copy_from_slice(&(-0.025f64).to_le_bytes());
-    payload[66..74].copy_from_slice(&(-0.011f64).to_le_bytes());
-    payload[74..78].copy_from_slice(&[0x00, 0x00, 0x03, 0x00]);
-    payload[78..80].copy_from_slice(&0x80ecu16.to_le_bytes());
-    payload[80..82].copy_from_slice(&1u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@13 00 00 80 bf u32:2 @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 \
+             1e 00 f64:-0.025 f64:-0.011 00 00 03 00 u16:0x80ec u16:1",
+    );
     payload[82..86].fill(0xff);
     payload[86..88].copy_from_slice(&0x80ecu16.to_le_bytes());
     payload[88..90].copy_from_slice(&4u16.to_le_bytes());
     payload[90..94].fill(0xff);
-    payload[94..100].copy_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff]);
-    payload[136..140].copy_from_slice(&1u32.to_le_bytes());
-    payload[142..146].copy_from_slice(&6u32.to_le_bytes());
+    set_fields(&mut payload, "@94 00 00 fe ff ff ff @136 u32:1 @142 u32:6");
     payload[146..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let marker = {
         let marker_id: String = "diagonal".into();
@@ -839,28 +821,28 @@ fn compact_line_endpoint_pairs_form_one_oriented_cycle() {
     let point = |u, v| Point2::new(u, v);
     let lines = vec![
         (
-            SketchEntityId::mint("synthetic:test:id#top").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#top"),
             &marker,
             &marker,
             point(0.0, 1.0),
             point(1.0, 1.0),
         ),
         (
-            SketchEntityId::mint("synthetic:test:id#bottom").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#bottom"),
             &marker,
             &marker,
             point(0.0, 0.0),
             point(1.0, 0.0),
         ),
         (
-            SketchEntityId::mint("synthetic:test:id#right").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#right"),
             &marker,
             &marker,
             point(1.0, 0.0),
             point(1.0, 1.0),
         ),
         (
-            SketchEntityId::mint("synthetic:test:id#left").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#left"),
             &marker,
             &marker,
             point(0.0, 1.0),
@@ -889,22 +871,17 @@ fn linked_semicircle_fixture() -> (Vec<u8>, [SketchInputEntity; 2], Vec<SketchEn
     for (offset, addresses) in [(0, [1u16, 2]), (112, [3, 5])] {
         payload[offset..offset + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
         payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-        payload[offset + 17..offset + 21].copy_from_slice(&2u32.to_le_bytes());
-        payload[offset + 23..offset + 31]
-            .copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-        payload[offset + 31..offset + 39]
-            .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-        payload[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
+        set_fields(
+            &mut payload[offset..],
+            "@13 00 00 80 bf u32:2 @23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 \
+                 f64:1.0",
+        );
         payload[offset + 64..offset + 66].copy_from_slice(&addresses[0].to_le_bytes());
         payload[offset + 66..offset + 68].copy_from_slice(&addresses[1].to_le_bytes());
-        payload[offset + 68..offset + 72].copy_from_slice(&1u32.to_le_bytes());
-        payload[offset + 72..offset + 80].copy_from_slice(&(-1.0f64).to_le_bytes());
-        payload[offset + 80..offset + 84].copy_from_slice(&1u32.to_le_bytes());
-        payload[offset + 86..offset + 102].copy_from_slice(&[
-            0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-            0xff, 0xff,
-        ]);
+        set_fields(
+            &mut payload[offset..],
+            "@68 u32:1 f64:-1.0 u32:1 @86 fe ff ff ff fe ff ff ff fe ff ff ff fe ff ff ff",
+        );
     }
     assert!(current_linked_semicircle_record(&payload, 0));
     assert!(current_linked_semicircle_record(&payload, 112));
@@ -934,7 +911,7 @@ fn linked_semicircle_fixture() -> (Vec<u8>, [SketchInputEntity; 2], Vec<SketchEn
         marker("curve-a", 0, "center-a"),
         marker("curve-b", 112, "center-b"),
     ];
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, position| {
         let definition = SketchGeometryDefinition::Point { position };
         let entity_id = format!("synthetic:test:id#entity-{id}");
@@ -1007,15 +984,11 @@ fn compact_curve_detail_tangent_distinguishes_lines_and_arcs() {
     let mut payload = vec![0; detail + 80];
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[detail..detail + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
-    payload[detail + 5..detail + 13]
-        .copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff]);
-    payload[detail + 13..detail + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[detail + 23..detail + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[detail + 27..detail + 29].copy_from_slice(&2u16.to_le_bytes());
-    payload[detail + 31..detail + 35].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[detail + 35..detail + 39].copy_from_slice(&[0x00, 0x00, 0x0c, 0x00]);
-    payload[detail + 48..detail + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[detail + 64..detail + 72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload[detail..],
+        "@5 ff ff ff ff 04 00 ff ff 00 00 80 bf @23 04 00 02 00 u16:2 @31 00 00 80 bf 00 00 \
+             0c 00 @48 f64:1.0 @64 f64:-1.0",
+    );
 
     assert_eq!(
         compact_bounded_curve_tangent(&payload, 0),
@@ -1079,7 +1052,7 @@ fn bounded_arc_normalization_uses_angular_tolerance() {
 
 #[test]
 fn unresolved_fillet_without_tangent_record_remains_native() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let entity = |id: &str, definition, endpoint_refs: &[&str]| {
         sketch_entity(&sketch, id, definition, id, endpoint_refs)
     };
@@ -1119,7 +1092,7 @@ fn unresolved_fillet_without_tangent_record_remains_native() {
 
 #[test]
 fn unresolved_fillet_between_arcs_remains_native_without_tangent_relation() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let entity = |id: &str, definition, endpoint_refs: &[&str]| {
         sketch_entity(&sketch, id, definition, id, endpoint_refs)
     };
@@ -1163,7 +1136,7 @@ fn unresolved_fillet_between_arcs_remains_native_without_tangent_relation() {
 
 #[test]
 fn connected_marker_arc_uses_unique_equidistant_point_witness() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let entity = |id: &str, definition, native_ref: &str, endpoint_refs: &[&str]| {
         sketch_entity(&sketch, id, definition, native_ref, endpoint_refs)
     };
@@ -1207,7 +1180,7 @@ fn connected_marker_arc_uses_unique_equidistant_point_witness() {
 
 #[test]
 fn connected_marker_arc_with_mirror_centers_remains_native() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, native_ref: &str, position| {
         let definition = SketchGeometryDefinition::Point { position };
         sketch_entity(&sketch, id, definition, native_ref, &[])
@@ -1248,7 +1221,7 @@ fn connected_marker_arc_with_mirror_centers_remains_native() {
 
 #[test]
 fn connected_marker_arc_uses_one_resolved_arc_in_a_closed_cycle() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let key = |id: &'static str| id.rsplit_once('#').map_or(id, |(_, key)| key);
     let point = |id, position| {
         let definition = SketchGeometryDefinition::Point { position };
@@ -1306,7 +1279,7 @@ fn connected_marker_arc_uses_one_resolved_arc_in_a_closed_cycle() {
     let mut ambiguous_entities = entities.clone();
     let witness = &ambiguous_entities[6];
     let duplicate_witness = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#left-arc-duplicate").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#left-arc-duplicate"),
         witness.sketch.clone(),
         witness.geometry.clone(),
     )
@@ -1341,13 +1314,10 @@ fn packed_slot_descriptor_run_is_not_independent_geometry() {
     payload[slot_offset..slot_offset + LEGACY_SKETCH_MARKER.len()]
         .copy_from_slice(LEGACY_SKETCH_MARKER);
     payload[slot_offset + 5..slot_offset + 13].fill(0xff);
-    payload[slot_offset + 13..slot_offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[slot_offset + 17..slot_offset + 21].copy_from_slice(&0_u32.to_le_bytes());
-    payload[slot_offset + 23..slot_offset + 29]
-        .copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[slot_offset + 31..slot_offset + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[slot_offset + 48..slot_offset + 56].copy_from_slice(&1.0_f64.to_le_bytes());
+    set_fields(
+        &mut payload[slot_offset..],
+        "@13 00 00 80 bf u32:0 @23 05 00 01 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0",
+    );
     for (index, (tag, id)) in [
         (0x8156_u16, 0_u16),
         (0x814c, 3),
@@ -1428,13 +1398,13 @@ fn native_reference_index_matches_the_first_feature_scan() {
 
 #[test]
 fn a_profile_arc_whose_sweep_opposes_its_endpoint_references_reverses() {
-    let sketch = SketchId::mint("synthetic:test:id#d-sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#d-sketch");
     let a = Point2::new(-1.0, 0.0);
     let b = Point2::new(1.0, 0.0);
     let chord = line_entity("synthetic:test:id#chord", &sketch, a, b)
         .with_endpoint_refs(vec!["a".into(), "b".into()]);
     let arc = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#arc"),
         sketch,
         SketchGeometry::try_from(SketchGeometryDefinition::Arc {
             center: Point2::new(0.0, 0.0),

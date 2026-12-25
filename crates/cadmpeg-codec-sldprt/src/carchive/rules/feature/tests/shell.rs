@@ -2,6 +2,7 @@ use super::solid_body_folder_feature;
 use crate::carchive::rules::feature::{placement, shell};
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 fn shell_classes() -> HashMap<u32, std::sync::Arc<str>> {
@@ -43,20 +44,15 @@ fn shell_stream_led(selection: &[u8], lead: &[u8], thickness: bool) -> Vec<u8> {
     }
     bytes.extend([4, 0x80, 1, 0x80, 0xff, 0xfe, 0xff, 0x02, b'D', 0, b'1', 0]);
     bytes.extend([0; 4 + 2 + 2]);
-    bytes.extend(35_u32.to_le_bytes());
-    bytes.extend([0; 4]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0, 0]);
-    bytes.extend(0.005_f64.to_le_bytes());
+    push_fields(&mut bytes, "u32:35 00*4 ff fe ff 00 00 00 f64:0.005");
     bytes.extend([0; 23 + 30]);
     for _ in 0..4 {
         bytes.extend([0xff, 0xfe, 0xff, 0x00]);
     }
-    bytes.extend([0; 262]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0; 40]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([4, 0x80, 0, 0, 0, 0, 0, 0]);
+    push_fields(
+        &mut bytes,
+        "00*262 ff fe ff 00 00*40 ff fe ff 00 04 80 00 00 00 00 00 00",
+    );
     for _ in 0..4 {
         bytes.extend([0xff, 0xfe, 0xff, 0x00]);
     }

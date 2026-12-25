@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized SLDPRT compound-document images.
 
+use cadmpeg_test_support::ids::mint;
+
 mod cam;
 mod classless_history;
 mod construction_order;
@@ -280,8 +282,7 @@ fn tessellation_geometry_does_not_choose_between_coincident_faces() {
     let mut decoded = decoded;
     decoded.ir_mut().model.tessellations[0].of = cadmpeg_ir::tessellation::Meshed::Unresolved;
     let mut coincident = decoded.ir().geometry.faces[0].clone();
-    coincident.id =
-        cadmpeg_ir::ids::FaceId::mint("sldprt:brep:face#coincident").expect("identity grammar");
+    coincident.id = mint::<cadmpeg_ir::ids::FaceId>("sldprt:brep:face#coincident");
     decoded.ir_mut().geometry.faces.push(coincident);
 
     let arena = cadmpeg_core::decode::DecodeArena::new();

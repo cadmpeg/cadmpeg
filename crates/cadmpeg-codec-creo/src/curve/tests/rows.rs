@@ -32,6 +32,7 @@ use crate::curve::Fc05CylinderCapPair;
 use crate::curve::TopologySuffixCandidate;
 use crate::test_support::surface_row;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
@@ -763,9 +764,10 @@ fn decodes_a_uniquely_delimited_topology_suffix() {
 fn rows_seven_and_eight(first: &[u8]) -> Vec<CurveTopologyRow> {
     let mut payload = b"topol_ref_data\0".to_vec();
     payload.extend_from_slice(first);
-    payload.extend_from_slice(&[
-        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
-    ]);
+    push_fields(
+        &mut payload,
+        "08 08 04 01 f6 ff 0b 0c 08 08 00 00 e3 81 0d e1 f5 05 f6 e3",
+    );
     let rows = topology_rows(&payload);
     assert_eq!(rows.len(), 2);
     assert_eq!([rows[0].id, rows[1].id], [7, 8]);
@@ -899,13 +901,11 @@ fn face_namespace_resolves_ambiguous_reference_boundaries() {
 #[test]
 fn topology_evidence_resolves_an_ambiguous_suffix_with_an_unmaterialized_face() {
     let mut payload = b"topol_ref_data\0".to_vec();
-    payload.extend_from_slice(&[
-        7, 8, 4, 1, 0xf6, 10, 0x80, 0x8d, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3,
-    ]);
-    payload.extend_from_slice(&[
-        0x80, 0x90, 0x00, 0x28, 0x01, 0xf6, 0xff, 0x80, 0x8f, 0x80, 0x8d, 0x81, 0x11, 0x2c, 0x00,
-        0x00, 0xe3, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
-    ]);
+    push_fields(
+        &mut payload,
+        "07 08 04 01 f6 0a 80 8d 07 07 00 00 e3 e1 e3 80 90 00 28 01 f6 ff 80 8f 80 8d 81 11 \
+             2c 00 00 e3 e1 f5 05 f6 e3",
+    );
 
     let face_ids = std::collections::BTreeSet::from([143]);
     let rows = topology_rows_with_face_ids(&payload, Some(&face_ids));
@@ -980,9 +980,10 @@ fn materialized_face_evidence_precedes_namespace_face_evidence() {
 #[test]
 fn parameter_records_withhold_rows_with_ambiguous_terminal_suffixes() {
     let mut payload = b"topol_ref_data\0".to_vec();
-    payload.extend_from_slice(&[7, 8, 4, 1, 0xf6]);
-    payload.extend_from_slice(&[1, 2, 3, 4, 5]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0xe3, 0xe1, 0xe3]);
+    push_fields(
+        &mut payload,
+        "07 08 04 01 f6 01 02 03 04 05 00 00 00 00 00 e3 e1 e3",
+    );
 
     assert!(topology_rows(&payload).is_empty());
     assert!(parameter_records(&payload).is_empty());
@@ -1396,15 +1397,13 @@ fn declared_bare_curve_rows(named: bool, replay_owner: u8, replay_type: u8) -> V
     }
     payload.extend_from_slice(b"topol_ref_data\0\xe3\xf7\x16\x6b\xe1\xf2\xe3");
     if !named {
-        payload.extend_from_slice(&[7, 8, 3, 1, 0xf6, 0xfc, 4]);
-        payload.extend_from_slice(&[0x18; 16]);
-        payload.extend_from_slice(&[1, 2, 7, 8, 0, 0, 0xe3, 0x6b, 0xe1, 0xe3]);
+        push_fields(
+            &mut payload,
+            "07 08 03 01 f6 fc 04 18*16 01 02 07 08 00 00 e3 6b e1 e3",
+        );
     }
     payload.extend_from_slice(&[9, replay_type, replay_owner, 1, 0xf6]);
-    payload.extend_from_slice(&[0x18; 16]);
-    payload.extend_from_slice(&[
-        0x81, 0x2c, 0, 0x81, 0x2d, 0x81, 0x2e, 0, 7, 0xe3, 0x6b, 0xe1, 0xe3,
-    ]);
+    push_fields(&mut payload, "18*16 81 2c 00 81 2d 81 2e 00 07 e3 6b e1 e3");
     payload
 }
 

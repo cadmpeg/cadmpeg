@@ -1,6 +1,7 @@
 use crate::carchive::rules::feature::feature;
 use crate::test_support::carchive::read_object;
 use crate::test_support::carchive::{inline_declaration, named_feature_object, AFTER_NAMED_OBJECT};
+use cadmpeg_test_support::bytes::push_fields;
 
 const OUTER: u32 = 41;
 const INNER: u32 = 77;
@@ -36,14 +37,10 @@ fn outer_feature(between: &[u8]) -> (Vec<u8>, usize, usize) {
     bytes.extend(inner);
     let inputs_end = bytes.len();
     bytes.extend(between);
-    bytes.extend([0; 35]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0, 0xff, 0xff, 0, 0, 1]);
-    bytes.extend([0xff; 8]);
-    bytes.extend([0, 0, 0x80, 0xbf]);
-    bytes.extend([0; 36]);
-    bytes.extend([2, 0]);
-    bytes.extend([0; 4]);
+    push_fields(
+        &mut bytes,
+        "00*35 ff fe ff 00 00 ff ff 00 00 01 ff*8 00 00 80 bf 00*36 02 00 00*4",
+    );
     bytes.extend(AFTER_NAMED_OBJECT);
     (bytes, inner_flag, inputs_end)
 }

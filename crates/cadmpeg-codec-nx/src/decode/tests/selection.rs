@@ -8,6 +8,7 @@ use crate::test_support::decode_prt;
 use crate::test_support::test_bytes::JPEG_PREVIEW;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 use cadmpeg_core::decode::ResourceDimension;
 
@@ -786,8 +787,8 @@ fn decode_retains_every_rmfastload_active_body() {
 
 #[test]
 fn rmfastload_membership_precedes_terminal_lineage_for_any_complete_match() {
-    let first = BodyId::mint("nx:s3:body#first").expect("identity grammar");
-    let second = BodyId::mint("nx:s8:body#second").expect("identity grammar");
+    let first = mint::<BodyId>("nx:s3:body#first");
+    let second = mint::<BodyId>("nx:s8:body#second");
     let selected = BTreeSet::from([first.clone()]);
     assert!(!rmfastload_allows_terminal_lineage(2, &selected));
     assert!(!rmfastload_allows_terminal_lineage(

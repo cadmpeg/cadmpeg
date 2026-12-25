@@ -3,6 +3,7 @@ use crate::scalar::{
     decode_compact_plane_rotation, decode_pcurve_scalar_frame, decode_stateful_scalar_run,
     rotation_plane_axes, StatefulScalarKind,
 };
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn plane_support_layout_keeps_an_invalid_generic_frame_unresolved() {
@@ -262,9 +263,10 @@ fn rotation_plane_origins_use_signed_coordinate_forms() {
     body.extend_from_slice(&negative[..7]);
     body.push(0x18);
     body.extend_from_slice(&positive_subunit_coordinate(0.6));
-    body.extend_from_slice(&[0x2d, 0x10, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x8b, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x46, 0x20, 0, 0, 0, 0, 0, 0]);
+    push_fields(
+        &mut body,
+        "2d 10 00 00 00 00 00 00 8b 00 00 00 00 00 00 46 20 00 00 00 00 00 00",
+    );
     let decoded = crate::decode::with_service_context(|ctx| {
         decode_plane_support_local_system(ctx, &body, &ScalarCache::default(), &mut Vec::new())
     })
@@ -337,9 +339,7 @@ fn plane_support_frame_does_not_reinterpret_a_missing_primary_parse() {
     body.extend_from_slice(&positive_subunit_coordinate(first));
     body.push(0x18);
     body.extend_from_slice(&positive_subunit_coordinate(-alternate));
-    body.extend_from_slice(&[0x18, 0x0f, 0x18]);
-    body.extend_from_slice(&[0xa4, 0, 0, 0, 0, 0, 0]);
-    body.push(0x18);
+    push_fields(&mut body, "18 0f 18 a4 00 00 00 00 00 00 18");
     body.extend_from_slice(&positive_subunit_coordinate(first));
     body.extend_from_slice(&[0x18, 0x18, 0x18]);
 
@@ -602,11 +602,10 @@ fn plane_support_slot_six_decodes_paired_positive_component() {
     let second_x = -first_z;
     let mut body = Vec::new();
     body.extend_from_slice(&positive_subunit_coordinate(first_x));
-    body.push(0x18);
-    body.extend_from_slice(&[0xa4, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x18, 0x0f, 0x18]);
-    body.extend_from_slice(&[0x4e, 0, 0, 0, 0, 0, 0]);
-    body.push(0x18);
+    push_fields(
+        &mut body,
+        "18 a4 00 00 00 00 00 00 18 0f 18 4e 00 00 00 00 00 00 18",
+    );
     body.extend_from_slice(&positive_subunit_coordinate(first_x));
     body.extend_from_slice(&[0x18, 0x18, 0x18]);
 

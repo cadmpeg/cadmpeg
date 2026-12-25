@@ -2082,7 +2082,7 @@ mod tests {
         ActiveCarrierRecord, PmAppRenderingStyleRecord, SegmentBulkFrame, SegmentBulkRecord,
     };
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
+    use cadmpeg_test_support::native_serialization::{assert_native_limit, assert_native_limit_of};
 
     #[test]
     fn auxiliary_section_retains_exact_payload_bytes() {
@@ -2143,20 +2143,17 @@ mod tests {
 
     #[test]
     fn property_record_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<super::PropertyRecord>(cadmpeg_core::json!({
             "id": "inventor:property:record#1", "set_path": "SummaryInformation",
             "section_ordinal": 0, "fmtid": "fmtid", "property_id": 2,
             "name": "title", "type_code": 3, "value_kind": "signed",
             "scalar_value": "7", "raw_len": 0, "raw_sha256": "0".repeat(64)
-        });
-        let record: super::PropertyRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn assembly_placement_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<super::AssemblyPlacementRecord>(cadmpeg_core::json!({
             "id": "inventor:pmdc:placement#1", "segment_token": "segment",
             "record_ordinal": 0, "header_id": 0, "owner_reference": 0,
             "attribute_reference": 0, "state": 0, "transform_prefix": false,
@@ -2166,15 +2163,12 @@ mod tests {
             "branch": 0, "graphics_state": 0, "occurrence_id": 0,
             "graphics_index": 0, "object_reference": 0,
             "suffix_len": 48, "suffix_sha256": "0".repeat(64)
-        });
-        let record: super::AssemblyPlacementRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn rendering_style_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<PmAppRenderingStyleRecord>(cadmpeg_core::json!({
             "id": "inventor:pmdc:rendering-style#1", "segment_token": "segment",
             "record_ordinal": 0, "segment_version_major": 16,
             "header_value": 0, "header_id": 0, "state": 0, "flags": 0,
@@ -2185,15 +2179,12 @@ mod tests {
             "asset_library_id": null, "style_values": null,
             "guid": null, "suffix_len": 0,
             "suffix_sha256": "0".repeat(64)
-        });
-        let record: PmAppRenderingStyleRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn graphics_face_references_stream_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<super::PmGraphicsFaceRecord>(cadmpeg_core::json!({
             "id": "inventor:pmdc:graphics-face#1", "segment_token": "segment",
             "record_ordinal": 0, "segment_version_major": 17,
             "header_value": 0, "header_id": 0, "flags": 0,
@@ -2204,61 +2195,47 @@ mod tests {
             "edge_list_metadata": null, "visibility_state": 0,
             "bounds": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "key": 0,
             "values": [0, 0]
-        });
-        let record: super::PmGraphicsFaceRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn graphics_style_references_stream_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<super::PmGraphicsStyleCollectionRecord>(cadmpeg_core::json!({
             "id": "inventor:presentation:graphics-style-collection#segment-0", "segment_token": "segment",
             "record_ordinal": 0, "segment_version_major": 17,
             "style_references": [], "style_reference_qualifiers": [],
             "list_metadata": null
-        });
-        let record: super::PmGraphicsStyleCollectionRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn segment_meta_issue_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<super::SegmentMetaIssueRecord>(cadmpeg_core::json!({
             "id": "inventor:rse:meta-issue#1", "token": "segment",
             "status": "malformed", "detail": "short metadata"
-        });
-        let record: super::SegmentMetaIssueRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn segment_bulk_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<SegmentBulkRecord>(cadmpeg_core::json!({
             "id": "inventor:rse:bulk#1", "token": "segment", "prefix": "RSe",
             "form": 1, "compressed_len": 0, "compressed_sha256": "0".repeat(64),
             "expanded_len": 0, "expanded_sha256": "0".repeat(64),
             "record_state": "framed", "record_count": 0,
             "stream_trailer_len": 0, "stream_trailer_sha256": "0".repeat(64),
             "record_detail": null
-        });
-        let record: SegmentBulkRecord = json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn rse_record_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<super::RseRecordRecord>(cadmpeg_core::json!({
             "id": "inventor:rse:record#1", "token": "segment", "ordinal": 0,
             "selector": 0, "type_index": 0, "type_id": "type",
             "payload_offset": 0, "payload_len": 0, "payload_sha256": "0",
             "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
-        });
-        let record: super::RseRecordRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]

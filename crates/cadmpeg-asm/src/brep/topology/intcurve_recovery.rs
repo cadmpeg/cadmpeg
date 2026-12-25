@@ -630,19 +630,24 @@ fn fit_from_pcurve(
     let mut points = Vec::with_capacity(PCURVE_FIT_SAMPLES);
     let mut tangents: Vec<Option<Vector3>> = Vec::with_capacity(PCURVE_FIT_SAMPLES);
     let denom = f64::from(u32::try_from(PCURVE_FIT_SAMPLES - 1).unwrap_or(1));
-    for i in 0..PCURVE_FIT_SAMPLES {
-        let frac = f64::from(u32::try_from(i).unwrap_or(0)) / denom;
-        let t = forward_domain[0] + (forward_domain[1] - forward_domain[0]) * frac;
+    let on_support = |t: f64| -> Result<Option<Point3>, CodecError> {
         let u = map_t(t).clamp(k0, k1);
         let uv = match cadmpeg_ir::eval::decode::pcurve_uv(admission, &pgeom, u) {
             Ok(uv) => uv.get(),
             Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
             Err(_) => return Ok(None),
         };
-        let mut pt = match cadmpeg_ir::eval::decode::surface_point(admission, surf, uv.u, uv.v) {
-            Ok(pt) => pt.get(),
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => return Ok(None),
+        match cadmpeg_ir::eval::decode::surface_point(admission, surf, uv.u, uv.v) {
+            Ok(pt) => Ok(Some(pt.get())),
+            Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+            Err(_) => Ok(None),
+        }
+    };
+    for i in 0..PCURVE_FIT_SAMPLES {
+        let frac = f64::from(u32::try_from(i).unwrap_or(0)) / denom;
+        let t = forward_domain[0] + (forward_domain[1] - forward_domain[0]) * frac;
+        let Some(mut pt) = on_support(t)? else {
+            return Ok(None);
         };
         let mut tan = None;
         if let Some(supports) = pair {
@@ -671,7 +676,10 @@ fn fit_from_pcurve(
     let Some(curve) = build_cubic_hermite_nurbs(&params, &points, &tangents) else {
         return Ok(None);
     };
-    let residual = measure_curve_residual(ctx, &curve, pair, &params, &points)?;
+    let residual = measure_curve_residual(ctx, &curve, &params, |t, pt| match pair {
+        Some(supports) => farthest_support_distance(ctx, pt, supports),
+        None => Ok(on_support(t)?.map(|expected| pt.distance(expected))),
+    })?;
     Ok(residual.map(|r| (curve, r)))
 }
 
@@ -815,7 +823,9 @@ fn march_surface_intersection(
         let Some(curve) = build_cubic_hermite_nurbs(&params, &pts, &tans) else {
             continue;
         };
-        let Some(residual) = measure_curve_residual(ctx, &curve, Some(supports), &params, &pts)?
+        let Some(residual) = measure_curve_residual(ctx, &curve, &params, |_, pt| {
+            farthest_support_distance(ctx, pt, supports)
+        })?
         else {
             continue;
         };
@@ -922,39 +932,48 @@ fn build_cubic_hermite_nurbs(
     NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points: poles }, false).ok()
 }
 
+/// The greatest `distance` of `curve` at the middle of each interval between
+/// two fitted parameters. The curve meets its fitted points, so the middles
+/// are where it leaves the curve it stands for. `None` where `curve` or
+/// `distance` has no value.
 fn measure_curve_residual(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
-    supports: Option<[&SurfaceGeometry; 2]>,
     params: &[f64],
-    nodes: &[Point3],
+    distance: impl Fn(f64, Point3) -> Result<Option<f64>, CodecError>,
 ) -> Result<Option<f64>, CodecError> {
     let admission: EvaluationAdmission<'_, '_> = ctx.into();
     let solved = SolvedCurveGeometry::Nurbs(curve.clone());
     let mut max_err = 0.0_f64;
-    for (pair, node_pair) in params.windows(2).zip(nodes.windows(2)) {
+    for pair in params.windows(2) {
         let t_mid = pair[0].midpoint(pair[1]);
         let pt = match cadmpeg_ir::eval::decode::curve_point_solved(admission, &solved, t_mid) {
             Ok(pt) => pt.get(),
             Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
             Err(_) => return Ok(None),
         };
-        if let Some(supports) = supports {
-            for surf in supports {
-                let d = point_surface_distance(ctx, pt, surf)?;
-                let Some(d) = d else { return Ok(None) };
-                max_err = max_err.max(d);
-            }
-        } else {
-            let expected_mid = Point3::new(
-                node_pair[0].x.midpoint(node_pair[1].x),
-                node_pair[0].y.midpoint(node_pair[1].y),
-                node_pair[0].z.midpoint(node_pair[1].z),
-            );
-            max_err = max_err.max(pt.distance(expected_mid));
-        }
+        let Some(d) = distance(t_mid, pt)? else {
+            return Ok(None);
+        };
+        max_err = max_err.max(d);
     }
     Ok(Some(max_err))
+}
+
+/// The distance of `point` from the farther of two supports.
+fn farthest_support_distance(
+    ctx: &DecodeContext<'_>,
+    point: Point3,
+    supports: [&SurfaceGeometry; 2],
+) -> Result<Option<f64>, CodecError> {
+    let mut farthest = 0.0_f64;
+    for surface in supports {
+        let Some(d) = point_surface_distance(ctx, point, surface)? else {
+            return Ok(None);
+        };
+        farthest = farthest.max(d);
+    }
+    Ok(Some(farthest))
 }
 
 fn verify_candidate(

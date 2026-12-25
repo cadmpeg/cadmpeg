@@ -4,11 +4,12 @@ use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
 use crate::resolved_features::transforms::sketch_frame_marker_transform;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::ids::mint;
 
 fn sketch() -> Sketch {
     let (origin, normal, u_axis) = principal_sketch_frame(PrincipalPlane::Top);
     Sketch {
-        id: SketchId::mint("synthetic:test:id#top-component").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#top-component"),
         name: None,
         configuration: None,
         placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
@@ -20,7 +21,7 @@ fn sketch() -> Sketch {
 fn marker_sketch(plane: PrincipalPlane) -> Sketch {
     let (origin, normal, u_axis) = principal_sketch_frame(plane);
     Sketch {
-        id: SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap(),
+        id: mint::<SketchId>("sldprt:model:sketch#markers:1:30"),
         placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
         ..sketch()
     }
@@ -71,7 +72,7 @@ fn top_plane_binding_names_only_sketches_the_plane_reference_placed() {
 
     let referenced = named("sldprt:model:sketch#markers:1:9", "Sketch5");
     let moved = Sketch {
-        id: SketchId::mint("sldprt:model:sketch#markers:1:11").unwrap(),
+        id: mint::<SketchId>("sldprt:model:sketch#markers:1:11"),
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 4.0, 0.0),
             Vector3::new(0.0, 1.0, 0.0),
@@ -131,7 +132,7 @@ fn assumed_plane_binding_names_each_route_and_its_plane() {
         PrincipalPlane::Front,
     );
     let fallback = Sketch {
-        id: SketchId::mint("sldprt:model:sketch#markers:1:8").unwrap(),
+        id: mint::<SketchId>("sldprt:model:sketch#markers:1:8"),
         name: Some("Sketch8".into()),
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),

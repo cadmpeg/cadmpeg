@@ -3,6 +3,7 @@ use crate::carchive::rules::feature::{
 };
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -199,10 +200,7 @@ fn a_short_extrusion_block_at_the_reader_needs_its_head_zeros_and_object() {
 
 fn geometry_trailer(zeros: usize, after: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0, 3, 0, 0, 0];
-    bytes.extend([0xff; 4]);
-    bytes.extend([0; 4]);
-    bytes.extend(0x66_u32.to_le_bytes());
-    bytes.extend([0; 4]);
+    push_fields(&mut bytes, "ff*4 00*4 u32:0x66 00*4");
     bytes.extend(vec![0; zeros]);
     bytes.extend(after);
     bytes
@@ -236,11 +234,10 @@ fn trailer_classes() -> HashMap<u32, Arc<str>> {
 
 fn hop_list_trailer(after: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0];
-    bytes.extend([2, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
-    bytes.extend(7_u32.to_le_bytes());
-    bytes.extend([0; 4]);
-    bytes.extend([1, 0, 3, 0x80, 0, 0]);
-    bytes.extend([1, 0, 3, 0x80, 0, 0]);
+    push_fields(
+        &mut bytes,
+        "02 00 00 00 ff ff ff ff 00 00 00 00 u32:7 00*4 01 00 03 80 00 00 01 00 03 80 00 00",
+    );
     bytes.extend(after);
     bytes
 }

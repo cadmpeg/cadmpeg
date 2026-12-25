@@ -28,6 +28,8 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashSet};
 
 fn enrich_history_revolution_inputs_test(
@@ -822,10 +824,7 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     for offset in [0, 100, 200] {
         payload[offset..offset + 5].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     }
-    payload[217..221].copy_from_slice(&2u32.to_le_bytes());
-    payload[256..258].copy_from_slice(&0u16.to_le_bytes());
-    payload[258..260].copy_from_slice(&2u16.to_le_bytes());
-    payload[260..264].copy_from_slice(&[1, 0, 0, 0]);
+    set_fields(&mut payload, "@217 u32:2 @256 u16:0 u16:2 01 00 00 00");
     let marker =
         |id: &str, offset: u64, object_index: Option<u32>, coordinates_m: Option<[f64; 2]>| {
             let mut constructed_marker = lane_marker(
@@ -853,7 +852,7 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[1].reclassify(SketchInputKind::Relation(SketchRelationKind::Distance));
     lane.sketch_entities[3].reclassify(SketchInputKind::LineOrCircle);
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: crate::design_read::sketches::SketchPlacement::try_resolved(
@@ -890,16 +889,11 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.native_payload[200..292].fill(0);
     lane.native_payload[200..205].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     lane.native_payload[205..213].fill(0xff);
-    lane.native_payload[213..217].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    lane.native_payload[217..221].copy_from_slice(&4u32.to_le_bytes());
-    lane.native_payload[223..227].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    lane.native_payload[227..229].copy_from_slice(&2u16.to_le_bytes());
-    lane.native_payload[231..239]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    lane.native_payload[248..256].copy_from_slice(&1.0f64.to_le_bytes());
-    lane.native_payload[264..266].copy_from_slice(&0u16.to_le_bytes());
-    lane.native_payload[266..268].copy_from_slice(&1u16.to_le_bytes());
-    lane.native_payload[272..280].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut lane.native_payload,
+        "@213 00 00 80 bf u32:4 @223 04 00 02 00 u16:2 @231 00 00 80 bf 00 00 0c 00 @248 \
+             f64:1.0 @264 u16:0 u16:1 @272 f64:-1.0",
+    );
     lane.native_payload[292..297].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
     assert_eq!(
@@ -913,16 +907,11 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.native_payload[200..292].fill(0);
     lane.native_payload[200..205].copy_from_slice(SKETCH_MARKER);
     lane.native_payload[205..213].fill(0xff);
-    lane.native_payload[213..217].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    lane.native_payload[217..221].copy_from_slice(&5u32.to_le_bytes());
-    lane.native_payload[223..227].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    lane.native_payload[227..229].copy_from_slice(&2u16.to_le_bytes());
-    lane.native_payload[231..239]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    lane.native_payload[248..256].copy_from_slice(&1.0f64.to_le_bytes());
-    lane.native_payload[256..258].copy_from_slice(&0u16.to_le_bytes());
-    lane.native_payload[258..260].copy_from_slice(&1u16.to_le_bytes());
-    lane.native_payload[264..272].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut lane.native_payload,
+        "@213 00 00 80 bf u32:5 @223 04 00 02 00 u16:2 @231 00 00 80 bf 00 00 0c 00 @248 \
+             f64:1.0 u16:0 u16:1 @264 f64:-1.0",
+    );
     lane.native_payload[284..289].copy_from_slice(SKETCH_MARKER);
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Vertical));
     assert_eq!(
@@ -936,17 +925,11 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.native_payload[200..312].fill(0);
     lane.native_payload[200..205].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     lane.native_payload[205..213].fill(0xff);
-    lane.native_payload[213..217].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    lane.native_payload[217..221].copy_from_slice(&4u32.to_le_bytes());
-    lane.native_payload[223..227].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    lane.native_payload[227..231].copy_from_slice(&[1, 0, 1, 0]);
-    lane.native_payload[231..239]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    lane.native_payload[248..256].copy_from_slice(&1.0f64.to_le_bytes());
-    lane.native_payload[264..266].copy_from_slice(&0u16.to_le_bytes());
-    lane.native_payload[266..268].copy_from_slice(&1u16.to_le_bytes());
-    lane.native_payload[268..272].copy_from_slice(&1u32.to_le_bytes());
-    lane.native_payload[272..280].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut lane.native_payload,
+        "@213 00 00 80 bf u32:4 @223 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @248 \
+             f64:1.0 @264 u16:0 u16:1 u32:1 f64:-1.0",
+    );
     lane.native_payload[280..284].copy_from_slice(&u32::MAX.to_le_bytes());
     lane.native_payload[284..286].copy_from_slice(&1u16.to_le_bytes());
     for offset in (286..302).step_by(4) {
@@ -985,15 +968,11 @@ fn compact_profile_construction_role_places_a_revolution_axis() {
         payload[offset..offset + 5].copy_from_slice(LEGACY_SKETCH_MARKER);
     }
     payload[205..213].fill(0xff);
-    payload[213..217].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[217..221].copy_from_slice(&0u32.to_le_bytes());
-    payload[223..227].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    payload[227..229].copy_from_slice(&2u16.to_le_bytes());
-    payload[231..239].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0d, 0x00]);
-    payload[248..256].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[264..266].copy_from_slice(&0u16.to_le_bytes());
-    payload[266..268].copy_from_slice(&1u16.to_le_bytes());
-    payload[272..280].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@213 00 00 80 bf u32:0 @223 05 00 01 00 u16:2 @231 00 00 80 bf 00 00 0d 00 @248 \
+             f64:1.0 @264 u16:0 u16:1 @272 f64:-1.0",
+    );
     payload[292..297].copy_from_slice(LEGACY_SKETCH_MARKER);
     let marker =
         |id: &str, offset: u64, object_index: Option<u32>, coordinates_m: Option<[f64; 2]>| {
@@ -1020,7 +999,7 @@ fn compact_profile_construction_role_places_a_revolution_axis() {
     };
     lane.sketch_entities[2].reclassify(SketchInputKind::LineOrCircle);
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: crate::design_read::sketches::SketchPlacement::try_resolved(
@@ -1050,15 +1029,11 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     let mut payload = vec![0; curve + 180];
     payload[curve..curve + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     payload[curve + 5..curve + 13].fill(0xff);
-    payload[curve + 13..curve + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[curve + 17..curve + 21].copy_from_slice(&2u32.to_le_bytes());
-    payload[curve + 23..curve + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[curve + 27..curve + 29].copy_from_slice(&1u16.to_le_bytes());
-    payload[curve + 31..curve + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[curve + 48..curve + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[curve + 56..curve + 58].copy_from_slice(&0u16.to_le_bytes());
-    payload[curve + 58..curve + 60].copy_from_slice(&1u16.to_le_bytes());
+    set_fields(
+        &mut payload[curve..],
+        "@13 00 00 80 bf u32:2 @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 \
+             u16:0 u16:1",
+    );
     payload[curve + 84..curve + 84 + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     let marker =
         |id: &str, offset: u64, object_index: Option<u32>, coordinates_m: Option<[f64; 2]>| {
@@ -1091,7 +1066,7 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     };
     lane.sketch_entities[3].reclassify(SketchInputKind::Arc);
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: crate::design_read::sketches::SketchPlacement::try_resolved(
@@ -1143,10 +1118,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     lane.sketch_entities[2].coordinates_m = cadmpeg_ir::units::FiniteVector::new([-0.01, 0.01]);
 
     lane.native_payload[curve + 56..curve + 60].fill(0);
-    lane.native_payload[curve + 64..curve + 66].copy_from_slice(&0u16.to_le_bytes());
-    lane.native_payload[curve + 66..curve + 68].copy_from_slice(&1u16.to_le_bytes());
-    lane.native_payload[curve + 68..curve + 72].copy_from_slice(&[1, 0, 0, 0]);
-    lane.native_payload[curve + 72..curve + 80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut lane.native_payload[curve..],
+        "@64 u16:0 u16:1 01 00 00 00 f64:-1.0",
+    );
     lane.native_payload[curve + 84..curve + 92].fill(0);
     lane.native_payload[curve + 92..curve + 92 + SKETCH_MARKER.len()]
         .copy_from_slice(SKETCH_MARKER);
@@ -1154,24 +1129,19 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
 
     lane.native_payload[curve..curve + LEGACY_EXTENDED_SKETCH_MARKER.len()]
         .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    lane.native_payload[curve + 17..curve + 21].copy_from_slice(&0u32.to_le_bytes());
-    lane.native_payload[curve + 56..curve + 58].copy_from_slice(&0u16.to_le_bytes());
-    lane.native_payload[curve + 58..curve + 60].copy_from_slice(&1u16.to_le_bytes());
-    lane.native_payload[curve + 60..curve + 64].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut lane.native_payload[curve..],
+        "@17 u32:0 @56 u16:0 u16:1 u32:1",
+    );
     lane.native_payload[curve + 64..curve + 80].fill(0);
     let detail = curve + 84;
     lane.native_payload[detail..detail + LEGACY_EXTENDED_SKETCH_MARKER.len()]
         .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    lane.native_payload[detail + 5..detail + 13]
-        .copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff]);
-    lane.native_payload[detail + 13..detail + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    lane.native_payload[detail + 23..detail + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    lane.native_payload[detail + 27..detail + 29].copy_from_slice(&2u16.to_le_bytes());
-    lane.native_payload[detail + 31..detail + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    lane.native_payload[detail + 48..detail + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    lane.native_payload[detail + 64..detail + 72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    lane.native_payload[detail + 72..detail + 80].copy_from_slice(&0.0f64.to_le_bytes());
+    set_fields(
+        &mut lane.native_payload[detail..],
+        "@5 ff ff ff ff 04 00 ff ff 00 00 80 bf @23 04 00 02 00 u16:2 @31 00 00 80 bf 00 00 \
+             0c 00 @48 f64:1.0 @64 f64:-1.0 f64:0.0",
+    );
     assert_eq!(
         compact_bounded_curve_tangent(&lane.native_payload, curve),
         Some([-1.0, 0.0])
@@ -1273,11 +1243,10 @@ fn omitted_origin_and_principal_axes_use_unique_maximum_incidence_support_lines(
     let curve = |payload: &mut [u8], offset: usize, start: u16, end: u16| {
         payload[offset..offset + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
         payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0, 0, 0x80, 0xbf]);
-        payload[offset + 23..offset + 27].copy_from_slice(&[4, 0, 2, 0]);
-        payload[offset + 27..offset + 29].copy_from_slice(&1u16.to_le_bytes());
-        payload[offset + 31..offset + 39].copy_from_slice(&[0, 0, 0x80, 0xbf, 0, 0, 4, 0]);
-        payload[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
+        set_fields(
+            &mut payload[offset..],
+            "@13 00 00 80 bf @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0",
+        );
         payload[offset + 56..offset + 58].copy_from_slice(&start.to_le_bytes());
         payload[offset + 58..offset + 60].copy_from_slice(&end.to_le_bytes());
         payload[offset + 60..offset + 64].copy_from_slice(&1u32.to_le_bytes());
@@ -1325,7 +1294,7 @@ fn omitted_origin_and_principal_axes_use_unique_maximum_incidence_support_lines(
         Some([[0.0, 0.0], [0.0, 1.0]])
     );
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: crate::design_read::sketches::SketchPlacement::try_resolved(

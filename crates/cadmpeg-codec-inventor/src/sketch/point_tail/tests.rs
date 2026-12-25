@@ -7,6 +7,7 @@ use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_test_support::bytes::push_fields;
 
 #[derive(serde::Serialize)]
 struct Record<'a> {
@@ -232,10 +233,7 @@ fn a_state_zero_point_carries_the_link_list_from_segment_major_version_24() {
         }
         bytes.extend_from_slice(&0u32.to_le_bytes());
         for reference in [0x8000_0008u32, 0x8000_0009] {
-            bytes.extend_from_slice(&0x3000_0002u32.to_le_bytes());
-            bytes.extend_from_slice(&1u32.to_le_bytes());
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-            bytes.extend_from_slice(&0u32.to_le_bytes());
+            push_fields(&mut bytes, "u32:0x30000002 u32:1 u32:0 u32:0");
             bytes.extend_from_slice(&reference.to_le_bytes());
         }
         let point = parse(&bytes, |_, source| {
@@ -273,10 +271,7 @@ fn a_state_zero_point_carries_the_link_list_from_segment_major_version_24() {
         older.extend_from_slice(&0u32.to_le_bytes());
     }
     for reference in [0x8000_0008u32, 0x8000_0009] {
-        older.extend_from_slice(&0x3000_0002u32.to_le_bytes());
-        older.extend_from_slice(&1u32.to_le_bytes());
-        older.extend_from_slice(&0u32.to_le_bytes());
-        older.extend_from_slice(&0u32.to_le_bytes());
+        push_fields(&mut older, "u32:0x30000002 u32:1 u32:0 u32:0");
         older.extend_from_slice(&reference.to_le_bytes());
     }
     assert!(parse_entity(SketchEntityTag::Point, View::over_retained(&older), 23).is_err());

@@ -1,4 +1,5 @@
 use crate::test_support::carchive::read_with;
+use cadmpeg_test_support::bytes::push_fields;
 
 use super::super::{record, sketch, skip_record_gap};
 use super::attribute_record;
@@ -8,25 +9,11 @@ const VERSION: u32 = 16000;
 
 fn point_record() -> Vec<u8> {
     let mut bytes = attribute_record();
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0, 0]);
-    bytes.extend([0xff, 0xff, 0xff, 0xff]);
-    bytes.extend(1_u16.to_le_bytes());
-    bytes.extend(1_u16.to_le_bytes());
-    bytes.extend([0x00, 0x00, 0x80, 0xbf]);
-    bytes.extend([0, 0]);
-    bytes.extend(4_u16.to_le_bytes());
-    bytes.extend([0; 9]);
-    bytes.extend(1.0_f64.to_le_bytes());
-    bytes.extend([0; 8]);
-    bytes.extend(0x001e_u16.to_le_bytes());
-    bytes.extend(0.25_f64.to_le_bytes());
-    bytes.extend(0.5_f64.to_le_bytes());
-    bytes.extend([0, 0, 0, 0]);
-    bytes.extend([0; 6]);
-    bytes.extend((-2_i32).to_le_bytes());
-    bytes.extend([0; 42]);
-    bytes.extend(7_u32.to_le_bytes());
+    push_fields(
+        &mut bytes,
+        "u32:1 00 00 ff ff ff ff u16:1 u16:1 00 00 80 bf 00 00 u16:4 00*9 f64:1.0 00*8 \
+             u16:0x001e f64:0.25 f64:0.5 00 00 00 00 00*6 i32:-2 00*42 u32:7",
+    );
     bytes
 }
 

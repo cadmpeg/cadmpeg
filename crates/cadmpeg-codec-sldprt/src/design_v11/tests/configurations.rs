@@ -9,6 +9,7 @@ use crate::design_v11::configurations::definitions::Stated;
 use crate::test_support::design;
 use crate::test_support::end_spec::dimensioned_end_spec;
 use crate::test_support::history::with_history;
+use cadmpeg_test_support::ids::mint;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::construction::{AxisValue, Construction};
@@ -354,8 +355,7 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
     let mut ir = with_configured_radius("10mm", &[0.010, 0.020]);
     let b = parameter_named(&ir, "D2");
     let mut c = b.clone();
-    c.id =
-        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#dependent-C").unwrap();
+    c.id = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#dependent-C");
     c.name = Some(cadmpeg_core::nonblank_literal!("C"));
     let step = Node::literal(1.0, UnitSymbol::Mm.into()).unwrap();
     c.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
@@ -705,7 +705,7 @@ fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
         Limit::Amount(Dimension::Literal(length))
     };
     let parameter = |extrude: &mut Extrude| {
-        let id = cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#d1").unwrap();
+        let id = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#d1");
         ended(Limit::Amount(Dimension::Parameter(id)))(extrude);
     };
     let base = edited(&ended(depth(10.0)));
@@ -1009,7 +1009,7 @@ fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
     let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
     let round = design::feature(&ir, "Round1").clone();
     let instance = Feature {
-        id: FeatureId::mint("sldprt:model:feature#block-instance").unwrap(),
+        id: mint::<FeatureId>("sldprt:model:feature#block-instance"),
         ..round.clone()
     };
     let other = Feature {
@@ -1130,8 +1130,7 @@ fn a_configuration_sample_without_a_design_parameter_is_named() {
     use super::super::configurations::{values::project, Configurations};
     let mut ir = with_configured_radius("30mm", &[0.025, 0.050]);
     let alternate = named(&ir, "Large").id.clone();
-    let missing =
-        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#missing").unwrap();
+    let missing = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#missing");
     let mut configurations = Configurations {
         records: ir.design.configurations.clone(),
         active: ir.design.scopes[0].active_configuration.clone(),
@@ -1161,8 +1160,7 @@ fn an_unchanged_missing_parameter_does_not_charge_a_configuration_loss() {
     let mut ir = with_configured_radius("30mm", &[0.025, 0.050]);
     let active = ir.design.scopes[0].active_configuration.clone().unwrap();
     let alternate = named(&ir, "Large").id.clone();
-    let missing =
-        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#missing").unwrap();
+    let missing = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#missing");
     let mut configurations = Configurations {
         records: ir.design.configurations.clone(),
         active: Some(active.clone()),

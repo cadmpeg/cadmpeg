@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::records::feature_node;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Profile, Role};
@@ -40,7 +41,7 @@ fn stream_id(stream: usize) -> SketchId {
 }
 
 fn sketch_feature_id() -> FeatureId {
-    FeatureId::mint("synthetic:test:id#feature").unwrap()
+    mint::<FeatureId>("synthetic:test:id#feature")
 }
 
 fn box_markers() -> (Vec<SketchInputEntity>, Vec<u8>) {
@@ -274,7 +275,7 @@ fn decode_lanes(
     )];
     if revolve {
         features.push(feature(
-            FeatureId::mint("synthetic:test:id#revolve").unwrap(),
+            mint::<FeatureId>("synthetic:test:id#revolve"),
             "revolve-native",
             "revolve",
             Role::Revolve(Profile::Record("feature-native".into())),
@@ -844,8 +845,8 @@ fn with_stray_handle(
 
 #[test]
 fn a_marker_reading_with_a_held_arc_handle_repeats_the_other_lanes_reading() {
-    let first = SketchId::mint("sldprt:model:sketch#markers:lane:1").unwrap();
-    let second = SketchId::mint("sldprt:model:sketch#markers:lane-b:1").unwrap();
+    let first = mint::<SketchId>("sldprt:model:sketch#markers:lane:1");
+    let second = mint::<SketchId>("sldprt:model:sketch#markers:lane-b:1");
     let marker_sketch = |id: &SketchId| Sketch {
         id: id.clone(),
         name: None,

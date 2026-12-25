@@ -6,6 +6,7 @@ use crate::carchive::reader::{Reader, V};
 use crate::test_support::carchive::axis_tail;
 use crate::test_support::carchive::read_with;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 #[track_caller]
@@ -81,9 +82,7 @@ fn a_two_handle_axis_block_can_hold_eight_zero_bytes_after_its_version() {
     bytes.extend(3_u32.to_le_bytes());
     bytes.extend([0; 12]);
     bytes.extend(&M12345[..8]);
-    bytes.extend([0; 4]);
-    bytes.extend(11000_u32.to_le_bytes());
-    bytes.extend([0; 8]);
+    push_fields(&mut bytes, "00*4 u32:11000 00*8");
     for value in values {
         bytes.extend(value.to_le_bytes());
     }
@@ -96,9 +95,7 @@ fn a_two_handle_axis_block_can_hold_eight_zero_bytes_after_its_version() {
 #[test]
 fn an_axis_can_follow_the_last_four_zero_bytes_of_a_two_value_handle_block() {
     let mut bytes = M12345[..8].to_vec();
-    bytes.extend([0; 4]);
-    bytes.extend(11000_u32.to_le_bytes());
-    bytes.extend([0; 12]);
+    push_fields(&mut bytes, "00*4 u32:11000 00*12");
     let start = bytes.len();
     bytes.extend([0; 4]);
     for value in [0.0755_f64, -0.05, 0.0213, 0.06, 0.0, 0.0, 1.0] {

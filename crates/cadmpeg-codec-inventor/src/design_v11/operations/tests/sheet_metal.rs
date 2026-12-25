@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn a_wall_with_an_unread_attachment_keeps_its_dimensions() {
@@ -114,8 +115,8 @@ fn a_partial_bend_binds_its_radius_parameter() {
         controls: None,
     };
     let (mut stated, _, _) = recorded::stated(&recorded, selections::SketchData::default());
-    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#radius")
-        .expect("parameter");
+    let parameter =
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#radius");
     bind_operands(&mut stated, &recorded, &|slot| {
         (slot == 1).then(|| parameter.clone())
     });

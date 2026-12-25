@@ -13,6 +13,7 @@ use crate::decode::sketch::geometry::{
 use crate::decode::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_missing_line_geometry,
 };
+use cadmpeg_test_support::ids::mint;
 
 use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::SectionGeometry;
@@ -213,7 +214,7 @@ fn saved_line_joins_through_order_table() {
     );
     let (native_entity, offset) = unresolved_saved_section_entity(
         &incomplete,
-        &SketchId::mint("creo:model:sketch#5").expect("valid test fixture"),
+        &mint::<SketchId>("creo:model:sketch#5"),
         &incomplete
             .saved_section
             .as_ref()

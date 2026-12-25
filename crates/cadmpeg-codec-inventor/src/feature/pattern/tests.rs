@@ -12,6 +12,7 @@ use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::test_fixtures::{content_at, parse as with_bytes};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn suppression(version: u8, pairs: &[[u32; 2]]) -> Vec<u8> {
     let stamps: &[i32] = match version {
@@ -1139,9 +1140,7 @@ fn cached_work_axes_use_the_shared_grammar_and_direct_axes_stay_native() {
     for value in [0u32; 4] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
+    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:0");
     for value in [0.0, 0.0, 0.0, 0.0, 0.0, -4.0] {
         bytes.extend_from_slice(&f64::to_le_bytes(value));
     }

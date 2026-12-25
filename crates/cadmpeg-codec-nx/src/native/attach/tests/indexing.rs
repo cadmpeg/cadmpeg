@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::attach::segment_binding_body_indexes;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn segment_body_index_groups_bodies_by_object_and_binding() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let body = cadmpeg_ir::ids::BodyId::mint("nx:s2:body#3").unwrap();
+    let body = mint::<cadmpeg_ir::ids::BodyId>("nx:s2:body#3");
     ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
         id: body.clone(),
         kind: cadmpeg_ir::topology::BodyKind::Solid,

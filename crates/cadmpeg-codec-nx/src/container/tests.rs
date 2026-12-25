@@ -13,6 +13,7 @@ use crate::test_support::test_prt::rmfastload_prt;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::without_footer;
 use cadmpeg_core::bytes::rfind;
+use cadmpeg_test_support::bytes::push_fields;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -468,14 +469,9 @@ fn external_reference_record_index_ends_at_a_table_with_empty_strings() {
 #[test]
 fn external_reference_record_parser_accepts_sorted_repeated_handles() {
     let mut payload = b"EXTREFSTREAM".to_vec();
-    payload.extend_from_slice(&3u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
+    push_fields(&mut payload, "u32:3 u32:0 u32:0");
     payload.push(0);
-    payload.extend_from_slice(&6u32.to_le_bytes());
-    payload.extend_from_slice(&41u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
+    push_fields(&mut payload, "u32:6 u32:41 u32:0 u32:0");
     assert_eq!(payload.len(), 41);
     payload.extend_from_slice(&[1, 0, 0, 0]);
     payload.extend_from_slice(&2u16.to_be_bytes());

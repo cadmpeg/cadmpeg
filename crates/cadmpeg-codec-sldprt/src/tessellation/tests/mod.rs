@@ -2,6 +2,7 @@
 use crate::container::{Block, BlockName, PayloadFamily, Section};
 use crate::tessellation::section_display_faces;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::agree_surface_tokens;
@@ -196,7 +197,7 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
-        shell: ShellId::mint("synthetic:test:shell#shell").expect("identity grammar"),
+        shell: mint::<ShellId>("synthetic:test:shell#shell"),
         surface: surface_id,
         sense: Sense::Forward,
         loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
@@ -486,7 +487,7 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
-        shell: ShellId::mint("synthetic:test:shell#shell").expect("identity grammar"),
+        shell: mint::<ShellId>("synthetic:test:shell#shell"),
         surface: surface_id,
         sense: Sense::Forward,
         loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
@@ -502,14 +503,14 @@ fn assert_mesh_bound_to(ir: &CadIr, face: FaceId) {
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert_eq!(
         ir.model.tessellations[0].of.body().cloned(),
-        Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
+        Some(mint::<BodyId>("synthetic:test:body#body"))
     );
 }
 
 fn model_with_body() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = vec![Body {
-        id: BodyId::mint("synthetic:test:body#body").expect("identity grammar"),
+        id: mint::<BodyId>("synthetic:test:body#body"),
         kind: BodyKind::Solid,
         transform: None,
         name: None,
@@ -518,9 +519,9 @@ fn model_with_body() -> CadIr {
         unstated: None,
     }];
     ir.geometry.regions = vec![Region::new(
-        RegionId::mint("synthetic:test:region#region").expect("identity grammar"),
-        BodyId::mint("synthetic:test:body#body").expect("identity grammar"),
-        vec![ShellId::mint("synthetic:test:shell#shell").expect("identity grammar")],
+        mint::<RegionId>("synthetic:test:region#region"),
+        mint::<BodyId>("synthetic:test:body#body"),
+        vec![mint::<ShellId>("synthetic:test:shell#shell")],
     )];
 
     ir
@@ -664,10 +665,9 @@ fn persistent_surface_identity_binds_one_face_and_body() {
             &bindings,
             &std::collections::HashSet::default()
         ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
+        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#mesh"
+        )]
     );
     assert_mesh_bound_to(&ir, face);
 }
@@ -793,10 +793,9 @@ fn persistent_surface_identity_distinguishes_trailing_path_fields() {
             &[binding],
             &std::collections::HashSet::default()
         ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
+        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#mesh"
+        )]
     );
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![second]);
 }
@@ -826,10 +825,9 @@ fn face_key_binds_one_table_to_one_face_and_body() {
             &[key_binding("synthetic:test:tessellation#mesh", 0x4173_00a7)],
             &std::collections::HashSet::default(),
         ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
+        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#mesh"
+        )]
     );
     assert_mesh_bound_to(&ir, second);
 }
@@ -877,9 +875,9 @@ fn repeated_face_key_on_two_faces_or_two_tables_binds_nothing() {
 
 fn split_between_two_bodies(ir: &mut CadIr, active: &FaceId, stored: &FaceId) -> BodyId {
     set_shell_faces(ir, std::slice::from_ref(active));
-    let body = BodyId::mint("synthetic:test:body#stored").expect("identity grammar");
-    let region = RegionId::mint("synthetic:test:region#stored").expect("identity grammar");
-    let shell = ShellId::mint("synthetic:test:shell#stored").expect("identity grammar");
+    let body = mint::<BodyId>("synthetic:test:body#stored");
+    let region = mint::<RegionId>("synthetic:test:region#stored");
+    let shell = mint::<ShellId>("synthetic:test:shell#stored");
     let mut second = ir.geometry.bodies[0].clone();
     second.id = body.clone();
     ir.geometry.bodies.push(second);
@@ -915,10 +913,9 @@ fn a_face_key_repeated_on_a_stored_body_binds_the_active_face() {
             &[key_binding("synthetic:test:tessellation#mesh", 7)],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
+        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#mesh"
+        )]
     );
     assert_mesh_bound_to(&ir, active);
 }
@@ -948,10 +945,9 @@ fn a_persistent_identity_repeated_on_a_stored_body_binds_the_active_face() {
             &[binding],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
+        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#mesh"
+        )]
     );
     assert_mesh_bound_to(&ir, active);
 }
@@ -1249,10 +1245,9 @@ fn non_exact_nurbs_support_does_not_use_an_unbounded_cache_fit() {
     let deflection = 0.02;
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(
+            mint::<cadmpeg_ir::tessellation::TessellationId>(
                 "synthetic:test:tessellation#nurbs-cache-mesh",
-            )
-            .expect("valid identity"),
+            ),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 samples
                     .iter()

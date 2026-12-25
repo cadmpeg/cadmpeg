@@ -120,6 +120,7 @@ mod tests {
     use super::{operation_state_status_table, StateIndexToken};
     use crate::om::state_status::StateStatusPayload;
     use crate::om::tests::message_bytes;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn operation_state_status_table_retains_plain_link_diagnostic_and_opaque_rows() {
@@ -128,10 +129,10 @@ mod tests {
             0x23,
         ];
         bytes.extend(message_bytes(b"bad curve", &[0xaa, 0x60, 0x6b], [0, 1]));
-        bytes.extend([
-            0x36, 0x83, 0xcf, 0x1e, 0x01, 0x41, 0xff, 0x83, 0xad, 0xff, 0x02, 0x11,
-        ]);
-        bytes.extend([0x02, 0x01, 0x11, 0xff, 0x83, 0xad, 0xff, 0x02, 0x11]);
+        push_fields(
+            &mut bytes,
+            "36 83 cf 1e 01 41 ff 83 ad ff 02 11 02 01 11 ff 83 ad ff 02 11",
+        );
 
         let table =
             operation_state_status_table(&bytes, 0, bytes.len(), 700).expect("status table");

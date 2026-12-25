@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-history binding and sketch-geometry projection decode tests.
 
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -505,7 +506,7 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
     let sketch = Sketch {
         id: sketch_id.clone(),
         name: Some("Profile".into()),
@@ -518,10 +519,9 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         .unwrap(),
         profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
             crate::design_read::sketches::SketchEntityUse {
-                entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
+                entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>(
                     "synthetic:test:id#sketch:entity",
-                )
-                .unwrap(),
+                ),
                 reversed: false,
             },
         ]])

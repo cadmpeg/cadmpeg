@@ -743,19 +743,8 @@ fn generated_f3d_rewrites_topology_bound_nurbs_curve() {
         .any(|curve| curve == &expected));
 }
 
-#[test]
-fn nurbs_pcurve_block_decodes_without_length_scaling() {
-    use cadmpeg_asm::nurbs::pcurve::decode_pcurve_cache;
-
-    let b = generated_pcurve_block();
-
-    let pcurve = decode_pcurve_cache(&b).expect("2D pcurve block decodes");
-    assert_eq!(pcurve.degree(), 1);
-    assert_eq!(pcurve.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-    assert_eq!(pcurve.control_points()[0].u, 0.25);
-    assert_eq!(pcurve.control_points()[1].v, 1.5);
-}
-
+/// Unlike the poles of a model-space block, those of a 2D block are UV
+/// parameters, so no length scale applies.
 #[test]
 fn ref_pcurve_resolves_intcurve_uv_slot() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -785,6 +774,8 @@ fn ref_pcurve_resolves_intcurve_uv_slot() {
     .transpose()
     .expect("decode the selected pcurve with its chart")
     .expect("intcurve slot 2 carries the UV cache");
+    assert_eq!(pcurve.degree(), 1);
+    assert_eq!(pcurve.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
     assert_eq!(pcurve.control_points()[0].u, 0.25);
     assert_eq!(pcurve.control_points()[1].v, 1.5);
     assert!(

@@ -12,12 +12,14 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 
 const EPS_ARC_CONNECT: f64 = 1.0e-9;
 
 #[test]
 fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, offset: u64, position| {
         point_entity(id, &sketch, position).with_native_ref(Some(format!("native:{offset}")))
     };
@@ -26,7 +28,7 @@ fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
         point("synthetic:test:id#center", 200, Point2::new(0.0, 0.0)),
         point("synthetic:test:id#end", 300, Point2::new(0.0, 1.0)),
         crate::design_read::sketches::SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#arc"),
             sketch,
             SketchGeometry::try_from(SketchGeometryDefinition::Native {
                 native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")
@@ -64,12 +66,10 @@ fn slot_cycle_fixture() -> (
     payload[slot_offset..slot_offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
         .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     payload[slot_offset + 5..slot_offset + 13].fill(0xff);
-    payload[slot_offset + 13..slot_offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[slot_offset + 23..slot_offset + 29]
-        .copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[slot_offset + 31..slot_offset + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[slot_offset + 48..slot_offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
+    set_fields(
+        &mut payload[slot_offset..],
+        "@13 00 00 80 bf @23 05 00 01 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0",
+    );
     for (index, (tag, id)) in [
         (0x8156_u16, 0_u16),
         (0x814c, 3),
@@ -132,7 +132,7 @@ fn slot_cycle_fixture() -> (
             None,
         ),
     ];
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, position| {
         point_entity(format!("synthetic:test:id#model:{id}"), &sketch, position)
             .with_native_ref(Some(id.into()))
@@ -522,7 +522,7 @@ fn an_unprojectable_edge_used_twice_in_a_face_is_charged_once() {
     let mut brep = face_with_an_unprojectable_loop(&[0, 1]);
     let refused = brep.coedges[1].clone();
     let second = Coedge {
-        id: CoedgeId::mint("sldprt:brep:coedge#3").unwrap(),
+        id: mint::<CoedgeId>("sldprt:brep:coedge#3"),
         sense: Sense::Reversed,
         ..refused.clone()
     };
@@ -545,7 +545,7 @@ fn an_unprojectable_edge_used_twice_in_a_face_is_charged_once() {
 
 #[test]
 fn a_line_end_at_an_ellipse_vertex_moves_to_the_ellipse_end() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let entity = |id: &str, definition, refs: [&str; 2]| {
         crate::design_read::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
@@ -599,7 +599,7 @@ fn a_line_end_at_an_ellipse_vertex_moves_to_the_ellipse_end() {
 
 fn sketch_on(origin: [f64; 3], normal: [f64; 3]) -> Sketch {
     Sketch {
-        id: SketchId::mint("synthetic:test:id#plane-sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#plane-sketch"),
         name: None,
         configuration: None,
         placement: SketchPlacement::try_resolved(

@@ -5,6 +5,7 @@ use crate::carchive::rules::feature::{
 };
 use crate::test_support::carchive::flange_display;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -69,9 +70,7 @@ fn axes_part(counts: [u32; 3], path: usize) -> Vec<u8> {
 
 fn unit_body() -> Vec<u8> {
     let mut bytes = vec![2, 0, 0, 0];
-    bytes.extend([0; 39]);
-    bytes.extend([0xff; 16]);
-    bytes.extend([0; 20]);
+    push_fields(&mut bytes, "00*39 ff*16 00*20");
     bytes
 }
 
@@ -99,10 +98,7 @@ fn values_part(cells: usize, tail: &[u8]) -> Vec<u8> {
 
 fn values_tail() -> Vec<u8> {
     let mut bytes = vec![0; 8];
-    bytes.extend(1_u16.to_le_bytes());
-    bytes.extend(5_u16.to_le_bytes());
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend(6_u16.to_le_bytes());
+    push_fields(&mut bytes, "u16:1 u16:5 u32:1 u16:6");
     bytes
 }
 

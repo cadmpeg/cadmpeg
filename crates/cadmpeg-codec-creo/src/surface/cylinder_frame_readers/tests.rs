@@ -5,6 +5,7 @@ use crate::surface::cylinder_frame_readers::{
     decode_selector_corner_interval_cylinder_frame, decode_type24_axial_interval_corner_candidates,
 };
 use crate::test_support::positional_cylinder_frame;
+use cadmpeg_test_support::bytes::push_fields;
 fn parameter_records(payload: &[u8]) -> Vec<crate::surface::SurfaceParameterRecord> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::desktop();
@@ -92,12 +93,11 @@ fn bounded_rotation_retains_parameter_chart() {
 #[test]
 fn round_edge_endpoint_coordinate_is_not_a_terminal_radius() {
     let mut body = vec![0x18];
-    body.extend_from_slice(&[0x56, 0, 0, 0, 0, 0, 0]);
-    body.push(0x12);
-    body.extend_from_slice(&[0x6b, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x0f, 0x0f, 0x0f, 0xe4, 0x2f, 0x00, 0x00]);
-    body.extend_from_slice(&[0x54, 0x99, 0x99, 0x99, 0x99, 0x99, 0x9a]);
-    body.extend_from_slice(&[0xf7, 0x17]);
+    push_fields(
+        &mut body,
+        "56 00 00 00 00 00 00 12 6b 00 00 00 00 00 00 0f 0f 0f e4 2f 00 00 54 99 99 99 99 99 \
+             9a f7 17",
+    );
     let mut payload = vec![7, 0x24, 4, 0x01, 0, 0];
     payload.extend_from_slice(&body);
     payload.push(0xe3);
@@ -143,12 +143,11 @@ fn decodes_extended_type24_round_edge_separator_and_shells() {
 #[test]
 fn perpendicular_round_edge_uses_equal_endpoint_deltas_as_radius() {
     let mut body = vec![0x34, 0xe0, 0x00];
-    body.extend_from_slice(&[0x56, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x00, 0x12, 0x68]);
-    body.extend_from_slice(&[0x6b, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x0f, 0xe4, 0x2f, 0x00, 0x00]);
-    body.extend_from_slice(&[0x0d, 0x2f, 0x00, 0x00, 0x0f]);
-    body.extend_from_slice(&[0xf7, 0x17]);
+    push_fields(
+        &mut body,
+        "56 00 00 00 00 00 00 00 12 68 6b 00 00 00 00 00 00 0f e4 2f 00 00 0d 2f 00 00 0f f7 \
+             17",
+    );
     let record = SurfaceParameterRecord {
         body,
         ..crate::test_support::unresolved_surface_parameters(

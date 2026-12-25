@@ -90,6 +90,7 @@ pub(crate) fn counted_lanes(bytes: &[u8]) -> Result<Vec<CountedLane>, CodecError
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn om_offset_store_counted_index_lane_requires_complete_non_null_members() {
@@ -132,9 +133,7 @@ mod tests {
     #[test]
     fn om_offset_store_abr_lane_requires_sixteen_slots_and_exact_terminator() {
         let mut bytes = vec![0xaa, 0x11];
-        bytes.extend_from_slice(&[0xff; 6]);
-        bytes.extend_from_slice(&[0x82, 0x83]);
-        bytes.extend_from_slice(&[0xff; 9]);
+        push_fields(&mut bytes, "ff*6 82 83 ff*9");
         bytes.extend_from_slice(&[0x02, 0x11, b'A', b'B', b'R', 0xff, 0x03, 0xbb]);
 
         let lanes = super::abr_lanes(&bytes);

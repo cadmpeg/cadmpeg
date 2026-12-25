@@ -23,6 +23,7 @@ use crate::test_support::carchive::{
 use crate::test_support::carchive::{read_with, read_with_classes};
 use axis_tail::assert_axis_tail;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -35,9 +36,7 @@ fn handle_prefix(with_version: Option<u32>) -> Vec<u8> {
     if let Some(version) = with_version {
         bytes.extend(version.to_le_bytes());
     }
-    bytes.extend([0; 14]);
-    bytes.extend([0x00, 0xff, 0xff, 0xff, 0xff]);
-    bytes.extend([0; 6]);
+    push_fields(&mut bytes, "00*14 00 ff ff ff ff 00*6");
     bytes
 }
 
@@ -132,13 +131,9 @@ fn a_full_handle_block_tail_after_a_version_and_zeros_is_read_whole() {
     let mut bytes = 15000u32.to_le_bytes().to_vec();
     bytes.extend([0; 20]);
     let start = bytes.len();
-    bytes.extend([0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
-    bytes.extend(127u32.to_le_bytes());
-    bytes.extend([0; 12]);
+    push_fields(&mut bytes, "00 00 01 00 00 00 00 00 00 00 u32:127 00*12");
     bytes.extend(M12345);
-    bytes.extend([0; 4]);
-    bytes.extend(15000u32.to_le_bytes());
-    bytes.extend([0; 20]);
+    push_fields(&mut bytes, "00*4 u32:15000 00*20");
     let tail = [0.005, 0.0375, 0.0025, 0.0, 0.0, -1.0, 0.0];
     for value in tail {
         bytes.extend(f64::to_le_bytes(value));
@@ -166,10 +161,7 @@ fn a_scale_with_no_body_and_no_identifiers_ends_with_the_stream() {
 #[test]
 fn a_scale_with_no_body_before_another_object_ends_after_its_closing_bytes() {
     let mut bytes = 0u16.to_le_bytes().to_vec();
-    bytes.extend(1u32.to_le_bytes());
-    bytes.extend(100_001u32.to_le_bytes());
-    bytes.extend([0xff; 4]);
-    bytes.extend([0; 12]);
+    push_fields(&mut bytes, "u32:1 u32:100001 ff*4 00*12");
     let end = bytes.len();
     bytes.extend([0xaa; 2]);
     assert_eq!(read_scale_tail(&bytes), (Ok(()), end));
@@ -178,10 +170,7 @@ fn a_scale_with_no_body_before_another_object_ends_after_its_closing_bytes() {
 #[test]
 fn a_scale_with_one_body_reads_its_pointer_and_closing_bytes() {
     let mut bytes = 1u16.to_le_bytes().to_vec();
-    bytes.extend([0, 0]);
-    bytes.extend(0u32.to_le_bytes());
-    bytes.extend([0xff; 4]);
-    bytes.extend([0; 12]);
+    push_fields(&mut bytes, "00 00 u32:0 ff*4 00*12");
     let end = bytes.len();
     bytes.extend([0xaa; 2]);
     assert_eq!(read_scale_tail(&bytes), (Ok(()), end));
@@ -190,9 +179,7 @@ fn a_scale_with_one_body_reads_its_pointer_and_closing_bytes() {
 #[test]
 fn a_scale_without_closing_bytes_before_more_stream_is_refused() {
     let mut bytes = 0u16.to_le_bytes().to_vec();
-    bytes.extend(0u32.to_le_bytes());
-    bytes.extend([0; 16]);
-    bytes.extend([0xaa; 2]);
+    push_fields(&mut bytes, "u32:0 00*16 aa*2");
     assert!(read_scale_tail(&bytes).0.is_err());
 }
 
@@ -234,9 +221,7 @@ fn scale_tail_bytes(factors: [f64; 3]) -> Vec<u8> {
     for factor in factors {
         bytes.extend(factor.to_le_bytes());
     }
-    bytes.extend([0; 6]);
-    bytes.extend(0u16.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    push_fields(&mut bytes, "00*6 u16:0 u32:0");
     bytes
 }
 
@@ -270,9 +255,7 @@ fn scale_tail_of_bodies(center: u32, bodies: u16) -> Vec<u8> {
     bytes.extend(0u16.to_le_bytes());
     bytes.extend(bodies.to_le_bytes());
     for body in 0..bodies {
-        bytes.extend([0, 0]);
-        bytes.extend(0u32.to_le_bytes());
-        bytes.extend([0xff; 4]);
+        push_fields(&mut bytes, "00 00 u32:0 ff*4");
         if body + 1 < bodies {
             bytes.extend([0; 8]);
         }
@@ -356,12 +339,7 @@ fn a_cut_list_tail_cut_short_by_the_stream_end_is_not_a_tail() {
 
 fn solid_body_folder_feature() -> Vec<u8> {
     let mut bytes = b"\xff\xff\x01\x00\x0c\x00moNodeName_c\xff\xfe\xff\x01A\x00".to_vec();
-    bytes.extend([0; 4]);
-    bytes.extend([0, 0, 0, 0]);
-    bytes.extend(7u32.to_le_bytes());
-    bytes.extend([0; 4]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0; 8]);
+    push_fields(&mut bytes, "00*4 00 00 00 00 u32:7 00*4 ff fe ff 00 00*8");
     bytes.extend([0; 12 + 35]);
     bytes.extend([0xff, 0xfe, 0xff, 0x00]);
     let mut tail = vec![0; 64];
@@ -795,9 +773,7 @@ fn a_pair_of_view_frames_ends_after_its_second_scale() {
 #[test]
 fn a_mark_record_lists_short_and_long_back_references_after_its_guids() {
     let mut bytes = vec![0; 8];
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x71db_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0xff, 0x7f]);
+    push_fields(&mut bytes, "u16:2 u16:0x71db ff 7f");
     put_u32(&mut bytes, 0x857a);
     bytes.extend_from_slice(&[0; 4]);
     let end = bytes.len();
@@ -1061,9 +1037,7 @@ fn a_body_folder_from_10000_with_a_flag_in_its_first_word_stops() {
 #[test]
 fn a_solid_body_folder_before_10000_holds_a_flag_one_in_its_first_word() {
     let mut bytes = feature_bytes(9000);
-    bytes.extend([1, 0]);
-    bytes.extend([0; 8]);
-    bytes.extend(0x0098_u16.to_le_bytes());
+    push_fields(&mut bytes, "01 00 00*8 u16:0x0098");
     let folder_end = bytes.len();
     bytes.extend(next_object());
     let (result, end) = read_object(&bytes, Some(9000), solidfolder);
@@ -1074,10 +1048,7 @@ fn a_solid_body_folder_before_10000_holds_a_flag_one_in_its_first_word() {
 fn zero_run_then_fixed_bytes_and_tail(zeros: usize, fixed: usize) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     bytes.resize(zeros + fixed, 1);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0x00, 0xff, 0xff, 0x00, 0x00]);
-    bytes.extend([0; 49]);
-    bytes.extend([0x02, 0x00]);
+    push_fields(&mut bytes, "ff fe ff 00 00 ff ff 00 00 00*49 02 00");
     bytes
 }
 
@@ -1285,11 +1256,7 @@ fn a_base_flange_tail_is_one_of_five_lengths() {
 fn bend_trailer() -> Vec<u8> {
     let mut bytes = 1.0_f64.to_le_bytes().to_vec();
     bytes.push(0);
-    bytes.extend([0xff; 8]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 30]);
-    bytes.extend([0xff; 12]);
+    push_fields(&mut bytes, "ff*8 u32:1 u32:1 00*30 ff*12");
     bytes
 }
 
@@ -1298,9 +1265,7 @@ fn bend_block_and_flange_block(length: usize, after: usize) -> (Vec<u8>, usize) 
     let mut bytes = vec![0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 1];
     bytes.resize(length - trailer.len(), 0x11);
     bytes.extend(&trailer);
-    bytes.extend([0; 12]);
-    bytes.extend([0x22; 35]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    push_fields(&mut bytes, "00*12 22*35 ff fe ff 00");
     let string_end = bytes.len();
     bytes.extend([0x00, 0xff, 0xff, 0x00, 0x00]);
     bytes.resize(string_end + 54, 0x33);
@@ -1630,12 +1595,7 @@ fn plane_by_references(tail: &[u8]) -> Vec<u8> {
     bytes.push(0);
     bytes.extend([0; 32]);
     bytes.push(0);
-    bytes.extend([0; 32]);
-    bytes.extend([0; 6]);
-    bytes.extend([0; 9]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 12]);
-    bytes.extend([0, 0]);
+    push_fields(&mut bytes, "00*32 00*6 00*9 u32:1 00*12 00 00");
     bytes.extend(tail);
     bytes.extend([0x04, 0x80]);
     bytes.extend([0; 100]);

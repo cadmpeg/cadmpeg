@@ -231,9 +231,9 @@ the record grammar does not identify one construction.
 
 **Known.** `asm.md` §6.3 `rot_spl_sur` gives the profile curve, axis, and solved surface. In an `int_int_cur` whose support is such a surface, the support pcurve stores the conic angle of the profile `ellipse` as U and the right-handed revolution angle about the stored axis direction as V. The solved surface uses rational quadratic arcs whose knots are the same angles; between knots its parameter is not the angle. With an oblate profile `ellipse`, the support pcurve evaluated on the solved surface misses the intcurve end points by distances such as 0.065 mm and 0.104 mm, and by less than `1e-8` mm when the same parameters are evaluated on the exact revolution or mapped through the half-angle relation of each rational arc.
 
-**Need.** The support contract and the pcurve evaluation require the exact construction. The decoder can state the exact revolution with a conic directrix, but a direct procedural carrier cannot keep the solved surface and its fit tolerance, and a procedural carrier with a solved cache evaluates on the cache.
+**Need.** The decoder states the exact revolution, with the circle or ellipse in its stored angle as the directrix, beside the solved surface. A support pcurve keeps the parameters of the construction, but a procedural carrier with a solved cache evaluates on the cache. A writer that states only the solved surface maps the pcurves of a revolution into the cache parameters. A `sum_spl_sur` with an `ellipse` operand has the same difference, and no writer maps its pcurves.
 
-**Conflict.** `cad-ir.md` reads `cache_fit_tolerance` as the deviation between the construction and its solved carrier at the same parameters. These solved surfaces agree with the construction in position, not in parameters. The model needs a decision: retain such a cache without evaluation precedence, map pcurves into the cache parameters, or keep the support pcurve out of the contract.
+**Conflict.** `cad-ir.md` reads `cache_fit_tolerance` as the deviation between the construction and its solved carrier at the same parameters. These solved surfaces agree with the construction in position, not in parameters, so the stored tolerance does not bound the deviation that this text defines. The model needs a decision: retain such a cache without evaluation precedence, or define the tolerance as a distance in position.
 
 ### GC-41. Origin of the `helix_int_cur` apex term
 
@@ -562,7 +562,7 @@ projection.
 
 **Question.** What do the extension integer of the extended entity prefix and the `body` integer before the first lump encode (`asm.md` §2.4 "A record whose fields 1 and 2")?
 
-**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields, retains the kernel record, and charges `ironcad.body.extensions-retained`.
+**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields. An integer with another value charges one loss for the stream (`ironcad.body.extensions-retained`, `source.record-extensions-unprojected` of the `sat` and `alibre` codecs); IronCAD then retains the kernel record, and a bare ACIS file its complete stream.
 
 **Need.** Save a body with a pattern, a body with several lumps, and a body after a boolean operation. Compare the extension integers and the `body` integer.
 

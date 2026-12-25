@@ -6,6 +6,7 @@ use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{
     favourite_handle_end_in, favourite_handle_head, flange_display,
 };
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -18,9 +19,7 @@ fn radius_object(zeros: usize, one: u8) -> Vec<u8> {
     bytes.resize(bytes.len() + zeros, 0);
     bytes.push(one);
     bytes.extend(OBLIST_TAG.to_le_bytes());
-    bytes.extend([0; 2]);
-    bytes.extend([0; 58]);
-    bytes.extend([0; 4]);
+    push_fields(&mut bytes, "00*2 00*58 00*4");
     bytes
 }
 

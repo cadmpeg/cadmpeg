@@ -2,6 +2,7 @@
 
 use crate::test_support::design::point_entity;
 use cadmpeg_test_support::edit;
+use cadmpeg_test_support::ids::mint;
 
 use super::{native_history, profile_line};
 
@@ -120,7 +121,7 @@ fn axial_profile_resolves_counterbore_roles() {
     profile
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("display"), "101.6".into());
-    let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#profile");
     let drill_length = 2.75 / (118_f64.to_radians() / 2.0).tan();
     let entities = [
         profile_line(&sketch, 0, Point2::new(0.0, 5.0), Point2::new(-5.7, 5.0)),
@@ -250,7 +251,7 @@ fn axial_profile_resolves_counterdrill_roles() {
     ]
     .into_iter()
     .collect();
-    let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#profile");
     let profile_point = |ordinal: usize, position| {
         point_entity(
             format!("synthetic:test:id#profile-point-{ordinal}"),
@@ -455,7 +456,7 @@ fn assert_tapered_hole(
 #[test]
 fn closed_tapered_axial_profile_resolves_conical_hole() {
     let profile = tapered_hole_feature();
-    let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#profile");
     let entry_radius = 6.1;
     let terminal_radius = 6.833_115;
     let terminal_geometry_radius = 6.833_112_73;
@@ -489,7 +490,7 @@ fn closed_tapered_axial_profile_resolves_conical_hole() {
 #[test]
 fn tapered_profile_reconstructs_missing_edges_from_endpoint_points() {
     let profile = tapered_hole_feature();
-    let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#profile");
     let point = |ordinal: usize, position| {
         point_entity(
             format!("synthetic:test:id#profile-point-{ordinal}"),
@@ -579,7 +580,7 @@ fn axial_profile_resolves_countersink_and_drill_point_roles() {
     ]
     .into_iter()
     .collect();
-    let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#profile");
     let point = |ordinal: usize, position| {
         point_entity(
             format!("synthetic:test:id#profile-point-{ordinal}"),
@@ -688,7 +689,7 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
     ]
     .into_iter()
     .collect();
-    let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#profile");
     let entities = |terminal, mirror_wall: bool| {
         let wall_radius = if mirror_wall { -3.2 } else { 3.2 };
         [
@@ -786,7 +787,7 @@ fn incomplete_axial_profile_does_not_assign_dimension_roles() {
     ]
     .into_iter()
     .collect();
-    let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#profile");
     let entities = [
         profile_line(&sketch, 0, Point2::new(0.0, 7.5), Point2::new(-8.6, 7.5)),
         profile_line(&sketch, 1, Point2::new(-8.6, 4.5), Point2::new(-23.0, 4.5)),

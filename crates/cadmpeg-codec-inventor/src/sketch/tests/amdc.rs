@@ -15,20 +15,17 @@ use crate::test_support::test_fixtures::{
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
+use cadmpeg_test_support::bytes::push_fields;
 
 /// A version-15 sketch payload: the 22-byte state content header, the
 /// state, the count value, an empty entity list, the transform and
 /// direction references, and the two values.
 fn version_15_sketch_payload() -> Vec<u8> {
     let mut payload = vec![0_u8; 22];
-    payload.extend_from_slice(&0i32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&8u16.to_le_bytes());
-    payload.extend_from_slice(&0x3000u16.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 8]);
+    push_fields(
+        &mut payload,
+        "i32:0 u32:0 u16:8 u16:0x3000 u32:0 u32:0 u32:0 00*8",
+    );
     payload
 }
 

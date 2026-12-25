@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 
@@ -69,7 +70,7 @@ fn read(records: &[serde_json::Value]) -> Parameters {
         .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
         .set_arena(&ctx, "expressions", records)
         .unwrap();
-    let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
+    let definition = mint::<ProductDefinitionId>("nx:document:product-definition#root");
     let mut losses = Vec::new();
     let parameters = state(
         cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
@@ -97,7 +98,7 @@ fn positions(parameters: &[DesignParameter]) -> Vec<(&str, Option<u32>)> {
 
 #[test]
 fn an_expression_is_placed_by_the_record_order_of_its_table() {
-    let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
+    let definition = mint::<ProductDefinitionId>("nx:document:product-definition#root");
     let install = |rows: &[(&str, &str, &str, u64)]| {
         let records = rows
             .iter()
@@ -435,7 +436,7 @@ fn a_declaration_cache_is_used_in_the_declared_unit() {
             })],
         )
         .unwrap();
-    let scope = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
+    let scope = mint::<ProductDefinitionId>("nx:document:product-definition#root");
     let parameters = state(
         cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
         &ir,

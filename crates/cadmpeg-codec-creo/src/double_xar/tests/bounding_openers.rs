@@ -2,6 +2,7 @@
 
 use super::super::DoubleXarSlot;
 use super::{decode, framed};
+use cadmpeg_test_support::bytes::push_fields;
 
 const STOCK_ONE: u8 = 0x10;
 const REPEAT: u8 = 0xe5;
@@ -29,9 +30,7 @@ fn model_prefix(leading_repeat: bool, scale: Scale, trailing_one: bool) -> (Vec<
     match scale {
         Scale::Metric => bytes.extend(METRIC_SCALE),
         Scale::Imperial => {
-            bytes.push(0x28);
-            bytes.extend([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77]);
-            bytes.extend([0x23, 0x11, 0x2e]);
+            push_fields(&mut bytes, "28 11 22 33 44 55 66 77 23 11 2e");
         }
     }
     bytes.push(STOCK_ZERO);
