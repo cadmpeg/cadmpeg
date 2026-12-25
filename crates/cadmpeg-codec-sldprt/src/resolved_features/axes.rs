@@ -12,6 +12,7 @@ use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
+use crate::axis_tail::AxisTail;
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_line_reference_source_cell as source_cell;
@@ -61,15 +62,6 @@ fn square_sum_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
     SumSquaresUnitVector3::new(Vector3::new(x, y, z)).map(SumSquaresUnitVector3::normalized)
 }
 
-fn stored_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
-    const UNIT_TOLERANCE: f64 = 1e-9;
-    let [x, y, z] = values;
-    if ((x * x + y * y + z * z) - 1.0).abs() > UNIT_TOLERANCE {
-        return None;
-    }
-    square_sum_unit_direction(values)
-}
-
 /// The segment of a line that the tail of an `moLineRef_w` record states
 /// (sldprt.md §2).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -103,24 +95,12 @@ pub(super) fn line_segment(
 }
 
 fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    let value = |offset: usize| {
-        let value = View::f64_le_at(payload, tail.checked_add(offset)?)?;
-        (value.is_finite() && value.abs() <= 1.0e6).then_some(value)
-    };
-    let point = record_tail::POINT;
-    let direction = record_tail::DIRECTION;
-    let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-        value(point)? * NATIVE_TO_IR,
-        value(point + 8)? * NATIVE_TO_IR,
-        value(point + 16)? * NATIVE_TO_IR,
-    ))?;
-    let direction = stored_unit_direction([
-        value(direction)?,
-        value(direction + 8)?,
-        value(direction + 16)?,
-    ])?;
-    let (origin, end) = line_segment(origin, direction, value(record_tail::LENGTH)?)?;
+    let tail = AxisTail::at(payload, tail)?;
+    if tail.point.iter().any(|value| value.abs() > 1.0e6) {
+        return None;
+    }
+    let direction = square_sum_unit_direction(tail.direction)?;
+    let (origin, end) = line_segment(tail.origin()?, direction, tail.length)?;
     Some(LineTail {
         origin,
         direction,
@@ -1074,7 +1054,6 @@ impl RevolutionInputs<'_> {
 fn walked_input(
     votes: impl Iterator<Item = (crate::carchive::reader::WalkedLine, Option<TurnSense>)>,
 ) -> Option<RevolutionInput> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     let votes = votes.collect::<Vec<_>>();
     let (line, sense) = votes.first()?;
     if votes
@@ -1083,19 +1062,13 @@ fn walked_input(
     {
         return None;
     }
-    let [length, x, y, z, along @ ..] = line.held;
-    let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-        x * NATIVE_TO_IR,
-        y * NATIVE_TO_IR,
-        z * NATIVE_TO_IR,
-    ))?;
-    let direction = UnitVector3::normalized(Vector3::new(along[0], along[1], along[2]))?;
+    let axis = line.held.axis()?;
     Some(RevolutionInput {
         profile: None,
-        axis: Some(AxisValue { origin, direction }),
+        axis_end: line_segment(axis.origin, axis.direction, line.held.length).map(|(_, end)| end),
+        axis: Some(axis),
         sense: *sense,
         line: Some(line.slot),
-        axis_end: line_segment(origin, direction, length).map(|(_, end)| end),
         tails: Tails::Absent,
         first_of_several: false,
     })

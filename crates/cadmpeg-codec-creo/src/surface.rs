@@ -2510,6 +2510,31 @@ pub(crate) struct PlaneEnvelopeRecord {
     pub(crate) offset: usize,
 }
 
+impl PlaneEnvelopeRecord {
+    pub(crate) fn corners_3d(&self) -> &[[Option<f64>; 3]; 2] {
+        match &self.envelope {
+            PlaneEnvelope::Standard { corners_3d, .. }
+            | PlaneEnvelope::Compact { corners_3d, .. } => corners_3d,
+        }
+    }
+
+    /// The plane at the one coordinate on which the corners are equal, when
+    /// they are proven to differ on the other two.
+    pub(crate) fn held_plane(&self) -> Option<OutlinePlane> {
+        let axis = sole_held_axis(self.corner_coordinate_equal)?;
+        (0..3)
+            .all(|other| other == axis || self.corner_coordinate_equal[other] == Some(false))
+            .then_some(())?;
+        let coordinate = self.corners_3d()[0][axis]?;
+        Some(OutlinePlane::held(
+            self.surface_id,
+            axis,
+            coordinate,
+            self.offset,
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OutlinePlane {
     pub(crate) surface_id: u32,
@@ -2520,6 +2545,27 @@ pub(crate) struct OutlinePlane {
 }
 
 impl OutlinePlane {
+    /// The plane that holds the coordinate of model axis `axis`.
+    fn held(surface_id: u32, axis: usize, coordinate: f64, offset: usize) -> Self {
+        let mut origin = [0.0; 3];
+        origin[axis] = coordinate;
+        Self {
+            surface_id,
+            origin,
+            normal: [
+                UnitVector3::X_AXIS,
+                UnitVector3::Y_AXIS,
+                UnitVector3::Z_AXIS,
+            ][axis],
+            u_axis: if axis == 0 {
+                UnitVector3::Y_AXIS
+            } else {
+                UnitVector3::X_AXIS
+            },
+            offset,
+        }
+    }
+
     pub(crate) fn normal(&self) -> [f64; 3] {
         Vector3::from(self.normal).into()
     }
@@ -2536,49 +2582,16 @@ pub(crate) fn unique_outline_plane(
     exactly_one(planes.iter().filter(|plane| plane.surface_id == surface_id))
 }
 
+/// The one axis on which the two corners of a flat box are equal.
+pub(crate) fn sole_held_axis(equal: [Option<bool>; 3]) -> Option<usize> {
+    exactly_one((0..3).filter(|axis| equal[*axis] == Some(true)))
+}
+
 fn outline_planes(envelopes: &[PlaneEnvelopeRecord]) -> Vec<OutlinePlane> {
-    let mut result = Vec::new();
-    for record in envelopes {
-        let corners = match &record.envelope {
-            PlaneEnvelope::Standard { corners_3d, .. }
-            | PlaneEnvelope::Compact { corners_3d, .. } => corners_3d,
-        };
-        let mut held = (0..3).filter(|axis| record.corner_coordinate_equal[*axis] == Some(true));
-        let Some(axis) = held.next() else {
-            continue;
-        };
-        if held.next().is_some()
-            || record
-                .corner_coordinate_equal
-                .iter()
-                .enumerate()
-                .any(|(candidate, equal)| candidate != axis && *equal != Some(false))
-        {
-            continue;
-        }
-        let Some(coordinate) = corners[0][axis] else {
-            continue;
-        };
-        let mut origin = [0.0; 3];
-        origin[axis] = coordinate;
-        let normal = [
-            UnitVector3::X_AXIS,
-            UnitVector3::Y_AXIS,
-            UnitVector3::Z_AXIS,
-        ][axis];
-        let u_axis = if axis == 0 {
-            UnitVector3::Y_AXIS
-        } else {
-            UnitVector3::X_AXIS
-        };
-        result.push(OutlinePlane {
-            surface_id: record.surface_id,
-            origin,
-            normal,
-            u_axis,
-            offset: record.offset,
-        });
-    }
+    let mut result = envelopes
+        .iter()
+        .filter_map(PlaneEnvelopeRecord::held_plane)
+        .collect::<Vec<_>>();
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result
 }
@@ -2720,38 +2733,18 @@ pub(crate) fn positional_frame_planes(
                 continue;
             }
             let scale = values.iter().map(|value| value.abs()).fold(1.0, f64::max);
-            let equal = std::array::from_fn::<_, 3, _>(|axis| {
-                (values[axis] - values[axis + 3]).abs() <= EPS_SURFACE_AGREEMENT * scale
+            let equal = std::array::from_fn(|axis| {
+                Some((values[axis] - values[axis + 3]).abs() <= EPS_SURFACE_AGREEMENT * scale)
             });
-            let mut held = equal
-                .iter()
-                .enumerate()
-                .filter_map(|(axis, equal)| equal.then_some(axis));
-            let Some(axis) = held.next() else {
+            let Some(axis) = sole_held_axis(equal) else {
                 continue;
             };
-            if held.next().is_some() {
-                continue;
-            }
-            let mut origin = [0.0; 3];
-            origin[axis] = values[axis];
-            let normal = [
-                UnitVector3::X_AXIS,
-                UnitVector3::Y_AXIS,
-                UnitVector3::Z_AXIS,
-            ][axis];
-            let u_axis = if axis == 0 {
-                UnitVector3::Y_AXIS
-            } else {
-                UnitVector3::X_AXIS
-            };
-            candidates.push(OutlinePlane {
-                surface_id: record.surface_id,
-                origin,
-                normal,
-                u_axis,
-                offset: record.body_offset + offset,
-            });
+            candidates.push(OutlinePlane::held(
+                record.surface_id,
+                axis,
+                values[axis],
+                record.body_offset + offset,
+            ));
         }
         candidates.dedup_by(|first, second| {
             first.origin == second.origin
@@ -2812,11 +2805,7 @@ pub(crate) fn frame_bound_outline_plane(
     if record.corner_coordinate_equal[axis] != Some(true) && !shortened_held_coordinate {
         return None;
     }
-    let corners = match &record.envelope {
-        PlaneEnvelope::Standard { corners_3d, .. } | PlaneEnvelope::Compact { corners_3d, .. } => {
-            corners_3d
-        }
-    };
+    let corners = record.corners_3d();
     let coordinate = corners[0][axis]?;
     let mut origin = [0.0; 3];
     origin[axis] = coordinate;
@@ -2871,11 +2860,7 @@ fn envelope_reconciles_with_frames(
     record: &PlaneEnvelopeRecord,
     frames: &[PlaneLocalSystem],
 ) -> bool {
-    let corners = match &record.envelope {
-        PlaneEnvelope::Standard { corners_3d, .. } | PlaneEnvelope::Compact { corners_3d, .. } => {
-            corners_3d
-        }
-    };
+    let corners = record.corners_3d();
     let mut found = false;
     for frame in frames
         .iter()
@@ -2928,7 +2913,7 @@ pub(crate) fn reconcile_plane_envelope_literals(
             if has_frame {
                 envelope_reconciles_with_frames(candidate, frames)
             } else {
-                !outline_planes(std::slice::from_ref(candidate)).is_empty()
+                candidate.held_plane().is_some()
             }
         };
         if !matches!(record.envelope, PlaneEnvelope::Standard { .. }) || reconciles(record) {
