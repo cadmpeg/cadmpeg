@@ -15,7 +15,7 @@ use crate::test_support::{
 };
 use crate::CreoCodec;
 
-fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
+pub(super) fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(
         CreoCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -34,7 +34,7 @@ fn unreadable_records(result: &EditableDecodeResult) -> Vec<String> {
         .collect()
 }
 
-fn loss_messages(result: &EditableDecodeResult, code: CreoLossCode) -> Vec<String> {
+pub(super) fn loss_messages(result: &EditableDecodeResult, code: CreoLossCode) -> Vec<String> {
     cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
         .into_iter()
         .map(str::to_owned)
