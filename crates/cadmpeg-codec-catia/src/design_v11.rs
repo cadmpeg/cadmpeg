@@ -88,11 +88,24 @@ pub(crate) fn project<'n>(
             .iter()
             .map(|record| &record.id)
             .collect::<BTreeSet<_>>();
+        let sketch_ops = records
+            .operations
+            .iter()
+            .filter(|record| matches!(record.operation, crate::operation::Operation::Sketch(_)))
+            .map(|record| &record.id)
+            .collect::<BTreeSet<_>>();
         let graph_offset = tree.graph_offset;
-        tree.nest(records.named, |entity_id| {
-            dimensions::feature_id(graph_offset, entity_id)
-                .is_ok_and(|feature| operations.contains(&feature))
-        });
+        tree.nest(
+            records.named,
+            |entity_id| {
+                dimensions::feature_id(graph_offset, entity_id)
+                    .is_ok_and(|feature| operations.contains(&feature))
+            },
+            |entity_id| {
+                dimensions::feature_id(graph_offset, entity_id)
+                    .is_ok_and(|feature| sketch_ops.contains(&feature))
+            },
+        );
     }
     let definition = ir
         .root_definition(ctx, root_definition_id(), ExternalDocument::default())?

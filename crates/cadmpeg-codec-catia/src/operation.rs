@@ -337,6 +337,20 @@ pub(crate) struct PatternOperands {
     pub(crate) layout: Layout,
 }
 
+/// The drilling direction of a hole.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum HoleDirection {
+    /// The axial unit vector of the hole's section sketch.
+    Vector(UnitVector3),
+    /// Normal to the positioning sketch plane; `reversed` is true for `Rev` 1
+    /// and false for `Rev` -1.
+    SketchNormal {
+        sketch: SketchId,
+        reversed: bool,
+        resolved: Option<UnitVector3>,
+    },
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Recess {
     pub(crate) head: Option<HoleHead>,
@@ -357,6 +371,9 @@ pub(crate) struct Operands {
     pub(crate) chamfers: Vec<EdgeSet<ChamferSize>>,
     pub(crate) round: Option<RoundFaces>,
     pub(crate) hole_positions: Option<SketchId>,
+    /// The internal section sketch owned by a hole.
+    pub(crate) hole_section: Option<SketchId>,
+    pub(crate) hole_direction: Option<HoleDirection>,
     pub(crate) hole_diameter: Option<ParameterId>,
     pub(crate) hole_extent: Option<End>,
     pub(crate) hole_bottom: Option<HoleBottom>,

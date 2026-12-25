@@ -445,7 +445,8 @@ current levels require those matrices and representative fixtures.
 - The operands of compact features transfer from their named fields (`catia.md`
   §7.3.3): the profile, limits, direction, and thin wall of a pad or a pocket;
   the profile, turn, axis, and thin wall of a revolve; the profile and path of a sweep; the profile and
-  thickness of a stiffener; the position, diameter, depth, bottom, recess, and taper of
+  thickness of a stiffener; the position, direction, diameter, depth, bottom
+  (flat, drill point, or trimmed), recess, taper, and internal section sketch of
   a hole; the edge sets and sizes of fillets and chamfers; the faces and values
   of shells, drafts, and offsets; the tool and the kept side of a split; the tool of a closed surface, a sewn
   surface, and a thickened surface; and the seeds and layout of rectangular,

@@ -155,14 +155,6 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** Saves of one part that differ in one control: a part with one user feature instance in its main body, then the same part with a second instance of the same template. Compare the segments of each `UdfFeature` payload with the entity token of each `Assemble` record whose tool is that instance's body.
 
-### DI-4565. Limit kinds of compact features
-
-**Question.** Which limit does each `PrismLimitType` value other than zero and one state, and which limit does each `HoleLimitType` value other than zero and one state?
-
-**Known.** `catia.md` §7.3.3 reads the `PrismLimitType` values 3 and 6 as the last material, and the values 4 and 5 as the element that `Init` selects. The solid of a feature with the value 3 or 6 can have no material beyond the wall. The two values can state two different limits, such as up to the last face and through all, and the reading does not separate them. The same is true of the values 4 and 5. The value 2 is read as the next face, because its `Init` selects the solid that enters the feature. It reads the `HoleLimitType` values in the same way. A limit record with one of these values also stores a depth, which is a result, does not follow a change of the part, and can be larger or smaller than the current hole. The decoder charges `design.limit-kind-assumed`, and `design.limit-unread` for each other value.
-
-**Need.** One saved part with six pads and six holes that use each limit of the feature dialog. Compare the stored value with the limit of each feature.
-
 ### DI-4565A. Senses of compact feature operands
 
 **Question.** Which sense do the turn of a revolve, the angle of a rotation, the distance of a translation, the angle of a draft, the directions of a pattern, and the sides of a wall thickness have?
@@ -173,11 +165,11 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 ### DI-4565B. Values of a hole recess
 
-**Question.** Which value gives the diameter of a counterbore? Does the `Mode` one of a `HoleCounterSunkType` record state the depth and the diameter of the cone? At which end of a tapered hole is the bore `Diameter`? Which other classes can the record of a recess have?
+**Question.** Which values does a `HoleCounterDrilledType` record store across designs and releases? Which other classes can the record of a recess have?
 
-**Known.** `catia.md` §7.3.3 gives the values. The `Depth` of a `HoleCounterBoredType` record agrees with the stored solid. Its `Diameter` can agree with the counterbore of the stored solid or be different from it. The `Mode` zero of a countersink states the depth and the angle, and two states the diameter and the angle, and both agree with the cone of the stored solid. The reading of one follows from these two. The cylinder and the cone of a `HoleCounterDrilledType` record agree with the stored solid. The cone of a `HoleTaperedType` record agrees with the stored solid in its angle and its sense. The bore `Diameter` can be at the start or at the bottom of the cone. The decoder transfers these values, and the two values of a countersink that its mode names. It charges `design.hole-recess-assumed`, except for a countersink of the mode zero or two, and `design.hole-recess-unread` for a recess of another class.
+**Known.** `catia.md` §7.3.3 gives the values. A `HoleCounterBoredType` record's `Diameter` and `Depth`, a `HoleTaperedType` record's included `Angle` with bore `Diameter` at the bottom, and countersink modes zero, one, and two transfer without `design.hole-recess-assumed`. A `HoleCounterDrilledType` record is not settled across designs and releases. A `HoleCounterDrilledType` record, and a `HoleCounterSunkType` record without `Mode` or with another value of `Mode`, charge `design.hole-recess-assumed`. A recess of another class charges `design.hole-recess-unread`.
 
-**Need.** One saved part with one counterbored hole, one countersunk hole of each countersink mode, one counterdrilled hole, and one tapered hole with its diameter at each end, then a second save with a larger counterbore diameter. Compare the values with the two solids.
+**Need.** Saved parts from several designs and releases with a counterdrilled hole. Compare the stored values with the section sketch and the solid.
 
 ### DI-4565C. Units of area, volume, mass, and density values
 
@@ -251,13 +243,13 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with an isolated curve, an isolated point, a multi-face imported surface body whose border edges are split, and an imported solid that a pocket changes, then a second save with the pocket deleted. Compare the tags and tuple keys of the report with the records of the geometry streams.
 
-### DI-4565L. Sense and first face of a thread
+### DI-4565L. Sense of a thread
 
-**Question.** Which sense does each value of the property `SensThread` state, and which end of the cylinder does `FaceLimit` select?
+**Question.** Which sense does each nonzero value of the property `SensThread` state?
 
-**Known.** `catia.md` §7.3.3 gives the diameters, the pitch, and the depth. The decoder reads the value zero as a right-hand thread, and the face of `FaceLimit` as the face where the thread starts. It keeps another value as an option. A thread has no stored faces, so the solid verifies neither. The decoder charges `design.thread-reading-assumed`.
+**Known.** `catia.md` §7.3.3 gives the diameters, the pitch, the depth, and the start face `FaceLimit`. The decoder reads the value zero as a right-hand thread and keeps any other value as an option. No left-hand thread is verified against stored values, so the decoder charges `design.thread-reading-assumed`.
 
-**Need.** One saved part with one right-hand and one left-hand thread, each shorter than its cylinder, then a second save with the direction of each thread reversed. Compare the values and the selected faces.
+**Need.** One saved part with one right-hand and one left-hand thread, each shorter than its cylinder. Compare the values of `SensThread`.
 
 ### DI-4565M. Mode numbers and values of sheet-metal features
 

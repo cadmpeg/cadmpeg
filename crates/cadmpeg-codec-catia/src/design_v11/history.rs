@@ -50,9 +50,19 @@ pub(super) fn project(
         .iter()
         .map(|record| (&record.id, record))
         .collect::<BTreeMap<_, _>>();
+    let mut hole_sections = BTreeMap::new();
+    let mut section_features = BTreeSet::new();
+    if let Some(tree) = tree {
+        for (&section, &hole) in &tree.hole_sections {
+            let section_id = member_feature_id(tree.graph_offset, section)?;
+            let hole_id = member_feature_id(tree.graph_offset, hole)?;
+            section_features.insert(section_id.clone());
+            hole_sections.insert(hole_id, section_id);
+        }
+    }
     let nested = tree.map_or_else(
         || Ok(Nested::default()),
-        |tree| Nested::new(tree, &operation_records, facts),
+        |tree| Nested::new(tree, &operation_records, facts, &section_features),
     )?;
     let homes = homes(tree, records, &nested)?;
     let mut stated = Statements {
@@ -61,6 +71,7 @@ pub(super) fn project(
         stale: records.stale,
         nested: &nested,
         homes: &homes,
+        hole_sections: &hole_sections,
         operation_records: &operation_records,
         constraint_records: records.constraints,
         facts,
@@ -213,6 +224,7 @@ impl Nested {
         tree: &Tree<'_>,
         operation_records: &BTreeMap<&FeatureId, &OperationRecord>,
         facts: &BTreeMap<FeatureId, FeatureFacts>,
+        section_features: &BTreeSet<FeatureId>,
     ) -> Result<Self, CodecError> {
         let sketches = owners(operation_records.values().copied());
         let mut listed = BTreeMap::new();
@@ -255,7 +267,7 @@ impl Nested {
                     let Some(owner) = sketches.get(sketch) else {
                         continue;
                     };
-                    if nested.member_of.contains_key(owner) {
+                    if nested.member_of.contains_key(owner) || section_features.contains(owner) {
                         continue;
                     }
                     let moves = listed.get(owner).is_none_or(|home| {
@@ -475,6 +487,8 @@ struct Statements<'c, 'l, 'n> {
     facts: &'l BTreeMap<FeatureId, FeatureFacts>,
     nested: &'l Nested,
     homes: &'l Homes,
+    /// Internal section sketch feature of each hole that owns one.
+    hole_sections: &'l BTreeMap<FeatureId, FeatureId>,
     /// The in-work object's entity.
     current: Option<u32>,
     /// The tool set of each Boolean feature, by the Boolean's entity.
@@ -684,7 +698,7 @@ impl Statements<'_, '_, '_> {
             selections::parents(record, place, |id| self.operation_records.get(id).copied())?;
         let stated = match &record.operation {
             Operation::Sketch(sketch) => {
-                self.sketch(sketch, options, place)?;
+                self.sketch(sketch, options, place, None)?;
                 operations::design(&record.operation, place, NativeOptions::new())?
             }
             operation => operations::design(operation, place, options)?,
@@ -702,6 +716,7 @@ impl Statements<'_, '_, '_> {
         record: &SketchRecord,
         options: NativeOptions,
         place: Place<'_>,
+        owner: Option<&FeatureId>,
     ) -> Result<(), CodecError> {
         self.ctx.charge_entities(1, "project a CATIA sketch")?;
         let operands = self.facts.get(&record.feature).map(|facts| &facts.operands);
@@ -715,8 +730,9 @@ impl Statements<'_, '_, '_> {
         } else {
             EvaluationStatus::Current
         };
-        self.sketches
-            .push(sketches::sketch(record, support, options, status, reach)?);
+        self.sketches.push(sketches::sketch(
+            record, owner, support, options, status, reach,
+        )?);
         if record.unread_entities {
             self.charges.sketches.push(record.id.as_str().to_owned());
         }
@@ -829,6 +845,20 @@ impl Statements<'_, '_, '_> {
         native_ref: Option<String>,
         place: Place<'_>,
     ) -> Result<Member, CodecError> {
+        if let Some(section_feature) = BTreeMap::get(self.hole_sections, &id) {
+            if let Some(section_record) =
+                BTreeMap::get(self.operation_records, section_feature).copied()
+            {
+                if let Operation::Sketch(sketch) = &section_record.operation {
+                    let operations = self.operation_records;
+                    let section_options = selections::parents(section_record, place, |id| {
+                        operations.get(id).copied()
+                    })?;
+                    self.sketch(sketch, section_options, place, Some(&id))?;
+                    self.restated.insert(section_feature.clone());
+                }
+            }
+        }
         self.ctx.charge_entities(1, "project a CATIA feature")?;
         self.restated.insert(id.clone());
         let suppressed = native_ref

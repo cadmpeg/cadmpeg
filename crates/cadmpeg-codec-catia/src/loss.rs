@@ -410,11 +410,11 @@ pub(crate) enum CatiaLossCode {
     DesignStateStale,
     /// A compact sketch still holds a ConstraintDYS record that did not transfer.
     DesignSketchConstraintsUnstated,
-    /// A limit kind other than a length is read as the last material, as a
-    /// selected element, or as the stored depth of a hole. Open item DI-4565.
+    /// A limit of a kind with no reading, or a hole whose stored depth is kept
+    /// because its limit kind is unknown.
     DesignLimitKindAssumed,
     /// A limit of a kind with no reading transfers as its stored kind, and an
-    /// end without a limit as unread. Open item DI-4565.
+    /// end without a limit as unread.
     DesignLimitUnread,
     /// The size of an edge set of a fillet or a chamfer is not read in full, or
     /// a variable ribbon has the size of the constant one before it.
@@ -429,15 +429,12 @@ pub(crate) enum CatiaLossCode {
     DesignOperandSenseAssumed,
     /// The side on which a wall thickness lies is assumed. Open item DI-4565A.
     DesignThicknessSideAssumed,
-    /// A counterbore transfers by its stored diameter and depth, a counterdrill
-    /// also by the angle of its cone, a countersink by the two values that its
-    /// mode names, and a taper by half of its stored angle, without a link to
-    /// that angle. Open item DI-4565B.
+    /// A counterdrilled hole recess, or a countersink without a known mode,
+    /// transfers with its stored values. Open item DI-4565B.
     DesignHoleRecessAssumed,
     /// The recess of a hole has no reading. Open item DI-4565B.
     DesignHoleRecessUnread,
-    /// A thread has an assumed right-hand sense, and a thread feature starts at
-    /// its limit face. Open item DI-4565L.
+    /// A thread has an assumed right-hand sense. Open item DI-4565L.
     DesignThreadReadingAssumed,
     /// A stored mode number, a bend angle, or the role of a value of a
     /// sheet-metal feature has an assumed reading. Open item DI-4565M.
