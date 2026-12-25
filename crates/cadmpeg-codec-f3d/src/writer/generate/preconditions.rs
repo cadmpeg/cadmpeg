@@ -15,6 +15,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::edge_balance::Boundaries;
@@ -1515,8 +1516,10 @@ pub(super) fn validate_source_less_design_links(
 
 pub(super) fn validate_source_less_body_kinds(
     geometry: &cadmpeg_ir::document::Topology,
+    double_sided: impl Fn(&FaceId) -> bool,
 ) -> Result<(), CodecError> {
-    for (body, derived) in geometry.bodies.iter().zip(derived_body_kinds(geometry)) {
+    let kinds = derived_body_kinds(geometry, double_sided);
+    for (body, derived) in geometry.bodies.iter().zip(kinds) {
         if body.kind != derived {
             return Err(CodecError::InvalidInput(format!(
                 "body {} declares {:?} but its incidence graph is {:?}",
@@ -1528,9 +1531,11 @@ pub(super) fn validate_source_less_body_kinds(
 }
 
 /// The kind each body's incidence graph derives, in body order: the kind a
-/// decoder reads back from the written body.
+/// decoder reads back from the written body. A face without a loop for which
+/// `double_sided` holds does not close its body.
 pub(super) fn derived_body_kinds(
     geometry: &cadmpeg_ir::document::Topology,
+    double_sided: impl Fn(&FaceId) -> bool,
 ) -> Vec<cadmpeg_ir::topology::BodyKind> {
     let records = TopologyRecords::new(geometry);
     Boundaries {
@@ -1542,7 +1547,7 @@ pub(super) fn derived_body_kinds(
         coedges: &geometry.coedges,
     }
     .kinds(
-        |_| false,
+        double_sided,
         // A curveless edge is written with a null curve reference, so a decoder
         // reads it back as collapsed when both endpoints name one vertex.
         |edge| {

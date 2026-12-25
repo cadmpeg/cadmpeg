@@ -554,10 +554,11 @@ fn current_state_entities(ir: &CadIr) -> HashSet<String> {
     let mut entities = HashSet::new();
     for body in bodies {
         index.walk(UsedRecord::Body(body), |record| {
-            if matches!(record, UsedRecord::Face(_) | UsedRecord::Edge(_)) {
+            let new = reached.insert(record);
+            if new && matches!(record, UsedRecord::Face(_) | UsedRecord::Edge(_)) {
                 entities.insert(record.as_str().to_owned());
             }
-            reached.insert(record)
+            new
         });
     }
     entities

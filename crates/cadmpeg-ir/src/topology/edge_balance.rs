@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use super::owners::BodyOwners;
-use super::{Body, BodyKind, Coedge, Face, Loop, Region, Sense, Shell, ShellMember};
+use super::{Body, BodyKind, Coedge, Face, FaceBoundary, Loop, Region, Sense, Shell, ShellMember};
 use crate::ids::{BodyId, EdgeId, FaceId, LoopId};
 use crate::index::FastBuildHasher;
 
@@ -66,7 +66,7 @@ pub struct Boundaries<'a> {
 struct Boundary<'a> {
     faces: bool,
     wires: bool,
-    /// A face has a loop, or has the outside on both sides.
+    /// A face does not close in itself.
     open_faces: bool,
     uses: EdgeBalance<&'a EdgeId>,
 }
@@ -76,9 +76,7 @@ impl Boundary<'_> {
         match (self.faces, self.wires) {
             (false, _) => BodyKind::Wire,
             (true, true) => BodyKind::General,
-            (true, false) if !self.open_faces || self.uses.closes() == Some(true) => {
-                BodyKind::Solid
-            }
+            (true, false) if self.uses.closes().unwrap_or(!self.open_faces) => BodyKind::Solid,
             (true, false) => BodyKind::Sheet,
         }
     }
@@ -88,9 +86,10 @@ impl Boundaries<'_> {
     /// The kind of each body by the balance of its edge uses, in the order of
     /// the bodies: a body without a face is a wire, one with faces and wire
     /// edges or free vertices is general, one whose faces close is a solid, and
-    /// any other is a sheet. Faces without a loop are whole closed surfaces, so
-    /// they close a body, except where `double_sided` holds. An edge for which
-    /// `collapsed` holds is a point and bounds no area.
+    /// any other is a sheet. A face whose stated boundary has no loop is a whole
+    /// closed surface, so it closes in itself, except where `double_sided`
+    /// holds. An edge for which `collapsed` holds is a point and bounds no
+    /// area.
     #[must_use]
     pub fn kinds(
         &self,
@@ -121,8 +120,8 @@ impl Boundaries<'_> {
                 faces.insert(&face.id, body);
                 let boundary = &mut boundaries[body];
                 boundary.faces = true;
-                boundary.open_faces |=
-                    face.loops.stated().next().is_some() || double_sided(&face.id);
+                let whole = face.loops.boundary().is_some_and(FaceBoundary::is_empty);
+                boundary.open_faces |= !whole || double_sided(&face.id);
             }
         }
         let loops: HashMap<&LoopId, usize, FastBuildHasher> = (self.loops.iter())
@@ -144,8 +143,11 @@ mod tests {
     use super::{Boundaries, EdgeBalance};
     use crate::document::Topology;
     use crate::examples::unit_cube;
-    use crate::topology::BodyKind;
+    use crate::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
+    use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use crate::math::{Point3, Vector3};
     use crate::topology::Sense::{self, Forward, Reversed};
+    use crate::topology::{BodyKind, FaceLoops};
 
     fn kind(geometry: &Topology, double_sided: bool, collapsed: &str) -> BodyKind {
         let boundaries = Boundaries {
@@ -173,11 +175,15 @@ mod tests {
 
         let mut whole = cube.clone();
         for face in &mut whole.faces {
-            face.loops = crate::topology::FaceLoops::unspecified(Vec::new());
+            face.loops = FaceLoops::unspecified(Vec::new());
         }
         whole.loops.clear();
         assert_eq!(kind(&whole, false, ""), BodyKind::Solid);
         assert_eq!(kind(&whole, true, ""), BodyKind::Sheet);
+
+        let mut disagreeing = open.clone();
+        disagreeing.faces.clone_from(&whole.faces);
+        assert_eq!(kind(&disagreeing, false, ""), BodyKind::Sheet);
 
         let mut mixed = cube.clone();
         mixed.shells[0]
@@ -188,6 +194,49 @@ mod tests {
         assert_eq!(kind(&mixed, false, ""), BodyKind::General);
         mixed.faces.clear();
         assert_eq!(kind(&mixed, false, ""), BodyKind::Wire);
+    }
+
+    /// A face without a loop on a surface without an end does not close, so its
+    /// boundary is not stated in full.
+    #[test]
+    fn a_face_without_a_loop_makes_a_solid_only_where_it_closes_in_itself() {
+        let center = Point3::new(1.0, 2.0, 3.0);
+        let (axis, reference) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+        let plane = PlaneSurface::try_new(center, axis, reference).unwrap();
+        let cylinder = CylinderSurface::try_new(center, axis, reference, 2.0).unwrap();
+        let sphere = SphereSurface::try_new(center, axis, reference, 2.0).unwrap();
+        let torus = TorusSurface::try_new(center, axis, reference, 5.0, 2.0).unwrap();
+        for (surface, single, double) in [
+            (
+                SolvedSurfaceGeometry::Plane(plane),
+                BodyKind::Sheet,
+                BodyKind::Sheet,
+            ),
+            (
+                SolvedSurfaceGeometry::Cylinder(cylinder),
+                BodyKind::Sheet,
+                BodyKind::Sheet,
+            ),
+            (
+                SolvedSurfaceGeometry::Sphere(sphere),
+                BodyKind::Solid,
+                BodyKind::Sheet,
+            ),
+            (
+                SolvedSurfaceGeometry::Torus(torus),
+                BodyKind::Solid,
+                BodyKind::Sheet,
+            ),
+        ] {
+            let mut one = unit_cube().expect("the example builds").geometry;
+            let surface = SurfaceGeometry::Solved(surface);
+            one.faces.truncate(1);
+            one.faces[0].loops = FaceLoops::unspecified_on(Vec::new(), Some(&surface)).0;
+            one.loops.clear();
+            one.coedges.clear();
+            assert_eq!(kind(&one, false, ""), single, "{surface:?}");
+            assert_eq!(kind(&one, true, ""), double, "{surface:?}");
+        }
     }
 
     fn closes(uses: &[(&str, Sense)]) -> Option<bool> {

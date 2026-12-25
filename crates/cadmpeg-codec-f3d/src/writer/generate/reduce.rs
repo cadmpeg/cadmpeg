@@ -1435,7 +1435,8 @@ impl<'a> Reduction<'a> {
         let unreachable = retain_bodies(self.ctx, self.ir.to_mut(), &kept)?;
         let geometry = &mut self.ir.to_mut().geometry;
         split_shells(geometry, &left_out.opened_shells);
-        let kinds = super::preconditions::derived_body_kinds(geometry);
+        // A whole face closes no body that lost a face.
+        let kinds = super::preconditions::derived_body_kinds(geometry, |_| true);
         for (body, kind) in geometry.bodies.iter_mut().zip(kinds) {
             if left_out.opened_bodies.contains(&body.id) {
                 body.kind = kind;

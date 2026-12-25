@@ -28,7 +28,7 @@ use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::display::{item_record, target_record, DisplayIndex};
 use crate::document::{Design, Topology};
-use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
+use crate::ids::{BodyId, EdgeId, FaceId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::presentation::{hidden_layers, PresentationItem};
 use crate::products::{InstanceState, Occurrence, ProductDefinition};
 use crate::references::InstanceTarget;
@@ -1403,53 +1403,38 @@ impl PathResolver<'_> {
 /// several bodies hold belongs to the first that names it: a shell before a
 /// face, and a free vertex before the end of an edge.
 fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId> {
+    if let AppearanceTarget::Body(body) = entity {
+        return Some(body.clone());
+    }
     let owners = topology.body_owners();
-    let of_shell = |holds: &dyn Fn(&crate::topology::Shell) -> bool| {
-        let shell = topology.shells.iter().find(|shell| holds(shell))?;
-        owners.of_shell(&shell.id)
+    let of_face = |id: &FaceId| {
+        let face = topology.faces.iter().find(|record| &record.id == id)?;
+        owners.of_face(face)
     };
-    let of_edges = || {
-        let faces = owners.of_faces(&topology.faces);
-        let mut loops = std::collections::BTreeMap::new();
-        for record in &topology.loops {
-            loops.entry(&record.id).or_insert(&record.face);
+    let of_edge = |id: &EdgeId| {
+        let mut shells = topology.shells.iter();
+        if let Some(shell) = shells.find(|shell| shell.wire_edges().any(|edge| edge == id)) {
+            return owners.of_shell(&shell.id);
         }
-        let mut edges = std::collections::BTreeMap::new();
-        for shell in &topology.shells {
-            for edge in shell.wire_edges() {
-                edges
-                    .entry(edge)
-                    .or_insert_with(|| owners.of_shell(&shell.id));
-            }
-        }
-        for record in &topology.coedges {
-            edges.entry(&record.edge).or_insert_with(|| {
-                let face = loops.get(&record.owner_loop)?;
-                faces.get(*face).copied()
-            });
-        }
-        edges
+        let coedge = topology.coedges.iter().find(|record| &record.edge == id)?;
+        let mut loops = topology.loops.iter();
+        of_face(&loops.find(|record| record.id == coedge.owner_loop)?.face)
     };
+    let mut shells = topology.shells.iter();
     let body = match entity {
-        AppearanceTarget::Body(body) => Some(body),
-        AppearanceTarget::Face(face) => {
-            let face = topology.faces.iter().find(|record| &record.id == face)?;
-            owners.of_face(face)
-        }
-        AppearanceTarget::Edge(edge) => of_edges().get(edge).copied().flatten(),
-        AppearanceTarget::Vertex(vertex) => {
-            of_shell(&|shell| shell.free_vertices().any(|id| id == vertex)).or_else(|| {
-                let edges = of_edges();
-                topology
-                    .edges
-                    .iter()
+        AppearanceTarget::Face(face) => of_face(face),
+        AppearanceTarget::Edge(edge) => of_edge(edge),
+        AppearanceTarget::Vertex(vertex) => shells
+            .find(|shell| shell.free_vertices().any(|id| id == vertex))
+            .and_then(|shell| owners.of_shell(&shell.id))
+            .or_else(|| {
+                (topology.edges.iter())
                     .filter(|record| record.vertices().any(|end| end == vertex))
-                    .find_map(|record| edges.get(&record.id).copied().flatten())
-            })
-        }
-        AppearanceTarget::Record { arena, id } if arena.as_str() == "subds" => {
-            of_shell(&|shell| shell.subds().any(|subd| subd.as_ref() == id))
-        }
+                    .find_map(|record| of_edge(&record.id))
+            }),
+        AppearanceTarget::Record { arena, id } if arena.as_str() == "subds" => shells
+            .find(|shell| shell.subds().any(|subd| subd.as_ref() == id))
+            .and_then(|shell| owners.of_shell(&shell.id)),
         _ => None,
     };
     body.cloned()

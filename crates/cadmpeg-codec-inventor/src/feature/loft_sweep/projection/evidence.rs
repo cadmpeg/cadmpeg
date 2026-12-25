@@ -1243,8 +1243,11 @@ fn joined_result(
                     .collect(),
             )
         })?;
-    let body = ir.geometry.body_owners().of_face(owned.first()?)?;
-    let in_body = ir.geometry.faces_of_bodies(|id| id == body).count();
+    let owners = ir.geometry.body_owners();
+    let body = owners.of_face(owned.first()?)?;
+    let in_body = (ir.geometry.faces.iter())
+        .filter(|face| owners.of_face(face) == Some(body))
+        .count();
     in_body.checked_sub(owned.len())
 }
 

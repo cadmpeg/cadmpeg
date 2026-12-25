@@ -33,11 +33,7 @@ impl<'a> StoredShapes<'a> {
             .collect::<HashMap<_, _>>();
         let owners = geometry.body_owners();
         let faces = owners.of_faces(&geometry.faces);
-        for body in geometry
-            .faces
-            .iter()
-            .filter_map(|face| owners.of_face(face))
-        {
+        for body in faces.values() {
             if let Some(shape) = shapes.get_mut(body.as_str()) {
                 shape.faces += 1;
             }

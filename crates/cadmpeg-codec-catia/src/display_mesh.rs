@@ -554,7 +554,8 @@ impl<'a> TopologyIndex<'a> {
                 let ends = edge.ends.as_ref()?;
                 for vertex_id in [&ends.start, &ends.end] {
                     let vertex = (self.records).vertices(vertex_id.as_str())?;
-                    found.push((self.position(vertex_id)?, vertex.tolerance));
+                    let point = self.records.points(vertex.point.as_str())?;
+                    found.push((point.position().get(), vertex.tolerance));
                 }
             }
         }

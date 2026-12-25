@@ -122,7 +122,7 @@ impl Sheet {
         };
         let mut sheet = Self::default();
         let mut seen = HashSet::new();
-        for face in records.body_faces(body) {
+        for face in records.geometry().faces_of_bodies(|id| id == body) {
             let vertices = (records.edge_points(face)?.into_iter())
                 .map(|held| {
                     let placed = point(held.position().get())?;
