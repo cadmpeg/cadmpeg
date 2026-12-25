@@ -578,7 +578,7 @@ fn own_ring_profile(
 fn changed_material_profile(
     scope: &DesignParameterScope,
     sketch: Option<&crate::design::sketches::Sketch>,
-    operation: DesignExtrudeOperation,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
@@ -595,8 +595,7 @@ fn changed_material_profile(
     let work = resolution.profile_work;
     let counts = work.inferred_counts();
     let flags = work.assumed_flags();
-    if let Some(shown) = cap_regions::material::changed_regions(sketch, scoped, states, operation)?
-    {
+    if let Some(shown) = cap_regions::material::changed_regions(sketch, scoped, states, travel)? {
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
@@ -1901,7 +1900,7 @@ fn bind_one_extrude_profile_selection_indexed(
             changed_material_profile(
                 scope,
                 planar_source.or_else(|| absent_curves::stored_sketch(scope, curve_resolution)),
-                travel.operation,
+                travel,
                 curve_resolution,
                 &resolution,
             )

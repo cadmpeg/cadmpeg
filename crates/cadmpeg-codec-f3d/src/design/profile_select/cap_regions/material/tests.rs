@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::changed_regions;
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
+use crate::test_support::extrusion::{distance, travel};
 use crate::test_support::history::{delta_state, history};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
@@ -179,6 +181,15 @@ fn picked(
     after: &[Block],
     operation: DesignExtrudeOperation,
 ) -> Option<Vec<BTreeSet<String>>> {
+    let through = travel(operation, TravelSides::One(TravelEnd::ThroughAll));
+    picked_by(before, after, &through)
+}
+
+fn picked_by(
+    before: &[Block],
+    after: &[Block],
+    travel: &ExtrudeTravel,
+) -> Option<Vec<BTreeSet<String>>> {
     let states = [(2, after), (1, before)]
         .into_iter()
         .map(|(state, blocks)| {
@@ -215,7 +226,7 @@ fn picked(
                 ctx,
             },
             (2, 1),
-            operation,
+            travel,
         )
     })
     .unwrap()?;
@@ -282,7 +293,7 @@ fn a_slanted_face_shows_the_material_that_a_cut_removes() {
 
 #[test]
 fn a_join_shows_the_region_whose_air_it_fills() {
-    let left = block(10, [0.0, 1.0], 0.0, 2.0);
+    let left = block(10, [0.0, 1.0], 0.0, 1.0);
     assert_eq!(
         picked(
             &[left],
@@ -346,6 +357,37 @@ fn a_new_wall_off_the_outline_shows_no_region() {
         block(13, [2.2, 3.0], -1.0, 2.0),
     ];
     assert_eq!(picked(&before, &after, DesignExtrudeOperation::Cut), None);
+}
+
+#[test]
+fn a_change_longer_than_the_travel_shows_no_region() {
+    let middle = |high| [block(10, [1.0, 2.0], 0.0, high)];
+    let join = |start| ExtrudeTravel {
+        start,
+        ..travel(
+            DesignExtrudeOperation::Join,
+            TravelSides::One(distance(2.0)),
+        )
+    };
+    let faces = || TravelStart::Faces {
+        group: "synthetic:test:group#start".into(),
+        offset: 0.0,
+    };
+    for start in [TravelStart::ProfilePlane, faces()] {
+        let join = join(start);
+        assert_eq!(picked_by(&[], &middle(2.0), &join), Some(middle_cell()));
+        assert_eq!(picked_by(&[], &middle(3.0), &join), None);
+    }
+    let apart = [
+        block(10, [0.0, 1.0], 0.0, 2.0),
+        block(11, [1.0, 2.0], 3.0, 5.0),
+    ];
+    assert_eq!(
+        picked_by(&[], &apart, &join(TravelStart::ProfilePlane)),
+        None
+    );
+    let regions = picked_by(&[], &apart, &join(faces())).map(|regions| regions.len());
+    assert_eq!(regions, Some(2));
 }
 
 #[test]

@@ -7,8 +7,9 @@
 //! material over a picked region, and a Join or a new body adds it. Over a
 //! region that is not picked, the heights that the step reaches hold material
 //! that a Cut leaves, or air that a Join leaves. The reading states regions
-//! only when each region of the Sketch shows one of the two, and when each
-//! corner of a new side wall lies on the outline of the picked regions.
+//! only when each region of the Sketch shows one of the two, when each corner
+//! of a new side wall lies on the outline of the picked regions, and when the
+//! changed heights fit between the ends of the Extrude.
 
 use std::collections::HashMap;
 
@@ -29,6 +30,7 @@ use super::{
     ring_bounds, sides_of_middle, unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex,
     PlaneFrame, Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
 };
+use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
@@ -570,8 +572,23 @@ fn probes<'a>(
     (inside, outside)
 }
 
+/// Whether the changed heights over each point are at most as far apart as the
+/// two ends of `travel`, and, from one start height, those over all points.
+fn fits_travel(travel: &ExtrudeTravel, columns: &[Span], reach: Span, tolerance: f64) -> bool {
+    let Some(apart) = travel.distance() else {
+        return true;
+    };
+    let fits = |[low, high]: Span| high - low <= apart + 2.0 * tolerance;
+    if travel.start_height().is_some() {
+        fits(reach)
+    } else {
+        columns.iter().copied().all(fits)
+    }
+}
+
 fn picked(
     change: &Change,
+    travel: &ExtrudeTravel,
     sampled: &[Sampled<'_>],
     entities: &[SketchEntity],
     work: &ProfileGeometryWork,
@@ -601,16 +618,21 @@ fn picked(
         }
         readings.push(read);
     }
-    let reach = readings
+    let columns = readings
         .iter()
         .flatten()
         .filter_map(|over| match over {
-            Over::Changed(spans) => Some(spans),
+            Over::Changed(spans) => Some([spans.first()?[0], spans.last()?[1]]),
             Over::Same(_) => None,
         })
-        .flatten()
+        .collect::<Vec<Span>>();
+    let reach = columns
+        .iter()
         .copied()
         .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])?;
+    if !fits_travel(travel, &columns, reach, tolerance) {
+        return None;
+    }
     let mut selected = Vec::new();
     for (index, read) in readings.iter().enumerate() {
         let changed = read.iter().any(|over| matches!(over, Over::Changed(_)));
@@ -643,9 +665,9 @@ pub(in crate::design::profile_select) fn changed_regions(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
     (state, previous): (i64, i64),
-    operation: DesignExtrudeOperation,
+    travel: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    let adds = match operation {
+    let adds = match travel.operation {
         DesignExtrudeOperation::Cut => false,
         DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody => true,
         DesignExtrudeOperation::Intersect => return Ok(None),
@@ -671,13 +693,19 @@ pub(in crate::design::profile_select) fn changed_regions(
     let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
         return Ok(None);
     };
-    let Some(selected) =
-        picked(&change, &sampled, resolution.entities, work, tolerance).filter(|selected| {
-            !selected
-                .iter()
-                .any(|index| sampled[*index].region.encloses_island)
-        })
-    else {
+    let Some(selected) = picked(
+        &change,
+        travel,
+        &sampled,
+        resolution.entities,
+        work,
+        tolerance,
+    )
+    .filter(|selected| {
+        !selected
+            .iter()
+            .any(|index| sampled[*index].region.encloses_island)
+    }) else {
         return Ok(None);
     };
     let Some(ResolvedProfileSelection::Regions(regions)) =
