@@ -24677,7 +24677,7 @@ name = "hem_operation_tail"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/sheet_metal/hem.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The [Hem operation tail](../layouts/f3d.md) starts at the form word"
+anchor = "The [Hem operation tail](../../layouts/f3d.md) starts at the form word"
 size = 23
 note = "Offsets are relative to the form word, which follows the five nullable owner references. Version 7 inserts a u32 control code after the thickness copy and shifts the later fields by four bytes."
 
@@ -27550,7 +27550,7 @@ name = "surface_ruled_controls"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs"
 kind = "byte"
 section = "Assembly operands"
-anchor = "The [SurfaceRuled controls](../layouts/f3d.md#surface_ruled_controls) follow the header"
+anchor = "The [SurfaceRuled controls](../../layouts/f3d.md#surface_ruled_controls) follow the header"
 size = 29
 note = "Offsets are relative to the end of the SurfaceRuled scope header."
 
@@ -32116,7 +32116,7 @@ name = "settings_count"
 offset = 21
 type = "u32"
 source = "spec"
-anchor = "[u32 settings-reference count](../layouts/f3d.md) at offset 21"
+anchor = "[u32 settings-reference count](../../layouts/f3d.md) at offset 21"
 
 [[record]]
 name = "sheet_metal_rule_prefix"
@@ -43724,7 +43724,7 @@ anchor = "The metadata header stores `u8 1` and a u32 entry count."
 name = "dimension_annotation_payload_points"
 kind = "byte"
 section = "3.1"
-anchor = "it [begins with two xyz f64 points](../layouts/f3d.md)"
+anchor = "it [begins with two xyz f64 points](../../layouts/f3d.md)"
 size = 48
 note = "Offsets are relative to the start of the annotation byte payload of a two-point Linear Dimension frame whose payload holds at least 48 bytes. The rest of the payload follows the two points."
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/dimensions.rs"
@@ -43734,14 +43734,14 @@ name = "first_point"
 offset = 0
 type = "f64[3]"
 source = "spec"
-anchor = "it [begins with two xyz f64 points](../layouts/f3d.md)"
+anchor = "it [begins with two xyz f64 points](../../layouts/f3d.md)"
 
 [[record.field]]
 name = "second_point"
 offset = 24
 type = "f64[3]"
 source = "spec"
-anchor = "it [begins with two xyz f64 points](../layouts/f3d.md)"
+anchor = "it [begins with two xyz f64 points](../../layouts/f3d.md)"
 
 [[record]]
 name = "dimension_annotation_absent_metadata"
@@ -45899,7 +45899,7 @@ name = "surface_trim_piece_list_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/surface_trim.rs"
 kind = "byte"
 section = "3.1"
-anchor = "A [piece list](../layouts/f3d.md#surface_trim_piece_list_prefix) has"
+anchor = "A [piece list](../../layouts/f3d.md#surface_trim_piece_list_prefix) has"
 size = 25
 note = "Offsets are relative to the primary indexed header. The marked recipe references follow the prefix."
 
