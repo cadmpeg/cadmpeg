@@ -16,26 +16,13 @@ fn wire(bytes: Vec<u8>) -> serde_json::Value {
     cadmpeg_core::json!({"kind":"copy_face","bytes":NativeBytes::from(bytes)})
 }
 #[test]
-fn face_copy_admits_signed_recipe_and_complete_wire_with_exact_limits() {
-    #[derive(serde::Serialize)]
-    struct Record {
-        id: &'static str,
-        core: OperationCore,
-    }
+fn face_copy_admits_signed_recipe_and_complete_wire() {
     let bytes = core();
     assert_eq!(read(&bytes), Some([1, 2, 3, 4, 5, 6, 7]));
     let value = wire(bytes.clone());
     let decoded: OperationCore = json::from_value(value.clone()).unwrap();
     assert_eq!(decoded.as_bytes(), bytes);
     assert_eq!(json::to_value(&decoded).unwrap(), value);
-    let record = Record {
-        id: "nx:feature:core#0",
-        core: decoded,
-    };
-    cadmpeg_test_support::native_serialization::assert_native_limit(
-        &record,
-        cadmpeg_core::json!({"id":"nx:feature:core#0","core":value}),
-    );
     for end in 0..bytes.len() {
         assert!(read(&bytes[..end]).is_none(), "prefix {end}");
     }

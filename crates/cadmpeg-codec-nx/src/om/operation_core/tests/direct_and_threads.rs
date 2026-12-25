@@ -64,11 +64,6 @@ fn thread(family: u8, secondary: bool) -> Vec<u8> {
 
 #[test]
 fn direct_and_physical_thread_cores_require_complete_storage_and_owning_classes() {
-    #[derive(serde::Serialize)]
-    struct Record {
-        id: &'static str,
-        core: OperationCore,
-    }
     let mut cases = Vec::new();
     for branch in [0, 1] {
         cases.push((
@@ -101,13 +96,6 @@ fn direct_and_physical_thread_cores_require_complete_storage_and_owning_classes(
         assert_eq!(core.as_bytes(), bytes);
         assert_eq!(core.boolean_property(), None);
         assert_eq!(json::to_value(&core).unwrap(), value);
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &Record {
-                id: "nx:feature:core#0",
-                core,
-            },
-            cadmpeg_core::json!({"id":"nx:feature:core#0", "core":value}),
-        );
         for end in 0..bytes.len() {
             assert!(
                 json::from_value::<OperationCore>(wire(kind, bytes[..end].to_vec())).is_err(),

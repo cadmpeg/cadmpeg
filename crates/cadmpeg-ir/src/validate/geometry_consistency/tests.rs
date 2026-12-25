@@ -628,7 +628,10 @@ fn procedural_support_endpoints_honor_the_per_side_parameter_mapping() {
 
     check_support(&mapped_surface_curve([3.0, 2.0]), &mut findings);
     assert_eq!(findings.len(), 1);
-    assert!(findings[0].message.contains("support side 0"));
+    assert_eq!(
+        findings[0].rule.as_str(),
+        "geometry_consistency.procedural-support-side-misses-endpoint-distance"
+    );
 }
 
 #[test]
@@ -656,9 +659,8 @@ fn a_check_started_under_a_decided_run_keeps_its_procedural_findings() {
     };
     let alone = check();
     for findings in &alone {
-        assert!(findings
-            .iter()
-            .any(|finding| finding.message.contains("support side 0")));
+        assert!(findings.iter().any(|finding| finding.rule.as_str()
+            == "geometry_consistency.procedural-support-side-misses-endpoint-distance"));
     }
     let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let _outer = Running::enter(Some((decided, 1)));
@@ -727,12 +729,10 @@ fn surface_offset_support_constrains_the_embedded_base_curve() {
     *line_curve = crate::geometry::analytic::LineCurve::new(origin, direction);
     check_support(&ir, &mut findings);
     assert_eq!(findings.len(), 2);
-    assert!(findings
-        .iter()
-        .any(|finding| finding.message.contains("base offset distance")));
-    assert!(findings
-        .iter()
-        .any(|finding| finding.message.contains("support side 0")));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "geometry_consistency.surface-offset-solved-curve-misses-base"));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "geometry_consistency.procedural-support-side-misses-endpoint-distance"));
 }
 
 #[test]
@@ -758,7 +758,10 @@ fn untrimmed_pcurve_uses_a_vertex_derived_parameter_interval() {
     .unwrap();
     check_pcurves(&mismatched, &mut findings);
     assert_eq!(findings.len(), 1);
-    assert!(findings[0].message.contains("pcurve mapped through"));
+    assert_eq!(
+        findings[0].rule.as_str(),
+        "geometry_consistency.pcurve-mapped-through-face-surface-misses"
+    );
 }
 
 #[test]
@@ -1477,7 +1480,9 @@ fn pcurve_surface_mismatch_is_flagged() {
     let invalid_range =
         validate_neutral(&negative_parameterization).expect("validate the neutral model");
     assert!(invalid_range.findings.iter().any(|finding| {
-        finding.check == Check::ParameterDomain && finding.message.contains("coedge pcurve range")
+        finding.check == Check::ParameterDomain
+            && finding.rule.as_str()
+                == "carriers_parameterization.coedge-pcurve-range-outside-carrier-domain"
     }));
 }
 

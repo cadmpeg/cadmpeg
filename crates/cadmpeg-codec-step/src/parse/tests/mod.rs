@@ -5,7 +5,6 @@ mod controls;
 mod envelope;
 mod expansion_bounds;
 mod header_recovery;
-mod index;
 mod omitted;
 mod parallel_ranges;
 mod resource_limits;
@@ -29,14 +28,18 @@ pub(super) fn parse_data(data: &str) -> (Exchange, Vec<ParseDiagnostic>) {
     parse_p21(p21_data(data).as_bytes())
 }
 
-/// Fail unless the parse refuses `source` with an error that states `message`.
+/// Fail unless the parse refuses `source` with a syntax error that states `message`.
 #[track_caller]
-pub(super) fn assert_refused(source: &str, message: &str) {
+pub(super) fn assert_refused(source: &str, expected: &str) {
     let error =
         with_service_context(source.as_bytes(), crate::parse::parse_inner).expect_err(source);
     assert!(
-        error.to_string().contains(message),
-        "expected {message:?}, got {error}"
+        matches!(
+            error,
+            crate::parse::ParseError::Syntax { ref message, .. }
+                if message.contains(expected)
+        ),
+        "expected ParseError::Syntax containing {expected:?}, got {error:?}"
     );
 }
 
@@ -49,9 +52,10 @@ pub(super) fn assert_exchange_refused(level: &str, body: &str, message: &str) {
 pub(super) fn assert_recovered_diagnostic(source: &str, message: &str) {
     let (_, diagnostics) = parse_p21(source.as_bytes());
     assert!(
-        diagnostics
-            .iter()
-            .any(|item| item.message.contains(message)),
-        "expected diagnostic containing {message:?}, got {diagnostics:?}"
+        diagnostics.iter().any(|item| {
+            item.kind == crate::parse::ParseDiagnosticKind::ImplementationLevelUnverified
+                && item.message.contains(message)
+        }),
+        "expected ImplementationLevelUnverified diagnostic containing {message:?}, got {diagnostics:?}"
     );
 }

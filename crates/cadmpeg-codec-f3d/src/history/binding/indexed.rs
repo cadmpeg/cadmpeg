@@ -229,6 +229,92 @@ fn write_family<T: Clone>(
     }
 }
 
+/// Compare `existing` against `rows[start..end]` without cloning or allocating.
+fn eq_shared_range<T: PartialEq>(
+    existing: &[T],
+    rows: &crate::history_records::SharedVec<T>,
+    start: usize,
+    end: usize,
+) -> bool {
+    let len = end - start;
+    if existing.len() != len {
+        return false;
+    }
+    if len == 0 {
+        return true;
+    }
+    let pages = rows.pages();
+    let prefix = rows.page_prefix();
+    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        return false;
+    };
+    let mut offset = start - prefix[page_idx];
+    let mut pos = 0_usize;
+    while pos < len {
+        let page = &pages[page_idx];
+        let take = (page.len() - offset).min(len - pos);
+        if existing[pos..pos + take] != page[offset..offset + take] {
+            return false;
+        }
+        pos += take;
+        page_idx += 1;
+        offset = 0;
+    }
+    true
+}
+
+/// Extend `dst` with clones of `rows[start..end]` without an intermediate `Vec`.
+fn extend_shared_range<T: Clone>(
+    dst: &mut crate::history_records::SharedVec<T>,
+    rows: &crate::history_records::SharedVec<T>,
+    start: usize,
+    end: usize,
+) {
+    if start == end {
+        return;
+    }
+    let pages = rows.pages();
+    let prefix = rows.page_prefix();
+    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        return;
+    };
+    let mut offset = start - prefix[page_idx];
+    let mut remaining = end - start;
+    while remaining > 0 {
+        let page = &pages[page_idx];
+        let take = (page.len() - offset).min(remaining);
+        dst.extend_from_slice(&page[offset..offset + take]);
+        remaining -= take;
+        page_idx += 1;
+        offset = 0;
+    }
+}
+
+/// Collect clones of `rows[start..end]` into a `Vec` only when mutating a slot.
+fn collect_shared_range<T: Clone>(
+    rows: &crate::history_records::SharedVec<T>,
+    start: usize,
+    end: usize,
+) -> Vec<T> {
+    let mut out = Vec::with_capacity(end - start);
+    let pages = rows.pages();
+    let prefix = rows.page_prefix();
+    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        return Vec::new();
+    };
+    let mut offset = start - prefix[page_idx];
+    let mut remaining = end - start;
+    while remaining > 0 {
+        let page = &pages[page_idx];
+        let take = (page.len() - offset).min(remaining);
+        out.extend_from_slice(&page[offset..offset + take]);
+        remaining -= take;
+        page_idx += 1;
+        offset = 0;
+    }
+    out
+}
+
 macro_rules! indexed_topology {
     (entities { $($entity:ident = $ebit:literal: $ety:ty => $ekey:expr),* $(,)? }
      containers { $($container:ident = $cbit:literal: $cty:ty => $ckey:expr),* $(,)? }) => {
@@ -467,6 +553,9 @@ macro_rules! indexed_topology {
                 }
             }
 
+            /// Updates `self` from `part` over `keys` while emitting only the
+            /// changed keys (plus any `changed` / `restamped` keys) into `prior`
+            /// and `older` in sorted key order.
             pub(super) fn replace_diff(
                 &mut self,
                 part: AsmHistoricalTopology,
@@ -567,18 +656,26 @@ macro_rules! indexed_topology {
                             {
                                 $container += 1;
                             }
-                            let mut c_buf = Vec::new();
+                            let c_start = $container;
                             while $container < part.$container.len()
                                 && $ckey(&part.$container[$container]) == key
                             {
-                                c_buf.push(part.$container[$container].clone());
                                 $container += 1;
                             }
-                            let $container = c_buf.as_slice();
-                            if !$container.is_empty() {
+                            let c_end = $container;
+                            let $container = (c_start, c_end);
+                            if $container.0 != $container.1 {
                                 let bit = 1 << $cbit;
                                 written |= bit;
-                                if present & bit == 0 || self.$container.get(idx) != Some($container)
+                                if present & bit == 0
+                                    || self.$container.get(idx).is_none_or(|existing| {
+                                        !eq_shared_range(
+                                            existing,
+                                            &part.$container,
+                                            $container.0,
+                                            $container.1,
+                                        )
+                                    })
                                 {
                                     diff_mask |= bit;
                                 }
@@ -603,9 +700,19 @@ macro_rules! indexed_topology {
                         }
                         if written != 0 {
                             $(if written & (1 << $cbit) != 0 {
-                                older.$container.extend_from_slice($container);
+                                extend_shared_range(
+                                    &mut older.$container,
+                                    &part.$container,
+                                    $container.0,
+                                    $container.1,
+                                );
                                 if diff_mask & (1 << $cbit) != 0 {
-                                    self.$container.set_slice(idx, $container);
+                                    let buf = collect_shared_range(
+                                        &part.$container,
+                                        $container.0,
+                                        $container.1,
+                                    );
+                                    self.$container.set_slice(idx, &buf);
                                 }
                             })*
                         }
@@ -673,18 +780,27 @@ macro_rules! indexed_topology {
                             {
                                 $entity += 1;
                             }
-                            let mut e_buf = Vec::new();
+                            let e_start = $entity;
                             while $entity < part.$entity.len()
                                 && $ekey(&part.$entity[$entity]) == key
                             {
-                                e_buf.push(part.$entity[$entity].clone());
                                 $entity += 1;
                             }
-                            let $entity = e_buf.as_slice();
-                            if !$entity.is_empty() {
+                            let e_end = $entity;
+                            let $entity = (e_start, e_end);
+                            if $entity.0 != $entity.1 {
                                 let bit = 1 << $ebit;
                                 written |= bit;
-                                if present & bit == 0 || self.$entity.get(idx) != Some($entity) {
+                                if present & bit == 0
+                                    || self.$entity.get(idx).is_none_or(|existing| {
+                                        !eq_shared_range(
+                                            existing,
+                                            &part.$entity,
+                                            $entity.0,
+                                            $entity.1,
+                                        )
+                                    })
+                                {
                                     diff_mask |= bit;
                                 }
                             }
@@ -708,9 +824,19 @@ macro_rules! indexed_topology {
                         }
                         if written != 0 {
                             $(if written & (1 << $ebit) != 0 {
-                                older.$entity.extend_from_slice($entity);
+                                extend_shared_range(
+                                    &mut older.$entity,
+                                    &part.$entity,
+                                    $entity.0,
+                                    $entity.1,
+                                );
                                 if diff_mask & (1 << $ebit) != 0 {
-                                    self.$entity.set_slice(idx, $entity);
+                                    let buf = collect_shared_range(
+                                        &part.$entity,
+                                        $entity.0,
+                                        $entity.1,
+                                    );
+                                    self.$entity.set_slice(idx, &buf);
                                 }
                             })*
                         }
@@ -1035,5 +1161,118 @@ mod tests {
         assert_eq!(prior.surfaces, vec![10, 20]);
         assert_eq!(older.surfaces, vec![10, 20, 20]);
         assert_eq!(indexed.materialize().surfaces, vec![10, 20, 20, 30]);
+    }
+
+    #[test]
+    fn replace_diff_multipage_shared_vec_matches_project_replace() {
+        let mut init_surfaces = Vec::new();
+        for i in 0..300_i64 {
+            init_surfaces.push(i * 2);
+            init_surfaces.push(i * 2);
+        }
+        let mut init_bodies = Vec::new();
+        for i in 0..200_i64 {
+            init_bodies.push(i);
+        }
+        let initial = AsmHistoricalTopology {
+            surfaces: init_surfaces.into(),
+            bodies: init_bodies.into(),
+            ..Default::default()
+        };
+        let mut ref_idx = IndexedTopology::from(initial.clone());
+        let mut diff_idx = IndexedTopology::from(initial);
+
+        let mut part_surfaces = Vec::new();
+        for i in 0..300_i64 {
+            if i % 3 == 0 {
+                // unchanged
+                part_surfaces.push(i * 2);
+                part_surfaces.push(i * 2);
+            } else if i % 3 == 1 {
+                // changed count
+                part_surfaces.push(i * 2);
+            }
+            // i % 3 == 2 deleted
+        }
+        let keys: Vec<i64> = (0..300_i64).map(|i| i * 2).collect();
+        let restamped: Vec<i64> = (0..300_i64).filter(|i| i % 5 == 0).map(|i| i * 2).collect();
+        let changed: Slots = (0..300_i64)
+            .filter(|i| i % 3 != 0 || i % 5 == 0)
+            .map(|i| i * 2)
+            .collect();
+        let part = AsmHistoricalTopology {
+            surfaces: part_surfaces.into(),
+            ..Default::default()
+        };
+
+        // Reference via project + replace.
+        let mut shown = keys.clone();
+        shown.extend_from_slice(&restamped);
+        shown.sort_unstable();
+        shown.dedup();
+        let ref_prior = ref_idx.project(&shown, false);
+        ref_idx.replace(part.clone(), &keys, false);
+        let ref_older = ref_idx.project(&shown, false);
+
+        // Diff path using eq_shared_range / extend_shared_range / collect_shared_range.
+        let mut diff_prior = AsmHistoricalTopology::default();
+        let mut diff_older = AsmHistoricalTopology::default();
+        diff_idx.replace_diff(
+            part,
+            &keys,
+            &restamped,
+            &changed,
+            false,
+            (&mut diff_prior, &mut diff_older),
+        );
+
+        assert_eq!(diff_idx.materialize(), ref_idx.materialize());
+        let versions_prev: BTreeMap<i64, i64> = (0..300_i64).map(|i| (i * 2, 1)).collect();
+        let mut versions_next = versions_prev.clone();
+        for &s in &changed {
+            versions_next.insert(s, 2);
+        }
+        let ref_transition = AsmHistoricalTransition::between(
+            Some(AsmStateSnapshot {
+                state_id: 1,
+                topology: &ref_older,
+                versions: &versions_next,
+            }),
+            AsmStateSnapshot {
+                state_id: 2,
+                topology: &ref_prior,
+                versions: &versions_prev,
+            },
+        )
+        .unwrap();
+        let diff_transition = AsmHistoricalTransition::between(
+            Some(AsmStateSnapshot {
+                state_id: 1,
+                topology: &diff_older,
+                versions: &versions_next,
+            }),
+            AsmStateSnapshot {
+                state_id: 2,
+                topology: &diff_prior,
+                versions: &versions_prev,
+            },
+        )
+        .unwrap();
+        assert_eq!(diff_transition, ref_transition);
+
+        // Verify helpers directly across SharedVec page boundaries.
+        let sv: crate::history_records::SharedVec<i64> = (0..500_i64).collect::<Vec<_>>().into();
+        let flat = sv.iter().copied().collect::<Vec<_>>();
+        for (start, end) in [(0, 0), (0, 63), (0, 65), (63, 66), (120, 260), (499, 500)] {
+            assert!(super::eq_shared_range(&flat[start..end], &sv, start, end));
+            assert_eq!(
+                super::collect_shared_range(&sv, start, end),
+                flat[start..end].to_vec()
+            );
+            let mut dst = crate::history_records::SharedVec::default();
+            super::extend_shared_range(&mut dst, &sv, start, end);
+            assert_eq!(dst.iter().copied().collect::<Vec<_>>(), flat[start..end]);
+        }
+        assert!(!super::eq_shared_range(&flat[10..20], &sv, 11, 21));
     }
 }

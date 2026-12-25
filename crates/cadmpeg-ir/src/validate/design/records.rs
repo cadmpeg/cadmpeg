@@ -530,12 +530,7 @@ impl<'a> DesignRecords<'a> {
             let key = scope.split_once('#').map(|(_, key)| key);
             let placed = self.placed_prototypes();
             for (&id, definition) in &self.definitions {
-                let file_key = id
-                    .split(':')
-                    .nth(1)
-                    .and_then(|scope| scope.split_once('@'))
-                    .map(|(key, _)| key);
-                let same_file = match file_key {
+                let same_file = match crate::ids::component::key(id) {
                     Some(file_key) => Some(file_key) == key,
                     None => root.is_root(),
                 };
@@ -767,14 +762,7 @@ impl CadIr {
             .product_definitions
             .iter()
             .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(|definition| {
-                definition.bodies.iter().chain(
-                    definition
-                        .instance_bodies
-                        .iter()
-                        .flat_map(|instance| &instance.bodies),
-                )
-            })
+            .flat_map(ProductDefinition::listed_bodies)
             .filter(|body| held.contains(body) && !current.contains(body))
             .cloned()
             .collect()

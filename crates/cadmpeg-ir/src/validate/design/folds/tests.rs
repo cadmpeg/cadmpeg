@@ -57,7 +57,10 @@ fn corner(ir: &CadIr) -> (usize, usize, usize) {
 fn fold_errors(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
-        .filter(|finding| finding.severity == Severity::Error && finding.message.contains("Fold"))
+        .filter(|finding| {
+            finding.severity == Severity::Error
+                && finding.rule.as_str() == "design.fold-straight-edge-picks"
+        })
         .map(|finding| finding.message)
         .collect()
 }

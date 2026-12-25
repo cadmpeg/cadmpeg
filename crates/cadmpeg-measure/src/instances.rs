@@ -97,14 +97,7 @@ pub(crate) fn enumerate_instances<'ir>(
     let listed: BTreeSet<&str> = model
         .product_definitions
         .iter()
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
+        .flat_map(ProductDefinition::listed_bodies)
         .map(BodyId::as_str)
         .collect();
     for body in &ir.geometry.bodies {

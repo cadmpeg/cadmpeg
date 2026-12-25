@@ -21,25 +21,25 @@ fn unproduced() -> CadIr {
 fn an_unproduced_entry_is_a_body_of_current_geometry() {
     let mut ir = unproduced();
     ir.design.scopes[0].unproduced.insert(id("body", "missing"));
-    assert_finding(&ir, "must be a body of the current geometry");
+    assert_finding(&ir, "design.unproduced-entry-must-body-current-geometry");
     let mut ir = unproduced();
     ir.design.scopes[0]
         .unproduced
         .insert(ir.geometry.faces[0].id.as_str().try_into().unwrap());
-    assert_finding(&ir, "must be a body of the current geometry");
+    assert_finding(&ir, "design.unproduced-entry-must-body-current-geometry");
 }
 
 #[test]
 fn an_unproduced_body_has_a_spanned_owner() {
     let mut ir = unproduced();
     ir.model.product_definitions[0].bodies.clear();
-    assert_finding(&ir, "must be owned by a definition the scope spans");
+    assert_finding(&ir, "design.unproduced-body-must-owned-definition-scope");
     let body = body(&ir);
     ir.model.product_definitions.push(ProductDefinition {
         bodies: vec![body],
         ..ProductDefinition::new(id("definition", "other"), Storage::Embedded)
     });
-    assert_finding(&ir, "must be owned by a definition the scope spans");
+    assert_finding(&ir, "design.unproduced-body-must-owned-definition-scope");
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn current_and_unproduced_membership_is_exclusive() {
     let mut ir = unproduced();
     let body = body(&ir);
     ir.design.scopes[0].current[0].bodies.push(body);
-    assert_finding(&ir, "belongs to 2 current states or unproduced sets");
+    assert_finding(&ir, "design.body-belongs-current-states-unproduced-sets");
     let mut ir = unproduced();
     let mut other = ir.design.scopes[0].clone();
     other.definition = id("definition", "other");
@@ -77,12 +77,12 @@ fn current_and_unproduced_membership_is_exclusive() {
         Storage::Embedded,
     ));
     ir.design.scopes.push(other);
-    assert_finding(&ir, "belongs to 2 current states or unproduced sets");
+    assert_finding(&ir, "design.body-belongs-current-states-unproduced-sets");
     ir.design.scopes[1].unproduced.clear();
     ir.design.scopes[1].current = ir.design.scopes[0].current.clone();
     let body = crate::validate::design::fixture::body(&ir);
     ir.design.scopes[1].current[0].bodies.push(body);
-    assert_finding(&ir, "belongs to 2 current states or unproduced sets");
+    assert_finding(&ir, "design.body-belongs-current-states-unproduced-sets");
 }
 
 fn place_body(ir: &mut CadIr, storage: Storage) {
@@ -108,10 +108,7 @@ fn membership_spans_embedded_and_file_definitions_and_stops_at_scope_boundaries(
     place_body(&mut ir, Storage::Embedded);
     assert_no_design_finding(&ir);
     ir.design.scopes[0].unproduced.clear();
-    assert_finding(
-        &ir,
-        "belongs to no current state or unproduced set of that scope",
-    );
+    assert_finding(&ir, "design.body-definition-scope-spans-belongs-no");
     let child_body = body(&ir);
     ir.design.scopes[0].unproduced.insert(child_body);
     let mut child_scope = ir.design.scopes[0].clone();
@@ -121,7 +118,7 @@ fn membership_spans_embedded_and_file_definitions_and_stops_at_scope_boundaries(
     child_scope.unproduced.clear();
     child_scope.active_configuration = None;
     ir.design.scopes.push(child_scope);
-    assert_finding(&ir, "must be owned by a definition the scope spans");
+    assert_finding(&ir, "design.unproduced-body-must-owned-definition-scope");
 
     let mut ir = unproduced();
     place_body(
@@ -131,7 +128,7 @@ fn membership_spans_embedded_and_file_definitions_and_stops_at_scope_boundaries(
             source: None,
         },
     );
-    assert_finding(&ir, "must be owned by a definition the scope spans");
+    assert_finding(&ir, "design.unproduced-body-must-owned-definition-scope");
     ir.design.features[0].component = Some(id("definition", "part"));
     ir.design.features[1].component = Some(id("definition", "child"));
     assert_no_design_finding(&ir);
@@ -167,10 +164,7 @@ fn membership_covers_instance_bodies() {
         });
     assert_no_design_finding(&ir);
     ir.design.scopes[0].unproduced.clear();
-    assert_finding(
-        &ir,
-        "belongs to no current state or unproduced set of that scope",
-    );
+    assert_finding(&ir, "design.body-definition-scope-spans-belongs-no");
     ir.design.scopes[0].current[0].bodies.push(body);
     assert_no_design_finding(&ir);
 }
@@ -190,8 +184,5 @@ fn a_file_scope_spans_its_unplaced_embedded_definitions() {
     });
     assert_no_design_finding(&ir);
     ir.design.scopes[0].unproduced.clear();
-    assert_finding(
-        &ir,
-        "belongs to no current state or unproduced set of that scope",
-    );
+    assert_finding(&ir, "design.body-definition-scope-spans-belongs-no");
 }

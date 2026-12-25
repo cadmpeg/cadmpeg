@@ -8,8 +8,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::text::NonBlankString;
 
 use super::{
-    assert_finding, assert_no_finding_containing, entity, id, named, pick, unsolved_construction,
-    with,
+    assert_finding, assert_no_finding, entity, id, named, pick, unsolved_construction, with,
 };
 use crate::design::construction::{kinds, Construction, ConstructionInput, InputReference};
 use crate::design::feature::FeatureOperation;
@@ -54,20 +53,20 @@ fn chain(links: ChainLinks) -> FeatureOperation {
 
 #[test]
 fn chain_pins_are_two_axes_of_a_seed() {
-    let one = "are one axis";
-    let off = "picks geometry of no seed";
+    let one = "design.chain-link-two-pins-one-axis";
+    let off = "design.chain-link-pin-off-seeds";
     let links = |pins| ChainLinks::Connected(vec![ChainLink { pins }]);
     let ir = with(chain(links([pin(&["a"]), pin(&["a", "c"])])));
-    assert_no_finding_containing(&ir, one);
-    assert_no_finding_containing(&ir, off);
+    assert_no_finding(&ir, one);
+    assert_no_finding(&ir, off);
     assert_finding(&with(chain(links([pin(&["a"]), pin(&["a"])]))), one);
     assert_finding(&with(chain(links([pin(&["a"]), pin(&["b"])]))), off);
     let native = |path: &[&str]| ChainLinks::Native {
         kind: NonBlankString::new("test:chain").unwrap(),
         picks: named(vec![under(pick(PickTarget::Component), path)]),
     };
-    let off = "ChainLinks::Native picks geometry of no seed";
-    assert_no_finding_containing(&with(chain(native(&["a", "c"]))), off);
+    let off = "design.chain-native-picks-off-seeds";
+    assert_no_finding(&with(chain(native(&["a", "c"]))), off);
     assert_finding(&with(chain(native(&["b"]))), off);
 }
 
@@ -75,7 +74,7 @@ fn chain_pins_are_two_axes_of_a_seed() {
 /// owner's place in it, so a seed's path from the owner lies under `own`.
 #[test]
 fn an_in_context_pin_is_judged_through_its_own_place_in_the_assembly() {
-    let off = "picks geometry of no seed";
+    let off = "design.chain-link-pin-off-seeds";
     let in_context = |own: Option<&[&str]>, keys: &[&str]| {
         let mut picked = entity(NameKind::Edge, 1);
         picked.context = Some(PickContext::InContext {
@@ -94,11 +93,11 @@ fn an_in_context_pin_is_judged_through_its_own_place_in_the_assembly() {
         }])
     };
     let placed: Option<&[&str]> = Some(&["p"]);
-    assert_no_finding_containing(
+    assert_no_finding(
         &with(chain(links(in_context(placed, &["p", "a", "c"])))),
         off,
     );
     assert_finding(&with(chain(links(in_context(placed, &["p", "b"])))), off);
     assert_finding(&with(chain(links(in_context(placed, &["a", "c"])))), off);
-    assert_no_finding_containing(&with(chain(links(in_context(None, &["b"])))), off);
+    assert_no_finding(&with(chain(links(in_context(None, &["b"])))), off);
 }

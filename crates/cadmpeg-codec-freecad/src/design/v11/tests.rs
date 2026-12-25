@@ -168,6 +168,57 @@ fn reports_unstated_feature_outputs_at_decode() {
 }
 
 #[test]
+fn datum_display_shape_with_boundless_plane_emits_no_face_boundary_loss() {
+    let boundless_plane = "\
+DBRep_DrawableShape
+
+CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+
+TShapes 1
+Fa
+0 1e-07 1 0
+2
+0101000
+*
+
++1 0
+";
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="PartDesign::CoordinateSystem" name="LCS" id="1"/></Objects>
+<ObjectData Count="1">
+ <Object name="LCS"><Properties Count="2">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="PartShape.brp"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = crate::test_support::test_archive::decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("PartShape.brp", boundless_plane.as_bytes()),
+    ])
+    .expect("datum decode");
+    assert_valid_document(decoded.ir());
+    assert!(decoded.ir().geometry.bodies.is_empty());
+    assert!(decoded.ir().geometry.faces.is_empty());
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "topology.face-boundary-unstated"),
+        "{:?}",
+        decoded.report().losses
+    );
+}
+
+#[test]
 fn body_names_remain_reachable_through_current_states_after_cadir_write() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3">

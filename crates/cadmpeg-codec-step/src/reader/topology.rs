@@ -15,7 +15,7 @@ use super::{
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::end_order::EndMisses;
@@ -40,6 +40,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, PcurveUse,
     Region, Sense, Shell, Vertex,
@@ -1222,11 +1223,7 @@ fn build_wire_set(
     scoped: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Built>, CodecError> {
-    let WireSources {
-        vdefs,
-        edefs,
-        point_positions,
-    } = sources;
+    let edefs = sources.edefs;
     let Some(set) = exchange.records().get(set_id) else {
         return Ok(None);
     };
@@ -1249,127 +1246,150 @@ fn build_wire_set(
     {
         typed.remove(set_id);
     }
-    let mut used_vertices = BTreeSet::new();
-    let mut wire_edges = Vec::new();
-    let mut built_edges = Vec::new();
-    for edge_id in used_edges.iter().filter_map(Value::reference) {
-        let Some(edge) = edefs.get(&edge_id) else {
-            return Ok(None);
-        };
-        let (start, end) = edge.curve_vertices();
-        let edge_suffix = IdentityKeyTail::empty()
-            .dash(key_word!("wire"))
-            .dash(id)
-            .dash(key_word!("set"))
-            .dash(set_id);
-        let ir_id = EdgeId::from(ids::data(
-            kind!("edge"),
-            IdentityKey::from(edge_id).with_tail(&edge_suffix),
-        ));
-        let vertex_suffix = IdentityKeyTail::empty()
-            .dash(key_word!("wire"))
-            .dash(id)
-            .dash(key_word!("set"))
-            .dash(set_id);
-        wire_edges.push(ir_id.clone());
-        built_edges.push(Edge {
-            id: ir_id,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
-                edge_id, edge, exchange, losses,
-            )),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::from(ids::data(
-                    kind!("vertex"),
-                    IdentityKey::from(start).with_tail(&vertex_suffix),
-                )),
-                VertexId::from(ids::data(
-                    kind!("vertex"),
-                    IdentityKey::from(end).with_tail(&vertex_suffix),
-                )),
-            )),
-            tolerance: None,
-        });
-        used_vertices.insert(start);
-        used_vertices.insert(end);
-        typed.insert(edge_id);
-        if let Some(parent) = edge.parent() {
-            typed.insert(parent);
-        }
-    }
-    let vertex_suffix = IdentityKeyTail::empty()
+    let tail = IdentityKeyTail::empty()
         .dash(key_word!("wire"))
         .dash(id)
         .dash(key_word!("set"))
         .dash(set_id);
-    let mut built_vertices = Vec::new();
-    for vertex_id in used_vertices {
-        let Some(vertex) = vdefs.get(&vertex_id) else {
+    let mut uses = Vec::new();
+    for edge_id in used_edges.iter().filter_map(Value::reference) {
+        let Some(edge) = edefs.get(&edge_id) else {
             return Ok(None);
         };
-        if point_positions.get(vertex.point).is_none() {
-            return Ok(None);
+        let ir_id = ids::data(kind!("edge"), IdentityKey::from(edge_id).with_tail(&tail));
+        uses.push((edge_id, EdgeId::from(ir_id)));
+        let (start, end) = edge.vertices();
+        for claim in [Some(edge_id), edge.parent(), Some(start), Some(end)] {
+            typed.extend(claim);
         }
-        built_vertices.push(Vertex {
-            id: VertexId::from(ids::data(
-                kind!("vertex"),
-                IdentityKey::from(vertex_id).with_tail(&vertex_suffix),
-            )),
-            point: PointId::from(ids::data(kind!("point"), vertex.point)),
-            tolerance: None,
-        });
-        typed.insert(vertex_id);
     }
-    let body = BodyId::from(ids::data(
-        kind!("body"),
-        IdentityKey::from(id).with_tail(&suffix),
-    ));
-    let region = RegionId::from(ids::data(
-        kind!("region"),
-        IdentityKey::from(id).with_tail(&suffix),
-    ));
-    let shell = wire_set_shell(id, set_id, scoped);
-    if wire_edges.is_empty() {
-        losses.push(StepLossCode::DecodeWarning.note(format!(
-            "CONNECTED_EDGE_SET #{set_id}: {}",
-            cadmpeg_ir::members::BodySelectionError::Empty
-        )));
-        return Ok(None);
-    }
-    let shell_value = Shell::with_members(shell.clone(), region.clone(), wire_edges, Vec::new());
-    let staged = staged_topology(StagedTopologyParts {
+    let wire = LooseWire {
+        source: set_id,
+        entity: "CONNECTED_EDGE_SET",
         typed,
-        points: Vec::new(),
-        vertices: built_vertices,
-        edges: built_edges,
-        coedges: Vec::new(),
-        loops: Vec::new(),
-        faces: Vec::new(),
-        curves: Vec::new(),
-        surfaces: Vec::new(),
-        shells: vec![shell_value],
-        region: Region::new(region.clone(), body.clone(), vec![shell]),
-        body: Body {
-            id: body.clone(),
-            kind: BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
+        ids: WireBodyIds {
+            body: BodyId::from(ids::data(
+                kind!("body"),
+                IdentityKey::from(id).with_tail(&suffix),
+            )),
+            region: RegionId::from(ids::data(
+                kind!("region"),
+                IdentityKey::from(id).with_tail(&suffix),
+            )),
+            shell: wire_set_shell(id, set_id, scoped),
         },
-    });
-    let mut built = match staged {
-        Ok(built) => built,
-        Err(StageError::Draft(error)) => {
-            losses.push(
-                StepLossCode::DecodeWarning.note(format!("CONNECTED_EDGE_SET #{set_id}: {error}")),
-            );
-            return Ok(None);
-        }
-        Err(StageError::Resource(error)) => return Err(error),
+        vertex_tail: tail,
+        uses,
+        free_vertices: BTreeSet::new(),
     };
-    built.shell_sources.insert(set_id);
-    Ok(Some(built))
+    wire.build(exchange, sources, losses)
+}
+
+/// The edges and the vertices of one member of a wireframe model.
+struct LooseWire {
+    /// The record of the member, and its name in a loss.
+    source: u64,
+    entity: &'static str,
+    typed: Claims,
+    ids: WireBodyIds,
+    /// The tail of the key of each vertex.
+    vertex_tail: IdentityKeyTail,
+    /// Each use of an edge record, with the identity of its edge.
+    uses: Vec<(u64, EdgeId)>,
+    free_vertices: BTreeSet<u64>,
+}
+
+impl LooseWire {
+    /// Stages the wire body. An edge runs from the start of its curve to the
+    /// end, also where the wire uses it against that direction: a wire edge
+    /// has no sense of its own, and swapped ends name the other part of a
+    /// circle. `None` where an edge or a vertex cannot be read.
+    fn build(
+        self,
+        exchange: &Exchange,
+        sources: WireSources<'_>,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<Option<Built>, CodecError> {
+        let vertex_id = |vertex: u64| {
+            VertexId::from(ids::data(
+                kind!("vertex"),
+                IdentityKey::from(vertex).with_tail(&self.vertex_tail),
+            ))
+        };
+        let mut used_vertices = self.free_vertices.clone();
+        let mut edges = Vec::new();
+        for (edge_id, id) in self.uses {
+            let Some(edge) = sources.edefs.get(&edge_id) else {
+                return Ok(None);
+            };
+            let (start, end) = edge.curve_vertices();
+            used_vertices.extend([start, end]);
+            edges.push(Edge {
+                id,
+                carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
+                    edge_id, edge, exchange, losses,
+                )),
+                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                    vertex_id(start),
+                    vertex_id(end),
+                )),
+                tolerance: None,
+            });
+        }
+        let mut vertices = Vec::new();
+        for id in used_vertices {
+            let Some(vertex) = sources.vdefs.get(&id) else {
+                return Ok(None);
+            };
+            if sources.point_positions.get(vertex.point).is_none() {
+                return Ok(None);
+            }
+            vertices.push(Vertex {
+                id: vertex_id(id),
+                point: PointId::from(ids::data(kind!("point"), vertex.point)),
+                tolerance: None,
+            });
+        }
+        let (source, entity) = (self.source, self.entity);
+        let mut refuse = |error: &dyn std::fmt::Display| {
+            losses.push(StepLossCode::DecodeWarning.note(format!("{entity} #{source}: {error}")));
+        };
+        let mut wire = Topology::default();
+        wire.push_wire_body(
+            self.ids,
+            edges.iter().map(|edge| edge.id.clone()).collect(),
+            self.free_vertices.into_iter().map(vertex_id).collect(),
+        );
+        let (Some(region), Some(body)) = (wire.regions.pop(), wire.bodies.pop()) else {
+            refuse(&cadmpeg_ir::members::BodySelectionError::Empty);
+            return Ok(None);
+        };
+        let staged = staged_topology(StagedTopologyParts {
+            typed: self.typed,
+            points: Vec::new(),
+            vertices,
+            edges,
+            coedges: Vec::new(),
+            loops: Vec::new(),
+            faces: Vec::new(),
+            curves: Vec::new(),
+            surfaces: Vec::new(),
+            shells: wire.shells,
+            region,
+            body,
+        });
+        match staged {
+            Ok(mut built) => {
+                built.shell_sources.insert(source);
+                Ok(Some(built))
+            }
+            Err(StageError::Draft(error)) => {
+                refuse(&error);
+                Ok(None)
+            }
+            Err(StageError::Resource(error)) => Err(error),
+        }
+    }
 }
 
 fn build_shell_wire(
@@ -1407,11 +1427,6 @@ fn build_shell_wire_set(
     scope: WireScope,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Built>, CodecError> {
-    let WireSources {
-        vdefs,
-        edefs,
-        point_positions,
-    } = sources;
     let WireScope {
         scoped,
         root: scope_root,
@@ -1423,7 +1438,6 @@ fn build_shell_wire_set(
     typed.insert(id);
     typed.insert(shell_id);
     let mut edge_uses = Vec::new();
-    let mut used_vertices = BTreeSet::new();
     let mut free_vertices = BTreeSet::new();
     if shell_record.partial("WIRE_SHELL").is_some() {
         let Some(loop_ids) = named_reference_values(shell_record, "WIRE_SHELL", 1) else {
@@ -1444,15 +1458,13 @@ fn build_shell_wire_set(
                     let Some(edge_id) = oriented_edge_reference(oriented) else {
                         return Ok(None);
                     };
-                    let Some(edge) = edefs.get(&edge_id) else {
+                    let Some(edge) = sources.edefs.get(&edge_id) else {
                         return Ok(None);
                     };
-                    let Some(forward) = oriented_edge_forward(oriented) else {
+                    if oriented_edge_forward(oriented).is_none() {
                         return Ok(None);
-                    };
-                    edge_uses.push((edge_id, oriented_id, forward));
-                    used_vertices.insert(edge.vertices().0);
-                    used_vertices.insert(edge.vertices().1);
+                    }
+                    edge_uses.push((edge_id, oriented_id));
                     for claim in [loop_id, oriented_id, edge_id] {
                         typed.insert(claim);
                     }
@@ -1464,7 +1476,6 @@ fn build_shell_wire_set(
                 let Some(vertex) = named_reference(loop_record, "VERTEX_LOOP", 1, 0) else {
                     return Ok(None);
                 };
-                used_vertices.insert(vertex);
                 free_vertices.insert(vertex);
                 for claim in [loop_id, vertex] {
                     typed.insert(claim);
@@ -1486,7 +1497,6 @@ fn build_shell_wire_set(
         let Some(vertex) = named_reference(loop_record, "VERTEX_LOOP", 1, 0) else {
             return Ok(None);
         };
-        used_vertices.insert(vertex);
         free_vertices.insert(vertex);
         for claim in [loop_id, vertex] {
             typed.insert(claim);
@@ -1501,126 +1511,43 @@ fn build_shell_wire_set(
     } else {
         IdentityKeyTail::empty()
     };
-    let vertex_suffix = IdentityKeyTail::empty()
-        .dash(key_word!("wire"))
-        .dash(id)
-        .dash(key_word!("shell"))
-        .dash(shell_id);
-    let mut edges = Vec::new();
-    let mut wire_edges = Vec::new();
-    for (index, (edge_id, oriented_id, forward)) in edge_uses.into_iter().enumerate() {
-        let Some(edge) = edefs.get(&edge_id) else {
-            return Ok(None);
-        };
-        let (curve_start, curve_end) = edge.curve_vertices();
-        let (start, end) = if forward {
-            (curve_start, curve_end)
-        } else {
-            (curve_end, curve_start)
-        };
-        let ir_id = EdgeId::from(ids::data(
-            kind!("edge"),
-            IdentityKey::from(edge_id)
+    let uses = edge_uses
+        .into_iter()
+        .enumerate()
+        .map(|(index, (edge_id, oriented_id))| {
+            let key = IdentityKey::from(edge_id)
                 .dash(key_word!("wire"))
                 .dash(id)
                 .dash(shell_id)
                 .dash(oriented_id)
-                .dash(index),
-        ));
-        wire_edges.push(ir_id.clone());
-        edges.push(Edge {
-            id: ir_id,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
-                edge_id, edge, exchange, losses,
-            )),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::from(ids::data(
-                    kind!("vertex"),
-                    IdentityKey::from(start).with_tail(&vertex_suffix),
-                )),
-                VertexId::from(ids::data(
-                    kind!("vertex"),
-                    IdentityKey::from(end).with_tail(&vertex_suffix),
-                )),
-            )),
-            tolerance: None,
-        });
-    }
-    let mut vertices = Vec::new();
-    for vertex_id in used_vertices {
-        let Some(vertex) = vdefs.get(&vertex_id) else {
-            return Ok(None);
-        };
-        if point_positions.get(vertex.point).is_none() {
-            return Ok(None);
-        }
-        vertices.push(Vertex {
-            id: VertexId::from(ids::data(
-                kind!("vertex"),
-                IdentityKey::from(vertex_id).with_tail(&vertex_suffix),
-            )),
-            point: PointId::from(ids::data(kind!("point"), vertex.point)),
-            tolerance: None,
-        });
-    }
-    let body = BodyId::from(ids::data(
-        kind!("body"),
-        IdentityKey::from(id).with_tail(&suffix),
-    ));
-    let region = RegionId::from(ids::data(
-        kind!("region"),
-        IdentityKey::from(id).with_tail(&suffix),
-    ));
-    let shell = shell_identity(id, shell_id, scope_root);
-    let mut free_vertex_ids = Vec::new();
-    for vertex in free_vertices {
-        free_vertex_ids.push(VertexId::from(ids::data(
-            kind!("vertex"),
-            IdentityKey::from(vertex).with_tail(&vertex_suffix),
-        )));
-    }
-    if wire_edges.is_empty() && free_vertex_ids.is_empty() {
-        losses.push(StepLossCode::DecodeWarning.note(format!(
-            "wire shell #{shell_id}: {}",
-            cadmpeg_ir::members::BodySelectionError::Empty
-        )));
-        return Ok(None);
-    }
-    let shell_value =
-        Shell::with_members(shell.clone(), region.clone(), wire_edges, free_vertex_ids);
-    let staged = staged_topology(StagedTopologyParts {
+                .dash(index);
+            (edge_id, EdgeId::from(ids::data(kind!("edge"), key)))
+        })
+        .collect();
+    let wire = LooseWire {
+        source: shell_id,
+        entity: "wire shell",
         typed,
-        points: Vec::new(),
-        vertices,
-        edges,
-        coedges: Vec::new(),
-        loops: Vec::new(),
-        faces: Vec::new(),
-        curves: Vec::new(),
-        surfaces: Vec::new(),
-        shells: vec![shell_value],
-        region: Region::new(region.clone(), body.clone(), vec![shell]),
-        body: Body {
-            id: body.clone(),
-            kind: BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
+        ids: WireBodyIds {
+            body: BodyId::from(ids::data(
+                kind!("body"),
+                IdentityKey::from(id).with_tail(&suffix),
+            )),
+            region: RegionId::from(ids::data(
+                kind!("region"),
+                IdentityKey::from(id).with_tail(&suffix),
+            )),
+            shell: shell_identity(id, shell_id, scope_root),
         },
-    });
-    let mut built = match staged {
-        Ok(built) => built,
-        Err(StageError::Draft(error)) => {
-            losses
-                .push(StepLossCode::DecodeWarning.note(format!("wire shell #{shell_id}: {error}")));
-            return Ok(None);
-        }
-        Err(StageError::Resource(error)) => return Err(error),
+        vertex_tail: IdentityKeyTail::empty()
+            .dash(key_word!("wire"))
+            .dash(id)
+            .dash(key_word!("shell"))
+            .dash(shell_id),
+        uses,
+        free_vertices,
     };
-    built.shell_sources.insert(shell_id);
-    Ok(Some(built))
+    wire.build(exchange, sources, losses)
 }
 
 fn mark_standalone_geometric_set(
@@ -2191,18 +2118,31 @@ enum EdgeDef {
 }
 
 impl EdgeDef {
+    /// The vertices in the direction of the edge, which an oriented edge can
+    /// turn against that of its element.
     fn vertices(&self) -> (u64, u64) {
         let mut current = self;
+        let mut turned = false;
         loop {
             match current {
                 Self::Bare { start, end }
                 | Self::Curve { start, end, .. }
-                | Self::Subedge { start, end, .. } => return (*start, *end),
-                Self::Oriented { basis, .. } => current = basis,
+                | Self::Subedge { start, end, .. } => {
+                    return if turned {
+                        (*end, *start)
+                    } else {
+                        (*start, *end)
+                    };
+                }
+                Self::Oriented { basis, forward, .. } => {
+                    turned ^= !forward;
+                    current = basis;
+                }
             }
         }
     }
 
+    /// The vertices in the direction of the curve.
     fn curve_vertices(&self) -> (u64, u64) {
         let (start, end) = self.vertices();
         if self.same() {
@@ -2223,6 +2163,7 @@ impl EdgeDef {
         }
     }
 
+    /// Whether the edge runs along its curve.
     fn same(&self) -> bool {
         let mut current = self;
         let mut orientation = true;

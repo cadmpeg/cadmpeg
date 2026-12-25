@@ -963,31 +963,30 @@ mod tests {
     }
 
     #[test]
-    fn refuses_features_in_a_non_root_scope() {
-        let mut ir = ir();
+    fn refuses_features_and_parameters_in_a_non_root_scope() {
+        let mut with_feature = ir();
         let definition: ProductDefinitionId = "test:lower:product-definition#2".try_into().unwrap();
-        let mut scope = ir.design.scopes[0].clone();
-        scope.definition = definition;
-        ir.design.scopes.push(scope);
+        let mut scope = with_feature.design.scopes[0].clone();
+        scope.definition = definition.clone();
+        with_feature.design.scopes.push(scope);
+        assert!(matches!(
+            lower(&with_feature),
+            Err(CodecError::NotImplemented(_))
+        ));
 
-        assert!(matches!(lower(&ir), Err(CodecError::NotImplemented(_))));
-    }
-
-    #[test]
-    fn refuses_parameters_in_a_non_root_scope() {
-        let mut ir = ir();
-        let definition: ProductDefinitionId = "test:lower:product-definition#2".try_into().unwrap();
-        let mut scope = ir.design.scopes[0].clone();
+        let mut with_parameter = ir();
+        let mut scope = with_parameter.design.scopes[0].clone();
         scope.definition = definition.clone();
         scope.roots.clear();
-        ir.design.scopes.push(scope);
-
-        let mut parameter = ir.design.parameters[0].clone();
+        with_parameter.design.scopes.push(scope);
+        let mut parameter = with_parameter.design.parameters[0].clone();
         parameter.id = "test:lower:parameter#2".try_into().unwrap();
         parameter.scope = definition;
-        ir.design.parameters.push(parameter);
-
-        assert!(matches!(lower(&ir), Err(CodecError::NotImplemented(_))));
+        with_parameter.design.parameters.push(parameter);
+        assert!(matches!(
+            lower(&with_parameter),
+            Err(CodecError::NotImplemented(_))
+        ));
     }
 
     #[test]

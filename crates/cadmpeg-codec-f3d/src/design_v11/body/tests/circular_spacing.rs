@@ -213,8 +213,8 @@ fn about_axis(
 
 /// The stored displacement runs along the own direction of the entity that
 /// supplies the axis, and a positive angle turns counterclockwise about it, in a
-/// 221-byte record of each entity kind and in a 220-byte record. Another record
-/// form keeps the assumption (DR-338). The stated axis stays.
+/// 221-byte record of each entity kind, in a 220-byte record, and in a typed
+/// 395-byte record. Another record form keeps the assumption (DR-338). The stated axis stays.
 #[test]
 fn the_sense_of_travel_is_assumed_for_an_open_record_form() {
     let code = F3dLossCode::FeatureCircularPatternControlsAssumed;
@@ -227,10 +227,13 @@ fn the_sense_of_travel_is_assumed_for_an_open_record_form() {
         (10, 221, true),
         (11, 221, true),
         (7, 220, true),
+        (7, 395, true),
+        (9, 395, true),
         (6, 195, false),
         (7, 195, false),
         (7, 215, false),
         (7, 241, false),
+        (7, 495, false),
     ] {
         let one_sided = about_axis(kind, length, 3, 90.0, Some((false, vec![])));
         assert_eq!(

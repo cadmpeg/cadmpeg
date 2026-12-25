@@ -6,6 +6,7 @@
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::text::NamedCount;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
@@ -31,7 +32,7 @@ use cadmpeg_ir::SourceObjectAssociation;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::container::ContainerScan;
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::resource;
 
 pub(crate) fn cgm_source(
@@ -442,7 +443,7 @@ fn carrier_clause<'a>(kind: &'a str, ids: &'a [&str]) -> impl std::fmt::Display 
                     formatter,
                     " {} carriers: {}.",
                     self.kind,
-                    identity_statement(self.ids)
+                    NamedCount::of(self.ids)
                 )?;
             }
             Ok(())
@@ -789,56 +790,58 @@ pub(crate) fn build_geometry_report(
     }
 }
 
+/// A document without a model, whose payload is one retained record marked
+/// with the classes that it holds undecoded.
 pub(crate) fn build_metadata_fallback(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
-) -> Result<
-    (
-        CadIr,
-        cadmpeg_ir::Annotations,
-        Vec<UnknownRecord>,
-        BTreeSet<ArenaClass>,
-    ),
-    cadmpeg_core::CodecError,
-> {
+) -> Result<(CadIr, cadmpeg_ir::Annotations, Vec<UnknownRecord>), cadmpeg_core::CodecError> {
     let ir = CadIr::empty();
     let mut annotations = AnnotationBuilder::new();
-    let mut unknowns = Vec::new();
 
-    let (bytes, stream, key, untyped) = match scan.brep.as_ref() {
-        Some(brep) => (
-            brep.as_slice(),
-            "MainDataStream+SurfacicReps",
+    let (key, untyped): (_, &[ArenaClass]) = if scan.brep.is_some() {
+        (
             cadmpeg_ir::identity_key!("brep-stream"),
-            BTreeSet::from([ArenaClass::Model]),
-        ),
-        None => (
-            scan.data.as_ref(),
-            "CATPart",
+            &[ArenaClass::Model],
+        )
+    } else {
+        (
             cadmpeg_ir::identity_key!("container"),
-            BTreeSet::from([ArenaClass::Model, ArenaClass::Design]),
-        ),
+            &[ArenaClass::Model, ArenaClass::Design],
+        )
     };
     let id = UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
         key,
     );
+    let payload = retained_payload(ctx, &mut annotations, scan, id)?;
+    let unknowns = vec![payload.with_untyped(untyped.iter().copied())];
+    Ok((ir, annotations.build(), unknowns))
+}
+
+/// The reconstructed BREP stream, or the whole file where the scan recovered
+/// no stream, as one retained record.
+fn retained_payload(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    scan: &ContainerScan,
+    id: UnknownId,
+) -> Result<UnknownRecord, cadmpeg_core::CodecError> {
+    let (bytes, stream) = match scan.brep.as_ref() {
+        Some(brep) => (brep.as_slice(), "MainDataStream+SurfacicReps"),
+        None => (scan.data.as_ref(), "CATPart"),
+    };
     ctx.charge_entities(1, "admit CATIA retained source record")?;
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
-        "retain CATIA raw payload",
-    )?;
-    let bytes = bytes.to_vec();
+    let bytes = ctx.retained_copy(bytes, "retain CATIA raw payload")?;
     annotate(
-        &mut annotations,
+        annotations,
         &id,
         stream,
         0,
         scan.variant.id(),
         Exactness::Unknown,
     )?;
-    unknowns.push(UnknownRecord::retained(id, 0, bytes, Vec::new()));
-    Ok((ir, annotations.build(), unknowns, untyped))
+    Ok(UnknownRecord::retained(id, 0, bytes, Vec::new()))
 }
 
 pub(crate) fn preserve_raw_payload(
@@ -848,25 +851,7 @@ pub(crate) fn preserve_raw_payload(
     scan: &ContainerScan,
     id: UnknownId,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let (bytes, stream) = match scan.brep.as_ref() {
-        Some(brep) => (brep.as_slice(), "MainDataStream+SurfacicReps"),
-        None => (scan.data.as_ref(), "CATPart"),
-    };
-    ctx.charge_entities(1, "admit CATIA retained source record")?;
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
-        "retain CATIA raw payload",
-    )?;
-    let bytes = bytes.to_vec();
-    annotate(
-        annotations,
-        &id,
-        stream,
-        0,
-        scan.variant.id(),
-        Exactness::Unknown,
-    )?;
-    unknowns.push(UnknownRecord::retained(id, 0, bytes, Vec::new()));
+    unknowns.push(retained_payload(ctx, annotations, scan, id)?);
     Ok(unknowns.len() - 1)
 }
 
