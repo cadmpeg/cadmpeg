@@ -278,6 +278,19 @@ impl ExactProfiles {
         cuts.next().filter(|_| cuts.next().is_none())
     }
 
+    /// The sections of boundary features in `span` of the lane `lane`, in stream order.
+    pub(crate) fn boundary_sections(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::boundary::BoundarySection] {
+        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let sections = surfaces.map_or(&[][..], |surfaces| surfaces.sections.as_slice());
+        let first = sections.partition_point(|section| section.at < span.start);
+        let last = sections.partition_point(|section| section.at < span.end);
+        sections.get(first..last).unwrap_or_default()
+    }
+
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
     pub(crate) fn piece_boxes(
         &self,
