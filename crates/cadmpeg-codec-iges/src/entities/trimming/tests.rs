@@ -1577,6 +1577,8 @@ fn boundary_clustering_chain_uses_no_call_stack_depth() {
 
 mod parameter_mapping;
 
+mod parameter_preference;
+
 mod pcurve_admission;
 
 #[test]

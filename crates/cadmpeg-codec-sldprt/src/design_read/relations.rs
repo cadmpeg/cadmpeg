@@ -231,6 +231,7 @@ impl SketchConstraintDefinitionInput {
                 between,
                 along,
                 doubled: false,
+                signed: false,
             }
         }
         fn radial<'a>(

@@ -15,7 +15,7 @@ use crate::entities::structure::{
     array_base_type, flow_join_target_valid, placement_affine, signal_string_geometry_target,
     PlacementRejection,
 };
-use crate::global::{RealPrecision, ResolvedGlobal};
+use crate::global::{MatrixContext, ResolvedGlobal};
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
 use crate::graph::{ParameterResolver, ReferenceEdge, ReferenceKind};
 use crate::parameter::{
@@ -1832,8 +1832,7 @@ struct OccurrenceExpansion<'a, 'ctx> {
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
     definitions: &'a BTreeMap<u32, OccurrenceDefinition>,
     neutral_links: &'a BTreeMap<u32, Vec<String>>,
-    length_factor: f64,
-    precision: RealPrecision,
+    matrices: MatrixContext,
     output_limit: usize,
     depth_limit: usize,
     ctx: &'a DecodeContext<'ctx>,
@@ -1874,8 +1873,7 @@ impl OccurrenceExpansion<'_, '_> {
             record,
             self.entries,
             self.records,
-            self.length_factor,
-            self.precision,
+            self.matrices,
             self.ctx,
         ) {
             Ok(placement) => placement,
@@ -1938,8 +1936,7 @@ impl OccurrenceExpansion<'_, '_> {
                 member_entry,
                 self.entries,
                 self.records,
-                self.length_factor,
-                self.precision,
+                self.matrices,
                 self.ctx,
             ) {
                 Ok(transform) => transform,
@@ -5207,9 +5204,9 @@ pub(crate) fn store(
     let fem_entities = fem::build(directory, &by_directory, &parameter_resolver)?;
     // Scan every definition for root-inference diagnostics, then restrict the
     // map consumed by expansion to definitions admitted by structure.
-    let occurrence_length_factor = global
+    let occurrence_matrices = global
         .length_context()
-        .map(|context| context.length_factor_mm());
+        .map(|context| context.matrix_context());
     let mut malformed_definition_sequences = Vec::new();
     let mut all_occurrence_definitions = BTreeMap::new();
     for entry in directory
@@ -5247,15 +5244,8 @@ pub(crate) fn store(
                 None => malformed = true,
             }
         }
-        let transform = if let Some(length_factor) = occurrence_length_factor {
-            match entry_transform(
-                entry,
-                &entries,
-                &by_directory,
-                length_factor,
-                global.real_precision(),
-                ctx,
-            ) {
+        let transform = if let Some(matrices) = occurrence_matrices {
+            match entry_transform(entry, &entries, &by_directory, matrices, ctx) {
                 Ok(transform) => transform,
                 Err(error) => {
                     error.non_resource()?;
@@ -5345,7 +5335,7 @@ pub(crate) fn store(
     let mut output_truncated_at = None;
     let mut depth_truncated_at = None;
     let mut malformed_placement_sequences = std::collections::BTreeSet::new();
-    if let Some(length_factor) = occurrence_length_factor {
+    if let Some(matrices) = occurrence_matrices {
         if let Some(admission) = structure_admitted {
             for sequence in admission.placement_rejections.iter().filter_map(
                 |(sequence, reason)| match reason {
@@ -5365,8 +5355,7 @@ pub(crate) fn store(
             records: &by_directory,
             definitions: &occurrence_definitions,
             neutral_links: &occurrence_neutral_links,
-            length_factor,
-            precision: global.real_precision(),
+            matrices,
             output_limit: limits.output,
             depth_limit: limits.depth,
             ctx,

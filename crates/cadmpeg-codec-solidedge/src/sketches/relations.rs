@@ -62,6 +62,22 @@ pub(super) struct RelationCtx<'a, 'c> {
 }
 
 impl RelationCtx<'_, '_> {
+    /// State `relation` between entities of the sketch. `operation` names the
+    /// work in the error of a reached resource limit.
+    pub(super) fn emit(
+        &mut self,
+        id: SketchConstraintId,
+        operation: &'static str,
+        relation: SketchRelation<Planar>,
+    ) -> Result<(), CodecError> {
+        self.ctx.charge_entities(1, operation)?;
+        let sketch = self.sketch.sketch.clone();
+        self.out
+            .constraints
+            .push(make_constraint(id, sketch, relation));
+        Ok(())
+    }
+
     pub(super) fn missing_operand_reason(&self, ids: &[u32]) -> &'static str {
         if ids.contains(&0) {
             "null operand"
@@ -459,6 +475,23 @@ fn project_keypoint(
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing keypoint"));
     }
+    project_points(
+        rctx,
+        object,
+        [(first, sel_a), (second, sel_b)],
+        "project Solid Edge sketch keypoint constraint",
+        |a, b| SketchRelation::Coincident { a, b },
+    )
+}
+
+/// State the relation of two keypoints, each a member and its selector.
+fn project_points(
+    rctx: &mut RelationCtx<'_, '_>,
+    object: &Object<'_>,
+    [(first, sel_a), (second, sel_b)]: [(u32, u32); 2],
+    operation: &'static str,
+    relation: impl FnOnce(Operand<Planar>, Operand<Planar>) -> SketchRelation<Planar>,
+) -> Result<MemberOutcome, CodecError> {
     if !rctx.sketch.curves.contains_key(&first) || !rctx.sketch.curves.contains_key(&second) {
         return Ok(MemberOutcome::Unread(
             rctx.missing_operand_reason(&[first, second]),
@@ -472,16 +505,11 @@ fn project_keypoint(
     };
     let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
     let b = rctx.keypoints.realize(rctx.ctx, plan_b, rctx.out)?;
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch keypoint constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
-        SketchRelation::Coincident {
-            a: Operand::Entity(a),
-            b: Operand::Entity(b),
-        },
-    ));
+        operation,
+        relation(Operand::Entity(a), Operand::Entity(b)),
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -513,16 +541,14 @@ fn project_point_on(
         return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
     let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch point-on constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch point-on constraint",
         SketchRelation::Coincident {
             a: Operand::Entity(a),
             b: Operand::Entity(curve_id),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -552,38 +578,19 @@ fn project_align(
     if !aligned_to_x(dx, dy) {
         return Ok(MemberOutcome::Unread("rotated reference direction"));
     }
-    if !rctx.sketch.curves.contains_key(&first) || !rctx.sketch.curves.contains_key(&second) {
-        return Ok(MemberOutcome::Unread(
-            rctx.missing_operand_reason(&[first, second]),
-        ));
-    }
-    let (Some(plan_a), Some(plan_b)) = (
-        rctx.keypoints.plan(rctx.sketch, first, sel_a),
-        rctx.keypoints.plan(rctx.sketch, second, sel_b),
-    ) else {
-        return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
-    };
-    let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
-    let b = rctx.keypoints.realize(rctx.ctx, plan_b, rctx.out)?;
-    let relation = if vertical {
-        SketchRelation::Vertical {
-            a: Operand::Entity(a),
-            b: Some(Operand::Entity(b)),
-        }
-    } else {
-        SketchRelation::Horizontal {
-            a: Operand::Entity(a),
-            b: Some(Operand::Entity(b)),
-        }
-    };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch alignment constraint")?;
-    rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
-        relation,
-    ));
-    Ok(MemberOutcome::Emitted)
+    project_points(
+        rctx,
+        object,
+        [(first, sel_a), (second, sel_b)],
+        "project Solid Edge sketch alignment constraint",
+        |a, b| {
+            if vertical {
+                SketchRelation::Vertical { a, b: Some(b) }
+            } else {
+                SketchRelation::Horizontal { a, b: Some(b) }
+            }
+        },
+    )
 }
 
 fn project_intersect(
@@ -617,16 +624,14 @@ fn project_intersect(
     };
     let point = rctx.keypoints.realize(rctx.ctx, plan_pt, rctx.out)?;
     for (curve, index) in [(c1, 0_u32), (c2, 1_u32)] {
-        rctx.ctx
-            .charge_entities(1, "project Solid Edge sketch intersection constraint")?;
-        rctx.out.constraints.push(make_constraint(
+        rctx.emit(
             constraint_id_indexed(rctx.source_profile, object.id, index),
-            rctx.sketch.sketch.clone(),
+            "project Solid Edge sketch intersection constraint",
             SketchRelation::Coincident {
                 a: Operand::Entity(point.clone()),
                 b: Operand::Entity(curve),
             },
-        ));
+        )?;
     }
     Ok(MemberOutcome::Emitted)
 }
