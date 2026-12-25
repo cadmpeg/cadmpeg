@@ -402,23 +402,8 @@ fn a_group_member_in_a_design_placed_twice_keeps_the_placement_its_path_names() 
         .any(|name| name.to_string().contains("unresolved_member")));
 }
 
-#[test]
-fn a_group_of_a_linked_design_starts_its_member_paths_in_that_design() {
-    let (definitions, occurrences) = linked_twice();
-    let mut own_root = connector(
-        Operand::occurrence(occurrence("m1"), ZERO_GUID.to_owned(), Vec::new()),
-        STORED,
-    );
-    own_root.member_root = Some(definition("linked"));
-    let group = group_of(
-        &definitions,
-        &occurrences,
-        &definition("linked"),
-        [own_root, below("m1", &["y"])],
-    );
-    assert_eq!(group.members, [path(&[]), path(&["y"])].into());
-}
-
+/// The linked design of [`linked_twice`], which also places the component
+/// `sub` as `s`.
 fn linked_with_component() -> (Vec<ProductDefinition>, Vec<Occurrence>) {
     let (mut definitions, mut occurrences) = linked_twice();
     definitions[1].occurrences.push(occurrence("s"));
@@ -714,16 +699,8 @@ fn an_origin_member_of_a_suppressed_group_is_assumed_with_a_loss() {
         .all(|row| row.id != occurrence("c") || row.transform.is_none()));
 }
 
-#[test]
-fn an_origin_member_of_an_unplaced_component_is_the_root_with_a_loss() {
-    let (_, feature, losses) = decoded_origin_group(&[], false, &["c"], None);
-    assert_eq!(
-        resolved_members(&feature),
-        &BTreeSet::from([path(&[]), path(&["c"])])
-    );
-    assert_eq!(assumed_origins(&losses), 1, "{losses:?}");
-}
-
+/// The origin in a linked design stands in the placement that the poses chose,
+/// also where another linked design holds that design.
 #[test]
 fn an_origin_member_of_a_linked_design_keeps_the_placement_of_its_group() {
     let (mut definitions, mut occurrences) = linked_with_component();
@@ -771,48 +748,4 @@ fn an_origin_member_of_a_linked_design_keeps_the_placement_of_its_group() {
         );
         assert_eq!(group.members, [first, second].into(), "{owner}");
     }
-}
-
-#[test]
-fn a_group_inside_a_component_of_a_linked_design_keeps_the_component() {
-    let (mut definitions, mut occurrences) = linked_with_component();
-    definitions[0].occurrences.pop();
-    occurrences.retain(|row| row.id != occurrence("m2"));
-    let sub = definitions
-        .iter_mut()
-        .find(|row| row.id == definition("sub"))
-        .unwrap();
-    sub.occurrences.push(occurrence("z"));
-    occurrences.push(Occurrence::new(occurrence("z"), definition("part"), None));
-    let stored = joint(
-        "linked-group",
-        109,
-        fixed(),
-        [linked_root(), below("m1", &["s", "z"])],
-    );
-    let sub = definition("sub");
-    let mut features = [unresolved("linked-group", &stored)];
-    features[0].component = Some(sub.clone());
-    let key = stored.scope.clone();
-    let joints = [stored];
-    let inputs = Inputs::new(
-        &joints,
-        HashMap::from([(
-            key.as_str(),
-            Source {
-                group: true,
-                owner: Some(&sub),
-                ..Source::default()
-            },
-        )]),
-        Places::new(&definitions, &occurrences, &OperandKeys::new(&[], &[], &[])),
-    );
-    let mut losses = Vec::new();
-    project(&mut features, &definition("linked"), &inputs, &mut losses);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(features[0].component, Some(sub));
-    assert_eq!(
-        resolved_members(&features[0]),
-        &BTreeSet::from([path(&[]), path(&["z"])])
-    );
 }

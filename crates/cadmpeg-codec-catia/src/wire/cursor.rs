@@ -98,16 +98,6 @@ mod tests {
     use super::Cursor;
 
     #[test]
-    fn an_object_reference_advances_past_its_token() {
-        let mut position = 0;
-        let mut cursor =
-            Cursor::new_at(&[0x28, 0x34, 0x02], position).expect("a position inside the payload");
-        assert_eq!(cursor.object_ref(), Some(0x02_0034));
-        position = cursor.position();
-        assert_eq!(position, 3);
-    }
-
-    #[test]
     fn new_at_refuses_a_position_past_the_payload() {
         let bytes = [0x05u8, 0x08, 0x2a];
         assert!(

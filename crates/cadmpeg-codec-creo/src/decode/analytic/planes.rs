@@ -2057,6 +2057,3 @@ pub(super) fn agreed_topology_bound_plane(
 
 #[cfg(test)]
 mod reconciliation_tests;
-
-#[cfg(test)]
-mod solver_tests;

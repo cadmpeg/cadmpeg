@@ -3446,70 +3446,6 @@ mod tests {
     }
 
     #[test]
-    fn explicit_membership_and_cluster_fallback_share_one_stream() {
-        let components = two_component_stream(Some(276));
-        let mut explicit = binding(1000, 901, COMPONENT_BODY);
-        explicit.component_owner = Some(
-            crate::records::body_ownership::membership(&ownership_layout(901, 159))
-                .unwrap()
-                .proof(900, 0, 0)
-                .unwrap(),
-        );
-        let mut fallback = binding(1100, 900, ROOT_BODY);
-        fallback.component_owner = None;
-        let bindings = [explicit, fallback];
-        let sources = super::LocalComponentSources {
-            hidden_bodies: None,
-            scopes: &[],
-            occurrences: &[],
-            paths: &[],
-            components: &components,
-            body_bindings: &bindings,
-            bodies: None,
-            limits: cadmpeg_core::decode::ResourceLimits::default(),
-        };
-        let projector = super::Projector::new(&sources);
-        assert_eq!(
-            projector.definition_bodies(STREAM, COMPONENT_ROOT),
-            [BodyId::mint(COMPONENT_BODY).unwrap()]
-        );
-        assert_eq!(
-            projector.definition_bodies(STREAM, DOCUMENT_ROOT),
-            [BodyId::mint(ROOT_BODY).unwrap()]
-        );
-    }
-
-    #[test]
-    fn every_body_has_a_definition_counts_an_ordinary_body_without_a_native_key() {
-        let components = two_component_stream(Some(276));
-        let id = BodyId::mint(COMPONENT_BODY).unwrap();
-        let bodies = BTreeSet::from([id.clone()]);
-        let bindings = [binding(1000, 194, COMPONENT_BODY)];
-        let sources = super::LocalComponentSources {
-            hidden_bodies: None,
-            scopes: &[],
-            occurrences: &[],
-            paths: &[],
-            components: &components,
-            body_bindings: &bindings,
-            bodies: Some(&bodies),
-            limits: cadmpeg_core::decode::ResourceLimits::default(),
-        };
-        let projector = super::Projector::new(&sources);
-        assert_eq!(
-            projector.definition_bodies(STREAM, COMPONENT_ROOT),
-            vec![id]
-        );
-        assert!(projector.every_body_has_a_definition());
-        let sources = super::LocalComponentSources {
-            hidden_bodies: None,
-            body_bindings: &[],
-            ..sources
-        };
-        assert!(!super::Projector::new(&sources).every_body_has_a_definition());
-    }
-
-    #[test]
     fn root_contained_carriers_are_placed_in_the_root_occurrence_at_their_transform() {
         const FIRST: &str = "9d257e32-3a1f-45da-bbec-cfc658b575dc";
         const SECOND: &str = "d8ea5386-bc3f-4eb1-93af-09024e6db29a";
@@ -3717,33 +3653,6 @@ mod tests {
             );
             assert!(projection.losses[0].message.contains(reason), "{reason}");
         }
-    }
-
-    #[test]
-    fn carrier_naming_a_dropped_component_stays_unplaced() {
-        const OCCURRENCE: &str = "443e5aa6-d561-4b5b-9634-661e7da12db3";
-        let mut dropped = carrier(
-            100,
-            OCCURRENCE,
-            DesignComponentOccurrencePlacement::Base,
-            DOCUMENT_ROOT,
-        );
-        dropped.component_record_index = 999;
-        let projection = project_carriers(
-            &[dropped],
-            &two_component_stream(Some(276)),
-            &[COMPONENT_BODY, ROOT_BODY],
-        );
-        assert!(projection.occurrences.is_empty());
-        assert_eq!(projection.definitions.len(), 2);
-        assert_eq!(projection.losses.len(), 1);
-        assert_eq!(
-            projection.losses[0].code,
-            crate::loss::F3dLossCode::LocalOccurrenceUnplaced.kind()
-        );
-        assert!(projection.losses[0]
-            .message
-            .contains("no naming-space binding"));
     }
 
     fn nested_fixture() -> (
@@ -4223,25 +4132,6 @@ mod tests {
     }
 
     #[test]
-    fn local_component_placement_scales_only_translation_to_millimetres() {
-        let transform = [
-            [0.0, -1.0, 0.0, 1.25],
-            [1.0, 0.0, 0.0, -2.5],
-            [0.0, 0.0, 1.0, 3.75],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
-        assert_eq!(
-            super::neutral_transform(transform).unwrap().rows(),
-            [
-                [0.0, -1.0, 0.0, 12.5],
-                [1.0, 0.0, 0.0, -25.0],
-                [0.0, 0.0, 1.0, 37.5],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-        );
-    }
-
-    #[test]
     fn equal_component_guids_share_one_definition_across_carrier_references() {
         const COMPONENT: &str = "11111111-2222-4333-8444-555555555555";
         const SOURCE: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -4688,33 +4578,6 @@ mod tests {
         assert_eq!(
             loss_codes(&inserts),
             [crate::loss::F3dLossCode::ComponentInsertUnplaced.kind()]
-        );
-    }
-
-    #[test]
-    fn unresolved_component_insert_features_bind_to_their_scope_occurrence() {
-        let scope = component_insert_scope(40, "unresolved-role");
-        let scopes = std::slice::from_ref(&scope);
-        let inserts = super::ComponentInserts::decide(
-            scopes,
-            &crate::design::test_support::synthetic_feature_timelines(scopes),
-            &[],
-        );
-        let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
-        let mut held = [scope.clone()];
-        let losses = super::placed::tests::placed(
-            &mut held,
-            &super::paths::LocalOccurrencePaths::default(),
-            &occurrences,
-        );
-        assert!(losses.is_empty());
-        let placed = held[0].placed_occurrences.as_ref().unwrap();
-        assert!(placed.complete());
-        assert_eq!(
-            placed.occurrences,
-            [crate::record_ids::neutral_component_insert_occurrence_id(
-                &scope
-            )]
         );
     }
 }

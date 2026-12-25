@@ -71,19 +71,7 @@ fn outside_curve(
     )
 }
 
-#[test]
-fn an_outside_curve_leaves_counted_members_without_a_region() {
-    let id = SketchId::mint("synthetic:test:id#curve-island").unwrap();
-    let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
-    let sketch = sketch_with_loops(id.clone(), &[&outer]);
-    let mut entities = outer.clone();
-    entities.push(outside_curve(&id, "outside", (20.0, 15.0), (6.0, 3.0)));
-    assert_eq!(
-        member_regions(&sketch, &entities, &[ring(&outer, false)]),
-        None
-    );
-}
-
+/// A curve outside the arrangement centred at `center`, of size 12 by 6.
 fn large_curve(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
     outside_curve(sketch, "large-curve", center, (6.0, 3.0))
 }

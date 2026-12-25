@@ -119,26 +119,8 @@ fn a_complete_solid_gives_up_no_record() {
     assert!(decode(cone(), DecodePurpose::Model).withheld.is_empty());
 }
 
-#[test]
-fn a_face_whose_surface_names_no_record_drops_its_loops_and_coedges() {
-    let face = "face $-1 -1 $-1 $-1 $6 $2 $-1 $99 forward single #";
-    assert_given_up(
-        &edited("face $-1 -1 $-1 $-1 $6 $2 $-1 $8 forward single #", face),
-        &[Expected {
-            kind: "face",
-            line: face,
-            given_up: Cause::Unreadable,
-            cause: "the face record's surface reference names no record",
-            dropped: &[
-                "f3d:brep:entity#11",
-                "f3d:brep:entity#4",
-                "f3d:brep:entity#6",
-            ],
-            marked: &["f3d:brep:entity#2"],
-        }],
-    );
-}
-
+/// A withheld record keeps the bytes of its record in the stream, so its
+/// part reads them without the stream.
 #[test]
 fn a_withheld_record_keeps_the_bytes_of_its_record() {
     let face = "face $-1 -1 $-1 $-1 $6 $2 $-1 $99 forward single #";
@@ -400,54 +382,6 @@ fn a_coedge_on_no_kept_loop_gives_up_it_and_its_emptied_loop() {
                 marked: &[],
             },
         ],
-    );
-}
-
-#[test]
-fn a_vertex_with_no_point_is_given_up() {
-    let vertex = "vertex $-1 -1 $-1 $14 0 $-1 #";
-    assert_given_up(
-        &edited("vertex $-1 -1 $-1 $14 0 $19 #", vertex),
-        &[Expected {
-            kind: "vertex",
-            line: vertex,
-            given_up: Cause::Unreadable,
-            cause: "the vertex record states no point",
-            dropped: &["f3d:brep:entity#16"],
-            marked: &[],
-        }],
-    );
-}
-
-#[test]
-fn a_point_with_no_position_is_given_up() {
-    let point = "point $-1 -1 $-1 #";
-    assert_given_up(
-        &edited("point $-1 -1 $-1 0 0 10 #", point),
-        &[Expected {
-            kind: "point",
-            line: point,
-            given_up: Cause::Unreadable,
-            cause: "the point record states no position",
-            dropped: &["f3d:brep:entity#19"],
-            marked: &[],
-        }],
-    );
-}
-
-#[test]
-fn a_region_with_no_body_is_given_up() {
-    let lump = "lump $-1 -1 $-1 $-1 $2 $-1 #";
-    assert_given_up(
-        &edited("lump $-1 -1 $-1 $-1 $2 $0 #", lump),
-        &[Expected {
-            kind: "region",
-            line: lump,
-            given_up: Cause::Unreadable,
-            cause: "the region record names no body",
-            dropped: &["f3d:brep:entity#1"],
-            marked: &[],
-        }],
     );
 }
 

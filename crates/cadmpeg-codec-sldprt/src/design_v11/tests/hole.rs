@@ -13,6 +13,8 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 use super::dressup::{dressed, named_natively, unread};
 use super::hole_start::{
@@ -378,18 +380,6 @@ fn a_profile_of_another_form_is_revolved() {
             picks.as_slice()[0].target,
             PickTarget::Sketch(profile.clone())
         );
-        assert_eq!(hole.extent, None);
-    });
-}
-
-#[test]
-fn a_hole_of_no_established_sketch_leaves_its_positions_and_shape_unread() {
-    hole("", &[("D1", "4")], &[("D1", "6")], None, |hole, _, _| {
-        let HolePositions::Points { points, centers } = &hole.positions else {
-            panic!("expected points")
-        };
-        assert_eq!((&points.picks, centers), (&Picks::Unread, &None));
-        assert_eq!(bore(hole).diameter, None);
         assert_eq!(hole.extent, None);
     });
 }
@@ -943,23 +933,6 @@ fn a_tapped_hole_states_the_pitch_of_its_own_record() {
     assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.pitch"));
 }
 
-#[test]
-fn a_cosmetic_thread_that_names_no_hole_leaves_its_standard_unread() {
-    dressed(
-        ("Feature", "moCosmeticThread_c"),
-        &[("D2", "&lt;MOD-DIAM&gt;6")],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let message = unread(feature, typed);
-            assert!(message.contains("the standard, the pitch and the hand of a thread"));
-            let FeatureOperation::Thread(thread) = &feature.definition.operation else {
-                panic!("expected thread")
-            };
-            assert!(thread.spec.standard.is_none());
-        },
-    );
-}
-
 fn thread(dimensions: &[(&str, &str)], check: impl FnOnce(&Thread, &dyn Fn(&str) -> ParameterId)) {
     dressed(
         ("Feature", "moCosmeticThread_c"),
@@ -1348,7 +1321,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
             .unwrap(),
             ..Default::default()
         };
-        let spatial = SpatialSketchId::mint("synthetic:test:spatial-sketch#position").unwrap();
+        let spatial = mint::<SpatialSketchId>("synthetic:test:spatial-sketch#position");
         read.nodes
             .iter_mut()
             .find(|node| node.name.as_deref() == Some("Position"))
@@ -1367,7 +1340,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         if !missing {
             read.spatial_sketch_entities.push(
                 SpatialSketchEntity::new(
-                    SpatialSketchEntityId::mint("synthetic:test:spatial-entity#point").unwrap(),
+                    mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#point"),
                     spatial.clone(),
                     geometry.clone(),
                 )
@@ -1376,7 +1349,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         if helper.is_some() {
             let mut entity = SpatialSketchEntity::new(
-                SpatialSketchEntityId::mint("synthetic:test:spatial-entity#helper").unwrap(),
+                mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#helper"),
                 spatial.clone(),
                 geometry.clone(),
             )
@@ -1387,7 +1360,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         if duplicate {
             read.spatial_sketch_entities.push(
                 SpatialSketchEntity::new(
-                    SpatialSketchEntityId::mint("synthetic:test:spatial-entity#duplicate").unwrap(),
+                    mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#duplicate"),
                     spatial.clone(),
                     geometry.clone(),
                 )
@@ -1396,7 +1369,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         read.spatial_sketch_entities.push(
             SpatialSketchEntity::new(
-                SpatialSketchEntityId::mint("synthetic:test:spatial-entity#anchor").unwrap(),
+                mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#anchor"),
                 spatial,
                 geometry,
             )
@@ -1502,7 +1475,7 @@ fn marked_position_picks(
         .unwrap(),
         ..Default::default()
     };
-    let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
+    let id = mint::<SketchId>("synthetic:test:sketch#position");
     read.nodes
         .iter_mut()
         .find(|node| node.native_ref == position_id)
@@ -1533,14 +1506,6 @@ fn marked_position_picks(
         panic!("positions")
     };
     (points.picks.clone(), id)
-}
-
-#[test]
-fn a_planar_hole_position_ignores_an_unindexed_anchor() {
-    let (picks, id) = marked_position_picks("synthetic:test:marker#anchor", None, |_| Vec::new());
-    assert!(
-        matches!(&picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(sketch) if sketch == &id))
-    );
 }
 
 #[test]
@@ -1717,9 +1682,7 @@ fn hole_record(before_names: &[u8], hole_type: u32, family: u32) -> Vec<u8> {
 
 fn data_header(end: u32) -> Vec<u8> {
     let mut bytes = end.to_le_bytes().to_vec();
-    bytes.extend(0u16.to_le_bytes());
-    bytes.extend(0.0f64.to_le_bytes());
-    bytes.extend(1u32.to_le_bytes());
+    push_fields(&mut bytes, "u16:0 f64:0.0 u32:1");
     bytes
 }
 

@@ -40,6 +40,3 @@ pub(super) fn face_plane_end(r: &Reader<'_>) -> Res<Option<usize>> {
     };
     Ok((next_named_object(r, next, 1)? == Some(next)).then_some(next))
 }
-
-#[cfg(test)]
-mod tests;

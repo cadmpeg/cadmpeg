@@ -3065,26 +3065,6 @@ fn raw_angled_reference_plane_frame_candidates(
     )
 }
 
-#[cfg(test)]
-fn angled_reference_plane_frame_candidates(
-    payload: &[u8],
-) -> impl Iterator<Item = (usize, (Point3, Vector3, Vector3))> + '_ {
-    raw_angled_reference_plane_frame_candidates(payload).filter(|(offset, _)| {
-        let start = offset.checked_sub(fixed_plane::LEN - 1).unwrap_or(0);
-        let end = offset + ANGLED_REFERENCE_PLANE_FRAME_LEN;
-        !(start..end).any(|fixed_offset| {
-            payload
-                .get(fixed_offset..)
-                .and_then(|tail| tail.get(..fixed_plane::LEN))
-                .is_some_and(|bytes| {
-                    fixed_reference_plane_frame(bytes)
-                        .or_else(|| repeated_normal_reference_plane_frame(bytes))
-                        .is_some()
-                })
-        })
-    })
-}
-
 fn matrix_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
     let mut frames = matrix_reference_plane_frame_candidates(payload).map(|(_, frame)| frame);
     let frame = frames.next()?;

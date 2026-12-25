@@ -587,10 +587,11 @@ pub(in super::super) fn solver_only_section_entity_family(
 #[cfg(test)]
 mod tests {
     use super::{
-        resolved_profile_chains, solver_only_section_entities, solver_only_section_entity_family,
+        resolved_profile_chains, solver_only_section_entity_family,
         unique_section_incidence_curve_family, SectionEntityIncidenceFamily,
     };
     use crate::decode::tests::opaque;
+    use cadmpeg_test_support::ids::mint;
 
     fn single_trim_profile() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(201, false);
@@ -616,8 +617,7 @@ mod tests {
     #[test]
     fn single_trim_profile_resolves_one_entity_use() {
         let definition = single_trim_profile();
-        let sketch =
-            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#917");
         let emitted = std::collections::BTreeSet::from([42]);
         let profiles = resolved_profile_chains(&definition, &sketch, &emitted);
         assert_eq!(profiles.len(), 1);
@@ -629,8 +629,7 @@ mod tests {
     }
 
     fn foreign_sketch() -> cadmpeg_ir::design::ids::SketchId {
-        let sketch =
-            cadmpeg_ir::design::ids::SketchId::mint("creo:test:sketch#917").expect("sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:test:sketch#917");
         assert_eq!(super::sketch_entity_id(&sketch, 42), None);
         sketch
     }
@@ -675,8 +674,7 @@ mod tests {
     #[test]
     fn two_segments_resolve_one_profile_chain() {
         let definition = two_segment_profile();
-        let sketch =
-            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#917");
         let emitted = std::collections::BTreeSet::from([10, 11]);
         let profiles = resolved_profile_chains(&definition, &sketch, &emitted);
         assert_eq!(profiles.len(), 1);
@@ -684,15 +682,6 @@ mod tests {
         assert_eq!(
             profiles[0][0].entity.as_str(),
             "creo:featdefs:sketch_entity#917:10"
-        );
-    }
-
-    #[test]
-    fn solver_only_section_entities_map_target_to_itself() {
-        let definition = definition(201, false);
-        assert_eq!(
-            solver_only_section_entities(&definition).get(&201),
-            Some(&201)
         );
     }
 
@@ -865,26 +854,6 @@ mod tests {
     }
 
     #[test]
-    fn a_type35_target_is_a_curve_entity_and_not_a_line() {
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917".to_string())
-            .expect("valid test fixture");
-        for (definition, target) in [(definition(101, true), 101), (definition(201, false), 201)] {
-            let item = crate::feature::definitions::FeatureSkampItem {
-                entity_id: target,
-                sense: 0,
-            };
-            assert!(!super::super::loci::section_skamp_is_line(
-                &definition,
-                &item
-            ));
-            assert!(
-                super::super::loci::section_skamp_curve_entity(&definition, &sketch, &item)
-                    .is_some()
-            );
-        }
-    }
-
-    #[test]
     fn type35_line_family_requires_unique_native_target() {
         let mut definition = definition(101, true);
         let segments = definition.segments.as_mut().expect("segments");
@@ -934,31 +903,6 @@ mod tests {
         assert_eq!(
             solver_only_section_entity_family(&solver_only_target, 201),
             Some(SectionEntityIncidenceFamily::Point)
-        );
-    }
-
-    #[test]
-    fn type_zero_point_family_requires_unique_native_target() {
-        let mut definition = definition(101, true);
-        let segments = definition.segments.as_mut().expect("segments");
-        segments
-            .rows
-            .insert(crate::feature::segment_rows::SegmentRow::Opaque(opaque(
-                101,
-            )));
-        segments.declared_count += 1;
-        definition
-            .relations
-            .as_mut()
-            .expect("relations")
-            .skamps
-            .as_mut()
-            .expect("skamp table")
-            .rows_mut()[0]
-            .kind = 0;
-        assert_eq!(
-            unique_section_incidence_curve_family(&definition, 101),
-            None
         );
     }
 

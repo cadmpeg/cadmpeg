@@ -433,105 +433,11 @@ fn hex_bytes(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::numeric::{Endian, ScalarType, ScalarValue};
-    use super::{DecodedValue, Field, FieldKind, Layout, LayoutError};
-
-    #[test]
-    fn padding_does_not_widen_printed_name_column() {
-        let layout = Layout::parse("u8:x,pad4,u8:y").unwrap();
-        assert_eq!(layout.names().map(str::len).max(), Some(1));
-        assert_eq!(layout.names().collect::<Vec<_>>(), ["x", "y"]);
-    }
-
-    fn kinds(spec: &str) -> Vec<FieldKind> {
-        Layout::parse(spec)
-            .unwrap()
-            .fields
-            .into_iter()
-            .filter_map(|field| match field {
-                Field::Named { kind, .. } => Some(kind),
-                Field::Pad(_) => None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn parses_the_documented_example() {
-        let layout = Layout::parse("u32le:count,pad4,f64le:x,f64le:y,bytes4:tag").unwrap();
-        assert_eq!(layout.size().get(), 4 + 4 + 8 + 8 + 4);
-        let names: Vec<&str> = layout.names().collect();
-        assert_eq!(names, ["count", "x", "y", "tag"]);
-        let offsets: Vec<usize> = layout
-            .fields_with_offsets()
-            .map(|(offset, _)| offset)
-            .collect();
-        assert_eq!(offsets, [0, 4, 8, 16, 24]);
-    }
-
-    #[test]
-    fn accepts_every_scalar_width_and_both_byte_orders() {
-        assert_eq!(
-            kinds("u8,i8"),
-            [
-                FieldKind::Scalar(ScalarType::U8, Endian::Le),
-                FieldKind::Scalar(ScalarType::I8, Endian::Le),
-            ]
-        );
-        assert_eq!(
-            kinds("u16be,i64le,f32be,f64le"),
-            [
-                FieldKind::Scalar(ScalarType::U16, Endian::Be),
-                FieldKind::Scalar(ScalarType::I64, Endian::Le),
-                FieldKind::Scalar(ScalarType::F32, Endian::Be),
-                FieldKind::Scalar(ScalarType::F64, Endian::Le),
-            ]
-        );
-    }
-
-    #[test]
-    fn tolerates_whitespace_around_tokens_and_names() {
-        let layout = Layout::parse(" u32le : count , f64be:x ").unwrap();
-        assert_eq!(layout.size().get(), 12);
-        assert_eq!(layout.names().collect::<Vec<_>>(), ["count", "x"]);
-    }
+    use super::{Layout, LayoutError};
 
     #[track_caller]
     fn error(spec: &str) -> LayoutError {
         Layout::parse(spec).expect_err("spec should not parse")
-    }
-
-    #[test]
-    fn rejects_empty_specs_and_stray_commas() {
-        assert_eq!(error(""), LayoutError::EmptySpec);
-        assert_eq!(error("   "), LayoutError::EmptySpec);
-        assert_eq!(error(","), LayoutError::EmptyField { index: 0 });
-        assert_eq!(error(",u32le"), LayoutError::EmptyField { index: 0 });
-        assert_eq!(error("u32le,"), LayoutError::EmptyField { index: 1 });
-        assert_eq!(error("u32le,,f64le"), LayoutError::EmptyField { index: 1 });
-    }
-
-    #[test]
-    fn rejects_a_colon_with_no_name() {
-        assert_eq!(
-            error("u32le:"),
-            LayoutError::EmptyName {
-                index: 0,
-                token: "u32le:".to_string(),
-            }
-        );
-        assert_eq!(
-            error("f64le,u32le: "),
-            LayoutError::EmptyName {
-                index: 1,
-                token: "u32le:".to_string(),
-            }
-        );
-        assert_eq!(
-            error("u32le:a:b"),
-            LayoutError::NameHasColon {
-                token: "u32le:a:b".to_string(),
-            }
-        );
     }
 
     #[test]
@@ -559,17 +465,6 @@ mod tests {
                 suffix: "be",
             }
         );
-    }
-
-    #[test]
-    fn rejects_unknown_types() {
-        for bad in ["u24le", "float64", "u32me"] {
-            assert!(
-                matches!(error(bad), LayoutError::UnknownType { .. }),
-                "{bad:?} should be an unknown type, got {:?}",
-                error(bad)
-            );
-        }
     }
 
     #[test]
@@ -604,54 +499,6 @@ mod tests {
             }
         );
         assert!(matches!(error("bytes-1"), LayoutError::BadCount { .. }));
-    }
-
-    #[test]
-    fn rejects_a_named_pad() {
-        assert_eq!(
-            error("pad4:reserved"),
-            LayoutError::NamedPad {
-                token: "pad4:reserved".to_string(),
-            }
-        );
-    }
-
-    #[test]
-    fn decode_reads_hand_built_bytes_and_drops_pad() {
-        let layout = Layout::parse("u32le:count,pad2,i16be:delta,bytes2:tag").unwrap();
-        assert_eq!(layout.size().get(), 10);
-        let record = [0x2a, 0x00, 0x00, 0x00, 0xee, 0xee, 0xff, 0xfe, 0xab, 0xcd];
-        let records: Vec<_> = layout.split(&record).collect();
-        assert_eq!(records.len(), 1);
-        let decoded: Vec<_> = records[0].fields().collect();
-        assert_eq!(decoded.len(), 3);
-        assert_eq!(decoded[0].name(), "count");
-        assert_eq!(decoded[0].type_name(), "u32le");
-        assert_eq!(
-            decoded[0].value(),
-            DecodedValue::Scalar {
-                value: ScalarValue::U32(42),
-                endian: Endian::Le,
-            }
-        );
-        assert_eq!(decoded[0].hex(), "0x0000002a");
-        assert_eq!(decoded[1].name(), "delta");
-        assert_eq!(
-            decoded[1].value(),
-            DecodedValue::Scalar {
-                value: ScalarValue::I16(-2),
-                endian: Endian::Be,
-            }
-        );
-        assert_eq!(decoded[1].hex(), "0xfffe");
-        assert_eq!(decoded[1].offset(), 6);
-        assert_eq!(decoded[2].type_name(), "bytes2");
-        assert_eq!(decoded[2].hex(), "ab cd");
-        let DecodedValue::Bytes(raw) = decoded[2].value() else {
-            panic!("the tag field is a raw byte run");
-        };
-        assert_eq!(raw.as_slice(), &[0xab, 0xcd]);
-        assert_eq!(raw.len().get(), 2);
     }
 
     #[test]

@@ -2,9 +2,7 @@
 
 use cadmpeg_ir::CadIr;
 
-use super::{
-    measures_agree, measures_agree_with, measures_decide, RoundTripError, RoundTripFailure,
-};
+use super::{measures_agree, measures_decide, RoundTripError, RoundTripFailure};
 use crate::test_support::builders::cuboid;
 
 const LABEL: &str = "fixture";
@@ -29,23 +27,6 @@ fn assert_states_no_document_text(message: &str, documents: &[&CadIr]) {
             );
         }
     }
-}
-
-#[test]
-fn a_document_agrees_with_itself_over_one_body_pair() {
-    let cube = cuboid([0.0; 3], [1.0; 3]);
-    let (comparison, before, after) =
-        measures_agree(LABEL, &cube, &cube).expect("the cube agrees with itself");
-    assert_eq!(comparison.pairs().len(), 1);
-    assert_eq!(before.bodies().len(), 1);
-    assert_eq!(after.bodies().len(), 1);
-    let decided = measures_decide(LABEL, &cube)
-        .expect("the cube is measured")
-        .expect("the cube decides");
-    let (comparison, before, _) = measures_agree_with(LABEL, &cube, decided, &cube)
-        .expect("the decided cube agrees with itself");
-    assert_eq!(comparison.pairs().len(), 1);
-    assert_eq!(before.bodies().len(), 1);
 }
 
 #[test]

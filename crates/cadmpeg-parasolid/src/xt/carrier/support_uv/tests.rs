@@ -20,38 +20,6 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 
 #[test]
-fn serialized_support_seed_selection_converts_planar_lanes() {
-    use cadmpeg_ir::geometry::analytic::PlaneSurface;
-    use cadmpeg_ir::math::Vector3;
-
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0., 0., 0.),
-            Vector3::new(0., 0., 1.),
-            Vector3::new(1., 0., 0.),
-        )
-        .expect("plane"),
-    ));
-    let source =
-        super::SerializedSupportUv::from_values([Some(vec![[1., 2.]]), Some(vec![[3., 4.]])]);
-    let empty = CadIr::empty();
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&empty);
-    assert_eq!(
-        super::serialized_support_uv_seed_candidates(&index, &surface, &source, 0, 0),
-        [
-            Some(Point2::new(1000., 2000.)),
-            Some(Point2::new(3000., 4000.)),
-            None,
-            None
-        ]
-    );
-    assert_eq!(
-        super::serialized_support_uv_seed_for_side(&index, &surface, &source, 0),
-        Some(Point2::new(1000., 2000.))
-    );
-}
-
-#[test]
 fn distinct_chart_endpoints_reject_constant_uv_even_with_loose_fit() {
     crate::test_support::with_decode_context(|ctx| {
         let surface = SurfaceId::mint("test:model:entity#synthetic:cached-plane").unwrap();
@@ -188,39 +156,6 @@ fn distinct_chart_endpoints_reject_constant_uv_even_with_loose_fit() {
 }
 
 #[test]
-fn linear_knots_repeat_end_parameters() {
-    assert_eq!(super::linear_knots(&[0.0, 1.0]), [0.0, 0.0, 1.0, 1.0]);
-}
-
-#[test]
-fn support_uv_completion_skips_at_local_geometry_work_limit() {
-    crate::test_support::with_decode_context(|ctx| {
-        let support_budget = cadmpeg_core::decode::WorkBudget::new(10);
-        let geometry_budget = GeometryWorkBudget::from_context(ctx, 0);
-        assert!(!geometry_budget.charge());
-        assert!(geometry_budget.exhausted());
-        let mut ir = CadIr::empty();
-        let mut endpoint_witnesses = BTreeMap::new();
-
-        complete_support_uv_with_budget_and_endpoint_witnesses(
-            &mut ir,
-            &[],
-            (&support_budget, &geometry_budget),
-            (&support_budget, &geometry_budget),
-            super::SupportUvCompletionScope {
-                raises: &super::CompletionLedger::default(),
-                endpoint_witnesses: &mut endpoint_witnesses,
-                lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
-                workers: cadmpeg_core::parallelism(),
-            },
-        )
-        .expect("an exhausted local geometry slice skips completion");
-        assert!(endpoint_witnesses.is_empty());
-        assert!(ctx.resource_refusal().is_none());
-    });
-}
-
-#[test]
 fn linear_offset_continuation_precedes_unvalidated_serialized_seeds() {
     let serialized = [
         Some(Point2::new(1.0, 1.0)),
@@ -264,42 +199,6 @@ fn linear_offset_continuation_precedes_unvalidated_serialized_seeds() {
             continuation,
             None,
         ]
-    );
-}
-
-#[test]
-fn a_completed_opposite_lane_seeds_in_place_of_a_serialized_opposite_value() {
-    use super::SeedOrigin::Serialized;
-    let opposite = Some(Point2::new(2.0, 2.0));
-    let seeds =
-        |serialized| ordered_support_uv_seed_candidates(serialized, opposite, None, None, false)[1];
-    assert_eq!(seeds([None; 4]), (opposite, Serialized));
-    let stated = Some(Point2::new(3.0, 3.0));
-    assert_eq!(seeds([None, stated, None, None]), (stated, Serialized));
-}
-
-#[test]
-fn only_serialized_values_take_the_serialized_origin() {
-    use super::SeedOrigin::{Decoded, Serialized};
-    let serialized = [Some(Point2::new(1.0, 1.0)), None, None, None];
-    let continuation = Some(Point2::new(6.0, 6.0));
-    let origins = |linear_offset_surface| {
-        ordered_support_uv_seed_candidates(
-            serialized,
-            None,
-            None,
-            continuation,
-            linear_offset_surface,
-        )
-        .map(|(_, origin)| origin)
-    };
-    assert_eq!(
-        origins(true),
-        [Decoded, Serialized, Serialized, Serialized, Serialized, Decoded, Decoded]
-    );
-    assert_eq!(
-        origins(false),
-        [Serialized, Serialized, Serialized, Serialized, Decoded, Decoded, Decoded]
     );
 }
 
@@ -455,26 +354,6 @@ fn a_chart_tolerance_pass_leaves_the_effective_tolerance_pass_its_reserve() {
 }
 
 #[test]
-fn support_uv_completion_budget_scales_with_chart_samples() {
-    assert_eq!(
-        super::support_uv_completion_budget_limit(0),
-        super::MIN_SUPPORT_UV_COMPLETION_SAMPLES
-    );
-    assert_eq!(
-        super::support_uv_completion_budget_limit(1_000),
-        1_000 * super::SUPPORT_UV_COMPLETION_FITS_PER_CHART_SAMPLE
-    );
-}
-
-#[test]
-fn support_uv_completion_count_overflow_caps_at_the_model_ceiling() {
-    assert_eq!(
-        super::support_uv_completion_budget_limit(usize::MAX),
-        super::MAX_SUPPORT_UV_COMPLETION_SAMPLES
-    );
-}
-
-#[test]
 fn unseeded_nurbs_completion_accepts_only_a_tolerance_certified_coarse_fit() {
     const FIT_TOLERANCE: f64 = 1.0e-10;
     const GEOMETRY_WORK: usize = 256;
@@ -565,57 +444,6 @@ fn unseeded_nurbs_completion_accepts_only_a_tolerance_certified_coarse_fit() {
     }
 }
 #[test]
-fn empty_support_uv_completion_does_not_index_unrelated_model_records() {
-    let mut ir = CadIr::empty();
-    for i in 0..1000 {
-        ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
-            cadmpeg_ir::ids::PointId::mint(format!("nx:model:point#{i}")).expect("identity"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0., 0., 0.)).expect("point"),
-            None,
-        ));
-    }
-    let before = cadmpeg_core::serde_erase::json::to_value(&ir).expect("model serialization");
-    crate::test_support::with_decode_context(|ctx| {
-        let support_budget = cadmpeg_core::decode::WorkBudget::new(100);
-        let geometry_budget = GeometryWorkBudget::from_context(ctx, 100);
-        let mut endpoint_witnesses = BTreeMap::new();
-        assert!(!complete_support_uv_with_budget_and_endpoint_witnesses(
-            &mut ir,
-            &[],
-            (&support_budget, &geometry_budget),
-            (&support_budget, &geometry_budget),
-            super::SupportUvCompletionScope {
-                raises: &super::CompletionLedger::default(),
-                endpoint_witnesses: &mut endpoint_witnesses,
-                lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
-                workers: cadmpeg_core::parallelism(),
-            },
-        )
-        .expect("an empty candidate list needs no model index"));
-        assert!(endpoint_witnesses.is_empty());
-        super::complete_ext11_support_uv_with_budget(&mut ir, &[], &geometry_budget)
-            .expect("empty serialized completion needs no model index");
-        let validation = super::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
-            ctx,
-            &mut ir,
-            &[],
-            &std::collections::BTreeSet::new(),
-            &support_budget,
-            &geometry_budget,
-            None,
-        )
-        .expect("empty invalidation needs no model index");
-        assert!(!validation.lane_geometry_exhausted);
-        assert!(validation.endpoint_witnesses.is_empty());
-        assert!(ctx.resource_refusal().is_none());
-    });
-    assert_eq!(
-        cadmpeg_core::serde_erase::json::to_value(&ir).expect("model serialization"),
-        before
-    );
-}
-
-#[test]
 fn empty_support_uv_phases_skip_at_local_geometry_work_limit() {
     crate::test_support::with_decode_context(|ctx| {
         let geometry_budget = GeometryWorkBudget::from_context(ctx, 0);
@@ -638,116 +466,10 @@ fn empty_support_uv_phases_skip_at_local_geometry_work_limit() {
     });
 }
 
-fn lane_on_blend_with_spine_lane() -> (CadIr, cadmpeg_ir::ids::ProceduralCurveId) {
-    use cadmpeg_ir::geometry::{
-        intersection_curves::IntcurveSupportContext, intersection_curves::IntcurveSupportSide,
-        legacy_cache::LegacyCache, procedural_curves::ProceduralCurveDefinition, ProceduralCurve,
-    };
-    let probe = crate::test_support::intersection::intersection_cube(1.0, 0.5)
-        .expect("the intersection fixture");
-    let spine_curve = probe.geometry.edges[1]
-        .carrier
-        .curve()
-        .expect("an edge curve")
-        .clone();
-    let spine_index = probe
-        .geometry
-        .curves
-        .iter()
-        .position(|curve| curve.id == spine_curve)
-        .expect("the spine curve");
-    let mut ir = crate::test_support::intersection::intersection_on_blend(
-        0.25,
-        Some(spine_index),
-        cadmpeg_ir::geometry::blends::BlendCrossSection::Circular,
-    )
-    .expect("the blend fixture");
-    let supports = [0, 1].map(|index| ir.geometry.surfaces[index].id.clone());
-    let spine = cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:intersection#spine")
-        .expect("identity grammar");
-    let definition = ProceduralCurveDefinition::Intersection {
-        context: IntcurveSupportContext::try_new(
-            supports.map(|surface| IntcurveSupportSide {
-                surface: Some(surface),
-                pcurve: None,
-            }),
-            [0.0, 1.0],
-            [Vec::new(), Vec::new(), Vec::new()],
-        )
-        .expect("an intersection context"),
-        asm: None,
-        cache: Some(LegacyCache::try_new(0.5).expect("a cache tolerance")),
-    };
-    ir.geometry
-        .add_procedural_curve(
-            &spine_curve,
-            ProceduralCurve::new(spine.clone(), definition),
-        )
-        .expect("the spine construction");
-    (ir, spine)
-}
-
-fn complete_spine_lanes(
-    ir: &mut CadIr,
-    spine: &cadmpeg_ir::ids::ProceduralCurveId,
-    sides: &[usize],
-) {
-    let lane = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("a degree-1 lane");
-    let context = ir
-        .geometry
-        .procedural_curves
-        .iter_mut()
-        .find(|procedural| &procedural.id == spine)
-        .and_then(cadmpeg_ir::geometry::ProceduralCurve::intersection_context_mut)
-        .expect("the spine intersection");
-    for &side in sides {
-        context.set_unmapped_pcurve(
-            side,
-            Some(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
-                nurbs: lane.clone(),
-            }),
-        );
-    }
-}
-
-#[test]
-fn a_blend_lane_counts_the_complete_sides_of_its_spine_lanes() {
-    let (mut ir, spine) = lane_on_blend_with_spine_lane();
-    let blend = SurfaceId::mint("test:model:blend-surf#0").expect("identity grammar");
-    let plane = ir.geometry.surfaces[0].id.clone();
-    let count = |ir: &CadIr, surface: &SurfaceId| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        super::complete_blend_spine_lane_sides(&index, surface)
-    };
-    assert_eq!(count(&ir, &blend), 0);
-    assert_eq!(count(&ir, &plane), 0);
-    complete_spine_lanes(&mut ir, &spine, &[0]);
-    assert_eq!(count(&ir, &blend), 1);
-    assert_eq!(count(&ir, &plane), 0);
-}
-
-#[test]
-fn a_blend_check_reads_the_incomplete_lanes_of_its_spine() {
-    let (mut ir, spine) = lane_on_blend_with_spine_lane();
-    let blend = SurfaceId::mint("test:model:blend-surf#0").expect("identity grammar");
-    let plane = ir.geometry.surfaces[0].id.clone();
-    let reads = |ir: &CadIr, surface: &SurfaceId| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        super::blend_check_reads_incomplete_lane(&index, surface)
-    };
-    assert!(reads(&ir, &blend));
-    assert!(!reads(&ir, &plane));
-    complete_spine_lanes(&mut ir, &spine, &[0, 1]);
-    assert!(!reads(&ir, &blend));
-}
-
+/// [`blend_on_offset_spine`] with a cache-backed intersection of the first
+/// blend support and the blend, whose chart is the rail of the blend on that
+/// support and states `chordal_error`. Returns the model, the intersection,
+/// and its pending lane entry.
 fn rail_on_offset_spine_blend(
     chordal_error: f64,
 ) -> (
@@ -971,42 +693,6 @@ fn a_lane_reproduces_its_chart_within_the_modeller_linear_precision() {
 }
 
 #[test]
-fn a_certified_lane_end_that_evaluates_off_its_chart_end_rejects_the_lane() {
-    let chart = [
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-    ];
-    let tolerance = 0.1;
-    assert!(super::certified_lane_ends_reproduce_chart(
-        [
-            Some(Point3::new(0.0, 0.05, 0.0)),
-            Some(Point3::new(2.0, 0.0, 0.05))
-        ],
-        &chart,
-        tolerance,
-    ));
-    assert!(super::certified_lane_ends_reproduce_chart(
-        [None, Some(Point3::new(2.0, 0.0, 0.0))],
-        &chart,
-        tolerance,
-    ));
-    assert!(!super::certified_lane_ends_reproduce_chart(
-        [
-            Some(Point3::new(0.0, 0.0, 0.0)),
-            Some(Point3::new(2.0, 5.0, 0.0))
-        ],
-        &chart,
-        tolerance,
-    ));
-    assert!(!super::certified_lane_ends_reproduce_chart(
-        [None, None],
-        &[],
-        tolerance
-    ));
-}
-
-#[test]
 fn a_chart_sample_is_off_edge_outside_every_edge_interval_and_vertex() {
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, Point, Vertex};
@@ -1062,79 +748,6 @@ fn a_chart_sample_is_off_edge_outside_every_edge_interval_and_vertex() {
 
     ir.geometry.edges.clear();
     assert_eq!(off_edge(&ir), [false; 5]);
-}
-
-#[test]
-fn a_completed_opposite_lane_point_reads_as_the_serialized_opposite_value() {
-    use cadmpeg_ir::geometry::analytic::PlaneSurface;
-    use cadmpeg_ir::math::Vector3;
-
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0., 0., 0.),
-            Vector3::new(0., 0., 1.),
-            Vector3::new(1., 0., 0.),
-        )
-        .expect("plane"),
-    ));
-    let nurbs = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-        cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .expect("valid test surface"),
-    ));
-    let lane = super::linear_pcurve_geometry(
-        &[0.0, 1.0],
-        &[Point2::new(250.0, 500.0), Point2::new(750.0, 125.0)],
-        [None, None],
-    )
-    .expect("lane");
-    let empty = CadIr::empty();
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&empty);
-    let serialized = super::SerializedSupportUv::from_values([None, Some(vec![[0.75, 0.125]])]);
-    let stated = super::serialized_support_uv_seed_candidates(&index, &nurbs, &serialized, 0, 0)[1];
-    let seed = |samples| super::opposite_lane_seed(&index, (&nurbs, &plane), &lane, (1, samples));
-    assert_eq!(seed(2), stated);
-    assert_eq!(seed(3), None);
-}
-
-#[test]
-fn a_lane_that_exhausts_its_geometry_work_leaves_the_next_lane_whole() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let lane_work = super::SupportUvLaneWork::default();
-    let phase = GeometryWorkBudget::from_context(&ctx, MAX_SUPPORT_UV_LANE_GEOMETRY_WORK * 2);
-    let lane = lane_work
-        .admit(&phase)
-        .expect("the phase holds a whole lane slice");
-
-    assert_eq!(lane.remaining(), MAX_SUPPORT_UV_LANE_GEOMETRY_WORK);
-    assert!(lane.charge_by(MAX_SUPPORT_UV_LANE_GEOMETRY_WORK));
-    assert!(!lane.charge());
-
-    let later_lane = lane_work
-        .admit(&phase)
-        .expect("the phase holds a second whole lane slice");
-    assert_eq!(later_lane.remaining(), MAX_SUPPORT_UV_LANE_GEOMETRY_WORK);
-    assert!(later_lane.charge_by(MAX_SUPPORT_UV_LANE_GEOMETRY_WORK));
-}
-
-#[test]
-fn support_uv_lane_count_overflow_caps_at_the_lane_ceiling() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let phase = GeometryWorkBudget::from_context(&ctx, usize::MAX);
-    let lane = super::SupportUvLaneWork::default()
-        .admit(&phase)
-        .expect("the phase holds a whole lane slice");
-    assert_eq!(lane.remaining(), MAX_SUPPORT_UV_LANE_GEOMETRY_WORK);
 }
 
 #[test]

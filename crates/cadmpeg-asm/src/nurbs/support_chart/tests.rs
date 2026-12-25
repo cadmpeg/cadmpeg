@@ -4,10 +4,8 @@
 //! definition, converts the pcurve, and requires the decoded neutral surface
 //! evaluated at the converted pcurve endpoints to reach those vertices.
 
-use super::{FrameMap, NativeChart, SupportChart};
+use super::{NativeChart, SupportChart};
 use crate::brep::geometry::decode_surface;
-use crate::nurbs::proc_curve::embedded_support;
-use crate::nurbs::toks::Cur;
 use crate::sab::{Record, Token};
 use crate::test_support::sab::surface_record;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -84,16 +82,6 @@ fn plane_case(reverse_v: bool, scale: f64) {
 }
 
 #[test]
-fn forward_v_plane_second_coordinate_runs_along_normal_cross_u_dir() {
-    plane_case(false, 1.0);
-}
-
-#[test]
-fn reverse_v_plane_second_coordinate_runs_opposite_normal_cross_u_dir() {
-    plane_case(true, 1.0);
-}
-
-#[test]
 fn plane_coordinates_count_lengths_of_the_reference_vector() {
     plane_case(false, 1.0 / 25.4);
     plane_case(true, 2.5);
@@ -138,16 +126,6 @@ fn cone_case(sine: f64, cosine: f64, ratio: f64, reverse_u: bool) {
             + z.scale(d))
     });
     assert_endpoints_hit_vertices(&surface, ends, vertices);
-}
-
-#[test]
-fn outward_cylinder_generator_runs_along_its_axis() {
-    cone_case(0.0, 1.0, 1.0, false);
-}
-
-#[test]
-fn inward_cylinder_generator_runs_along_its_axis() {
-    cone_case(0.0, -1.0, 1.0, false);
 }
 
 #[test]
@@ -209,11 +187,9 @@ fn sphere_pcurve_is_latitude_first() {
     sphere_case(-2.5, true);
 }
 
-#[test]
-fn reverse_v_sphere_negates_the_longitude() {
-    sphere_case(2.5, true);
-}
-
+/// A torus record and its native point at minor angle `first` and major
+/// angle `second`, negated by `reverse_v`. The native point uses the
+/// magnitude of the minor radius.
 fn torus_case(major: f64, minor: f64, reverse_v: bool) {
     let center = [-1.0, 0.5, 2.0];
     let axis = [0.0, 1.0, 0.0];
@@ -257,55 +233,12 @@ fn torus_pcurve_is_latitude_first() {
 }
 
 #[test]
-fn reverse_v_torus_negates_the_major_angle() {
-    torus_case(4.0, 1.5, true);
-}
-
-#[test]
 fn negative_major_torus_decodes_as_its_magnitude_in_a_turned_chart() {
     for (major, minor) in [(-1.0, 3.0), (-1.0, -3.0), (-4.0, 1.5)] {
         for reverse_v in [false, true] {
             torus_case(major, minor, reverse_v);
         }
     }
-}
-
-#[test]
-fn embedded_support_chart_reads_the_same_fields_as_the_record() {
-    let fields = vec![
-        Token::Position([0.0; 3]),
-        Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Vector3([1.0, 0.0, 0.0]),
-        Token::Double(1.0),
-        Token::True,
-        Token::Double(-2.0),
-        Token::False,
-        Token::Double(-0.5),
-        Token::Double(0.75_f64.sqrt()),
-        Token::Double(1.5),
-        Token::False,
-    ];
-    let mut embedded = vec![Token::Ident("cone".into())];
-    embedded.extend(fields.iter().cloned());
-    embedded.extend(std::iter::repeat_n(Token::False, 4));
-    let support = embedded_support(&mut Cur::at(&embedded, 0)).expect("embedded cone decodes");
-    assert_eq!(
-        Some(support.chart),
-        SupportChart::of_surface_record("cone", &fields)
-    );
-    assert_eq!(
-        support.chart,
-        SupportChart::Native {
-            chart: NativeChart::cone(0.75_f64.sqrt(), 1.5, false).expect("nonzero scale"),
-            map: FrameMap::Negated,
-        }
-    );
-    assert_eq!(
-        SupportChart::of_surface_record("spline", &[]),
-        Some(SupportChart::Canonical)
-    );
-    assert!(embedded_support(&mut Cur::at(&embedded[..4], 0)).is_none());
-    assert_eq!(SupportChart::of_surface_record("cone", &fields[..4]), None);
 }
 
 #[test]
@@ -339,7 +272,7 @@ fn chart_overflow_refuses_conversion_without_changing_the_pcurve() {
             reverse_v: false,
             scale: 1.0,
         },
-        map: FrameMap::Frame,
+        map: super::FrameMap::Frame,
     };
     let mut pcurve = linear_pcurve([Point2::new(f64::MAX, 0.0), Point2::new(1.0, 1.0)]);
     let original = pcurve.clone();

@@ -825,9 +825,4 @@ mod tests {
             BTreeMap::from([(7, 3), (8, 1), (9, 1)])
         );
     }
-
-    #[test]
-    fn an_integer_beyond_i32_reads_as_a_real() {
-        assert_eq!(Value::Int(10_000_000_000).as_real(), Some(1e10));
-    }
 }

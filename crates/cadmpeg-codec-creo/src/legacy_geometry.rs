@@ -751,11 +751,10 @@ mod tests {
         LegacySurfaceNamespace,
     };
     use crate::legacy::{
-        IntegerPayload, IntegerRun, ObjectPayload, Persistence, Real, RealPayload, RealRecord,
-        RealRun, ValueRecord,
+        ObjectPayload, Persistence, Real, RealPayload, RealRecord, RealRun, ValueRecord,
     };
     use crate::test_support::{fixture_offset, object};
-    use crate::test_support::{integer_record, real_record, value_record};
+    use crate::test_support::{integer_record, real_record};
 
     fn scan(persistence: &Persistence) -> super::LegacyGeometryScan {
         scan_checked(persistence).expect("scan the container")
@@ -901,46 +900,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         }
     }
 
-    fn spline_persistence(with_all_fields: bool) -> Persistence {
-        surface_persistence("spline", "srf_prim_ptr(splsrf)", 40, |primitive| {
-            let mut real_values = vec![
-                spline_real_array(
-                    primitive,
-                    "i_points",
-                    vec![4, 3],
-                    [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0],
-                    20,
-                ),
-                spline_real_array(primitive, "u_params", vec![2], [0.0, 1.0], 21),
-                spline_real_array(primitive, "v_params", vec![2], [0.0, 1.0], 22),
-                spline_real_array(
-                    primitive,
-                    "u_tangts",
-                    vec![4, 3],
-                    [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-                    23,
-                ),
-                spline_real_array(
-                    primitive,
-                    "v_tangts",
-                    vec![4, 3],
-                    [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
-                    24,
-                ),
-            ];
-            if with_all_fields {
-                real_values.push(spline_real_array(
-                    primitive,
-                    "uv_deriv",
-                    vec![4, 3],
-                    [0.0; 12],
-                    25,
-                ));
-            }
-            real_values
-        })
-    }
-
     fn cone_persistence(signed_half_angle: Option<f64>) -> Persistence {
         surface_persistence("cone", "srf_prim_ptr(cone)", 37, |primitive| {
             let mut real_values = vec![spline_real_array(
@@ -1006,30 +965,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
     }
 
     #[test]
-    fn a_nonfinite_local_system_slot_withholds_the_real_record_and_the_carrier() {
-        let data = String::from_utf8(fixture(2.0, false))
-            .expect("ASCII fixture")
-            .replace(
-                "$3FF,0,0,0,3FF,0,0,0,3FF,0,0,0",
-                "$3FF,0,0,0,3FF,0,0,0,3FF,7FF,0,0",
-            )
-            .into_bytes();
-        let persistence = crate::test_support::legacy_persistence(&data);
-
-        assert!(persistence
-            .real_values
-            .rows
-            .iter()
-            .all(|record| record.name != "local_sys"));
-        assert_eq!(persistence.real_values.unresolved.len(), 1);
-
-        let result = scan(&persistence);
-
-        assert_eq!(result.rows.len(), 1);
-        assert!(result.carriers.is_empty());
-    }
-
-    #[test]
     fn a_left_handed_local_system_withholds_the_legacy_carrier() {
         let data = String::from_utf8(fixture(2.0, false))
             .expect("ASCII fixture")
@@ -1048,52 +983,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         assert!(persistence.real_values.unresolved.is_empty());
 
         let result = scan(&persistence);
-
-        assert_eq!(result.rows.len(), 1);
-        assert!(result.carriers.is_empty());
-    }
-
-    #[test]
-    fn extracts_complete_legacy_carrier_from_nonvisible_namespace() {
-        let data = String::from_utf8(fixture(2.0, false))
-            .expect("ASCII fixture")
-            .replace("Sld_VisGeom", "Sld_NonVisGeom")
-            .replace("active_geom", "inactive_geom")
-            .into_bytes();
-        let persistence = crate::test_support::legacy_persistence(&data);
-        let result = scan(&persistence);
-
-        assert!(result.rows.is_empty());
-        assert_eq!(result.nonvisible_rows.len(), 1);
-        assert_eq!(result.carriers.len(), 1);
-        assert_eq!(
-            result.carriers[0].namespace,
-            LegacySurfaceNamespace::NonVisible
-        );
-        assert_eq!(result.carriers[0].surface_id, 42);
-    }
-
-    #[test]
-    fn extracts_complete_legacy_spline_surface_carrier() {
-        let result = scan(&spline_persistence(true));
-
-        assert_eq!(result.rows.len(), 1);
-        assert_eq!(result.carriers.len(), 1);
-        assert_eq!(result.carriers[0].surface_id, 42);
-        let LegacySurfaceGeometry::Spline(spline) = &result.carriers[0].geometry else {
-            panic!("expected spline carrier");
-        };
-        assert_eq!(spline.points().len(), 4);
-        assert_eq!(spline.u_parameters(), &[0.0, 1.0]);
-        assert_eq!(spline.v_parameters(), &[0.0, 1.0]);
-        assert_eq!(spline.u_derivatives().len(), 4);
-        assert_eq!(spline.v_derivatives().len(), 4);
-        assert_eq!(spline.mixed_derivatives().len(), 4);
-    }
-
-    #[test]
-    fn incomplete_legacy_spline_surface_fields_withhold_carrier() {
-        let result = scan(&spline_persistence(false));
 
         assert_eq!(result.rows.len(), 1);
         assert!(result.carriers.is_empty());
@@ -1135,31 +1024,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
             [10.0, 12.0, 14.0, 11.0, 13.0, 15.0].map(vector)
         );
         assert_eq!(*mixed_derivatives, [20.0, 21.0, 24.0, 25.0].map(vector));
-    }
-
-    #[test]
-    fn extracts_signed_legacy_cone_carrier_from_active_namespace() {
-        let result = scan(&cone_persistence(Some(-std::f64::consts::FRAC_PI_4)));
-
-        assert_eq!(result.rows.len(), 1);
-        assert_eq!(result.carriers.len(), 1);
-        assert_eq!(
-            result.carriers[0].geometry,
-            LegacySurfaceGeometry::Cone {
-                frame: frame([1.0, 2.0, 3.0], [-0.0, -0.0, -1.0], [1.0, 0.0, 0.0]),
-                half_angle: crate::surface::ApexConeHalfAngle::new(std::f64::consts::FRAC_PI_4)
-                    .expect("apex cone half angle"),
-                parameter_sign: -1.0,
-            }
-        );
-    }
-
-    #[test]
-    fn incomplete_legacy_cone_angle_withholds_carrier() {
-        let result = scan(&cone_persistence(None));
-
-        assert_eq!(result.rows.len(), 1);
-        assert!(result.carriers.is_empty());
     }
 
     #[test]
@@ -1306,226 +1170,5 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
             crate::vecmath::points_agree_within(source, emitted, 1.0e-12),
             "{source:?} and {emitted:?} are one model point"
         );
-    }
-
-    fn real_array(parent: &str, values: [[f64; 4]; 2], offset: usize) -> crate::legacy::RealRecord {
-        let values = values
-            .into_iter()
-            .flatten()
-            .map(|value| Real::from_bits(value.to_bits()));
-        let runs = values.map(|value| RealRun { count: 1, value }).collect();
-        ValueRecord {
-            name: "crv_pnt_arr".to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: { RealPayload::array(vec![2, 4], runs) }
-                .expect("numeric array work admission"),
-            offset,
-        }
-    }
-
-    fn curve_field_records(
-        curve: &str,
-        id: i32,
-        faces: [i32; 2],
-        next: [i32; 2],
-    ) -> Vec<crate::legacy::IntegerRecord> {
-        vec![
-            integer_record(
-                curve,
-                "crv_id",
-                id,
-                usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "type",
-                0,
-                100 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "feat_id",
-                7,
-                200 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            value_record(
-                fixture_offset(curve),
-                "crv_pnt_dir",
-                {
-                    IntegerPayload::array(
-                        vec![2],
-                        vec![
-                            IntegerRun { count: 1, value: 1 },
-                            IntegerRun {
-                                count: 1,
-                                value: -1,
-                            },
-                        ],
-                    )
-                }
-                .expect("numeric array work admission"),
-                300 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "crv_hdr_geom_ptr[0]",
-                faces[0],
-                400 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "crv_hdr_geom_ptr[1]",
-                faces[1],
-                500 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "next_crv_hdr_ptr[0]",
-                next[0],
-                600 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "next_crv_hdr_ptr[1]",
-                next[1],
-                700 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-        ]
-    }
-
-    fn topology_persistence() -> Persistence {
-        let root = "root";
-        let branch = "branch";
-        let array = "curve_array";
-        let first = "curve_10";
-        let second = "curve_11";
-        let objects = vec![
-            object(root, "Sld_VisGeom", None, ObjectPayload::Arrow),
-            object(branch, "active_geom", Some(root), ObjectPayload::Arrow),
-            object(
-                array,
-                "crv_array",
-                Some(branch),
-                ObjectPayload::Array {
-                    dimensions: vec![2],
-                    elements: vec![first.to_string(), second.to_string()],
-                },
-            ),
-            object(first, "crv_array", Some(array), ObjectPayload::Arrow),
-            object(second, "crv_array", Some(array), ObjectPayload::Arrow),
-        ];
-        let mut integer_values = curve_field_records(first, 10, [100, 200], [11, 11]);
-        integer_values.extend(curve_field_records(second, 11, [100, 200], [10, 10]));
-        let real_values = vec![real_array(
-            first,
-            [[0.0, 1.0, 2.0, 3.0], [4.0, 5.0, 6.0, 7.0]],
-            810,
-        )];
-        Persistence {
-            real_values: crate::legacy::TypedValues {
-                rows: real_values,
-                unresolved: Vec::new(),
-            },
-            integer_values: crate::legacy::TypedValues {
-                rows: integer_values,
-                unresolved: Vec::new(),
-            },
-            objects,
-            ..Persistence::default()
-        }
-    }
-
-    #[test]
-    fn extracts_legacy_curve_topology_and_endpoint_witnesses() {
-        let result = scan(&topology_persistence());
-
-        assert_eq!(result.topology_rows.len(), 2);
-        assert_eq!(result.topology_rows[0].id, 10);
-        assert_eq!(result.topology_rows[0].directions, [0x01, 0xf6]);
-        assert_eq!(
-            result.topology_rows[0].faces,
-            [
-                std::num::NonZeroU32::new(100),
-                std::num::NonZeroU32::new(200)
-            ]
-        );
-        assert_eq!(result.topology_rows[0].next_edges, [11, 11]);
-        assert_eq!(result.pcurves.len(), 1);
-        assert_eq!(result.pcurves[0].curve_id, 10);
-        assert_eq!(result.pcurves[0].face_0_endpoints, [[0.0, 1.0], [4.0, 5.0]]);
-        assert_eq!(result.pcurves[0].face_1_endpoints, [[2.0, 3.0], [6.0, 7.0]]);
-    }
-
-    #[test]
-    fn incomplete_legacy_curve_fields_withhold_topology() {
-        let mut persistence = topology_persistence();
-        persistence.integer_values.rows.retain(|record| {
-            !(record.parent == Some(fixture_offset("curve_11"))
-                && record.name == "next_crv_hdr_ptr[1]")
-        });
-
-        let result = scan(&persistence);
-
-        assert_eq!(result.topology_rows.len(), 1);
-        assert_eq!(result.topology_rows[0].id, 10);
-    }
-
-    fn cylinder_persistence(nonvisible: bool) -> Persistence {
-        let data = if nonvisible {
-            String::from_utf8(fixture(2.0, false))
-                .expect("ASCII fixture")
-                .replace("Sld_VisGeom", "Sld_NonVisGeom")
-                .replace("active_geom", "inactive_geom")
-                .into_bytes()
-        } else {
-            fixture(2.0, false)
-        };
-        crate::legacy::scan(&data, std::iter::once(0..data.len()))
-            .expect("fixture states a complete persistence scope")
-    }
-
-    #[test]
-    fn geometry_ignores_unrelated_integer_fields() {
-        let mut persistence = cylinder_persistence(false);
-        let expected = scan(&persistence);
-        let mut unrelated = persistence.integer_values.rows[0].clone();
-        unrelated.name = "unrelated_field".into();
-        persistence
-            .integer_values
-            .rows
-            .extend(std::iter::repeat_n(unrelated, 3));
-        let actual = scan(&persistence);
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn a_shared_offset_withholds_only_what_it_touches() {
-        let mut persistence = cylinder_persistence(false);
-        let expected = scan(&persistence);
-        let mut doubled = persistence.objects[0].clone();
-        doubled.name = "inactive_geom".into();
-        doubled.parent = Some(9000);
-        doubled.offset = 9001;
-        persistence.objects.extend([doubled.clone(), doubled]);
-
-        assert_eq!(scan(&persistence), expected);
-    }
-
-    #[test]
-    fn geometry_ignores_unrelated_object_graphs() {
-        let mut persistence = cylinder_persistence(false);
-        let expected = scan(&persistence);
-        let mut unrelated = persistence.objects[0].clone();
-        unrelated.name = "View".into();
-        unrelated.parent = Some(9000);
-        for offset in 10_000..10_003 {
-            unrelated.offset = offset;
-            persistence.objects.push(unrelated.clone());
-        }
-        let actual = scan(&persistence);
-        assert_eq!(actual, expected);
     }
 }

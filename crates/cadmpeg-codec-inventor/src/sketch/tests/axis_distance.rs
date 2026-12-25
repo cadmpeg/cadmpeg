@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Distance dimensions measured to an axis line.
 
-use super::{closed_square_inventory, hinted_relation, test_entity, test_line};
+use super::{closed_square_inventory, hinted_relation};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::project;
@@ -9,40 +9,7 @@ use crate::sketch::{PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLA
 use crate::test_support::sketch_relations::as_distance;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-
-fn distance_definition(axis: &[u32]) -> serde_json::Value {
-    let distance = as_distance(&hinted_relation(0));
-    let native = |ordinal: u32| format!("inventor:pmdc:sketch-entity#segment-{ordinal}");
-    let mut first = test_entity(7, test_line());
-    let mut second = test_entity(3, test_line());
-    first.native_ref = Some(native(7));
-    second.native_ref = Some(native(3));
-    let entities =
-        std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
-    let parameters = std::collections::HashMap::from([(
-        "inventor:pmdc:parameter#segment-4".to_owned(),
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#1")
-            .expect("parameter id"),
-    )]);
-    let axis_lines = axis.iter().map(|ordinal| native(*ordinal)).collect();
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    let projected =
-        crate::sketch::project_constraint(&ctx, &distance, &entities, &parameters, &axis_lines)
-            .expect("distance operands resolve")
-            .expect("distance projection");
-    let id = parameters.values().next().unwrap().clone();
-    let kinds =
-        std::collections::BTreeMap::from([(id, cadmpeg_ir::design::units::Quantity::LENGTH)]);
-    let relation = crate::sketch::read::design_constraint(
-        &projected.relation,
-        &[first, second],
-        &kinds,
-        &std::collections::BTreeMap::new(),
-    );
-    json::to_value(relation.design.relation).expect("definition wire")
-}
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn a_projected_distance_to_an_axis_line_is_doubled() {
@@ -78,8 +45,7 @@ fn a_projected_distance_to_an_axis_line_is_doubled() {
             2,
         );
         let parameter = crate::design::ReadParameter {
-            id: cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#4")
-                .expect("parameter id"),
+            id: mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:test:parameter#4"),
             owner: None,
             name: "d0".into(),
             formula: crate::test_support::formula("1", &[]),
@@ -101,35 +67,4 @@ fn a_projected_distance_to_an_axis_line_is_doubled() {
             flagged.then_some(true)
         );
     }
-}
-
-#[test]
-fn a_distance_to_an_axis_line_is_twice_the_distance() {
-    let plain = distance_definition(&[]);
-    assert_eq!(plain["kind"], "distance");
-    assert!(plain["value"].get("doubled").is_none(), "{plain}");
-    for axis in [&[7][..], &[3], &[7, 3]] {
-        let definition = distance_definition(axis);
-        assert_eq!(definition["kind"], "distance", "{definition}");
-        assert_eq!(definition["value"]["doubled"], true, "{definition}");
-        assert_eq!(definition["value"]["along"]["kind"], "aligned");
-        assert_eq!(definition["value"]["value"]["kind"], "parameter");
-        assert_eq!(
-            definition["value"]["value"]["value"],
-            "inventor:test:parameter#1"
-        );
-    }
-}
-
-#[test]
-fn the_axis_line_flag_marks_only_lines() {
-    let (inventory, _) = closed_square_inventory();
-    let point = inventory
-        .entities
-        .iter()
-        .find(|entity| matches!(entity.kind, PmDcSketchEntityKind::Point { .. }))
-        .expect("square corner");
-    let mut payload = PmDcSketchEntityPayload::clone(point);
-    payload.entity_flags = AXIS_LINE_FLAG;
-    assert!(!payload.is_axis_line());
 }

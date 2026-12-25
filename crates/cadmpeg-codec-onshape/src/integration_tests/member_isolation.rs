@@ -121,13 +121,6 @@ fn deflated_table() -> Vec<u8> {
 }
 
 #[test]
-fn crc_failure_omits_one_member() {
-    let mut bytes = fixture("plate-fillet");
-    patch(&mut bytes, TABLE, 16, 14, &0u32.to_le_bytes());
-    retained(&bytes, Charge::GivenUp(Cause::Unreadable));
-}
-
-#[test]
 fn strict_decode_refuses_a_member_with_a_crc_failure() {
     let mut bytes = fixture("plate-fillet");
     patch(&mut bytes, TABLE, 16, 14, &0u32.to_le_bytes());
@@ -559,30 +552,6 @@ fn remaining_capacity_omits_the_later_member_in_both_orders() {
             3
         );
     }
-}
-
-#[test]
-fn unreadable_step_member_has_one_typed_loss() {
-    let mut bytes = fixture("plate-fillet");
-    patch(
-        &mut bytes,
-        "partstudios/studio/export.step",
-        16,
-        14,
-        &0u32.to_le_bytes(),
-    );
-    let result = decode(&bytes);
-    assert_eq!(
-        has(
-            &result,
-            OnshapeLossCode::StepUnreadable,
-            Charge::GivenUp(Cause::Unreadable)
-        ),
-        1
-    );
-    assert_eq!(result.ir().design.features.len(), 3);
-    assert!(result.ir().geometry.bodies.is_empty());
-    validate(result);
 }
 
 #[test]

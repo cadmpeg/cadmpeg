@@ -722,17 +722,6 @@ pub(crate) fn grouped_surface_alias_stream(lead: u32, tag: u32, group_id: u32) -
     bytes
 }
 
-pub(crate) fn finjpl_stream() -> Vec<u8> {
-    let mut bytes = vec![0xaa, 0xbb];
-    bytes.extend_from_slice(b"FINJPL  ");
-    bytes.extend_from_slice(&0x0000_008eu32.to_be_bytes());
-    bytes.extend_from_slice(&[1, 2, 3]);
-    bytes.extend_from_slice(b"FINJPL  ");
-    bytes.extend_from_slice(&0x0101_0001u32.to_be_bytes());
-    bytes.extend_from_slice(&[4, 5]);
-    bytes
-}
-
 pub(crate) fn object_main_catpart(main: &[u8]) -> Vec<u8> {
     standard_catpart_from_streams(main, &[0])
 }

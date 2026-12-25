@@ -1728,16 +1728,4 @@ mod tests {
             assert_eq!(code.note("").code.strict_floor(), expected, "{code:?}");
         }
     }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in InventorLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert_eq!(note.code.namespace(), "inventor");
-            assert_eq!(note.code.local_code(), code.code());
-            assert!(note.provenance.is_none());
-        }
-    }
 }

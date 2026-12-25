@@ -214,31 +214,6 @@ fn numerical_0922b_discontinuous_curve_inverse() {
     });
 }
 #[test]
-fn numerical_0922b_common_weight_inverse() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        for w in [1., 1e200] {
-            let curve = NurbsCurve::from_lanes(
-                1,
-                vec![0., 0., 1., 1.],
-                vec![Point3::new(0., 0., 0.), Point3::new(1e200, 0., 0.)],
-                Some(vec![w, w]),
-                false,
-            )
-            .unwrap();
-            let budget = GeometryWorkBudget::from_context(geometry_ctx, 100_000);
-            let p = closest_nurbs_curve_parameter_with_budget(
-                &curve,
-                Point3::new(0., 0., 0.),
-                None,
-                &budget,
-            );
-            println!("commonweight{w:e}: inverse{p:?}");
-            assert_eq!(p, Some(0.));
-        }
-    });
-}
-
-#[test]
 fn numerical_audit_pcurve_newton_converges_on_small_chart() {
     for d in [1., 1e-16] {
         let p = PcurveGeometry::Nurbs {

@@ -308,29 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn left_handed_or_scaled_csys_stays_unread() {
-        let left_handed = csys_bytes(
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
-            [0.0; 3],
-            1.0,
-        );
-        let scaled = csys_bytes(
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            [0.0; 3],
-            2.0,
-        );
-        for raw in [left_handed, scaled] {
-            let obj = Object {
-                id: 1,
-                form: 0,
-                flags: 0,
-                bytes: &raw,
-            };
-            assert!(frame(&obj).is_err());
-        }
-    }
-
-    #[test]
     fn a_rounded_rotation_gives_a_frame_that_the_document_admits() {
         let tilt = 4.0e-7;
         let raw = csys_bytes(

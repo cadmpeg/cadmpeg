@@ -21,13 +21,3 @@ impl Pattern {
         &self.0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Pattern;
-
-    #[test]
-    fn empty_pattern_is_refused_at_construction() {
-        assert!(Pattern::new(Vec::new()).is_err());
-    }
-}

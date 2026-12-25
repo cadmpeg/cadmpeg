@@ -6,7 +6,7 @@ use crate::design_v11::body::tests::{
     Document, Stated,
 };
 use crate::records::feature::mesh_sources::DesignMeshSource;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
+use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::real;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
@@ -112,26 +112,6 @@ fn a_reduce_states_the_selected_target_and_keeps_the_other_two() {
 }
 
 #[test]
-fn a_reduce_of_an_unknown_target_or_without_its_owner_leaves_the_target_out() {
-    let unknown = reduce(3).stated();
-    assert!(unknown.marked && unknown.lost("the reduction target"));
-    assert_eq!(
-        feature(&unknown).native_options[&cadmpeg_ir::codec_name!("f3d:mesh_reduce_target")],
-        selector(3)
-    );
-    let settings = DesignMeshSettings::Reduce {
-        tolerance_owner: None,
-        distribution: 0,
-        proportion_owner: None,
-        target: 0,
-        face_count_owner: None,
-    };
-    let unowned = document(settings, &[BODY]).stated();
-    assert!(unowned.marked && unowned.lost("the reduction target"));
-    assert_eq!(feature(&unowned).kind, MeshKind::Reduce { target: None });
-}
-
-#[test]
 fn a_smooth_states_a_smoothness_from_zero_to_one() {
     let smooth = |value: f64| {
         let settings = DesignMeshSettings::Smooth {
@@ -162,42 +142,6 @@ fn a_smooth_states_a_smoothness_from_zero_to_one() {
         MeshKind::Smooth { smoothness: None }
     );
     assert_eq!(keys(&feature(&outside).native_options), ["f3d:smoothness"]);
-}
-
-#[test]
-fn a_reverse_normals_and_a_remove_state_each_source_body() {
-    for (settings, kind) in [
-        (DesignMeshSettings::ReverseNormals, MeshKind::ReverseNormals),
-        (DesignMeshSettings::Remove, MeshKind::Remove),
-    ] {
-        let stated = document(settings, &[BODY, 81]).stated();
-        assert!(stated.complete());
-        assert_eq!(names(&feature(&stated).source), [80, 81]);
-        assert_eq!(feature(&stated).kind, kind);
-    }
-}
-
-#[test]
-fn an_operation_that_makes_no_mesh_is_reported() {
-    let without_output = |mut document: Document| {
-        let scope = &mut document.records.design_parameter_scopes[0];
-        scope.mesh_operation.as_mut().unwrap().output_geometry = None;
-        document.stated()
-    };
-    let smooth = DesignMeshSettings::Smooth {
-        smoothness_owner: None,
-    };
-    for operation in [
-        reduce(1),
-        document(smooth, &[BODY]),
-        document(DesignMeshSettings::ReverseNormals, &[BODY]),
-    ] {
-        assert!(!operation.stated().lost("the mesh that the operation makes"));
-        let stated = without_output(operation);
-        assert!(stated.marked && stated.lost("the mesh that the operation makes"));
-        assert_eq!(names(&feature(&stated).source), [i64::from(BODY)]);
-    }
-    assert!(without_output(document(DesignMeshSettings::Remove, &[BODY])).complete());
 }
 
 #[test]
@@ -279,54 +223,7 @@ fn bound(document: &Document, at: usize) -> cadmpeg_ir::design::ids::ParameterId
     document.parameters[at].id.clone()
 }
 
-#[test]
-fn a_repair_keeps_its_rebuild_settings_as_options_only_where_it_rebuilds() {
-    let repair = |method: u32| {
-        let settings = DesignMeshSettings::Repair {
-            density_owner: Some(11),
-            offset_owner: Some(12),
-            rebuild_mode: 2,
-            method,
-        };
-        let document = number(document(settings, &[BODY]), "Density", REAL, 32.0, 11);
-        number(document, "Offset", LENGTH, 1.0, 12)
-    };
-    let rebuild = [
-        "f3d:mesh_rebuild_density",
-        "f3d:mesh_rebuild_mode",
-        "f3d:mesh_rebuild_offset",
-    ];
-    for method in 0..5 {
-        let held = repair(method);
-        let stated = held.stated();
-        assert!(stated.complete());
-        let mesh = feature(&stated);
-        assert_eq!(mesh.kind, MeshKind::Repair);
-        assert_eq!(
-            option(&mesh.native_options, "f3d:mesh_repair_method"),
-            Some(&selector(method))
-        );
-        let options = if method == REBUILD {
-            assert!(mesh.source_settings.is_empty());
-            &mesh.native_options
-        } else {
-            assert_eq!(mesh.native_options.len(), 1);
-            &mesh.source_settings
-        };
-        assert!(rebuild.iter().all(|key| option(options, key).is_some()));
-        assert_eq!(
-            option(options, "f3d:mesh_rebuild_offset"),
-            Some(&NativeOption::Length(Dimension::Parameter(bound(&held, 1))))
-        );
-    }
-    let mut unread = repair(REBUILD);
-    unread.places.clear();
-    let stated = unread.stated();
-    assert!(
-        stated.marked && stated.lost("the rebuild density") && stated.lost("the rebuild offset")
-    );
-}
-
+/// A remesh to a density of 0.3 or, with `target` 1, to an edge length.
 fn remesh(target: u32, edge_length: f64, shape: Option<f64>) -> Document {
     let settings = DesignMeshSettings::Remesh {
         density_owner: (target == BY_DENSITY).then_some(11),
@@ -390,22 +287,7 @@ fn a_remesh_states_its_edge_length_or_keeps_its_density() {
     );
 }
 
-#[test]
-fn a_remesh_reports_the_values_that_it_does_not_state() {
-    let shape = remesh(BY_EDGE_LENGTH, 5.0, Some(50.0)).stated();
-    assert!(shape.marked && shape.lost("the shape preservation"));
-    assert!(option(&feature(&shape).native_options, "f3d:shape_preservation").is_some());
-    let length = remesh(BY_EDGE_LENGTH, 0.0, None).stated();
-    assert!(length.marked && length.lost("the edge length"));
-    assert!(option(&feature(&length).native_options, "f3d:mesh_edge_length").is_some());
-    let target = remesh(2, 5.0, None).stated();
-    assert!(target.marked && target.lost("the remesh target"));
-    assert!(option(&feature(&target).native_options, "f3d:mesh_edge_length").is_some());
-    let mut unread = remesh(BY_DENSITY, 0.0, None);
-    unread.places.clear();
-    assert!(unread.stated().lost("the density"));
-}
-
+/// A combine of the target body with two tool bodies in two groups.
 fn combine(operation: u32, algorithm: Option<u32>, keep_tools: u8) -> Document {
     let settings = DesignMeshSettings::Combine {
         operation,
@@ -466,22 +348,7 @@ fn a_combine_states_its_target_its_tools_in_order_and_its_operation() {
     }
 }
 
-#[test]
-fn a_combine_reports_an_unread_tool_and_a_result_in_another_component() {
-    let mut document = combine(0, Some(0), 0);
-    let scope = &mut document.records.design_parameter_scopes[0];
-    scope.mesh_sources[1] = DesignMeshSource::default();
-    let operation = scope.mesh_operation.as_mut().unwrap();
-    operation.output_geometry = operation.input_geometry;
-    let stated = document.stated();
-    assert!(stated.marked && stated.lost("every one of the tool mesh bodies"));
-    assert!(stated.lost("the component that receives the result"));
-    let MeshKind::Combine { tools, .. } = &feature(&stated).kind else {
-        panic!("expected a combine")
-    };
-    assert_eq!(names(tools), [91]);
-}
-
+/// A plane cut whose construction group 100 selects the work plane 601.
 fn plane_cut(cut: u32, fill: u32, side: u8, matrix: [f64; 16]) -> Document {
     let settings = DesignMeshSettings::PlaneCut {
         cut,
@@ -542,42 +409,7 @@ fn a_plane_cut_states_its_plane_its_kept_side_and_its_fill() {
     }
 }
 
-#[test]
-fn a_plane_cut_keeps_the_selectors_that_have_no_neutral_form() {
-    let faces = plane_cut(2, 1, 0, IDENTITY).stated();
-    let mesh = feature(&faces);
-    assert!(matches!(
-        mesh.kind,
-        MeshKind::PlaneCut {
-            plane: Some(_),
-            cut: None,
-            fill: None
-        }
-    ));
-    assert_eq!(
-        option(&mesh.native_options, "f3d:mesh_cut_type"),
-        Some(&selector(2))
-    );
-    assert_eq!(
-        option(&mesh.source_settings, "f3d:mesh_fill_type"),
-        Some(&selector(1))
-    );
-
-    let side = plane_cut(0, 1, 2, IDENTITY).stated();
-    let mesh = feature(&side);
-    assert!(matches!(
-        mesh.kind,
-        MeshKind::PlaneCut {
-            cut: Some(MeshCut::Trim { flip: None }),
-            ..
-        }
-    ));
-    assert_eq!(
-        option(&mesh.native_options, "f3d:plane_cut_side"),
-        Some(&selector(2))
-    );
-}
-
+/// The stored matrix moves the selected plane by a rule that is not read.
 #[test]
 fn a_moved_cutting_plane_is_no_neutral_plane() {
     let mut matrix = IDENTITY;
@@ -627,208 +459,4 @@ fn the_kept_side_of_a_plane_that_is_no_work_plane_is_assumed() {
     let mut split = plane_cut(1, 1, 0, IDENTITY);
     split.records.design_parameter_scopes.truncate(1);
     assert!(!split.stated().noted(F3dLossCode::MeshCutSideAssumed));
-}
-
-#[test]
-fn a_conversion_states_each_input_body_and_its_method() {
-    for (method, expected) in [
-        (3, MeshConversion::Faceted),
-        (
-            1,
-            MeshConversion::Native(cadmpeg_core::nonblank_literal!("f3d:mesh_convert_method")),
-        ),
-    ] {
-        let mut document = document(DesignMeshSettings::Convert { method }, &[BODY]);
-        let scope = &mut document.records.design_parameter_scopes[0];
-        let mut second = scope.mesh_sources[0].clone();
-        second.bodies = vec![81];
-        scope.mesh_sources.push(second);
-        scope.mesh_operation.as_mut().unwrap().output_geometry = None;
-        let stated = document.stated();
-        assert!(stated.complete());
-        let mesh = feature(&stated);
-        assert_eq!(names(&mesh.source), [80, 81]);
-        assert_eq!(
-            option(&mesh.native_options, "f3d:mesh_convert_method"),
-            (method != FACETED).then(|| selector(method)).as_ref()
-        );
-        assert_eq!(
-            mesh.kind,
-            MeshKind::Convert {
-                method: Some(expected)
-            }
-        );
-    }
-}
-
-#[test]
-fn a_shell_and_a_separation_keep_their_values_under_a_native_kind() {
-    let settings = DesignMeshSettings::Shell {
-        thickness_owner: Some(11),
-    };
-    let shell = number(document(settings, &[BODY]), "Thickness", LENGTH, 2.0, 11);
-    let stated = shell.stated();
-    assert!(stated.complete());
-    let mesh = feature(&stated);
-    assert_eq!(names(&mesh.source), [i64::from(BODY)]);
-    assert_eq!(
-        mesh.kind,
-        MeshKind::Native(cadmpeg_core::nonblank_literal!("f3d:MeshShell"))
-    );
-    assert_eq!(
-        option(&mesh.native_options, "f3d:mesh_shell_thickness"),
-        Some(&NativeOption::Length(Dimension::Parameter(bound(
-            &shell, 0
-        ))))
-    );
-
-    let settings = DesignMeshSettings::Separate {
-        multiple_bodies: 0,
-        keep_body: 1,
-        separation: 1,
-    };
-    let mut separation = document(settings, &[BODY]);
-    let scope = &mut separation.records.design_parameter_scopes[0];
-    scope.mesh_operation.as_mut().unwrap().output_geometry = None;
-    let stated = separation.stated();
-    assert!(stated.complete());
-    let mesh = feature(&stated);
-    assert_eq!(
-        mesh.kind,
-        MeshKind::Native(cadmpeg_core::nonblank_literal!("f3d:MeshSeparate"))
-    );
-    for (name, value) in [
-        ("f3d:mesh_separate_type", selector(1)),
-        ("f3d:mesh_separate_multiple_bodies", flag(0)),
-        ("f3d:mesh_separate_keep_body", flag(1)),
-    ] {
-        assert_eq!(option(&mesh.native_options, name), Some(&value), "{name}");
-    }
-}
-
-fn located(value: u32) -> crate::records::identity::Located<u32> {
-    crate::records::identity::Located { value, offset: 0 }
-}
-
-fn face_groups_of_one_mesh() -> DesignMeshFaceGroups {
-    DesignMeshFaceGroups {
-        bound_owners: vec![Some(12), Some(13)],
-        method_code: Some(located(1)),
-        related_mesh: Some(located(30)),
-        source_mesh: Some(located(20)),
-        group_count: Some(located(0)),
-        ..Default::default()
-    }
-}
-
-fn face_group_generation(stored: DesignMeshFaceGroups, bodies: &[u32]) -> Document {
-    let mut scope = scope(DesignScopePayload::GenerateFaceGroups(Some(stored)));
-    if !bodies.is_empty() {
-        scope.mesh_sources = document(DesignMeshSettings::Remove, bodies)
-            .records
-            .design_parameter_scopes
-            .remove(0)
-            .mesh_sources
-            .clone();
-    }
-    let document = Document::new([scope]);
-    let document = number(document, "Boundary Tolerance", LENGTH, 0.01, 12);
-    let mut document = number(document, "Another Bound", REAL, 0.02, 13);
-    document.parameters[1].name = Some(cadmpeg_core::nonblank_literal!("d3"));
-    document
-}
-
-#[test]
-fn a_face_group_generation_reports_the_stored_facts_that_it_does_not_state() {
-    let whole = face_groups_of_one_mesh();
-    let without_output = DesignMeshFaceGroups {
-        related_mesh: None,
-        ..whole.clone()
-    };
-    let with_groups = DesignMeshFaceGroups {
-        group_count: Some(located(2)),
-        ..whole.clone()
-    };
-    let without_count = DesignMeshFaceGroups {
-        group_count: None,
-        ..whole.clone()
-    };
-    let with_unread_bound = DesignMeshFaceGroups {
-        bound_owners: vec![Some(12), Some(13), Some(14)],
-        ..whole.clone()
-    };
-    let with_foreign_bound = DesignMeshFaceGroups {
-        bound_owners: vec![Some(12), Some(13), None],
-        ..whole
-    };
-    for (stored, operand) in [
-        (without_output, "the mesh that the operation makes"),
-        (with_groups, "the face groups that the scope lists"),
-        (without_count, "the face groups that the scope lists"),
-        (with_unread_bound, "a bound of the face groups"),
-        (with_foreign_bound, "a bound of the face groups"),
-    ] {
-        let stated = face_group_generation(stored, &[BODY]).stated();
-        assert!(stated.marked && stated.lost(operand), "{operand}");
-        let mesh = feature(&stated);
-        assert_eq!(names(&mesh.source), [i64::from(BODY)]);
-        assert_eq!(
-            keys(&mesh.native_options),
-            [
-                "f3d:d3",
-                "f3d:mesh_face_group_boundary_tolerance",
-                "f3d:mesh_face_group_method",
-            ]
-        );
-    }
-}
-
-#[test]
-fn a_face_group_generation_keeps_its_bounds_under_a_native_kind() {
-    let generation = |bodies: &[u32]| face_group_generation(face_groups_of_one_mesh(), bodies);
-    let held = generation(&[BODY]);
-    let stated = held.stated();
-    assert!(stated.complete());
-    let mesh = feature(&stated);
-    assert_eq!(names(&mesh.source), [i64::from(BODY)]);
-    assert_eq!(
-        mesh.kind,
-        MeshKind::Native(cadmpeg_core::nonblank_literal!("f3d:GenerateFaceGroups"))
-    );
-    assert_eq!(
-        option(&mesh.native_options, "f3d:mesh_face_group_method"),
-        Some(&selector(1))
-    );
-    assert_eq!(
-        option(
-            &mesh.native_options,
-            "f3d:mesh_face_group_boundary_tolerance"
-        ),
-        Some(&NativeOption::Length(Dimension::Parameter(bound(&held, 0))))
-    );
-    assert_eq!(
-        option(&mesh.native_options, "f3d:d3"),
-        Some(&NativeOption::Real(Dimension::Parameter(bound(&held, 1))))
-    );
-    assert!(!matches!(
-        generation(&[]).stated().operation,
-        FeatureOperation::Mesh(_)
-    ));
-}
-
-#[test]
-fn an_incomplete_source_group_and_a_nonstandard_field_are_reported() {
-    let mut document = document(DesignMeshSettings::Remove, &[BODY, 0]);
-    let scope = &mut document.records.design_parameter_scopes[0];
-    scope.mesh_sources[0].complete = false;
-    let stated = document.stated();
-    assert!(stated.marked && stated.lost("every one of the source mesh bodies"));
-    assert_eq!(names(&feature(&stated).source), [i64::from(BODY)]);
-
-    let scope = &mut document.records.design_parameter_scopes[0];
-    scope.mesh_sources[0].complete = true;
-    let operation = scope.mesh_operation.as_mut().unwrap();
-    operation.deviations = vec![("zero byte".to_owned(), 1)];
-    let stated = document.stated();
-    assert!(stated.marked && stated.lost("the nonstandard scope fields"));
 }

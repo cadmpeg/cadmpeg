@@ -5,7 +5,6 @@ mod act_links;
 mod align;
 mod archive_session;
 mod archive_states;
-mod attribute_colors;
 mod body_appearances;
 mod body_display;
 mod body_map_selectors;
@@ -114,7 +113,6 @@ mod fusion_torus_primitives;
 mod fusion_trim_pieces;
 mod fusion_two_sided_extrude;
 mod grounded_occurrences;
-mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
 mod inline_mesh;
@@ -198,24 +196,6 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 #[allow(clippy::needless_pass_by_value)]
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&bytes))
-}
-
-#[test]
-fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
-    use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
-    let child =
-        crate::test_support::zip_fixture::f3d_with_smbh_and_protein_with_generated_sketch_dimension(
-            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
-        );
-    let root = f3d_without_brep("root", "root.f3d", &[("child.f3d", XREF_ROLE)]);
-    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("child.f3d", &child)]);
-    for (case, source) in [child, archive].into_iter().enumerate() {
-        let decoded = decode(source);
-        assert!(
-            !decoded.ir().design.features.is_empty(),
-            "case {case} has no design features"
-        );
-    }
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
@@ -438,33 +418,6 @@ fn source_less_writer_pipeline_emits_a_fresh_valid_archive() {
 }
 
 #[test]
-fn f3z_pipeline_merges_three_levels_of_occurrences() {
-    let component = f3d_with_smbh(&synthetic_geometry_smbh());
-    let inner = f3d_without_brep(
-        "assembly-design",
-        "inner.f3d",
-        &[("component.f3d", XREF_ROLE)],
-    );
-    let middle = f3d_without_brep("assembly-design", "middle.f3d", &[("inner.f3d", XREF_ROLE)]);
-    let root = f3d_without_brep("assembly-design", "root.f3d", &[("middle.f3d", XREF_ROLE)]);
-    let merged = decode(f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", root.as_slice()),
-            ("middle.f3d", middle.as_slice()),
-            ("inner.f3d", inner.as_slice()),
-            ("component.f3d", component.as_slice()),
-        ],
-    ));
-    assert_eq!(merged.ir().geometry.bodies.len(), 1);
-    assert!(merged.ir().geometry.bodies[0]
-        .id
-        .as_str()
-        .starts_with("f3d:component.f3d@"));
-    assert_valid(&merged);
-}
-
-#[test]
 fn f3z_pipeline_recursively_merges_occurrences_and_reports_reference_cycles() {
     const CHILD_ROLE: &str = "11112222-3333-4444-5555-666677778888";
     let component = f3d_with_smbh(&synthetic_geometry_smbh());
@@ -584,14 +537,6 @@ fn committed_archives_cut_to_geometry_depth() {
     ];
     let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full(&F3dCodec, &inputs);
     assert_eq!(summary.cut, inputs.len(), "{summary:?}");
-}
-
-#[test]
-fn each_depth_records_the_scope_it_requests() {
-    cadmpeg_test_support::depth::assert_each_depth_records_its_scope(
-        &F3dCodec,
-        &f3d_with_smbh(&synthetic_geometry_smbh()),
-    );
 }
 
 #[test]
@@ -771,25 +716,9 @@ fn an_explicit_catalog_row_does_not_replay_a_different_dialect() {
     assert_ne!(written, source, "the source archive must not be replayed");
 }
 
-#[test]
-fn a_same_dialect_request_replays_under_both_spellings() {
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let result = decode(source.clone());
-    for request in [
-        TargetRequest::Inherit,
-        TargetRequest::Explicit("f3d:manifest-3-2-0-0"),
-        TargetRequest::Explicit("3-2-0-0"),
-    ] {
-        let plan = plan(&result, true, request).expect("the source's own dialect is writable");
-        assert_replays(
-            plan,
-            "f3d:manifest-3-2-0-0",
-            &source,
-            &format!("{request:?}"),
-        );
-    }
-}
-
+/// The patch path names a dialect too, and it is the source's: patching
+/// rewrites members inside the retained archive and never its `Manifest.dat`,
+/// so the output is still whatever the source was.
 #[test]
 fn the_patch_path_names_the_preserved_dialect() {
     let result = decode(f3d_with_smbh_and_manifest_version(

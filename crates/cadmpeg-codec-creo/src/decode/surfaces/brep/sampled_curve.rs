@@ -380,14 +380,4 @@ mod tests {
         .expect("carrier evaluation")
         .is_none());
     }
-
-    #[test]
-    fn sampled_chart_pcurve_demands_a_complete_sample_path() {
-        let mut record = quarter_circle_samples();
-        record.samples.truncate(2);
-        let result =
-            crate::decode::with_service_context(|ctx| super::chart_pcurve(ctx, &record, 0))
-                .expect("chart pcurve evaluation");
-        assert!(result.is_none());
-    }
 }

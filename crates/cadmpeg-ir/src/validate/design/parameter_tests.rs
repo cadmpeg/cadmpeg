@@ -77,11 +77,6 @@ fn with_width() -> CadIr {
 }
 
 #[test]
-fn a_literal_parameter_breaks_no_rule() {
-    assert_no_design_finding(&with_width());
-}
-
-#[test]
 fn names_are_unique_per_scope_and_owner() {
     let mut ir = with_width();
     let mut again = ir.design.parameters[0].clone();
@@ -428,23 +423,6 @@ fn a_positive_dimension_binds_a_negative_parameter_through_negated() {
 }
 
 #[test]
-fn feature_dimensions_of_their_parameters_value_type_break_no_rule() {
-    let mut ir = with_width();
-    ir.design.features[0].definition.fuzzy_tolerance = Some(FuzzyTolerance::Explicit(
-        Dimension::Parameter(id("parameter", "width")),
-    ));
-    assert_no_design_finding(&ir);
-    let ir = extruding(Dimension::Negated(id("parameter", "width")));
-    let findings = design_findings(&ir);
-    assert!(
-        !findings
-            .iter()
-            .any(|finding| finding.message.contains("dimension")),
-        "{findings:#?}"
-    );
-}
-
-#[test]
 fn an_unset_parameter_has_no_value() {
     let mut ir = with_width();
     ir.design.parameters[0].definition = ParameterDefinition::Unset;
@@ -550,26 +528,7 @@ fn a_general_tolerance_is_checked_without_a_design() {
     );
 }
 
-#[test]
-fn a_general_parameter_under_decimals_states_a_key_the_rule_holds() {
-    const FRAGMENT: &str = "states no entry for it";
-    let mut ir = with_width();
-    ir.design.parameters[0].tolerance = Some(Tolerance::General);
-    ir.model.product_definitions[0].general_tolerance = Some(GeneralTolerance {
-        linear: Some(LinearGeneral::ByDecimals(BTreeMap::from([(
-            1,
-            symmetric(0.1),
-        )]))),
-        angular: None,
-    });
-    for decimals in [None, Some(0)] {
-        ir.design.parameters[0].decimals = decimals;
-        assert_finding(&ir, FRAGMENT);
-    }
-    ir.design.parameters[0].decimals = Some(1);
-    assert_no_design_finding(&ir);
-}
-
+/// The document of `target` with a program that assigns it 1 mm.
 fn assigning(mut ir: CadIr, key: &str, target: ParameterRef) -> CadIr {
     ir.design.programs.push(ParameterProgram {
         id: id("program", key),

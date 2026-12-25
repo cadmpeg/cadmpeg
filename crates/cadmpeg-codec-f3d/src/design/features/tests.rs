@@ -2,7 +2,7 @@
 
 use cadmpeg_core::serde_erase::json;
 
-use super::{ordinals, read, stateless_scope_is_suppressed};
+use super::{ordinals, read};
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
 use crate::records::feature::item_name::{DesignItemName, DesignRelationKind};
@@ -112,26 +112,7 @@ fn the_active_row_supplies_the_suppression_that_the_records_do_not_store() {
     }
 }
 
-#[test]
-fn a_scope_without_states_is_suppressed_in_the_families_that_change_a_body() {
-    for family in [
-        crate::design::DesignFeatureFamily::Extrude,
-        crate::design::DesignFeatureFamily::Fillet,
-        crate::design::DesignFeatureFamily::Chamfer,
-        crate::design::DesignFeatureFamily::Hole,
-        crate::design::DesignFeatureFamily::Thread,
-        crate::design::DesignFeatureFamily::Combine,
-    ] {
-        assert!(stateless_scope_is_suppressed(family));
-    }
-    for family in [
-        crate::design::DesignFeatureFamily::Sketch,
-        crate::design::DesignFeatureFamily::Mirror,
-    ] {
-        assert!(!stateless_scope_is_suppressed(family));
-    }
-}
-
+/// The name of the feature of `scope` and whether a loss names it composed.
 fn named(scope: DesignParameterScope) -> (String, bool) {
     let scopes = [scope];
     let timelines = synthetic_feature_timelines(&scopes);

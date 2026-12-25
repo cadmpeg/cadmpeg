@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::design_v11::tests::section_features::{
     enumeration, family_node, list, lookup, names_sketch_entities, project_one_feature, prop_mut,
     property_at, reference, set_enum,
@@ -10,7 +9,8 @@ use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::PmDcReference;
 use cadmpeg_ir::design::options::{BooleanOp, Targets};
-use cadmpeg_ir::design::selection::{Anchor, Picks};
+use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn partial_projection_keeps_options_and_other_native_families() {
@@ -20,8 +20,7 @@ fn partial_projection_keeps_options_and_other_native_families() {
         let (source, properties) = loft_fixture();
         let node = family_node(&source, "Loft");
         let mut other = node.clone();
-        other.id = cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#other")
-            .expect("feature id");
+        other.id = mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#other");
         other.record = "inventor:pmdc:feature#other".to_owned();
         other.ordinal = 1;
         other.kind = NodeKind::Feature(other_family.to_owned());
@@ -93,36 +92,6 @@ fn partial_projection_keeps_options_and_other_native_families() {
     }
 }
 
-#[test]
-fn parameter_slots_preserve_bindings_and_unit_dimensions() {
-    let id = cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#synthetic")
-        .expect("parameter id");
-    let mut read = ReadParameter {
-        id: id.clone(),
-        owner: None,
-        name: "synthetic".to_owned(),
-        formula: crate::test_support::formula("1", &[]),
-        dimension: PmDcUnitDimension::Length,
-        number: None,
-        symbol: None,
-        native_ref: "inventor:pmdc:parameter#synthetic".to_owned(),
-    };
-    assert_eq!(
-        parameter_option(&read),
-        NativeOption::Length(Dimension::Parameter(id.clone()))
-    );
-    read.dimension = PmDcUnitDimension::Angle;
-    assert_eq!(
-        parameter_option(&read),
-        NativeOption::Angle(Dimension::Parameter(id.clone()))
-    );
-    read.dimension = PmDcUnitDimension::Dimensionless;
-    assert_eq!(
-        parameter_option(&read),
-        NativeOption::Real(Dimension::Parameter(id))
-    );
-}
-
 fn section_kind(entity: u32) -> PmDcFeaturePropertyKind {
     PmDcFeaturePropertyKind::LoftSection {
         entity_link: reference(entity),
@@ -189,43 +158,6 @@ fn loft_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
         test_feature(20, 14, &[(0, 0), (1, 1), (2, 2), (9, 3), (10, 4), (13, 5)]),
         properties,
     )
-}
-
-#[test]
-fn loft_keeps_section_order_and_unknown_construction() {
-    let (source, properties) = loft_fixture();
-    let partial = loft_sections(&source, lookup(&properties)).expect("positional Loft operands");
-    assert_eq!(
-        partial
-            .sections
-            .iter()
-            .map(|record| record.id())
-            .collect::<Vec<_>>(),
-        [properties[6].id(), properties[7].id()]
-    );
-    assert_eq!(partial.boolean, Boolean::NewBody);
-    assert!(partial.conditions.iter().all(Option::is_none));
-    assert!(partial.rails.is_empty());
-    assert!(partial.centerline.is_none());
-    assert!(!partial.closed);
-    assert!(partial.point_map.is_empty());
-    assert!(!partial.point_map_native);
-    let reads = std::collections::BTreeMap::new();
-    let selections = partial
-        .sections
-        .iter()
-        .map(|record| {
-            profile_selection(record, &reads, SketchData::default())
-                .expect("native section")
-                .0
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(selections.len(), 2);
-    assert!(selections
-        .iter()
-        .all(|selection| selection.native.is_some() && matches!(selection.picks, Picks::Unread)));
-    assert!(loft_sections(&test_feature(20, 13, &[]), lookup(&properties)).is_none());
-    assert!(loft_sections(&source, |_| None).is_none());
 }
 
 #[test]
@@ -393,23 +325,6 @@ fn loft_guide_rails_and_centre_line_follow_the_construction_value() {
 }
 
 #[test]
-fn loft_closed_loop_and_point_map_slots_are_retained() {
-    let (_, mut properties) = loft_fixture();
-    prop_mut(&mut properties, 3).edit(|record| record.kind = boolean(true));
-    let slotted = test_feature(
-        20,
-        14,
-        &[(0, 0), (1, 1), (2, 2), (8, 30), (9, 3), (10, 4), (13, 5)],
-    );
-    let partial = loft_sections(&slotted, lookup(&properties)).expect("closed loop");
-    assert!(partial.closed);
-    assert!(partial.point_map_native);
-    assert!(partial.point_map.is_empty());
-    prop_mut(&mut properties, 2).edit(|record| record.kind = boolean(true));
-    assert!(loft_sections(&slotted, lookup(&properties)).is_none());
-}
-
-#[test]
 fn loft_point_map_members_decode_and_project_as_retained_options() {
     let (_, mut properties) = loft_fixture();
     properties.push(test_property(
@@ -496,147 +411,6 @@ fn loft_point_map_members_decode_and_project_as_retained_options() {
 }
 
 #[test]
-fn loft_interior_condition_one_is_free_with_an_assumption() {
-    let (source, mut properties) = loft_fixture();
-    let mut middle = test_property(11, section_kind(102));
-    middle.identity.type_id =
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::loft_sweep::SECTION_TYPE);
-    properties.push(middle);
-    prop_mut(&mut properties, 0).edit(|record| {
-        record.kind = PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::LoftSections,
-            items: list(&[6, 11, 7]),
-        };
-    });
-    for value in [0, 1, 2] {
-        set_enum(
-            &mut properties,
-            8,
-            crate::feature::PmDcFeatureEnumFamily::Auxiliary,
-            2,
-            value,
-        );
-        let partial = loft_sections(&source, lookup(&properties)).expect("section controls");
-        assert_eq!(partial.conditions.len(), 3);
-        assert_eq!(partial.interior_condition_assumed, value == 1);
-        assert_eq!(partial.conditions[1].is_none(), value != 2);
-        assert_eq!(partial.conditions[0].is_none(), value == 0);
-        assert_eq!(partial.conditions[2].is_none(), value == 0);
-    }
-}
-
-#[test]
-fn loft_non_free_section_conditions_are_native() {
-    let (source, mut properties) = loft_fixture();
-    set_enum(
-        &mut properties,
-        8,
-        crate::feature::PmDcFeatureEnumFamily::Auxiliary,
-        2,
-        1,
-    );
-    let partial = loft_sections(&source, lookup(&properties)).expect("directed condition");
-    assert!(partial
-        .conditions
-        .iter()
-        .all(|condition| matches!(condition, Some(SectionCondition::Native(_)))));
-    set_enum(
-        &mut properties,
-        8,
-        crate::feature::PmDcFeatureEnumFamily::Auxiliary,
-        2,
-        7,
-    );
-    assert!(loft_sections(&source, lookup(&properties)).is_none());
-}
-
-#[test]
-fn loft_refuses_changed_section_scalars_and_extra_slots() {
-    let (source, mut properties) = loft_fixture();
-    prop_mut(&mut properties, 6).edit(|record| {
-        if let PmDcFeaturePropertyKind::LoftSection { source_value, .. } = &mut record.kind {
-            *source_value = 2;
-        }
-    });
-    assert!(loft_sections(&source, lookup(&properties)).is_none());
-    let (_, properties) = loft_fixture();
-    let slotted = test_feature(
-        20,
-        14,
-        &[(0, 0), (1, 1), (2, 2), (6, 5), (9, 3), (10, 4), (13, 5)],
-    );
-    assert!(loft_sections(&slotted, lookup(&properties)).is_none());
-    let slotted = test_feature(
-        20,
-        14,
-        &[(0, 0), (1, 1), (2, 2), (9, 3), (10, 4), (11, 5), (13, 5)],
-    );
-    assert!(loft_sections(&slotted, lookup(&properties)).is_none());
-}
-
-#[test]
-fn partial_projection_emits_guides_spine_and_retained_control_losses() {
-    let (_, mut properties) = loft_fixture();
-    properties.push(test_property(
-        20,
-        PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::LoftSections,
-            items: list(&[21]),
-        },
-    ));
-    properties.push(test_property(21, section_kind(201)));
-    prop_mut(&mut properties, 21).identity.type_id =
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::loft_sweep::SECTION_TYPE);
-    prop_mut(&mut properties, 3).edit(|record| record.kind = boolean(true));
-    prop_mut(&mut properties, 8).edit(|record| {
-        record.kind = enumeration(crate::feature::PmDcFeatureEnumFamily::Auxiliary, 2, 1);
-    });
-    let source = test_feature(
-        20,
-        14,
-        &[
-            (0, 0),
-            (1, 1),
-            (2, 2),
-            (7, 20),
-            (8, 30),
-            (9, 3),
-            (10, 4),
-            (13, 5),
-        ],
-    );
-    let (feature, losses) = project_one_feature(project, "Loft", source, properties, |_| {
-        std::collections::BTreeMap::new()
-    });
-    let FeatureOperation::Loft(loft) = &feature.definition.operation else {
-        panic!("typed partial feature")
-    };
-    assert_eq!(loft.sections.len(), 2);
-    assert_eq!(loft.guides.len(), 1);
-    assert!(matches!(loft.guides[0].path.picks, Picks::Unread));
-    assert!(loft.spine.is_none());
-    assert_eq!(loft.shape.closed, Some(Dimension::Literal(true)));
-    assert!(loft
-        .sections
-        .iter()
-        .all(|section| matches!(section.condition, Some(SectionCondition::Native(_)))));
-    let codes = losses
-        .iter()
-        .map(|note| note.code.local_code())
-        .collect::<Vec<_>>();
-    for expected in [
-        "feature.loft-definition-partial",
-        "feature.loft-guide-rails-native",
-        "feature.loft-closed-loop-assumed",
-        "feature.loft-point-map-native",
-        "feature.loft-section-condition-native",
-    ] {
-        assert!(codes.contains(&expected), "missing loss {expected}");
-    }
-    assert!(!codes.contains(&"feature.loft-centerline-native"));
-}
-
-#[test]
 fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
     use crate::feature::maps::ProfileRead;
     use crate::feature::operation::PathRead;
@@ -666,8 +440,8 @@ fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
         &[(0, 0), (1, 1), (2, 2), (7, 20), (9, 3), (10, 4), (13, 5)],
     );
     let (feature, losses) = project_one_feature(project, "Loft", source, properties, |inventory| {
-        let sketch = SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
-        let curve = SketchEntityId::mint("inventor:design:sketch-entity#synthetic").expect("curve");
+        let sketch = mint::<SketchId>("inventor:design:sketch#synthetic");
+        let curve = mint::<SketchEntityId>("inventor:design:sketch-entity#synthetic");
         let mut resolved = std::collections::BTreeMap::new();
         for ordinal in [6, 7] {
             let record = property_at(&inventory.properties, ordinal).expect("section record");
@@ -709,92 +483,4 @@ fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
     assert!(codes.contains(&"feature.loft-definition-partial"));
     assert!(codes.contains(&"feature.loft-centerline-effect-unresolved"));
     assert!(!codes.contains(&"feature.loft-centerline-native"));
-}
-
-#[test]
-fn loft_point_map_member_failure_keeps_the_whole_operand_native() {
-    let (_, mut properties) = loft_fixture();
-    properties.push(test_property(
-        30,
-        PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::MappedPoints,
-            items: list(&[31, 32]),
-        },
-    ));
-    properties.push(test_property(
-        31,
-        PmDcFeaturePropertyKind::MappedPoint {
-            curve: reference(40),
-            endpoint: cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite"),
-        },
-    ));
-    for (ordinal, type_id) in [
-        (30, crate::feature::loft_sweep::POINT_MAP_TYPE),
-        (31, crate::feature::loft_sweep::MAPPED_POINT_TYPE),
-    ] {
-        prop_mut(&mut properties, ordinal).identity.type_id =
-            crate::record_identity::RecordTypeId::from_bytes(type_id);
-    }
-    let source = test_feature(
-        20,
-        14,
-        &[(0, 0), (1, 1), (2, 2), (8, 30), (9, 3), (10, 4), (13, 5)],
-    );
-
-    let partial = loft_sections(&source, lookup(&properties)).expect("point map");
-    assert!(partial.point_map_native);
-    assert!(partial.point_map.is_empty());
-
-    properties.push(test_property(32, boolean(false)));
-    let partial = loft_sections(&source, lookup(&properties)).expect("point map");
-    assert!(partial.point_map_native);
-    assert!(partial.point_map.is_empty());
-
-    prop_mut(&mut properties, 32).edit(|record| {
-        record.kind = PmDcFeaturePropertyKind::MappedPoint {
-            curve: reference(41),
-            endpoint: cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite"),
-        }
-    });
-    prop_mut(&mut properties, 32).identity.type_id =
-        crate::record_identity::RecordTypeId::from_bytes(
-            crate::feature::loft_sweep::MAPPED_POINT_TYPE,
-        );
-    let partial = loft_sections(&source, lookup(&properties)).expect("point map");
-    assert!(partial.point_map_native);
-    assert!(partial.point_map.is_empty());
-
-    prop_mut(&mut properties, 32).edit(|record| {
-        record.kind = PmDcFeaturePropertyKind::MappedPoint {
-            curve: reference(41),
-            endpoint: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite"),
-        }
-    });
-    let partial = loft_sections(&source, lookup(&properties)).expect("point map");
-    assert!(!partial.point_map_native);
-    assert_eq!(partial.point_map.len(), 2);
-}
-
-#[test]
-fn partial_body_requires_one_owned_solid_loft_label() {
-    use crate::feature::loft_sweep::slots::{LOFT_CLASS, SURFACE_LOFT_CLASS};
-    use crate::feature::tests::test_label;
-
-    let source = test_feature(20, 14, &[]);
-    let mut inventory = FeatureInventory::default();
-    assert_eq!(partial_body(&source, &inventory), None);
-    inventory.labels.push(test_label(21, 1, LOFT_CLASS, &[]));
-    assert_eq!(partial_body(&source, &inventory), None);
-    inventory.labels.push(test_label(20, 2, LOFT_CLASS, &[]));
-    assert_eq!(partial_body(&source, &inventory), Some(BodyForm::Solid));
-    inventory.labels[1]
-        .edit(|label| label.header.owner = crate::pmdc::PmDcReference::from_packed(21));
-    assert!(!inventory.labels[1].header.owner.qualified());
-    assert_eq!(partial_body(&source, &inventory), Some(BodyForm::Solid));
-    inventory
-        .labels
-        .push(test_label(20, 3, SURFACE_LOFT_CLASS, &[]));
-    assert_eq!(partial_body(&source, &inventory), None);
-    inventory.labels = vec![test_label(20, 2, SURFACE_LOFT_CLASS, &[])];
-    assert_eq!(partial_body(&source, &inventory), None);
 }

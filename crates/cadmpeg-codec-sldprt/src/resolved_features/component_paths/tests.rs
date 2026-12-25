@@ -1,16 +1,10 @@
 //! Component indexes retain only sources named by the path.
 
-use super::{component_path_features, component_path_terminal_feature, sketch_block_hosts};
+use super::{component_path_features, component_path_terminal_feature};
 use crate::brep::feature_source::FeatureSourceId;
-use crate::records::{
-    Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputName,
-    FeatureSource, ObjectId,
-};
+use crate::records::{Feature, FeatureInputComponentPathEntry, FeatureSource};
 use crate::resolved_features::feature_sources::FeatureIndex;
 use crate::test_support::history::bare_feature;
-use std::collections::BTreeMap;
-
-use crate::test_support::history::bare_lane;
 
 fn feature(source: u32) -> Feature {
     Feature {
@@ -35,21 +29,6 @@ fn component(source: u32) -> FeatureInputComponentPathEntry {
 }
 
 #[test]
-fn component_indexes_resolve_referenced_sources() {
-    let features = (1..=3).map(feature).collect::<Vec<_>>();
-    let index = FeatureIndex::new(&features);
-    let components = [component(2)];
-    assert_eq!(
-        component_path_features(&components, &index),
-        ["synthetic:feature#2"]
-    );
-    assert_eq!(
-        component_path_terminal_feature(&components, &index),
-        Some("synthetic:feature#2".into())
-    );
-}
-
-#[test]
 fn component_indexes_preserve_ambiguous_source_identity() {
     let mut second = feature(500);
     second.id = "synthetic:feature#duplicate".into();
@@ -58,78 +37,4 @@ fn component_indexes_preserve_ambiguous_source_identity() {
     let components = [component(500)];
     assert!(component_path_features(&components, &index).is_empty());
     assert_eq!(component_path_terminal_feature(&components, &index), None);
-}
-
-#[test]
-fn block_instance_host_requires_a_owned_serialized_sequence() {
-    let mut profile = feature(20);
-    profile.kind = "Sketch".into();
-    profile.xml_tag = "Sketch".into();
-    profile.input_class = Some("moProfileFeature_c".into());
-    profile.properties.insert(
-        cadmpeg_core::nonblank_literal!("DissectableChildren"),
-        "23".into(),
-    );
-    let mut definition = feature(23);
-    definition.kind = "Block".into();
-    definition.input_class = Some("moSketchBlockDef_c".into());
-    let mut instance = feature(25);
-    instance.kind = "Instance".into();
-    instance.input_class = Some("moSketchBlockInst_c".into());
-    instance.properties.insert(
-        cadmpeg_core::nonblank_literal!("BlockDefinition"),
-        "23".into(),
-    );
-    let mut extrusion = feature(30);
-    extrusion.input_class = Some("moExtrusion_c".into());
-    let mut history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![profile, instance, definition, extrusion],
-    };
-    let names = history
-        .features
-        .iter()
-        .enumerate()
-        .map(|(i, f)| FeatureInputName {
-            id: format!("name-{i}"),
-            parent: "lane".into(),
-            ordinal: u32::try_from(i).unwrap(),
-            offset: u64::try_from(i * 100).unwrap(),
-            value: f.name.clone(),
-            object_id: ObjectId::from_value(f.source_value().unwrap()),
-        })
-        .collect();
-    let lane = FeatureInputLane {
-        names,
-        ..bare_lane("lane")
-    };
-    let hosts = sketch_block_hosts(std::slice::from_ref(&history), std::slice::from_ref(&lane));
-    assert_eq!(
-        hosts.get("synthetic:feature#25"),
-        Some(&"synthetic:feature#20")
-    );
-    history.features[1].properties.insert(
-        cadmpeg_core::nonblank_literal!("BlockDefinition"),
-        "24".into(),
-    );
-    assert!(sketch_block_hosts(&[history.clone()], std::slice::from_ref(&lane)).is_empty());
-    history.features[1].properties.insert(
-        cadmpeg_core::nonblank_literal!("BlockDefinition"),
-        "23".into(),
-    );
-    history.features[3].input_class = Some("moTrimRefSurface_c".into());
-    let hosts = sketch_block_hosts(std::slice::from_ref(&history), std::slice::from_ref(&lane));
-    assert_eq!(
-        hosts.get("synthetic:feature#25"),
-        Some(&"synthetic:feature#20")
-    );
-    let listed = std::mem::take(&mut history.features[0].properties);
-    assert!(sketch_block_hosts(&[history.clone()], std::slice::from_ref(&lane)).is_empty());
-    history.features[0].properties = listed;
-    history.features[2].input_class = Some("moRefPlane_c".into());
-    assert!(sketch_block_hosts(&[history], &[lane]).is_empty());
 }

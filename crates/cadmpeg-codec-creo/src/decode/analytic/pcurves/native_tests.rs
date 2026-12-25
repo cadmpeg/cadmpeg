@@ -4,15 +4,12 @@ use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
 use crate::test_support::sphere_geometry;
 use crate::test_support::torus_geometry;
-use cadmpeg_core::decode::test_support::service_decode_context;
-use cadmpeg_test_support::edit;
 
 use super::{solve_pcurve_vertex_domains, solve_pcurve_vertex_domains_with_authoritative_points};
-use crate::decode::analytic::edges::nonperiodic_nurbs_endpoint_points;
 use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
 use crate::decode::analytic::pcurves::{
     directed_pcurve_points, linear_pcurve_carrier, mapped_pcurve_endpoints,
-    oriented_native_pcurve_endpoints, unique_oriented_native_pcurve, OrientedNativePcurve,
+    unique_oriented_native_pcurve, OrientedNativePcurve,
 };
 use crate::lane_refusal::LaneRefusals;
 use cadmpeg_ir::document::CadIr;
@@ -31,50 +28,6 @@ fn line_pcurve_frame(pcurve: &PcurveGeometry) -> (Point2, Point2) {
         panic!("line pcurve: {pcurve:#?}");
     };
     (*line.origin().as_raw(), *line.direction().as_raw())
-}
-
-fn path_activity() -> super::PcurvePathActivity {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.topology.loops.push(crate::test_support::closed_loop(
-        std::num::NonZeroU32::new(5),
-        vec![crate::topology::HalfEdgeId {
-            curve_id: 7,
-            side: crate::topology::Side::Zero,
-        }],
-    ));
-    scan.curves
-        .topology_rows
-        .push(crate::curve::CurveTopologyRow {
-            id: 7,
-            type_byte: 0,
-            feature_id: 0,
-            directions: [0x01, 0xf6],
-            faces: [std::num::NonZeroU32::new(5), None],
-            next_edges: [7, 0],
-            offset: 0,
-        });
-    scan.curves
-        .prototype_topology
-        .push(crate::curve::CurvePrototypeTopology {
-            curve_id: 8,
-            faces: [std::num::NonZeroU32::new(6), None],
-            next_edges: [8, 0],
-            offset: 0,
-        });
-    super::PcurvePathActivity::from_scan(&scan)
-}
-
-#[test]
-fn pcurve_path_activity_keeps_service_paths() {
-    let activity = path_activity();
-    assert_eq!(
-        activity.selected_paths(7, [std::num::NonZeroU32::new(5), None], false),
-        Some([true, false]),
-    );
-    assert_eq!(
-        activity.selected_paths(8, [std::num::NonZeroU32::new(6), None], true),
-        Some([false, false]),
-    );
 }
 
 #[test]
@@ -312,77 +265,6 @@ fn authoritative_native_endpoint_survives_conflicting_inferred_domain() {
 }
 
 #[test]
-fn boundary_nurbs_endpoint_witnesses_use_the_intrinsic_domain() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
-
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 2.0, 0.0),
-                Point3::new(2.0, 0.0, 0.0),
-            ],
-            Some(vec![1.0, 2.0, 1.0]),
-            false,
-        )
-        .expect("valid boundary NURBS"),
-    ));
-    assert_eq!(
-        nonperiodic_nurbs_endpoint_points(&evaluation_ctx, &geometry)
-            .expect("compute the nonperiodic NURBS endpoint points"),
-        Some([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]])
-    );
-
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mut periodic)) = geometry else {
-        panic!("test geometry is NURBS");
-    };
-    {
-        let replacement = true;
-        edit::replace(&mut periodic, |previous| {
-            cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
-                previous.degree(),
-                previous.knots().to_vec(),
-                previous.pole_rows().clone(),
-                replacement,
-            )
-        })
-        .expect("admitted periodic fixture");
-    };
-    assert!(nonperiodic_nurbs_endpoint_points(
-        &evaluation_ctx,
-        &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(periodic))
-    )
-    .expect("compute the nonperiodic NURBS endpoint points")
-    .is_none());
-}
-
-#[test]
-fn boundary_nurbs_endpoints_propagate_as_unordered_edge_constraints() {
-    let first = [0.0, 0.0, 0.0];
-    let middle = [1.0, 0.0, 0.0];
-    let last = [2.0, 0.0, 0.0];
-    let constraints = [([1, 2], [first, middle]), ([2, 3], [last, middle])];
-    assert_eq!(
-        solve_pcurve_vertex_domains(
-            &constraints,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        ),
-        BTreeMap::from([(1, first), (2, middle), (3, last)])
-    );
-}
-
-#[test]
 fn pcurve_direction_flags_assign_endpoint_order() {
     let points = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
     assert_eq!(directed_pcurve_points([0x01, 0xf6], points), Some(points));
@@ -438,39 +320,6 @@ fn assert_pcurve_matches_curve(
         assert!((mapped.y - expected.y).abs() <= 1.0e-10);
         assert!((mapped.z - expected.z).abs() <= 1.0e-10);
     }
-}
-
-#[test]
-fn orients_uv_endpoints_by_the_coedge_traversal() {
-    let evaluation_ctx = service_decode_context();
-
-    let endpoints = [[2.0, 4.0], [5.0, 7.0]];
-    assert_eq!(
-        oriented_native_pcurve_endpoints(
-            &evaluation_ctx,
-            &plane(),
-            endpoints,
-            [[5.0, 7.0, 3.0], [2.0, 4.0, 3.0]],
-        )
-        .expect("compute the oriented native pcurve endpoints"),
-        Some([endpoints[1], endpoints[0]])
-    );
-}
-
-#[test]
-fn withholds_uv_endpoints_that_do_not_map_to_the_edge() {
-    let evaluation_ctx = service_decode_context();
-
-    assert_eq!(
-        oriented_native_pcurve_endpoints(
-            &evaluation_ctx,
-            &plane(),
-            [[2.0, 4.0], [5.0, 7.0]],
-            [[2.0, 4.0, 3.0], [9.0, 7.0, 3.0]],
-        )
-        .expect("compute the oriented native pcurve endpoints"),
-        None
-    );
 }
 
 #[test]

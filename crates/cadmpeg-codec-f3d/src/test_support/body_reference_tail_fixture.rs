@@ -21,21 +21,7 @@ pub(crate) fn frame(inline: bool, trailer: u32, leading: usize) -> (Vec<u8>, Pri
     )
 }
 
-pub(crate) fn recipe_frame(zeros: usize, flag: u8, nested: u64) -> (Vec<u8>, PrimaryRecordFrame) {
-    let (bytes, mut whole_body) = frame(false, 33, 0);
-    let bytes = [
-        &bytes[..11],
-        &[0].repeat(zeros),
-        &[flag, 1],
-        &nested.to_le_bytes(),
-        &bytes[34..],
-    ]
-    .concat();
-    whole_body.member_end = whole_body.member_end + zeros + 1 - 14;
-    whole_body.end = whole_body.end + zeros + 1 - 14;
-    (bytes, whole_body)
-}
-
+/// A tail frame whose context UUID is stored as the string `context`.
 pub(crate) fn frame_with_context(
     inline: bool,
     trailer: u32,

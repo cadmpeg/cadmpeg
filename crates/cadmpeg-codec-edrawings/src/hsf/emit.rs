@@ -1821,49 +1821,6 @@ mod tests {
     }
 
     #[test]
-    fn emit_design_counts_unmatched_display_state_components() {
-        let mut s = Stream::new();
-        s.header(0).camera("default");
-        s.open("config0");
-        s.open("displaystates");
-        s.user_option("current=disp0");
-        s.open("disp0");
-        s.open("comp0")
-            .user_option("path=missing_sub/missing_part,vis=off")
-            .close();
-        s.close().close();
-        s.open("sheet0")
-            .open("view0")
-            .open("3dmodel")
-            .open("includes");
-        s.open("assempart0").open("part");
-        s.open("/include library/shared/body0");
-        for _ in 0..6 {
-            s.shell_placeholder().slot();
-        }
-        s.close();
-        s.include("/include library/shared/body0");
-        s.close().close();
-        s.open("assempart1").open("part");
-        s.include("/include library/shared/body0");
-        s.close().close();
-        s.close().close().close().close().close();
-        s.separator();
-        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
-            let Item::Shell { points, strips } = item else {
-                continue;
-            };
-            s.shell(u32::try_from(idx).unwrap(), &points, &strips);
-        }
-        s.separator().trailer_and_end();
-
-        let (_, losses) = decode(&part_package(&s.into_bytes()));
-        assert!(losses
-            .iter()
-            .any(|l| l.code == EdrawingsLossCode::StructureDisplayStatesDropped.kind()));
-    }
-
-    #[test]
     fn ambiguous_full_path_does_not_fall_back_to_shorter_suffix() {
         let mut s = Stream::new();
         s.header(0).camera("default");

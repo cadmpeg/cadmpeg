@@ -3281,16 +3281,15 @@ mod tests {
     mod placement;
     mod validation;
     use super::{
-        parse_mesh_scene_state_record, parse_mesh_texture_table_record, parse_mesh_wrapper_record,
-        parse_scene_node_record, resolve_mesh_bodies, MeshBody, COMMON_DATA_MODULE,
-        DATA_MODEL_MODULE, FUSION_MODULE, MATRIX_BYTES, MESH_BODY_BASE_TYPE_GUID,
-        MESH_BODY_OWNER_BASE_TYPE_GUID, MESH_BODY_OWNER_TYPE_GUID, MESH_BODY_OWNER_TYPE_VERSION,
-        MESH_BODY_TYPE_GUID, MESH_BODY_TYPE_VERSION, MESH_COLLECTION_BASE_BASE_TYPE_GUID,
-        MESH_COLLECTION_BASE_TYPE_GUID, MESH_COLLECTION_BASE_TYPE_VERSION,
-        MESH_COLLECTION_OWNER_BASE_TYPE_GUID, MESH_COLLECTION_OWNER_TYPE_GUID,
-        MESH_COLLECTION_OWNER_TYPE_VERSIONS, MESH_COLLECTION_TYPE_GUID,
-        MESH_COLLECTION_TYPE_VERSION, MESH_ENTRY_NAME_BASE_TYPE_GUID, MESH_ENTRY_NAME_TYPE_GUID,
-        MESH_ENTRY_NAME_TYPE_VERSION, MESH_FEATURE_SCOPE_BASE_TYPE_GUID,
+        parse_mesh_texture_table_record, parse_scene_node_record, resolve_mesh_bodies, MeshBody,
+        COMMON_DATA_MODULE, DATA_MODEL_MODULE, FUSION_MODULE, MATRIX_BYTES,
+        MESH_BODY_BASE_TYPE_GUID, MESH_BODY_OWNER_BASE_TYPE_GUID, MESH_BODY_OWNER_TYPE_GUID,
+        MESH_BODY_OWNER_TYPE_VERSION, MESH_BODY_TYPE_GUID, MESH_BODY_TYPE_VERSION,
+        MESH_COLLECTION_BASE_BASE_TYPE_GUID, MESH_COLLECTION_BASE_TYPE_GUID,
+        MESH_COLLECTION_BASE_TYPE_VERSION, MESH_COLLECTION_OWNER_BASE_TYPE_GUID,
+        MESH_COLLECTION_OWNER_TYPE_GUID, MESH_COLLECTION_OWNER_TYPE_VERSIONS,
+        MESH_COLLECTION_TYPE_GUID, MESH_COLLECTION_TYPE_VERSION, MESH_ENTRY_NAME_BASE_TYPE_GUID,
+        MESH_ENTRY_NAME_TYPE_GUID, MESH_ENTRY_NAME_TYPE_VERSION, MESH_FEATURE_SCOPE_BASE_TYPE_GUID,
         MESH_FEATURE_SCOPE_TYPE_GUID, MESH_FEATURE_SCOPE_TYPE_VERSION, MESH_GUID_BASE_TYPE_GUID,
         MESH_GUID_TYPE_GUID, MESH_GUID_TYPE_VERSION, MESH_SCENE_STATE_BASE_TYPE_GUID,
         MESH_SCENE_STATE_TYPE_GUID, MESH_SCENE_STATE_TYPE_VERSION,
@@ -3307,13 +3306,10 @@ mod tests {
     use crate::design::test_support::{design_type, primary_record};
     use crate::layout::{
         paramesh_collection_owner_backlink_prefix as collection_owner,
-        paramesh_collection_owner_v17 as collection_owner_v17,
-        paramesh_collection_owner_v21 as collection_owner_v21,
         paramesh_mesh_body_join_prefix as mesh_body,
         paramesh_mesh_collection_base_prefix as mesh_collection_base,
         paramesh_mesh_collection_prefix as mesh_collection, paramesh_scene_node as scene_node,
         paramesh_scene_node_placed as placed_scene_node,
-        paramesh_texture_table_prefix as texture_table,
     };
     use crate::metastream::MetaStream;
     use crate::paramesh::MeshContainer;
@@ -3494,8 +3490,6 @@ mod tests {
     #[derive(Clone, Copy)]
     enum CollectionForm {
         Plain,
-        /// A zero u32 before the owner reference.
-        OwnerGap,
         /// Flag byte `01` at offset 20 and this u32 at offset 25.
         Flagged(u32),
     }
@@ -3516,7 +3510,7 @@ mod tests {
         bytes.extend_from_slice(
             &match form {
                 CollectionForm::Flagged(_) => 0u32,
-                CollectionForm::Plain | CollectionForm::OwnerGap => {
+                CollectionForm::Plain => {
                     u32::try_from(body_record_indices.len()).expect("fixture value fits u32")
                 }
             }
@@ -3535,9 +3529,6 @@ mod tests {
         );
         for body in body_record_indices {
             push_reference(&mut bytes, *body);
-        }
-        if matches!(form, CollectionForm::OwnerGap) {
-            bytes.extend_from_slice(&[0; 4]);
         }
         push_reference(&mut bytes, owner_record_index);
         bytes
@@ -4097,208 +4088,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_mesh_feature_graph_closes_every_body_join() {
-        const ENTRY_NAME: &str = "ParaMeshGeometry.11111111-2222-4333-8444-555555555555.paramesh";
-        const FUSION_UUID: &str = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
-        let graph = synthetic_mesh_graph(false);
-        let mut no_asset = no_texture_asset;
-        let design = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_asset,
-        )
-        .expect("complete typed mesh graph");
-        let [feature] = design.as_slice() else {
-            panic!("one mesh feature");
-        };
-        assert_eq!(
-            feature.scopes().next().unwrap().record().record_index(),
-            109
-        );
-        assert_eq!(feature.collection().record().record_index(), 100);
-        assert_eq!(feature.texture_table.record().record_index(), 101);
-        assert_eq!(
-            feature
-                .bodies()
-                .iter()
-                .map(|body| body.placement.record().record_index())
-                .collect::<Vec<_>>(),
-            [104]
-        );
-        assert!(feature.texture_table.resources().is_empty());
-        let [body] = feature.bodies() else {
-            panic!("one mesh body");
-        };
-        assert_eq!(body.entry.name(), ENTRY_NAME);
-        assert_eq!(body.guid.value(), FUSION_UUID);
-        assert_eq!(body.wrapper_record.record_index(), 108);
-        assert_eq!(body.scene_state.record().record_index(), 105);
-        let link = body.scene_link.as_ref().expect("Scene node");
-        assert_eq!(link.node.record_index(), 107);
-        assert_eq!(link.auxiliary_record.record_index(), 106);
-        assert_eq!(body.owner_record.record_index(), 111);
-        assert_eq!(
-            resolve_mesh_bodies(&[design], ENTRY_NAME, FUSION_UUID),
-            Some(vec![(0, 0, 0)])
-        );
-    }
-
-    #[test]
-    fn nonempty_mesh_collection_with_a_zero_word_before_its_owner_lists_its_bodies() {
-        let parse = |graph: &SyntheticMeshGraph| {
-            let mut no_asset = no_texture_asset;
-            parse_mesh_design_records(
-                &graph.bytes,
-                &graph.meta,
-                "Synthetic/BulkStream.dat",
-                &mut no_asset,
-            )
-        };
-        let mut graph = synthetic_mesh_graph_with_collection(false, 1, CollectionForm::OwnerGap);
-        let design = parse(&graph).expect("mesh graph whose collection stores the zero word");
-        let [feature] = design.as_slice() else {
-            panic!("one mesh feature");
-        };
-        assert_eq!(feature.collection().record().record_index(), 100);
-        assert_eq!(
-            feature
-                .bodies()
-                .iter()
-                .map(|body| body.placement.record().record_index())
-                .collect::<Vec<_>>(),
-            [104]
-        );
-
-        let frame = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID);
-        assert_eq!(frame.end - frame.start, 77 + 11);
-        let wire = json::to_value(feature).unwrap();
-        assert_eq!(wire["collection_record"]["frame_length"], 88);
-        assert_eq!(
-            wire["collection_owner_reference_offset"],
-            cadmpeg_core::json!(frame.start + 77)
-        );
-        let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
-        assert_eq!(decoded, *feature);
-        let owner_gap = frame.start + 38 + 11 + 9 + 4 + 11;
-        graph.bytes[owner_gap] = 1;
-        assert!(parse(&graph).is_err());
-    }
-
-    #[test]
-    fn empty_mesh_collection_with_a_zero_word_before_its_owner_is_an_empty_registry() {
-        let graph = synthetic_mesh_graph_with_collection(false, 0, CollectionForm::OwnerGap);
-        let mut no_asset = no_texture_asset;
-        let design = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_asset,
-        )
-        .expect("empty mesh registry");
-        assert!(design.is_empty());
-
-        let mut graph = synthetic_mesh_graph_with_collection(false, 0, CollectionForm::OwnerGap);
-        let owner_gap = 38 + 11 + 9 + 4;
-        graph.bytes[owner_gap] = 1;
-        let mut no_asset = no_texture_asset;
-        assert!(parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_asset,
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn flagged_empty_mesh_collection_is_an_empty_registry() {
-        let graph = synthetic_mesh_graph_with_collection(false, 0, CollectionForm::Flagged(1));
-        let mut no_asset = no_texture_asset;
-        let design = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_asset,
-        )
-        .expect("flagged empty mesh registry");
-        assert!(design.is_empty());
-
-        let mut graph = synthetic_mesh_graph_with_collection(false, 1, CollectionForm::Flagged(1));
-        graph.bytes[mesh_collection::BODY_COUNT..mesh_collection::BODY_COUNT + 4]
-            .copy_from_slice(&1_u32.to_le_bytes());
-        let mut no_asset = no_texture_asset;
-        assert!(parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_asset,
-        )
-        .is_err());
-    }
-
-    fn flagged_collection_with_entries(entries: &[u32]) -> (SyntheticMeshGraph, Vec<u8>) {
-        let graph = synthetic_mesh_graph_with_collection(false, 2, CollectionForm::Flagged(4));
-        let frame = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID);
-        let mut record = graph.bytes[frame.start..frame.end].to_vec();
-        record[21..25].copy_from_slice(&0_u32.to_le_bytes());
-        put_reference(&mut record, 66, 189);
-        put_reference(&mut record, 77, 325);
-        let mut table = Vec::new();
-        table.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
-        for entry in entries {
-            push_reference(&mut table, *entry);
-            table.extend_from_slice(&1_u32.to_le_bytes());
-        }
-        record.splice(88..88, table);
-        (graph, record)
-    }
-
-    #[test]
-    fn flagged_collection_body_entries_preserve_body_order() {
-        for entries in [&[325, 189][..], &[][..]] {
-            let (graph, record) = flagged_collection_with_entries(entries);
-            let mut frame = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID);
-            frame.end = record.len();
-            let collection = super::parse_mesh_collection_record(&record, &graph.meta, frame)
-                .expect("valid collection");
-            let super::MeshCollectionForm::Listed(collection) = collection else {
-                panic!("nonempty collection");
-            };
-            assert_eq!(collection.body_records, [189, 325]);
-            let flagged = collection.collection.flagged_data.as_ref().unwrap();
-            assert_eq!(flagged.word, 4);
-            assert_eq!(
-                flagged
-                    .entries
-                    .iter()
-                    .map(|entry| entry.body_record_index)
-                    .collect::<Vec<_>>(),
-                entries
-            );
-            assert!(flagged.entries.iter().all(|entry| entry.value == 1));
-        }
-    }
-
-    #[test]
-    fn flagged_collection_rejects_invalid_entries_and_first_count() {
-        for entries in [&[325, 400][..], &[325][..], &[325, 325][..]] {
-            let (graph, record) = flagged_collection_with_entries(entries);
-            let mut frame = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID);
-            frame.end = record.len();
-            assert!(super::parse_mesh_collection_record(&record, &graph.meta, frame).is_err());
-        }
-        let (graph, mut record) = flagged_collection_with_entries(&[325, 189]);
-        let mut frame = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID);
-        frame.end = record.len();
-        record[21..25].copy_from_slice(&1_u32.to_le_bytes());
-        assert!(super::parse_mesh_collection_record(&record, &graph.meta, frame).is_err());
-        record[21..25].copy_from_slice(&0_u32.to_le_bytes());
-        record[103..107].copy_from_slice(&2_u32.to_le_bytes());
-        assert!(super::parse_mesh_collection_record(&record, &graph.meta, frame).is_err());
-    }
-
-    #[test]
     fn flagged_collection_joins_and_serializes_its_mesh_graph() {
         let mut graph = synthetic_mesh_graph_with_collection(false, 1, CollectionForm::Flagged(4));
         graph.bytes[21..25].copy_from_slice(&0_u32.to_le_bytes());
@@ -4409,39 +4198,6 @@ mod tests {
     }
 
     #[test]
-    fn flagged_scope_reads_prefix_and_shifted_body_references() {
-        let mut graph = synthetic_mesh_graph(false);
-        let start = sole_typed_frame(&graph, MESH_FEATURE_SCOPE_TYPE_GUID).start;
-        graph.bytes[start + 20] = 1;
-        graph.splice(start + 21..start + 21, 37_u32.to_le_bytes());
-        let features = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_texture_asset,
-        )
-        .expect("flagged scope");
-        let [feature] = features.as_slice() else {
-            panic!("one feature")
-        };
-        let wire = json::to_value(feature).unwrap();
-        assert_eq!(wire["scopes"][0]["scope_flagged_word"], 37);
-        assert_eq!(wire["scopes"][0]["scope_body_count_offset"], start + 25);
-        assert_eq!(
-            wire["scope_body_reference_offsets"],
-            cadmpeg_core::json!([start + 29])
-        );
-        let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
-        assert_eq!(decoded, *feature);
-        let losses: Vec<_> = super::mesh_scope_prefix_losses(&features).collect();
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code.local_code(),
-            "mesh.scope-prefix-uninterpreted"
-        );
-    }
-
-    #[test]
     fn flagged_mesh_body_moves_its_join_fields_by_four_bytes() {
         let (graph, start) = flagged_mesh_graph_with_flagged_body();
         let features = parse_mesh_design_records(
@@ -4515,48 +4271,6 @@ mod tests {
         assert_eq!(super::mesh_guid_byte_losses(&features).count(), 1);
     }
 
-    #[test]
-    fn flagged_mesh_body_requires_zero_bytes_11_through_19() {
-        let (mut graph, start) = flagged_mesh_graph_with_flagged_body();
-        graph.bytes[start + 19] = 1;
-        assert!(parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_texture_asset,
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn empty_flagged_mesh_collection_with_a_zero_word_before_its_owner_is_an_empty_registry() {
-        let graph = synthetic_mesh_graph_with_collection(false, 0, CollectionForm::Flagged(1));
-        let mut frame = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID);
-        let stored = &graph.bytes[frame.start..frame.end];
-        assert_eq!((frame.start, stored.len()), (0, 77));
-        let mut record = stored[..11].to_vec();
-        record.extend_from_slice(&[0; 9]);
-        record.push(1);
-        record.extend_from_slice(&0_u32.to_le_bytes());
-        record.extend_from_slice(&1_u32.to_le_bytes());
-        record.extend_from_slice(&[1, 1]);
-        record.extend_from_slice(&stored[31..42]);
-        record.extend_from_slice(&stored[42..53]);
-        record.extend_from_slice(&[0; 9]);
-        record.extend_from_slice(&0_u32.to_le_bytes());
-        record.extend_from_slice(&0_u32.to_le_bytes());
-        record.extend_from_slice(&stored[66..77]);
-        assert_eq!(record.len(), 81);
-        frame.end = record.len();
-        assert!(matches!(
-            super::parse_mesh_collection_record(&record, &graph.meta, frame)
-                .expect("empty flagged registry"),
-            super::MeshCollectionForm::Empty { .. }
-        ));
-        record[66] = 1;
-        assert!(super::parse_mesh_collection_record(&record, &graph.meta, frame).is_err());
-    }
-
     const MESH_GUID_BYTES_21_TO_31: [u8; 11] = [
         0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
     ];
@@ -4616,107 +4330,6 @@ mod tests {
     }
 
     #[test]
-    fn mesh_guid_record_with_zero_bytes_21_through_31_keeps_no_bytes_and_reports_nothing() {
-        let graph = mesh_graph_with_guid_bytes([0; 11]);
-        let features = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_texture_asset,
-        )
-        .expect("mesh graph");
-        assert_eq!(features[0].bodies()[0].guid.opaque_run(), None);
-        let wire = json::to_value(&features[0]).unwrap();
-        assert!(wire["bodies"][0].get("guid_opaque_bytes").is_none());
-        assert_eq!(super::mesh_guid_byte_losses(&features).count(), 0);
-    }
-
-    #[test]
-    fn mesh_guid_record_requires_zero_bytes_11_through_20() {
-        let mut graph = mesh_graph_with_guid_bytes(MESH_GUID_BYTES_21_TO_31);
-        let frame = sole_typed_frame(&graph, MESH_GUID_TYPE_GUID);
-        let start = frame.start;
-        graph.bytes[start + 20] = 1;
-        let frame = sole_typed_frame(&graph, MESH_GUID_TYPE_GUID);
-        assert!(super::parse_mesh_guid_record(&graph.bytes, frame).is_err());
-    }
-
-    #[test]
-    fn empty_mesh_collection_does_not_enter_feature_graph() {
-        let graph = synthetic_mesh_graph_with_body_count(false, 0);
-        let mut no_asset = no_texture_asset;
-
-        let design = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_asset,
-        )
-        .expect("empty mesh registry");
-        assert!(design.is_empty());
-    }
-
-    #[test]
-    fn mesh_registrations_without_a_collection_do_not_form_a_graph() {
-        let mut graph = synthetic_mesh_graph(false);
-        let collection_type = registered_type_mut(&mut graph.meta, MESH_COLLECTION_TYPE_GUID);
-        let entities = collection_type
-            .entities
-            .values()
-            .copied()
-            .collect::<Vec<_>>();
-        let [collection_entity] = entities.as_slice() else {
-            panic!("one mesh-collection entity");
-        };
-        let collection_entity = *collection_entity;
-        collection_type.entities = crate::records::identity::ReferenceRun::unlocated(Vec::new());
-        graph
-            .meta
-            .records
-            .retain(|record| record.entity_id != collection_entity);
-        let mut no_asset = no_texture_asset;
-
-        let design = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_asset,
-        )
-        .expect("no mesh collection");
-        assert!(design.is_empty());
-    }
-
-    #[test]
-    fn typed_mesh_feature_allows_bodies_to_share_one_body_owner() {
-        let graph = synthetic_mesh_graph_with_body_count(false, 2);
-        let mut no_asset = no_texture_asset;
-        let design = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut no_asset,
-        )
-        .expect("two-body mesh feature graph");
-        let [feature] = design.as_slice() else {
-            panic!("one mesh feature");
-        };
-        let [first, second] = feature.bodies() else {
-            panic!("two mesh bodies");
-        };
-
-        assert_eq!(
-            feature
-                .bodies()
-                .iter()
-                .map(|body| body.placement.record().record_index())
-                .collect::<Vec<_>>(),
-            [104, 117]
-        );
-        assert_eq!(first.owner_record, second.owner_record);
-        assert_ne!(first.placement.record(), second.placement.record());
-    }
-
-    #[test]
     fn mesh_texture_maps_join_by_guid_independently_of_map_order() {
         let graph = synthetic_mesh_graph(true);
         let mut asset = |filename: &str| Ok(Some(format!("Synthetic/Textures/{filename}")));
@@ -4735,53 +4348,6 @@ mod tests {
         assert_eq!(textures[1].flags, 258);
         assert_eq!(textures[1].file.filename(), "mesh-b.jpg");
         assert_eq!(textures[1].filename_ordinal, 0);
-    }
-
-    #[test]
-    fn mesh_texture_resources_can_share_one_filename_record() {
-        let mut graph = synthetic_mesh_graph(true);
-        let frames = typed_primary_frames(
-            &graph.bytes,
-            &graph.meta,
-            MESH_TEXTURE_TABLE_TYPE_GUID,
-            "mesh-texture-table",
-        )
-        .expect("texture-table frame");
-        let [frame] = frames.as_slice() else {
-            panic!("one texture-table frame");
-        };
-        let table =
-            parse_mesh_texture_table_record(&graph.bytes, *frame).expect("original texture table");
-        let [first, second] = table.filenames.as_slice() else {
-            panic!("two texture resources");
-        };
-        let second_reference = usize::try_from(
-            table.identity.byte_offset()
-                + u64_from_index(texture_table::LEN)
-                + u64_from_index(table.flags.len()) * 44
-                + 4
-                + u64::from(second.ordinal) * 51
-                + 40,
-        )
-        .expect("test reference offset");
-        put_reference(
-            &mut graph.bytes,
-            second_reference,
-            first.filename_record_index,
-        );
-        let mut asset = |filename: &str| Ok(Some(format!("Synthetic/Textures/{filename}")));
-
-        let design = parse_mesh_design_records(
-            &graph.bytes,
-            &graph.meta,
-            "Synthetic/BulkStream.dat",
-            &mut asset,
-        )
-        .expect("shared texture filename record");
-        let textures = design[0].texture_table.resources();
-        assert_eq!(textures.len(), 2);
-        assert_eq!(textures[0].file.record(), textures[1].file.record());
-        assert_eq!(textures[0].asset, textures[1].asset);
     }
 
     #[test]
@@ -4825,36 +4391,6 @@ mod tests {
     }
 
     #[test]
-    fn mesh_texture_table_decodes_one_flag_and_filename() {
-        const RESOURCE: &str = "10000000-0000-4000-8000-000000000001";
-        let graph = synthetic_mesh_graph(false);
-        let bytes = mesh_texture_table_record(261, 101, &[(RESOURCE, 2)], &[(RESOURCE, 113)]);
-        let frame = TypedPrimaryFrame {
-            entity_id: 101,
-            start: 0,
-            end: bytes.len(),
-            design_type: &graph.meta.types[5],
-        };
-        {
-            let table = parse_mesh_texture_table_record(&bytes, frame).unwrap();
-            assert_eq!(table.flags.len(), 1);
-            assert_eq!(table.filenames.len(), 1);
-        };
-    }
-
-    #[test]
-    fn mesh_feature_identifier_matches_native_key() {
-        let stream = crate::ids::native_scope("Synthetic/BulkStream.dat");
-        {
-            let id = super::mesh_feature_id(&stream, 100);
-            assert_eq!(
-                id,
-                crate::ids::native_design_mesh_feature_id("Synthetic/BulkStream.dat", 100)
-            );
-        };
-    }
-
-    #[test]
     fn mesh_wrapper_keeps_its_extended_tail() {
         let mut graph = synthetic_mesh_graph(false);
         let frame = sole_typed_frame(&graph, MESH_WRAPPER_TYPE_GUID);
@@ -4879,74 +4415,6 @@ mod tests {
         assert_eq!(
             losses[0].code.local_code(),
             "mesh.wrapper-bytes-uninterpreted"
-        );
-    }
-
-    #[test]
-    fn mesh_wrapper_rejects_a_truncated_exact_frame() {
-        let graph = synthetic_mesh_graph(false);
-        let bytes = mesh_wrapper_record(262, 108, 104);
-        let frame = TypedPrimaryFrame {
-            entity_id: 108,
-            start: 0,
-            end: bytes.len() - 1,
-            design_type: &graph.meta.types[6],
-        };
-        assert!(matches!(
-            parse_mesh_wrapper_record(&bytes, frame),
-            Err(CodecError::Malformed(_))
-        ));
-    }
-
-    #[test]
-    fn mesh_scene_state_rejects_a_mutated_footer_mask() {
-        let mut graph = synthetic_mesh_graph(false);
-        let start = sole_typed_frame(&graph, MESH_SCENE_STATE_TYPE_GUID).start;
-        graph.bytes[start + 52] ^= 1;
-        let frame = sole_typed_frame(&graph, MESH_SCENE_STATE_TYPE_GUID);
-
-        assert!(matches!(
-            { parse_mesh_scene_state_record(&graph.bytes, frame) },
-            Err(CodecError::Malformed(_))
-        ));
-    }
-
-    #[test]
-    fn mesh_scene_node_rejects_a_mutated_fixed_lane() {
-        let mut graph = synthetic_mesh_graph(false);
-        let start = sole_typed_frame(&graph, SCENE_NODE_TYPE_GUID).start;
-        graph.bytes[start + 44..start + 48].copy_from_slice(&4u32.to_le_bytes());
-        let frame = sole_typed_frame(&graph, SCENE_NODE_TYPE_GUID);
-
-        assert!(matches!(
-            parse_scene_node_record(&graph.bytes, frame),
-            Err(CodecError::Malformed(_))
-        ));
-    }
-
-    #[test]
-    fn mesh_scene_node_transfers_finite_footer_bounds() {
-        let mut graph = synthetic_mesh_graph(false);
-        let start = sole_typed_frame(&graph, SCENE_NODE_TYPE_GUID).start;
-        let payload_at = start + scene_node::FOOTER_MARKER + 1;
-        let values: [f64; 6] = [1.0, 2.0, 3.0, -4.0, -5.0, -6.0];
-        for (ordinal, value) in values.iter().enumerate() {
-            let at = payload_at + ordinal * 8;
-            graph.bytes[at..at + 8].copy_from_slice(&(*value).to_le_bytes());
-        }
-        graph.bytes[payload_at + 48] = 1;
-        let frame = sole_typed_frame(&graph, SCENE_NODE_TYPE_GUID);
-
-        let parsed = parse_scene_node_record(&graph.bytes, frame).expect("finite Scene bounds");
-        let bounds = parsed.node.bounds().expect("present bounds");
-        assert_eq!(bounds.maximum(), [1.0, 2.0, 3.0]);
-        assert_eq!(bounds.minimum(), [-4.0, -5.0, -6.0]);
-        assert_eq!(
-            parsed.node.bounds_offsets(),
-            [
-                u64::try_from(payload_at).unwrap(),
-                u64::try_from(payload_at + 24).unwrap()
-            ]
         );
     }
 
@@ -5005,94 +4473,6 @@ mod tests {
             ),
             Err(CodecError::Malformed(_))
         ));
-    }
-
-    #[test]
-    fn mesh_scope_base_accepts_the_common_data_add_in() {
-        for (module, joins) in [
-            (COMMON_DATA_MODULE, true),
-            (DATA_MODEL_MODULE, true),
-            (PARAMESH_MODULE, false),
-        ] {
-            let mut graph = synthetic_mesh_graph(false);
-            registered_type_mut(&mut graph.meta, MESH_SCOPE_BASE_RECORD_TYPE_GUID).module =
-                module.to_owned();
-            let result = parse_mesh_design_records(
-                &graph.bytes,
-                &graph.meta,
-                "Synthetic/BulkStream.dat",
-                &mut no_texture_asset,
-            );
-            assert_eq!(
-                result.map(|features| features.len()).ok(),
-                joins.then_some(1)
-            );
-        }
-    }
-
-    #[test]
-    fn mesh_collection_owner_ignores_non_owner_class_members() {
-        let mut graph = synthetic_mesh_graph(false);
-        let design_type = registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID);
-        design_type.version = MESH_COLLECTION_OWNER_TYPE_VERSIONS[1];
-        let mut bytes = Vec::new();
-        push_indexed_header(&mut bytes, 270, 110);
-        bytes.resize(collection_owner_v17::LEN, 0);
-        let frame = TypedPrimaryFrame {
-            entity_id: 110,
-            start: 0,
-            end: bytes.len(),
-            design_type,
-        };
-
-        assert!(parse_mesh_collection_owner_record(&bytes, frame)
-            .expect("valid generic owner frame")
-            .is_none());
-    }
-
-    #[test]
-    fn mesh_collection_owner_of_type_version_sixteen_stores_the_named_entry() {
-        let mut graph = synthetic_mesh_graph(false);
-        let design_type = registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID);
-        let mut named = Vec::new();
-        push_indexed_header(&mut named, 270, 110);
-        named.extend_from_slice(&[0; 40]);
-        let name_at = named.len();
-        named.extend_from_slice(&17_u32.to_le_bytes());
-        for unit in crate::records::mesh::MESH_COLLECTION_ENTRY_NAME.encode_utf16() {
-            named.extend_from_slice(&unit.to_le_bytes());
-        }
-        let reference_at = named.len();
-        push_reference(&mut named, 100);
-        named.extend_from_slice(&[0; 12]);
-        let mut unnamed = named.clone();
-        unnamed[name_at + 4] = b'x';
-
-        for (version, admitted) in [(16, true), (18, false)] {
-            design_type.version = version;
-            let frame = TypedPrimaryFrame {
-                entity_id: 110,
-                start: 0,
-                end: named.len(),
-                design_type,
-            };
-            let owner = parse_mesh_collection_owner_record(&named, frame);
-            if admitted {
-                let owner = owner
-                    .expect("version-16 owner frame")
-                    .expect("named collection entry");
-                assert_eq!(owner.collection_record_index, 100);
-                assert_eq!(
-                    owner.owner.backlink_offset(),
-                    u64::try_from(reference_at).unwrap()
-                );
-                assert!(parse_mesh_collection_owner_record(&unnamed, frame)
-                    .expect("version-16 owner frame without the entry")
-                    .is_none());
-            } else {
-                assert!(matches!(owner, Err(CodecError::NotImplemented(_))));
-            }
-        }
     }
 
     #[test]

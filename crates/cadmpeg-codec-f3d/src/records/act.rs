@@ -115,11 +115,6 @@ impl ActStreamResidue {
         Ok(Self { bytes, offset })
     }
 
-    #[cfg(test)]
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-
     pub(crate) fn offset(&self) -> u64 {
         self.offset
     }

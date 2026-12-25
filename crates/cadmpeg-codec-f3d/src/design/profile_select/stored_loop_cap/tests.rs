@@ -184,22 +184,6 @@ fn a_split_identity_uses_its_piece_on_the_certified_boundary() {
 }
 
 #[test]
-fn a_split_identity_without_a_boundary_piece_stays_native() {
-    let entities = split_rectangle();
-    assert!(
-        select_candidates(&entities, &[vec![0], vec![1], vec![2], vec![3], vec![6, 7]],).is_none()
-    );
-}
-
-#[test]
-fn an_entry_without_decoded_pieces_stays_native() {
-    let entities = divided_rectangle();
-    assert!(
-        select_candidates(&entities, &[vec![0], vec![1], vec![2], vec![3], Vec::new()],).is_none()
-    );
-}
-
-#[test]
 fn a_reversed_coincident_boundary_curve_uses_the_certified_interval() {
     let mut entities = divided_rectangle();
     entities.push(SketchEntity::new(

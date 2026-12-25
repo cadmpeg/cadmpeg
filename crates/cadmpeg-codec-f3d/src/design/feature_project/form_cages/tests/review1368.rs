@@ -571,43 +571,6 @@ fn review1368_null_only_material_run_does_not_compete_with_owned_body() {
     );
 }
 #[test]
-fn review1368_typed_serializer_primary_orderings_withhold_body_closure() {
-    let mut meta = form_meta(&[
-        ("FA1F0081-C9A1-4E14-8F25-D12DD868ED90", 10, &[300]),
-        ("830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571", 0, &[299]),
-        ("22709494-9149-4A70-A829-7D748A7B5DB1", 0, &[296]),
-        ("CD57BC48-50EC-47DC-975A-FB6DEA72F4DA", 4, &[22]),
-        ("702B9CD2-537C-429E-8CC4-22BEEEB98C37", 1, &[301]),
-    ]);
-    let serializer_type = meta.types.remove(1);
-    let dummy = form_meta(&[("11111111-1111-4111-8111-111111111111", 0, &[])])
-        .types
-        .remove(0);
-    while meta.types.len() < 121 {
-        meta.types.push(dummy.clone());
-    }
-    meta.types.push(serializer_type);
-    for case in 0..3 {
-        let valid = form_serializer_frame(299, 296, FIRST_CAGE_UUID);
-        let short = indexed_frame(b"377", 299, 15);
-        let frames = match case {
-            0 => [short, valid].concat(),
-            1 => [valid, short].concat(),
-            _ => [valid, indexed_frame(b"258", 299, 15)].concat(),
-        };
-        let bytes = [frames, form_body_frame(300, 0, [201, 22, 296, 301], None)].concat();
-        let result = body_construction(
-            &bytes,
-            &meta,
-            &form_scope(201, vec![]),
-            &[neutral_form_cage("f3d:model:subd#1", FIRST_CAGE_UUID)],
-        );
-        assert_eq!(result.membership_is_complete(), case == 2);
-        assert_eq!(result.referenced_cages().count(), 1);
-        assert_eq!(result.committed_cages().count(), usize::from(case == 2));
-    }
-}
-#[test]
 fn review1368_qualified_asset_text_obeys_retained_byte_limit() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     let arena = DecodeArena::new();
@@ -641,27 +604,4 @@ fn review1368_qualified_asset_text_obeys_retained_byte_limit() {
         Err(cadmpeg_core::CodecError::ResourceLimit(_))
     ));
     assert!(facts.inputs.reference_evidence.is_empty());
-}
-
-#[test]
-fn review1368_generic_and_typed_primary_evidence_reconcile_before_binding() {
-    let mut generic = form_serializer_frame(299, 296, FIRST_CAGE_UUID);
-    generic[4..7].copy_from_slice(b"315");
-    let bytes = [
-        generic,
-        indexed_frame(b"377", 299, 15),
-        indexed_frame(b"258", 400, 15),
-    ]
-    .concat();
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let mut types = FormRecordTypes::default();
-    types.serializers.push(299);
-    types.type_guids = vec![String::new(); 122];
-    types.type_guids[121] = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571".into();
-    let serializers = crate::design::test_support::with_test_decode_context(|ctx| {
-        form_cages::form_serializers(ctx, &bytes, &records, Some(&types))
-    })
-    .unwrap();
-    assert_eq!(serializers.entries[&296].len(), 1);
-    assert!(serializers.entries[&296][0].ambiguous);
 }

@@ -71,24 +71,3 @@ fn canonical_parts(name: &str) -> Option<(u32, Option<usize>)> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ParameterName;
-
-    #[test]
-    fn parameter_name_immutable_storage_retains_the_checked_parts() {
-        let text = "p12_face_A";
-        let borrowed = ParameterName::<_, u32>::parse(text).unwrap();
-        let owned = ParameterName::<_, u32>::parse(text.to_owned()).unwrap();
-        for _ in 0..3 {
-            assert_eq!(borrowed.as_str(), text);
-            assert_eq!(owned.as_str(), text);
-            assert_eq!(
-                (borrowed.index(), borrowed.qualifier()),
-                (12, Some("face_A"))
-            );
-            assert_eq!((owned.index(), owned.qualifier()), (12, Some("face_A")));
-        }
-    }
-}

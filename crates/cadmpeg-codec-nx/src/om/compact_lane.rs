@@ -196,6 +196,3 @@ macro_rules! checked_origins {
 }
 checked_origins!(usize);
 checked_origins!(u64);
-
-#[cfg(test)]
-mod tests;

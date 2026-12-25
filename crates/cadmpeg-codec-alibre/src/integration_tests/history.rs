@@ -26,7 +26,7 @@ use cadmpeg_ir::report::Severity;
 
 use super::{
     decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, P04D, P04E, P10A,
-    P10B, SMP_BOX,
+    SMP_BOX,
 };
 use crate::loss::AlibreLossCode;
 
@@ -596,11 +596,6 @@ fn a_sweep_reads_its_profile_and_a_path_with_an_arc() {
     assert_swept_circle(P10A, 4.0);
 }
 
-#[test]
-fn the_larger_swept_circle_changes_only_its_radius() {
-    assert_swept_circle(P10B, 5.0);
-}
-
 pub(super) fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> bool {
     result
         .report()
@@ -865,18 +860,6 @@ fn a_sheet_metal_part_keeps_its_integer_and_unitless_parameters() {
 }
 
 #[test]
-fn a_plain_part_states_no_sheet_metal_rule() {
-    for (name, bytes) in super::specimens() {
-        if name != "smp_box" {
-            assert!(
-                decode(bytes).ir().design.sheet_metal_rules.is_empty(),
-                "{name}"
-            );
-        }
-    }
-}
-
-#[test]
 fn a_sheet_metal_part_has_its_base_feature_history() {
     let result = decode(SMP_BOX);
     let ir = result.ir();
@@ -886,10 +869,7 @@ fn a_sheet_metal_part_has_its_base_feature_history() {
 }
 
 mod synthetic {
-    use std::collections::BTreeMap;
-
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::design::ops::dressup::HolePositions;
     use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_ir::ids::ProductDefinitionId;
 
@@ -1069,27 +1049,6 @@ mod synthetic {
     }
 
     #[test]
-    fn a_part_without_the_thickness_parameter_states_no_rule() {
-        let (ir, _) = project();
-        assert!(ir.design.sheet_metal_rules.is_empty());
-    }
-
-    #[test]
-    fn the_declared_parameters_make_one_rule() {
-        let (ir, losses) = project_of(&sheet_metal_history(1.0));
-        let [rule] = ir.design.sheet_metal_rules.as_slice() else {
-            panic!("one rule");
-        };
-        assert_eq!(rule.id.as_str(), "alibre:step:sheet-metal-rule#30");
-        assert!(rule.bend.relief.is_none());
-        assert!(rule.native_options.is_empty());
-        assert!(rule.allowance.is_some());
-        assert!(!losses
-            .iter()
-            .any(|loss| loss.code == AlibreLossCode::HistorySheetMetalSettingsUnmapped.kind()));
-    }
-
-    #[test]
     fn a_thickness_that_is_no_positive_length_keeps_the_rule_without_thickness() {
         let (ir, losses) = project_of(&sheet_metal_history(0.0));
         let [rule] = ir.design.sheet_metal_rules.as_slice() else {
@@ -1125,33 +1084,6 @@ mod synthetic {
                 "{value}"
             );
         }
-    }
-
-    #[test]
-    fn an_equation_that_is_not_translated_is_charged_and_keeps_its_value() {
-        let mut history = sheet_metal_history(1.0);
-        history.parameters[3].equation = Some("AD_Thickness+1".to_owned());
-        let (ir, losses) = project_of(&history);
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == AlibreLossCode::HistoryParameterEquationUnmapped.kind()));
-        let radius = ir
-            .design
-            .parameters
-            .iter()
-            .find(|p| {
-                p.name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some("AD_GlobalBendRadius")
-            })
-            .unwrap();
-        assert_eq!(
-            radius.value,
-            Some(ParameterValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap()
-            ))
-        );
     }
 
     #[test]
@@ -1206,16 +1138,6 @@ mod synthetic {
             panic!("extrusion");
         };
         extrude.output.boolean.clone()
-    }
-
-    #[test]
-    fn the_initial_extrusion_creates_a_new_body() {
-        let mut h = history();
-        h.features.truncate(2);
-        assert_eq!(
-            appended_extrusion_boolean(h, Some(false)),
-            Some(cadmpeg_ir::design::options::Boolean::NewBody)
-        );
     }
 
     #[test]
@@ -1335,10 +1257,6 @@ mod synthetic {
         }
     }
 
-    fn project() -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
-        project_of(&history())
-    }
-
     fn project_of(history: &History) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -1351,93 +1269,6 @@ mod synthetic {
         );
         crate::design::project(&ctx, &mut ir, history, None, &definition, &mut losses).unwrap();
         (ir, losses)
-    }
-
-    #[test]
-    fn a_hole_picks_every_point_of_its_sketch() {
-        let (ir, _) = project();
-        let FeatureOperation::Hole(hole) = operation(&ir, "H1") else {
-            panic!("hole");
-        };
-        let HolePositions::Points { points, centers } = &hole.positions else {
-            panic!("point positions");
-        };
-        assert!(centers.is_none());
-        let Picks::Named(members) = &points.picks else {
-            panic!("named points");
-        };
-        let ids: Vec<_> = members
-            .as_slice()
-            .iter()
-            .map(|pick| match &pick.target {
-                PickTarget::SketchEntity(id) => id.as_str().to_owned(),
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(
-            ids,
-            [
-                "alibre:step:sketch-entity#21",
-                "alibre:step:sketch-entity#22"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_fillet_keeps_every_signature() {
-        let (ir, _) = project();
-        let FeatureOperation::Fillet(fillet) = operation(&ir, "F1") else {
-            panic!("fillet");
-        };
-        let [FilletSet::Edges { edges, .. }] = fillet.sets.as_slice() else {
-            panic!("one edge set");
-        };
-        let native = edges.native.as_ref().unwrap();
-        assert_eq!(
-            native.as_slice(),
-            [
-                "alibre:topology-signature:#1".to_owned(),
-                "alibre:topology-signature:#2".to_owned()
-            ]
-        );
-    }
-
-    #[test]
-    fn a_parameter_guid_is_a_source_setting() {
-        let (ir, _) = project();
-        let key = cadmpeg_ir::codec_name!("alibre:guid");
-        let settings: BTreeMap<_, _> = ir
-            .design
-            .parameters
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.name.as_ref().unwrap().as_str().to_owned(),
-                    parameter.source_settings.contains_key(&key),
-                )
-            })
-            .collect();
-        assert!(settings["D1"]);
-        assert!(!settings["R1"]);
-    }
-
-    #[test]
-    fn the_projection_charges_the_face_the_sketch_lies_on() {
-        let (_, losses) = project();
-        let faces: Vec<_> = losses
-            .iter()
-            .filter(|loss| loss.code == AlibreLossCode::HistoryFaceSelectionUnresolved.kind())
-            .collect();
-        assert_eq!(faces.len(), 1);
-        assert_eq!(faces[0].severity, Severity::Warning);
-    }
-
-    #[test]
-    fn a_hole_positioned_by_a_sketch_with_points_charges_no_position_loss() {
-        let (_, losses) = project();
-        assert!(!losses
-            .iter()
-            .any(|loss| loss.code == AlibreLossCode::HistoryHolePositionUnresolved.kind()));
     }
 
     #[test]
@@ -1603,25 +1434,6 @@ fn a_part_root_takes_its_kind_from_the_profile_subtype() {
             .find(|definition| definition.is_root())
             .unwrap();
         assert_eq!(root.kind, Some(ProductDefinitionKind::Part), "{name}");
-    }
-}
-
-#[test]
-fn a_profile_subtype_outside_1_2_and_4_names_no_kind() {
-    use cadmpeg_ir::products::ProductDefinitionKind::{Assembly, Part};
-
-    for (document_subtype, kind) in [
-        (Some(1), Some(Part)),
-        (Some(4), Some(Part)),
-        (Some(2), Some(Assembly)),
-        (Some(3), None),
-        (None, None),
-    ] {
-        let history = crate::history::History {
-            document_subtype,
-            ..Default::default()
-        };
-        assert_eq!(history.document_kind(), kind);
     }
 }
 

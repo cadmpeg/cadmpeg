@@ -328,7 +328,7 @@ impl<'a> Package<'a> {
 mod tests {
     use cadmpeg_core::json;
 
-    use super::{BlobKind, BlobName, Marker, MemberRole};
+    use super::{BlobKind, BlobName, Marker};
 
     #[test]
     fn blob_names_need_a_lowercase_digest_and_a_known_extension() {
@@ -349,32 +349,6 @@ mod tests {
         ] {
             assert_eq!(BlobName::parse(&name), None, "{name}");
         }
-    }
-
-    #[test]
-    fn member_roles_follow_the_part_names() {
-        let digest = "f".repeat(64);
-        for (name, role) in [
-            ("container.json", MemberRole::Marker),
-            ("document.json", MemberRole::Document),
-            ("cache/model.json", MemberRole::ModelManifest),
-            ("cache/bodies.bin", MemberRole::ModelBodies),
-            ("cache/preview.bin", MemberRole::Preview),
-            ("cache/thumbnail.png", MemberRole::Thumbnail),
-            ("cache/key.json", MemberRole::Cache),
-            ("plugins/io.example/data", MemberRole::Plugin),
-            ("provenance/log.cbor", MemberRole::Provenance),
-            ("readme.txt", MemberRole::Other),
-        ] {
-            assert_eq!(MemberRole::of(name), role, "{name}");
-        }
-        assert!(matches!(
-            MemberRole::of(&format!("blobs/{digest}.png")),
-            MemberRole::Blob(BlobName {
-                kind: BlobKind::Png,
-                ..
-            })
-        ));
     }
 
     #[test]

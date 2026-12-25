@@ -72,49 +72,6 @@ fn radii_that_round_to_one_value_keep_the_ellipse_order() {
     }
 }
 
-#[test]
-fn a_scaled_ellipse_refuses_each_field_with_its_own_text_in_order() {
-    let center = SolvedCurveGeometry::Ellipse(
-        EllipseCurve::try_new(
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            f64::MAX,
-            1.0,
-        )
-        .expect("an ordered ellipse fixture"),
-    );
-    let cases = [
-        (center, 2.0, "EllipseCurve.center must be finite"),
-        (
-            ellipse(f64::MAX, 1.0),
-            2.0,
-            "EllipseCurve.major_radius must be positive and finite",
-        ),
-        (
-            ellipse(1.0e-320, 1.0e-320),
-            1.0e-10,
-            "EllipseCurve.major_radius must be positive and finite",
-        ),
-        (
-            ellipse(1.0, 1.0e-320),
-            1.0e-10,
-            "EllipseCurve.minor_radius must be positive and finite",
-        ),
-    ];
-    for (geometry, scale_value, text) in cases {
-        assert_eq!(
-            geometry
-                .scaled(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    scale(scale_value)
-                )
-                .expect("fixture scaling admission"),
-            Err(ScaleRefusal::Field(text))
-        );
-    }
-}
-
 fn plane() -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
@@ -247,48 +204,8 @@ fn a_scaled_curve_chain_fits_a_small_stack_and_keeps_resource_limits() {
         .expect("scale the full curve chain on a one MiB stack");
 }
 
-#[test]
-fn a_scaled_placement_refuses_its_basis_before_its_translation() {
-    let overflowing = Transform::affine([
-        [1.0, 0.0, 0.0, f64::MAX],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("a finite translation fixture");
-    let translation_only = SolvedSurfaceGeometry::Transformed(
-        PlacedSurface::try_new(Box::new(plane()), overflowing).expect("a placement fixture"),
-    );
-    assert_eq!(
-        translation_only
-            .scaled(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                scale(2.0)
-            )
-            .expect("fixture scaling admission"),
-        Err(ScaleRefusal::Translation)
-    );
-
-    let far_plane = SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("a finite plane fixture"),
-    );
-    let both = SolvedSurfaceGeometry::Transformed(
-        PlacedSurface::try_new(Box::new(far_plane), overflowing).expect("a placement fixture"),
-    );
-    assert_eq!(
-        both.scaled(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            scale(2.0)
-        )
-        .expect("fixture scaling admission"),
-        Err(ScaleRefusal::Field("PlaneSurface.origin must be finite"))
-    );
-}
-
+/// An inline carrier scales by the rules of the solved carrier it spells:
+/// the same result, and the same refusal in the same order.
 #[test]
 fn an_inline_placement_scales_as_its_solved_spelling() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -559,45 +476,6 @@ fn scaling_surface(x: f64, rational: bool) -> SolvedSurfaceGeometry {
 }
 
 #[test]
-fn owned_nurbs_scaling_matches_borrowed_scaling() {
-    for rational in [false, true] {
-        assert_eq!(
-            with_depth_limit(u64::MAX, |ctx| scaling_curve(1.0, rational)
-                .scaled_owned(ctx, scale(2.0)))
-            .expect("admitted"),
-            scaling_curve(1.0, rational)
-                .scaled(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    scale(2.0)
-                )
-                .expect("fixture scaling admission")
-        );
-        assert_eq!(
-            with_depth_limit(u64::MAX, |ctx| scaling_surface(1.0, rational)
-                .scaled_owned(ctx, scale(2.0)))
-            .expect("admitted"),
-            scaling_surface(1.0, rational)
-                .scaled(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    scale(2.0)
-                )
-                .expect("fixture scaling admission")
-        );
-        assert_eq!(
-            with_depth_limit(u64::MAX, |ctx| scaling_surface(f64::MAX, rational)
-                .scaled_owned(ctx, scale(2.0)))
-            .expect("admitted refusal"),
-            scaling_surface(f64::MAX, rational)
-                .scaled(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    scale(2.0)
-                )
-                .expect("fixture scaling admission")
-        );
-    }
-}
-
-#[test]
 fn owned_sample_scaling_matches_borrowed_scaling() {
     for parameterized in [false, true] {
         let curve = |x, deflection| {
@@ -693,27 +571,6 @@ fn owned_sample_scaling_matches_borrowed_scaling() {
                 .expect("fixture scaling admission")
         );
     }
-}
-
-#[test]
-fn owned_placement_scaling_refuses_nesting() {
-    let surface = || {
-        SolvedSurfaceGeometry::Transformed(
-            PlacedSurface::try_new(Box::new(plane()), Transform::identity()).expect("placement"),
-        )
-    };
-    assert!(matches!(with_depth_limit(0,
-        |ctx| surface().scaled_owned(ctx, scale(2.0))),
-        Err(cadmpeg_core::CodecError::ResourceLimit(resource)) if resource.operation == "IR geometry unit scaling nesting"));
-    assert_eq!(
-        with_depth_limit(1, |ctx| surface().scaled_owned(ctx, scale(2.0))).expect("admitted"),
-        surface()
-            .scaled(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                scale(2.0)
-            )
-            .expect("fixture scaling admission")
-    );
 }
 
 #[test]

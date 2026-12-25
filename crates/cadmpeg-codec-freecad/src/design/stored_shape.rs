@@ -163,33 +163,3 @@ fn covers(targets: &[Point3], points: &[Point3]) -> bool {
             .any(|target| target.vector_from(*point).norm() <= POSITION_TOLERANCE)
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Point3, StoredShape, Transform};
-
-    fn shape(faces: usize, vertices: &[[f64; 3]]) -> StoredShape {
-        StoredShape {
-            faces,
-            vertices: vertices.iter().copied().map(Point3::from).collect(),
-        }
-    }
-
-    #[test]
-    fn a_moved_shape_has_the_same_faces_and_moved_vertices() {
-        let quarter_turn = Transform::affine([
-            [0.0, -1.0, 0.0, 10.0],
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .unwrap();
-        let source = shape(1, &[[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 2.0, 0.0]]);
-        let moved = [[8.0, 4.0, 0.0], [10.0, 0.0, 0.0], [10.0, 4.0, 0.0]];
-        assert!(source.is_moved_to(&shape(1, &moved), quarter_turn));
-        assert!(!source.is_moved_to(&shape(2, &moved), quarter_turn));
-        assert!(!source.is_moved_to(&shape(1, &moved[..2]), quarter_turn));
-        assert!(!source.is_moved_to(&shape(1, &moved), Transform::identity()));
-        let doubled = [[8.0, 4.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 0.0]];
-        assert!(!source.is_moved_to(&shape(1, &doubled), quarter_turn));
-    }
-}

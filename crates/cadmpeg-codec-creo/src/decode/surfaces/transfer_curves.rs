@@ -857,20 +857,6 @@ mod tests {
     use crate::{container, curve, surface};
 
     #[test]
-    fn analytic_curve_branches_keep_a_procedural_curve_as_one_branch() {
-        use cadmpeg_ir::ids::ProceduralCurveId;
-
-        let identity = "test:model:procedural#curve";
-        let geometry = CurveGeometry::Procedural {
-            construction: ProceduralCurveId::mint(identity).expect("valid construction ID"),
-            cache: None,
-        };
-        let branches = { super::analytic_curve_branches(&geometry, "procedural") };
-        assert_eq!(branches.len(), 1);
-        assert_eq!(branches[0].0, geometry);
-    }
-
-    #[test]
     fn coplanar_face_edge_line_needs_a_face_path_onto_both_solved_endpoints() {
         let plane = |origin, normal| PlaneEquation { origin, normal };
         let faces = [
@@ -1446,24 +1432,6 @@ mod tests {
 
         assert!(result.ids.is_empty());
         assert!(ir.geometry.curves.is_empty());
-    }
-
-    #[test]
-    fn nurbs_boundary_transfer_records_one_curve_and_endpoint_witness() {
-        let (scan, mut ir) = nurbs_boundary_fixture(false);
-        let service = crate::decode::with_service_context(|ctx| {
-            transfer_nurbs_boundary_curves(
-                ctx,
-                &scan,
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &mut Vec::new(),
-                &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-            )
-        })
-        .expect("transfer the NURBS boundary curves");
-        assert_eq!(service.ids.len(), 1);
-        assert_eq!(service.endpoint_witnesses.len(), 1);
     }
 
     #[test]

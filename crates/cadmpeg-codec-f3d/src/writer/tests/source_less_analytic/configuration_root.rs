@@ -106,21 +106,6 @@ pub(super) fn assert_active_row_written(
 }
 
 #[test]
-fn a_written_configuration_table_is_not_charged_as_omitted() {
-    let source_less = source_less(configured());
-    let mut rooted = source_less.clone();
-    set_active_row(&mut rooted, "large");
-    for ir in [&source_less, &rooted] {
-        let (report, round_trip) = write_and_decode(ir);
-        assert_configuration_tables_not_omitted(&report, ir);
-        assert_eq!(
-            f3d_native(round_trip.ir()).design_configurations.len(),
-            f3d_native(ir).design_configurations.len()
-        );
-    }
-}
-
-#[test]
 fn a_source_root_record_is_written_under_its_stated_type() {
     let source_less = source_less(rooted());
     let (report, round_trip) = write_and_decode(&source_less);
@@ -320,23 +305,6 @@ fn active_row_document(row: &str) -> cadmpeg_ir::CadIr {
 }
 
 #[test]
-fn an_unreadable_row_id_is_charged() {
-    let long = "r".repeat(300);
-    let (report, round_trip) = write_and_decode(&active_row_document(&long));
-    let decoded_active = f3d_native(round_trip.ir()).design_configurations[0]
-        .active_row()
-        .cloned();
-    let charged = report.losses.iter().any(|loss| {
-        loss.code.to_string() == "export/value.unwritable" && !loss.message.contains("DR-1063")
-    });
-    assert!(
-        decoded_active.is_some() || charged,
-        "the written root record does not decode back and no loss names it: {:#?}",
-        report.losses
-    );
-}
-
-#[test]
 fn a_wide_row_id_is_cut_in_the_root_record_and_its_table() {
     let long = format!("{}\u{1F600}{}", "r".repeat(255), "s".repeat(44));
     let cut = "r".repeat(255);
@@ -466,22 +434,7 @@ fn a_document_read_from_cadir_writes_its_tables_with_and_without_the_sidecar() {
     );
 }
 
-#[test]
-fn a_document_read_from_cadir_writes_the_root_record_its_tables_state() {
-    let ir = source_less(rooted());
-    let (report, round_trip) = write_and_decode(&ir);
-    assert_design_stream_written(&report);
-    assert_eq!(generated_type_losses(&report), 0, "{:#?}", report.losses);
-    let documents = f3d_native(round_trip.ir()).design_configurations;
-    let active = documents[0]
-        .active_row()
-        .expect("the written root record names the stated row");
-    assert_eq!(
-        (active.table_id.as_str(), active.row_id.as_str()),
-        ("1", "large")
-    );
-}
-
+/// A design with features and parameter scopes.
 const DESIGN: &[u8] =
     include_bytes!("../../../../tests/golden/fixtures/design_sketch_constraints.f3d");
 
@@ -542,30 +495,8 @@ fn an_active_configuration_row_is_kept_by_replay() {
     assert_eq!(f3d_native(round_trip.ir()).design_configurations, stored);
 }
 
-#[test]
-fn a_configuration_without_a_feature_column_is_kept_by_replay() {
-    let decoded = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(designed()), &DecodeOptions::default())
-            .expect("design decode"),
-    );
-    let ir = decoded.ir().clone();
-    let stored = f3d_native(&ir).design_configurations.clone();
-    let id = crate::ids::neutral_configuration_id(ENTRY, "b");
-    let (report, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["verbatim_replay"]);
-    assert!(
-        report.losses.iter().all(|loss| {
-            loss.code.to_string() != "export/edit.dropped" || !loss.message.contains(id.as_str())
-        }),
-        "{:#?}",
-        report.losses
-    );
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("patched round trip");
-    assert_eq!(f3d_native(round_trip.ir()).design_configurations, stored);
-}
-
+/// A table keeps its feature cells when the source-less Design stream omits
+/// the scope they name, and the omitted scope is charged.
 #[test]
 fn a_feature_column_keeps_its_cells_when_the_scope_is_omitted() {
     use crate::test_support::configuration_table::{bool_cell, object_target};

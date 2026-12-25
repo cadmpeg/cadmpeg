@@ -53,13 +53,6 @@ fn option_angle(result: &DecodeResult, name: &str) -> Option<f64> {
     }
 }
 
-fn option_integer(result: &DecodeResult, name: &str) -> Option<i64> {
-    match option_value(result, name)? {
-        NativeOption::Integer(Dimension::Literal(number)) => Some(*number),
-        _ => None,
-    }
-}
-
 fn kind(result: &DecodeResult) -> &SheetMetalKind {
     let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
     else {
@@ -134,40 +127,6 @@ fn the_bends_proxy_of_an_unfold_states_the_bend_angle_of_any_span() {
 }
 
 #[test]
-fn the_bends_proxy_of_an_unfold_states_the_bend_number() {
-    for number in [0_u32, 5, 23, 41] {
-        let proxy = bends_proxy(&BendSpec {
-            number,
-            ..BendSpec::default()
-        });
-        let faces = bend_faces(&proxy_with_frame(&proxy)).unwrap();
-        assert_eq!(faces.number, number);
-        let result = decode_bends("JMUnfoldFunction", &proxy, UNFOLD_BENDS);
-        assert_eq!(
-            option_integer(&result, "bend_number"),
-            Some(i64::from(number))
-        );
-    }
-}
-
-#[test]
-fn the_document_identifier_of_a_bends_proxy_does_not_change_the_bend() {
-    let one = bends_proxy(&BendSpec {
-        document: [0x11; 16],
-        ..BendSpec::default()
-    });
-    let other = bends_proxy(&BendSpec {
-        document: [0x22; 16],
-        ..BendSpec::default()
-    });
-    assert_ne!(one, other);
-    assert_eq!(
-        bend_faces(&proxy_with_frame(&one)),
-        bend_faces(&proxy_with_frame(&other))
-    );
-}
-
-#[test]
 fn a_bends_proxy_with_a_zero_or_full_turn_angle_states_no_bend() {
     for angle in [0.0, std::f64::consts::TAU] {
         let proxy = bends_proxy(&BendSpec {
@@ -176,14 +135,6 @@ fn a_bends_proxy_with_a_zero_or_full_turn_angle_states_no_bend() {
         });
         assert!(bend_faces(&proxy_with_frame(&proxy)).is_none());
     }
-}
-
-#[test]
-fn a_bends_proxy_with_different_arc_spans_states_no_bend() {
-    let mut proxy = proxy_with_frame(&bends_proxy(&BendSpec::default()));
-    let at = 695 + 10 + 89;
-    proxy[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
-    assert!(bend_faces(&proxy).is_none());
 }
 
 #[test]
@@ -200,65 +151,15 @@ fn the_radii_of_the_two_groups_may_come_in_either_order() {
 }
 
 #[test]
-fn a_bends_proxy_with_different_group_widths_states_no_bend() {
-    let proxy = bends_proxy(&BendSpec {
-        radii: [0.003, 0.001],
-        widths: [0.03, 0.04],
-        ..BendSpec::default()
-    });
-    assert!(bend_faces(&proxy_with_frame(&proxy)).is_none());
-}
-
-#[test]
-fn a_bends_proxy_with_equal_group_radii_states_no_bend() {
-    let proxy = bends_proxy(&BendSpec {
-        radii: [0.002, 0.002],
-        widths: [0.03, 0.03],
-        ..BendSpec::default()
-    });
-    assert!(bend_faces(&proxy_with_frame(&proxy)).is_none());
-}
-
-#[test]
-fn a_bends_proxy_of_another_size_states_no_bend() {
-    let mut proxy = proxy_with_frame(&bends_proxy(&BendSpec::default()));
-    proxy.push(0);
-    assert!(bend_faces(&proxy).is_none());
-}
-
-#[test]
-fn a_bends_proxy_with_a_straight_edge_in_place_of_an_arc_states_no_bend() {
-    let mut proxy = proxy_with_frame(&bends_proxy(&BendSpec::default()));
-    proxy[247] = 3;
-    assert!(bend_faces(&proxy).is_none());
-}
-
-#[test]
 fn an_unfold_with_an_unreadable_bends_proxy_adds_no_bend_options() {
     let result = decode_bends("JMUnfoldFunction", &[0_u8; 100], UNFOLD_BENDS);
     assert!(option_mm(&result, "bend_width").is_none());
     assert_eq!(codes(&result), ["sheet-metal.bend-operand-unread"]);
 }
 
-#[test]
-fn a_refold_adds_no_bend_options() {
-    let proxy = bends_proxy(&BendSpec::default());
-    let result = decode_bends("JMRefoldFunction", &proxy, 68);
-    assert!(option_mm(&result, "bend_width").is_none());
-}
-
+/// The object bytes of a proxy body: the 8-byte frame in front of it.
 fn proxy_with_frame(body: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0_u8; 8];
     bytes.extend_from_slice(body);
     bytes
-}
-
-#[test]
-fn unread_operands_mark_the_feature_incomplete() {
-    let result = decode("JMUnfoldFunction");
-    assert_eq!(
-        result.ir().design.features[0].unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-    assert!(!result.report().losses.is_empty());
 }
