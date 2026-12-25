@@ -121,6 +121,7 @@ fn parameter_scope_parses_named_variable_tail() {
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &owner_scope,
+        None,
         &owners,
     )
     .expect("owner-lane Draft operation");

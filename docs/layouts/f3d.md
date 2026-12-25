@@ -761,6 +761,44 @@ Spec §3.1 · layout: byte offsets · size: 57 B
 | 35 | 11 | `angle_reference` | `bytes[11]` | little | spec | a marked reference to the first angle lane at offset 35 |
 | 46 | 11 | `opposite_angle_reference` | `bytes[11]` | little | spec | a marked reference to the second angle lane at offset 46 |
 
+## `draft_version_2_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 27 B
+
+Offsets apply without a property block. An empty property block moves each later field four bytes on.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | stores nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 |
+| 21 | 1 | `flipped` | `u8` | little | spec | the flipped Boolean at offset 21 |
+| 22 | 1 | `tangent_chain` | `u8` | little | spec | the tangent-chain Boolean at offset 22 |
+| 23 | 4 | `mode` | `u32` | little | spec | the mode u32 at offset 23 |
+
+## `draft_version_4_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+Offsets apply without a property block. An empty property block moves each later field four bytes on.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | stores nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 |
+| 21 | 1 | `zero_byte` | `u8` | little | spec | a zero byte at offset 21 · value `0` |
+| 22 | 4 | `constant_one` | `u32` | little | spec | u32 one at offset 22 · value `1` |
+| 26 | 2 | `zero_run_2` | `bytes[2]` | little | spec | two zero bytes at offsets 26 and 27 |
+| 28 | 1 | `tangent_chain` | `u8` | little | spec | the tangent-chain Boolean at offset 28 |
+| 29 | 4 | `mode` | `u32` | little | spec | the mode u32 at offset 29 |
+
 ## `shell_scope_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 21 B

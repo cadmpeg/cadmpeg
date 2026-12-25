@@ -83,6 +83,7 @@ fn fixed_kind_edge_and_revolve_operations(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &draft_scope,
+            None,
             &[],
         ),
         expected
@@ -104,6 +105,7 @@ fn fixed_kind_edge_and_revolve_operations(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &draft_scope,
+            None,
             &[],
         ),
         expected
@@ -123,6 +125,7 @@ fn fixed_kind_edge_and_revolve_operations(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &draft_scope,
+            None,
             &[],
         ),
         None
@@ -140,6 +143,7 @@ fn fixed_kind_edge_and_revolve_operations(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &draft_scope,
+            None,
             &[],
         ),
         None

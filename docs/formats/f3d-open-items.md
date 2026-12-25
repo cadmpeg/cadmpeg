@@ -4957,6 +4957,16 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder reads both explicit parting-control anchor kinds (`2` and `3`) and the legacy two-anchor-group layout as parting-line Drafts and reports `feature.draft-parting-controls-partial`. It transfers the drafted-face selection, native tool selection, and resolved pull. For a fixed parting line it transfers the angle or angles of the mode, and for a moving one the first angle. The second angle of a symmetric Draft stays the native option `f3d:draft_opposite_angle`. The native construction retains both angles, all control values, and the fixed-edge reference.
 
+### DR-4996. Controls of earlier Draft prologues
+
+**Question.** Which byte of a version-`4` `Draft` prologue is the flipped Boolean, what do the other zero bytes of the version-`2` and version-`4` prologues store, do modes `2` and `3` of these versions have the meaning of the later versions, and how does another type version store its prologue?
+
+**Known.** `f3d.md` §3.1 "The prologue of a `Draft` scope of type version `2`" gives both prologues. The turn of the drafted faces confirms the signed angle about the outward normal of the neutral face for flipped Boolean `0` in both versions, and the negated normal for flipped Boolean `1` in version `2`.
+
+**Need.** A flipped `Draft`, a `Draft` with two angles, and a symmetric `Draft`, each of type versions `2` and `4`, and a `Draft` about a parting line of type version `4`.
+
+**Note.** The decoder reads a set flipped Boolean and modes `2` and `3` of these versions as in the later versions and reports `feature.draft-earlier-control-assumed`. When a version-`4` prologue stores another value in a zero byte or in the u32 one, or when the decoder does not read a prologue, it states the `Draft` as not flipped, with one angle for all of each drafted face, and reports `feature.draft-sides-assumed`.
+
 ### DR-811. Partial Draft anchor construction
 
 **Question.** Which anchor selection applies when a Draft's pull construction, scalar lanes, or referenced groups are incomplete or ambiguous?
@@ -4965,7 +4975,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** Complete anchor definitions and unique selector bindings for these forms.
 
-**Note.** `f3d.md` §3.1 "A `Draft` scope whose prologue names both angle lanes" gives the neutral plane of an anchor group with one plane face. For another anchor group, the decoder retains a partial neutral-plane Draft with native anchor and face selectors and any recovered angle, and reports `feature.draft-neutral-anchor-assumed`. A finite angle outside the neutral slope domain remains native and reports `feature.design-operand-omitted`.
+**Note.** `f3d.md` §3.1 "A `Draft` scope whose prologue names both angle lanes" gives the neutral plane of an anchor group whose member selects faces of one plane. For another anchor group, the decoder retains a partial neutral-plane Draft with native anchor and face selectors and any recovered angle, and reports `feature.draft-neutral-anchor-assumed`. A finite angle outside the neutral slope domain remains native and reports `feature.design-operand-omitted`.
 
 ### DR-792. Pose of an unresolved legacy insertion
 
