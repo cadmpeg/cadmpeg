@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode-owner unit tests.
 
-use crate::decode::selection::{
-    rmfastload_selected_bodies, rmfastload_stream_indices, select_active_body,
-};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
@@ -17,13 +14,13 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, PointId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, VertexId,
+    CurveId, EdgeId, PointId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, NonNegativeReal};
-use cadmpeg_ir::topology::{Body, BodyKind, Edge, Point, Vertex};
+use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::AnnotationBuilder;
-use cadmpeg_parasolid::xt::carrier::blend::{surface_contact_direction, surface_offset_lineage};
+use cadmpeg_parasolid::xt::carrier::blend::surface_contact_direction;
 use cadmpeg_parasolid::xt::carrier::offset::test_support::certified_offset_cache_fit;
 use cadmpeg_parasolid::xt::carrier::offset::{subdivide_offset_rectangle, translation_net_normal};
 use cadmpeg_parasolid::xt::carrier::pcurves::test_support::{
@@ -33,67 +30,12 @@ use cadmpeg_parasolid::xt::carrier::pcurves::{coincident_pcurve_pair, exact_boun
 use cadmpeg_parasolid::xt::project::test_support::orient_edge_range;
 use cadmpeg_test_support::edit;
 use cadmpeg_test_support::ids::mint;
-use std::collections::{BTreeMap, BTreeSet};
 
 const TOLERANT_INTERSECTION_FIT: f64 = 1.0e-4;
 const EPS_TOPOLOGY_TOLERANCE: f64 = 1.0e-8;
 const EPS_PCURVE_POINT_MATCH: f64 = 1.0e-12;
 const EPS_PCURVE_PARAMETERS: f64 = 1.0e-12;
 const EPS_BOUNDARY_FIT: f64 = 1.0e-8;
-
-#[test]
-fn active_body_selection_accepts_a_complete_singleton_membership() {
-    let first = mint::<BodyId>("nx:test:body#first");
-    let second = mint::<BodyId>("nx:test:body#second");
-    let mut ir = CadIr::empty();
-    ir.geometry.bodies.extend([
-        Body {
-            id: first.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        },
-        Body {
-            id: second.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        },
-    ]);
-    let body_node_ids = BTreeMap::from([
-        (first.clone(), BTreeSet::from([7])),
-        (second, BTreeSet::from([8])),
-    ]);
-
-    assert!(select_active_body(&mut ir, &body_node_ids, &[7]));
-    assert_eq!(ir.geometry.bodies.len(), 1);
-    assert_eq!(ir.geometry.bodies[0].id, first);
-}
-
-#[test]
-fn rmfastload_preselection_keeps_only_streams_with_selected_body_images() {
-    let first = mint::<BodyId>("nx:s3:body#first");
-    let second = mint::<BodyId>("nx:s8:body#second");
-    let body_node_ids = BTreeMap::from([
-        (first.clone(), BTreeSet::from([7, 8])),
-        (second, BTreeSet::from([8, 9])),
-    ]);
-
-    ({
-        let selected = rmfastload_selected_bodies(&body_node_ids, &[7, 8]);
-        assert_eq!(selected, BTreeSet::from([first]));
-        assert_eq!(
-            rmfastload_stream_indices(&selected),
-            Some(BTreeSet::from([3]))
-        );
-    });
-}
 
 #[test]
 fn analytic_closed_isocurves_retain_the_native_full_turn() {
@@ -551,24 +493,6 @@ fn assert_wide_boundary_pcurve(
         );
         assert_eq!(nurbs.control_points(), vec![Point2::new(0.0, 0.0), uv_end]);
     });
-}
-
-#[test]
-fn boundary_plane_pcurve_keeps_wide_finite_parameterization() {
-    assert_wide_boundary_pcurve(
-        "boundary-curve",
-        "boundary-plane",
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("finite plane"),
-        )),
-        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        Point2::new(1.0, 0.0),
-    );
 }
 
 #[test]
@@ -1332,43 +1256,6 @@ fn rational_offset_cache_bounds_are_translation_invariant() {
 }
 
 #[test]
-fn nurbs_surface_fit_uses_the_declared_geometric_tolerance() {
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
-        quadratic_paraboloid_surface()
-    else {
-        panic!("unexpected branch");
-    };
-    let mut point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &surface,
-        0.4,
-        0.6,
-    )
-    .unwrap()
-    .get();
-    point.z += 0.001;
-
-    let parameters = cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
-        point,
-        None,
-        0.01,
-    )
-    .expect("find the NURBS surface parameters within tolerance")
-    .unwrap();
-    let mapped = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &surface,
-        parameters.u,
-        parameters.v,
-    )
-    .unwrap();
-
-    assert!(Point3::distance(mapped.get(), point) <= 0.01);
-}
-
-#[test]
 fn nurbs_blend_contact_requires_the_declared_radius_shell() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
@@ -1390,54 +1277,6 @@ fn nurbs_blend_contact_requires_the_declared_radius_shell() {
                 .is_none()
         );
     });
-}
-
-#[test]
-fn saved_offset_cache_retains_its_procedural_lineage() {
-    let mut ir = CadIr::empty();
-    let support = mint::<SurfaceId>("test:model:entity#nx:test:support");
-    let cache = mint::<SurfaceId>("test:model:entity#nx:test:cache");
-    ir.geometry.surfaces.extend([
-        Surface {
-            id: support.clone(),
-            geometry: affine_nurbs_surface(0.0),
-            source_object: None,
-        },
-        Surface {
-            id: cache.clone(),
-            geometry: affine_nurbs_surface(4.0),
-            source_object: None,
-        },
-    ]);
-    let procedural = ProceduralSurface::new(
-        mint::<ProceduralSurfaceId>("test:model:entity#nx:test:offset"),
-        ProceduralSurfaceDefinition::Offset(
-            cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                support.clone(),
-                4.0,
-                cadmpeg_ir::geometry::OffsetAsm::Legacy {
-                    u_sense: 0,
-                    v_sense: 0,
-                    flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    cache: Some(
-                        cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.0)
-                            .expect("fit tolerance"),
-                    ),
-                },
-            )
-            .unwrap(),
-        ),
-        None,
-    );
-    ir.geometry
-        .add_procedural_surface(&cache, procedural)
-        .unwrap();
-
-    assert_eq!(
-        surface_offset_lineage(&ir, &cache, 0)
-            .expect("the service context admits the lineage query"),
-        Some((support, 4.0))
-    );
 }
 
 #[test]

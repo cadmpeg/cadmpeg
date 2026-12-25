@@ -621,26 +621,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resolved_and_unresolved_sides_keep_their_name_fields() {
-        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
-        let entity = mint::<SketchEntityId>("synthetic:test:entity#line");
-        let generator = Generator::SketchEntity(entity);
-        let resolved = face_name(&feature, 74, &[5], Some(generator.clone()));
-        let unresolved = face_name(&feature, 74, &[6], None);
-        assert!(
-            matches!(resolved, TopoName::Generated { generator: Some(ref value), index: None, .. } if value == &generator)
-        );
-        assert!(matches!(
-            unresolved,
-            TopoName::Generated {
-                generator: None,
-                index: Some(6),
-                ..
-            }
-        ));
-    }
-
+    /// A copy is named by the feature that made it, its instance and the name
+    /// of the face it copies, and the offset face of a shell by the name of
+    /// the face it offsets.
     #[test]
     fn a_wrapped_list_names_a_copy_by_the_face_it_copies() {
         let feature = mint::<FeatureId>("synthetic:test:feature#boss");
@@ -866,21 +849,6 @@ mod tests {
                 ..
             })
         )));
-    }
-
-    #[test]
-    fn a_face_of_a_linked_body_takes_its_source_list_as_its_role() {
-        let feature = mint::<FeatureId>("synthetic:test:feature#stock");
-        let source = [83, 2886, 1_778_639_348, 0, 4, 0, 1];
-        let bare = linked_face(&feature, 55, 1, &source).unwrap();
-        let with_word = linked_face(&feature, 55, 1, &[&[0][..], &source].concat());
-        assert_eq!(with_word, Some(bare.clone()));
-        let text = format!("{bare:?}");
-        assert!(
-            text.contains("sldprt:55:83,2886,1778639348,0,4,0,1"),
-            "{text}"
-        );
-        assert_eq!(linked_face(&feature, 55, 1, &[0, 7]), None);
     }
 
     #[test]

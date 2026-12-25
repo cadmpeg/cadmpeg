@@ -729,20 +729,3 @@ pub(super) fn face_recipe_next_boundary_in(
     })
     .map(|(record_index, offset)| (offset, record_index))
 }
-
-#[cfg(test)]
-pub(super) fn face_recipe_next_boundary(
-    bytes: &[u8],
-    position: usize,
-    record_index: u32,
-    limit: Option<u64>,
-) -> Option<(usize, u32)> {
-    let records = crate::metastream::IndexedRecordOffsets::build(bytes);
-    face_recipe_next_boundary_in(
-        bytes.len(),
-        &records,
-        position,
-        record_index.checked_add(3)?,
-        limit,
-    )
-}

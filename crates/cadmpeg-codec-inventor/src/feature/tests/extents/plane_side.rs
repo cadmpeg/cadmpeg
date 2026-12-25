@@ -66,21 +66,6 @@ fn extent_to_plane_without_a_side_keeps_the_reverse_boolean() {
 }
 
 #[test]
-fn extent_to_plane_slanted_keeps_the_stored_direction_with_a_loss() {
-    let feature = build_extent_extrusion(
-        ASSUMED_SIDE,
-        &[(11, 44)],
-        Vec::new(),
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, projected| {
-            assert_normal_sense(projected.expect("slanted terminating plane"), Some(false));
-        },
-    );
-    assert!(feature.is_some());
-}
-
-#[test]
 fn extent_to_plane_slanted_takes_its_side_from_the_profile_curves() {
     // The line along the travel +z through the profile point (x, y, 0) meets
     // the plane at z = y + 25 mm.

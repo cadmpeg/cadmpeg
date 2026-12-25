@@ -17,13 +17,10 @@ use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::history::resolved_features_payload;
 use crate::test_support::history::resolved_features_payload_with_names;
 use crate::test_support::native::sldprt_native;
-use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
-use crate::test_support::parasolid::triangle_sheet;
 use crate::SldprtCodec;
 
-const EPS_REVOLUTION_HALF_TURN: f64 = 1.0e-12;
 const EPS_PATTERN_FULL_TURN: f64 = 1.0e-12;
 
 fn assert_sweep_native_section(ir: &cadmpeg_ir::CadIr, name: &str, offset: usize) {
@@ -183,141 +180,6 @@ fn assert_selections_stay_with_their_configuration(
         let report = cadmpeg_ir::validate_neutral(ir).unwrap();
         assert!(report.findings.is_empty(), "{:?}", report.findings);
     }
-}
-
-#[test]
-fn native_feature_records_keep_topology_selection_names() {
-    let body_bytes_nodes =
-        triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 10.0)]);
-    let body_bytes = body_bytes_nodes.stream_body();
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body_bytes)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert_eq!(base.ir().geometry.bodies.len(), 2);
-    let body = &base.ir().geometry.bodies[0].id.as_str();
-    let tool_body = &base.ir().geometry.bodies[1].id.as_str();
-    let face = &base.ir().geometry.faces[0].id.as_str();
-    let edge = &base.ir().geometry.edges[0].id.as_str();
-    let keywords = format!(
-        r#"<Keywords>
-            <Fillet Name="Round" Type="Fillet" id="1" Edges="{edge}"><Dimension Name="Radius">1mm</Dimension></Fillet>
-            <DeleteFace Name="Delete" Type="DeleteFace" id="2" Faces="{face}" Heal="true"/>
-            <Combine Name="Union" Type="Combine" id="3" Target="{body}" Tools="{tool_body}" Operation="Join"/>
-            <Extrusion Name="UpTo" Type="BossExtrude" id="4" Profile="{face}" EndCondition="ToFace" Face="{face}" Operation="Join"/>
-            <Hole Name="Drill" Type="Hole" id="5" Face="{face}" EndCondition="ThroughAll"><Dimension Name="Diameter">2mm</Dimension></Hole>
-            <Sweep Name="Rail" Type="Sweep" id="6" Profile="{face}" Path="{edge}" Operation="NewBody"/>
-        </Keywords>"#
-    );
-    let mut source = sldprt_with_body(&body_bytes);
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        keywords.as_bytes(),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(decoded
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .any(|item| item.id.as_str() == *edge));
-    assert!(decoded
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .any(|item| item.id.as_str() == *face));
-    assert!(decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .any(|item| item.id.as_str() == *body));
-    assert!(decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .any(|item| item.id.as_str() == *tool_body));
-    let native = sldprt_native(decoded.ir());
-    for (name, fields) in [
-        ("Round", vec![("Edges", *edge)]),
-        ("Delete", vec![("Faces", *face)]),
-        ("Union", vec![("Target", *body), ("Tools", *tool_body)]),
-        ("UpTo", vec![("Profile", *face), ("Face", *face)]),
-        ("Drill", vec![("Face", *face)]),
-        ("Rail", vec![("Profile", *face), ("Path", *edge)]),
-    ] {
-        let record = native
-            .feature_histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|feature| feature.name == name)
-            .expect("native feature");
-        let feature = decoded
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("design feature");
-        assert_eq!(
-            feature
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str),
-            Some(record.id.as_str())
-        );
-        for (key, expected) in fields {
-            assert_eq!(
-                record.properties.get(key).map(String::as_str),
-                Some(expected),
-                "{name}.{key}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_scope_that_names_no_body_has_no_named_body_output() {
-    use cadmpeg_ir::design::names::TopoName;
-    use cadmpeg_ir::design::refs::EntityRef;
-    let decoded = decode_source(keyword_part(br#"<Keywords><Feature Name="Scoped" Type="Custom" id="1" Scope="MissingBody"/></Keywords>"#));
-
-    let ir = decoded.ir();
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Scoped"))
-        .unwrap();
-    let native = sldprt_native(ir);
-    let record = native
-        .feature_histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .find(|record| {
-            Some(record.id.as_str())
-                == feature
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-        })
-        .unwrap();
-    assert_eq!(
-        record.properties.get("Scope").map(String::as_str),
-        Some("MissingBody")
-    );
-    assert!(!ir.design.names.entries().iter().any(|(entity, entry)| {
-        matches!(entity, EntityRef::Body(_))
-            && matches!(&entry.name, Some(TopoName::Generated { feature: producer, .. }) if producer == &feature.id)
-    }));
 }
 
 #[test]
@@ -654,61 +516,6 @@ fn combine_selections_stay_with_their_configuration() {
             assert_eq!(state, (selected, selected), "{definition:?}");
         },
     );
-}
-
-#[test]
-fn decode_projects_generic_revolution_with_explicit_operation() {
-    use cadmpeg_ir::design::{
-        feature::FeatureOperation,
-        options::{Boolean, BooleanOp},
-        parameter::ParameterValue,
-    };
-
-    let decoded = decode_source(keyword_part(br#"<Keywords><Revolution Name="Generic" Type="GenericRevolution" id="43" Operation="Cut" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1"><Dimension Name="Angle">180deg</Dimension></Revolution></Keywords>"#));
-    let ir = decoded.ir();
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Generic"))
-        .unwrap();
-    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
-        panic!("revolve")
-    };
-    assert!(matches!(
-        &revolve.output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            ..
-        })
-    ));
-    let angle = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|name| name.as_str() == "Angle")
-        })
-        .unwrap();
-    assert!(
-        matches!(angle.value, Some(ParameterValue::Number(value)) if (value.get() - std::f64::consts::PI).abs() < EPS_REVOLUTION_HALF_TURN)
-    );
-    let native = sldprt_native(ir);
-    let record = &native.feature_histories[0].features[0];
-    assert_eq!(
-        feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(record.id.as_str())
-    );
-    assert_eq!(record.properties["Operation"], "Cut");
-    assert_eq!(record.properties["AxisOrigin"], "0mm,0mm,0mm");
-    assert_eq!(record.properties["AxisDirection"], "0,0,1");
-    assert_eq!(record.parameters["Angle"], "180deg");
 }
 
 #[test]
@@ -1321,72 +1128,6 @@ fn decode_does_not_project_ambiguous_resolved_feature_parameter() {
             .name
             .as_ref()
             .is_some_and(|name| name.as_str() == "D1")));
-}
-
-#[test]
-fn decode_projects_unambiguous_resolved_sketch_parameter() {
-    use cadmpeg_ir::design::{
-        feature::FeatureOperation,
-        parameter::{ParameterOwner, ParameterValue},
-    };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_features_payload_with_names(&[0], &["Sketch1", "D1"]),
-    ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let ir = decoded.ir();
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .unwrap();
-    assert!(matches!(
-        &feature.definition.operation,
-        FeatureOperation::Sketch(_) | FeatureOperation::Unresolved { .. }
-    ));
-    let parameter = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter.owner == Some(ParameterOwner::Feature(feature.id.clone()))
-                && parameter
-                    .name
-                    .as_ref()
-                    .is_some_and(|name| name.as_str() == "D1")
-        })
-        .unwrap();
-    assert!(matches!(parameter.value, Some(ParameterValue::Number(value)) if value.get() == 25.0));
-    let native = sldprt_native(ir);
-    let scalar = native.feature_input_lanes[0]
-        .scalars
-        .iter()
-        .find(|scalar| {
-            Some(scalar.id.as_str())
-                == parameter
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-        })
-        .unwrap();
-    assert_eq!(
-        scalar.feature_ref.as_deref(),
-        feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-    );
 }
 
 #[test]

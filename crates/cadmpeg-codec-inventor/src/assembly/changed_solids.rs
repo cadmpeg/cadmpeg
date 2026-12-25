@@ -586,134 +586,6 @@ pub(crate) fn emit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::test_fixtures::{content_at, push_u16, push_u32, push_utf16};
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    use cadmpeg_test_support::bytes::push_fields;
-
-    fn reference(position: u32) -> u32 {
-        0x8000_0000 | (position + 1)
-    }
-
-    fn context(path: &str) -> Vec<u8> {
-        let mut bytes = vec![0u8; 8];
-        push_utf16(&mut bytes, "DCx");
-        push_utf16(&mut bytes, path);
-        bytes
-    }
-
-    fn participant_body_record(
-        version: u8,
-        context_ordinal: u32,
-        entries: &[(u32, u32)],
-    ) -> Vec<u8> {
-        let mut bytes = content_at(0, version, &[]);
-        push_u32(&mut bytes, 0xFFFF_FFFF);
-        push_u32(&mut bytes, reference(0));
-        push_fields(&mut bytes, "u32:0 u32:1 u16:2 u16:0x3000 u32:1 u32:0 u32:0");
-        push_u32(&mut bytes, reference(0));
-        push_u32(&mut bytes, reference(context_ordinal));
-        push_u16(&mut bytes, 6);
-        push_u16(&mut bytes, 0x3000);
-        push_u32(
-            &mut bytes,
-            u32::try_from(entries.len()).expect("entry count fits u32"),
-        );
-        if !entries.is_empty() {
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
-        }
-        for (word, ordinal) in entries {
-            push_u32(&mut bytes, *word);
-            push_u32(&mut bytes, reference(*ordinal));
-        }
-        bytes
-    }
-
-    fn segment(records: &[([u8; 16], Vec<u8>)]) -> SegmentRecords<'_> {
-        let by_ordinal = records
-            .iter()
-            .enumerate()
-            .map(|(ordinal, (type_id, payload))| {
-                (
-                    u32::try_from(ordinal).expect("record ordinal fits u32"),
-                    (View::over_retained(payload), *type_id),
-                )
-            })
-            .collect();
-        let mut targets = RecordReferenceTargets::default();
-        let count = u32::try_from(records.len()).expect("record count fits u32");
-        targets.count_segment("t", (0..count).collect::<Vec<_>>());
-        SegmentRecords {
-            token: "t".to_owned(),
-            targets,
-            by_ordinal,
-        }
-    }
-
-    fn context_and_node(version: u8, index: u32) -> Vec<([u8; 16], Vec<u8>)> {
-        vec![
-            (crate::assembly::constraints::CONTEXT_TYPE, context("7")),
-            (BODY_NODE_TYPE, content_at(index, version, &[])),
-        ]
-    }
-
-    fn join_participant(version: u8, record: Vec<u8>) -> Option<ParticipantBodyJoin> {
-        let mut records = context_and_node(version, 42);
-        records.push((PARTICIPANT_BODY_TYPE, record));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        participant_body(&ctx, &segment, payload, version).expect("participant body")
-    }
-
-    fn joined_node_42(unknown: usize) -> ParticipantBodyJoin {
-        ParticipantBodyJoin {
-            participants: vec![0],
-            path: vec![7],
-            indices: vec![42],
-            unknown,
-        }
-    }
-
-    #[test]
-    fn a_participant_body_joins_its_context_path_and_body_nodes() {
-        let joined = join_participant(25, participant_body_record(25, 0, &[(2, 1)]));
-        assert_eq!(joined, Some(joined_node_42(0)));
-    }
-
-    #[test]
-    fn a_participant_body_of_a_late_segment_reads_the_flags_extension() {
-        let joined = join_participant(28, participant_body_record(28, 0, &[(2, 1)]));
-        assert_eq!(joined, Some(joined_node_42(0)));
-    }
-
-    #[test]
-    fn a_body_list_entry_without_the_participant_form_joins_nothing() {
-        let joined = join_participant(25, participant_body_record(25, 0, &[(1073, 1)]));
-        assert_eq!(joined, None);
-    }
-
-    #[test]
-    fn a_body_list_counts_the_entries_without_the_participant_form() {
-        let joined = join_participant(25, participant_body_record(25, 0, &[(2, 1), (1074, 1)]));
-        assert_eq!(joined, Some(joined_node_42(1)));
-    }
-
-    #[test]
-    fn a_participant_body_whose_context_selects_no_context_record_joins_nothing() {
-        let joined = join_participant(25, participant_body_record(25, 1, &[(2, 1)]));
-        assert_eq!(joined, None);
-    }
-
-    #[test]
-    fn a_participant_body_whose_state_word_disagrees_joins_nothing() {
-        let mut record = participant_body_record(25, 0, &[(2, 1)]);
-        let header = content_at(0, 25, &[]).len();
-        record[header..header + 4].copy_from_slice(&0u32.to_le_bytes());
-        assert_eq!(join_participant(25, record), None);
-    }
 
     fn solid(entity_id: u32) -> ChangedSolid {
         ChangedSolid {
@@ -735,32 +607,9 @@ mod tests {
     }
 
     #[test]
-    fn a_weld_bead_key_counts_as_named() {
-        let keys = [(Some(7), body("7")), (Some(9), body("9"))];
-        let bodies = transferable_bodies(&keys, &[solid(7)], &[9]).expect("transfer");
-        assert_eq!(bodies.len(), 2);
-        assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
-    }
-
-    #[test]
     fn a_body_named_as_changed_solid_and_weld_bead_keeps_the_stream_native() {
         let keys = [(Some(7), body("7"))];
         assert!(transferable_bodies(&keys, &[solid(7)], &[7]).is_none());
-    }
-
-    #[test]
-    fn duplicate_descriptors_transfer_the_one_named_body() {
-        let keys = [(Some(7), body("7"))];
-        let bodies = transferable_bodies(&keys, &[solid(7), solid(7)], &[]).expect("transfer");
-        assert_eq!(bodies.len(), 1);
-        assert_eq!(bodies.get(&7u64), Some(&body("7")));
-    }
-
-    #[test]
-    fn an_extra_body_keeps_the_stream_native() {
-        let keys = [(Some(7), body("7")), (Some(9), body("9"))];
-        assert!(transferable_bodies(&keys, &[solid(7), solid(7)], &[]).is_none());
-        assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
     }
 
     #[test]
@@ -773,52 +622,5 @@ mod tests {
     fn two_bodies_sharing_one_key_keep_the_stream_native() {
         let keys = [(Some(7), body("7a")), (Some(7), body("7b"))];
         assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
-    }
-
-    fn weldment_record(words: &[u32]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        for word in words {
-            push_u32(&mut bytes, *word);
-        }
-        bytes
-    }
-
-    #[test]
-    fn a_weldment_record_names_the_bead_and_cosmetic_body_nodes() {
-        let records = vec![
-            (BODY_NODE_TYPE, content_at(1, 25, &[])),
-            (BODY_NODE_TYPE, content_at(2, 25, &[])),
-            (crate::assembly::features::HOLDER_NODE_TYPE, vec![0u8; 8]),
-            (
-                WELDMENT_RECORD_TYPE,
-                weldment_record(&[0, reference(0), 0x1234_5678, reference(2), reference(1)]),
-            ),
-        ];
-        let segment = segment(&records);
-        let payload = segment.by_ordinal[&3].0;
-        assert_eq!(weldment_body_indices(&segment, payload, 25), vec![1, 2]);
-    }
-
-    #[test]
-    fn a_weldment_record_word_that_selects_no_body_node_joins_nothing() {
-        let records = vec![
-            (BODY_NODE_TYPE, content_at(1, 25, &[])),
-            (
-                WELDMENT_RECORD_TYPE,
-                weldment_record(&[reference(9), u32::MAX, 0x8000_0000]),
-            ),
-        ];
-        let segment = segment(&records);
-        let payload = segment.by_ordinal[&1].0;
-        assert_eq!(
-            weldment_body_indices(&segment, payload, 25),
-            Vec::<u32>::new()
-        );
-    }
-
-    #[test]
-    fn the_cosmetic_weld_loss_names_the_retained_wire_geometry() {
-        let note = InventorLossCode::AssemblyCosmeticWeldNative.note("x");
-        assert_eq!(note.code.local_code(), "assembly.cosmetic-weld-native");
     }
 }

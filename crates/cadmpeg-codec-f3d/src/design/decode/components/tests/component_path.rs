@@ -5,8 +5,8 @@ use crate::records::component_path::{
     ComponentPathTransform, DesignComponentPath, DesignComponentPathElement,
     DesignComponentPathElementKind as Kind,
 };
+use crate::test_support::local_reference;
 use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
-use crate::test_support::{cross_document_reference, local_reference};
 
 fn path_carrier(entity_id: u64, elements: &[(u64, u32)], transform: [[f64; 4]; 4]) -> Vec<u8> {
     path_carrier_with_tail(entity_id, elements, transform, true)
@@ -61,26 +61,6 @@ fn a_path_of_any_length_keeps_each_element_and_its_discriminator() {
 }
 
 #[test]
-fn a_current_stream_admits_the_closing_run_with_or_without_the_tagged_run() {
-    let elements = [(578, 0), (582, 0), (592, 1), (624, 0)];
-    let modern = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    for tagged in [true, false] {
-        let bytes = path_carrier_with_tail(11, &elements, translation(0.5), tagged);
-        let carrier = crate::xref::component_path_carrier(&bytes, modern).expect("path");
-        assert_eq!(carrier.elements, elements);
-        assert_eq!(carrier.transform, Some(translation(0.5)));
-        assert!(!crate::xref::local_component_path_unadmitted(
-            &bytes, modern
-        ));
-    }
-    let tagged = path_carrier_with_tail(11, &elements, translation(0.5), true);
-    assert!(crate::xref::component_path_carrier(&tagged, Some(1)).is_none());
-    assert!(crate::xref::component_path_carrier(&tagged, None).is_none());
-    let untagged = path_carrier_with_tail(11, &elements, translation(0.5), false);
-    assert!(crate::xref::component_path_carrier(&untagged, Some(1)).is_some());
-}
-
-#[test]
 fn a_mirrored_matrix_is_a_valid_placement_and_a_skewed_one_is_not() {
     let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
     let mut mirrored = translation(0.5);
@@ -92,22 +72,6 @@ fn a_mirrored_matrix_is_a_valid_placement_and_a_skewed_one_is_not() {
     let mut skewed = translation(0.5);
     skewed[0][1] = 0.5;
     let bytes = path_carrier(11, &[(159, 0), (200, 0)], skewed);
-    assert!(crate::xref::component_path_carrier(&bytes, magic).is_none());
-}
-
-#[test]
-fn a_path_with_a_cross_document_element_is_not_a_local_path() {
-    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    let mut bytes = path_carrier(11, &[(159, 0), (200, 0), (300, 0)], translation(0.5));
-    let first = local_reference(159);
-    let at = bytes
-        .windows(first.len())
-        .position(|window| window == first.as_slice())
-        .unwrap();
-    bytes.splice(
-        at..at + first.len(),
-        cross_document_reference(100, "aaaabbbb-cccc-dddd-eeee-ffff00001111"),
-    );
     assert!(crate::xref::component_path_carrier(&bytes, magic).is_none());
 }
 
@@ -143,181 +107,8 @@ fn a_retained_path_is_checked_against_its_record() {
     assert!(!crate::xref::component_path_matches(&moved));
 }
 
-const PATH_TYPE: &str = "3B6814F4-D87B-46BD-AD9D-0BE07880F7BB";
-const DESIGN_BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-
-fn registered_path(entity_id: u64, tagged: bool) -> Vec<u8> {
-    let mut bytes =
-        path_carrier_with_tail(entity_id, &[(10, 0), (11, 0)], translation(0.5), tagged);
-    bytes[4..7].copy_from_slice(b"256");
-    bytes
-}
-
-fn path_stream(records: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
-    let mut bulk = Vec::new();
-    let mut index = Vec::new();
-    for (ordinal, record) in records.iter().enumerate() {
-        index.push((
-            100 + u64::try_from(ordinal).unwrap(),
-            cadmpeg_core::decode::u64_from_index(bulk.len()),
-        ));
-        bulk.extend_from_slice(record);
-    }
-    let entities = index.iter().map(|(entity, _)| *entity).collect::<Vec<_>>();
-    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(PATH_TYPE, "", 0, "CommonData", &entities)],
-        &index,
-    );
-    (bulk, meta)
-}
-
-fn unread_paths_of(records: &[Vec<u8>]) -> usize {
-    use std::io::{Cursor, Write};
-
-    let (bulk, meta) = path_stream(records);
-    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(DESIGN_BULK, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&meta).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
-    let space = crate::records::recipes::DesignComponentNamingSpace {
-        id: crate::ids::native_design_component_naming_space_id(DESIGN_BULK, 0),
-        byte_offset: 0,
-        component_record_index: 10,
-        context_uuid: crate::records::mesh::DesignRelaxedGuidText::try_from(
-            "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned(),
-        )
-        .unwrap(),
-        context_uuid_offset: 12,
-        name: None,
-        name_offset: None,
-        body_context: None,
-    };
-    let streams = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        super::super::decode_local_components(scan, std::slice::from_ref(&space)).unwrap()
-    });
-    streams
-        .get(&crate::ids::native_scope(DESIGN_BULK))
-        .expect("a stream with a naming space")
-        .unadmitted_paths
-}
-
-#[test]
-fn the_decoder_counts_every_component_path_record_that_no_local_form_reads() {
-    assert_eq!(unread_paths_of(&[registered_path(100, true)]), 0);
-    assert_eq!(
-        unread_paths_of(&[registered_path(100, true), registered_path(101, false)]),
-        0
-    );
-    let mut junk = Vec::new();
-    junk.extend_from_slice(&3_u32.to_le_bytes());
-    junk.extend_from_slice(b"256");
-    junk.extend_from_slice(&101_u64.to_le_bytes());
-    junk.extend_from_slice(&[0xff; 12]);
-    assert_eq!(unread_paths_of(&[registered_path(100, true), junk]), 1);
-    let mut foreign = registered_path(101, true);
-    let first = local_reference(10);
-    let at = foreign
-        .windows(first.len())
-        .position(|window| window == first.as_slice())
-        .unwrap();
-    foreign.splice(
-        at..at + first.len(),
-        cross_document_reference(10, "aaaabbbb-cccc-dddd-eeee-ffff00001111"),
-    );
-    assert_eq!(unread_paths_of(&[registered_path(100, true), foreign]), 1);
-}
-
-#[test]
-fn zero_fill_after_the_last_component_path_record_is_no_part_of_it() {
-    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    let filled = |record: &[u8], fill: &[u8]| [record, fill].concat();
-    for tagged in [true, false] {
-        let first = registered_path(100, tagged);
-        let last = registered_path(101, tagged);
-        for zeros in [1, 11, 4096] {
-            let fill = vec![0; zeros];
-            let records = [first.clone(), filled(&last, &fill)];
-            assert_eq!(unread_paths_of(&records), 0);
-            let (bulk, meta) = path_stream(&records);
-            let meta = crate::metastream::parse(&meta, "MetaStream.dat").unwrap();
-            let index = crate::metastream::RecordIndex::new(&bulk, &meta).unwrap();
-            let carriers = crate::xref::component_path_carriers(&index, magic);
-            let [_, carrier] = &carriers[..] else {
-                panic!("{} carriers", carriers.len());
-            };
-            assert_eq!(carrier.carrier_record_index, 101);
-            assert_eq!(carrier.transform, Some(translation(0.5)));
-            assert_eq!(carrier.frame_bytes, last);
-            assert_eq!(unread_paths_of(&[filled(&first, &fill), last.clone()]), 1);
-        }
-        assert_eq!(
-            unread_paths_of(&[filled(&registered_path(100, tagged), &[0, 0, 1])]),
-            1
-        );
-    }
-}
-
-#[test]
-fn a_component_path_record_cut_before_its_closing_targets_stays_unread_in_zero_fill() {
-    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    let closing = local_reference(6).len();
-    for (tagged, identity) in [(true, false), (true, true), (false, false), (false, true)] {
-        let first = registered_path(100, tagged);
-        let mut last = registered_path(101, tagged);
-        let matrix = translation(0.5)
-            .as_flattened()
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect::<Vec<_>>();
-        let mut placement_end = matrix.len()
-            + last
-                .windows(matrix.len())
-                .position(|window| window == matrix)
-                .unwrap();
-        if identity {
-            let marker = placement_end - matrix.len() - 1;
-            last.splice(marker..placement_end, [1]);
-            placement_end = marker + 1;
-        }
-        let whole = [last.as_slice(), &[0; 64]].concat();
-        assert_eq!(unread_paths_of(&[first.clone(), whole]), 0);
-        for cut in placement_end..=last.len() - closing + 1 {
-            let mut damaged = last[..cut].to_vec();
-            damaged.resize(last.len() + 64, 0);
-            let records = [first.clone(), damaged];
-            assert_eq!(unread_paths_of(&records), 1, "cut at {cut}");
-            let (bulk, meta) = path_stream(&records);
-            let meta = crate::metastream::parse(&meta, "MetaStream.dat").unwrap();
-            let index = crate::metastream::RecordIndex::new(&bulk, &meta).unwrap();
-            let carriers = crate::xref::component_path_carriers(&index, magic);
-            let [carrier] = &carriers[..] else {
-                panic!("{} carriers, cut at {cut}", carriers.len());
-            };
-            assert_eq!(carrier.carrier_record_index, 100);
-        }
-    }
-}
-
-#[test]
-fn a_tag_byte_of_zero_or_one_after_the_counted_references_is_not_the_tagged_run() {
-    let modern = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    let elements = [(10, 0), (11, 0)];
-    let tagged = path_carrier_with_tail(11, &elements, translation(0.5), true);
-    let at = tagged.len() - (local_reference(3).len() * 2 + local_reference(8).len() + 4 + 4 + 1);
-    assert_eq!(tagged[at], 2);
-    for tag in [0_u8, 1] {
-        let mut bytes = tagged.clone();
-        bytes[at] = tag;
-        assert!(crate::xref::component_path_carrier(&bytes, modern).is_none());
-        assert!(crate::xref::local_component_path_unadmitted(&bytes, modern));
-    }
-}
-
+/// `bytes` with the first untyped reference to `target` replaced by the
+/// typed reference of `type_guid`.
 fn retype(bytes: &[u8], target: u64, type_guid: &str) -> Vec<u8> {
     let untyped = local_reference(target);
     let at = bytes

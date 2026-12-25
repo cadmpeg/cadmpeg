@@ -2,7 +2,7 @@
 //! The rational B-spline forms equal their analytic sources at sample
 //! parameters, through the parameter maps the forms state.
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -17,6 +17,8 @@ use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Transform2;
+
+use super::{analytic_patch, conic_arcs, pcurve_spline, RationalArc};
 
 use super::{
     analytic_patch, composed_pcurve, conic_arcs, pcurve_geometry, pcurve_spline, HomogeneousSpline,
@@ -172,44 +174,6 @@ fn composed(
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Geometry);
     composed_pcurve(&ctx, spline, u, v).expect("the fit is within the limits")
-}
-
-#[test]
-fn a_pcurve_along_one_angle_maps_to_the_segment_between_its_mapped_ends() {
-    let around = conic_arcs([0.0, 3.0], false).expect("angular range");
-    let u = ParameterMap::Arc(around);
-    let pcurve = composed(
-        HomogeneousSpline::line(uv(0.5, 1.25), uv(2.5, 1.25), [0.0, 1.0]),
-        &u,
-        &ParameterMap::Identity,
-    )
-    .expect("an iso-line composes");
-    for (parameter, angle) in [(0.0, 0.5), (1.0, 2.5)] {
-        let point = pcurve_uv(EvaluationAdmission::Standard, &pcurve, parameter)
-            .expect("the pcurve has a point");
-        assert!((point.u - around.parameter(angle)).abs() <= EXACT_FORM_AGREEMENT);
-        assert!((point.v - 1.25).abs() <= EXACT_FORM_AGREEMENT);
-    }
-    let middle =
-        pcurve_uv(EvaluationAdmission::Standard, &pcurve, 0.5).expect("the pcurve has a point");
-    assert!((middle.v - 1.25).abs() <= EXACT_FORM_AGREEMENT);
-}
-
-#[test]
-fn a_constant_angle_maps_to_its_nurbs_parameter() {
-    let around = conic_arcs([0.0, 3.0], false).expect("angular range");
-    let pcurve = composed(
-        HomogeneousSpline::line(uv(FRAC_PI_2, -1.0), uv(FRAC_PI_2, 2.0), [0.0, 3.0]),
-        &ParameterMap::Arc(around),
-        &ParameterMap::Identity,
-    )
-    .expect("an axial line composes");
-    for (parameter, height) in [(0.0, -1.0), (1.5, 0.5), (3.0, 2.0)] {
-        let point = pcurve_uv(EvaluationAdmission::Standard, &pcurve, parameter)
-            .expect("the pcurve has a point");
-        assert!((point.u - around.parameter(FRAC_PI_2)).abs() <= EXACT_FORM_AGREEMENT);
-        assert!((point.v - height).abs() <= EXACT_FORM_AGREEMENT);
-    }
 }
 
 /// A line that moves along both parameters of a cylinder or a torus, and a

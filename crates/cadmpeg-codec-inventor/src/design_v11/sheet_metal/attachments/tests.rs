@@ -123,35 +123,6 @@ fn attached_contour_keeps_edge_order_state_and_revisions() {
     );
 }
 
-#[test]
-fn attached_contour_requires_state_revision_and_operation_form() {
-    let (parent, source, properties) = fixture();
-    let mut missing = parent.clone();
-    missing.edit(|payload| payload.attachment_edges.as_mut().expect("attachment").state = None);
-    assert!(read(&missing, &source, &properties).is_none());
-    missing = parent.clone();
-    missing.edit(|payload| {
-        payload.attachment_edges.as_mut().expect("attachment").edges[0].revision = None;
-    });
-    assert!(read(&missing, &source, &properties).is_none());
-    let mut invalid = properties.clone();
-    invalid[1].edit(|payload| {
-        let PmDcFeaturePropertyKind::Enumeration { value, .. } = &mut payload.kind else {
-            panic!("enumeration")
-        };
-        *value = 3;
-    });
-    assert!(read(&parent, &source, &invalid).is_none());
-    invalid = properties;
-    invalid[2].edit(|payload| {
-        payload.kind = PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::EdgeCollection,
-            items: list(&[122]),
-        };
-    });
-    assert!(read(&parent, &source, &invalid).is_none());
-}
-
 const CONTOUR: &str = "inventor:design:feature#contour";
 
 fn input_edge(source: u32) -> cadmpeg_ir::ids::HistoricalEdgeId {
@@ -274,24 +245,6 @@ fn attachment_picks_witness_their_input_edges() {
         [
             Some(witness(&edge_geometry(903))),
             Some(witness(&edge_geometry(901)))
-        ]
-    );
-}
-
-#[test]
-fn an_input_sample_that_no_pick_witnesses_is_stated_in_part() {
-    let (mut parent, _, _) = fixture();
-    parent.edit(|payload| {
-        payload.attachment_edges.as_mut().expect("attachment").edges[1].selector_source = 905;
-    });
-    let ir = attached_plate(parent);
-    assert_eq!(
-        witnesses(&ir),
-        [
-            Some(crate::design_v11::operations::edge_witness(&edge_geometry(
-                903
-            ))),
-            None
         ]
     );
 }

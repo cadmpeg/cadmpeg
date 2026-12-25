@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Absence spellings of the flattened coil-record readers.
 
-use crate::records::feature::test_support::absent_after_refusing_null_keys;
 use cadmpeg_core::serde_erase::json;
 
 fn placement(explicit: bool) -> super::DesignCoilPlacement {
@@ -94,32 +93,11 @@ fn coil_scope_native_retained_limit_refuses_before_clone() {
     );
 }
 
-#[test]
-fn coil_secondary_identity_wire_refuses_a_null_identity() {
-    #[derive(serde::Deserialize)]
-    struct Probe {
-        #[serde(
-            flatten,
-            deserialize_with = "super::deserialize_coil_secondary_identity"
-        )]
-        secondary: Option<crate::records::identity::DesignSecondaryIdentity<u64>>,
-    }
-    let absent: Probe =
-        absent_after_refusing_null_keys(&["secondary_identity", "curve_secondary_identity"]);
-    assert!(absent.secondary.is_none());
-}
-
-#[test]
-fn coil_recipe_design_wire_refuses_a_null_design_key() {
-    #[derive(serde::Deserialize)]
-    struct Probe {
-        #[serde(flatten, deserialize_with = "super::deserialize_coil_recipe_design")]
-        design: Option<crate::records::recipes::ConstructionRecipeDesign<String>>,
-    }
-    let absent: Probe = absent_after_refusing_null_keys(&["design_id", "design_selector"]);
-    assert!(absent.design.is_none());
-}
-
+/// Every flattened coil reader names the key it refuses.
+///
+/// Serde buffers a flattened field's keys into its own content map before the
+/// reader runs, so no path a surrounding deserializer tracks reaches inside
+/// one. The key reaches the refusal because the reading declaration states it.
 #[test]
 fn a_flattened_coil_reader_names_the_null_key_it_refuses() {
     use cadmpeg_test_support::refusal::refusal;

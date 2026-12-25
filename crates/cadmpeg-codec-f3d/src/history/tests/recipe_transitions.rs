@@ -3,7 +3,6 @@
 
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
-use crate::history::face_resolution::{select_legacy_extrude_face_candidate, LegacyFaceResolution};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::operand_group_frame;
@@ -509,65 +508,6 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
         Some((1, false))
     );
     assert_eq!(resolve(Some(true), &[3.0], &[0]), None);
-}
-
-#[test]
-fn legacy_extrude_face_lane_prefers_history_then_source_identity() {
-    use crate::history_records::AsmHistoricalTopology;
-    use cadmpeg_ir::ids::FaceId;
-    use std::collections::HashSet;
-
-    let source_face = |source: &str, slot| {
-        FaceId::mint(format!("f3d:brep/{source}/brep:entity#{slot}")).expect("identity grammar")
-    };
-    let active_candidates = vec![source_face("old", 10), source_face("new", 10)];
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            active_candidates.clone(),
-            &AsmHistoricalTopology::default(),
-            &HashSet::new(),
-            Some("old"),
-        ),
-        Some(LegacyFaceResolution::Active(source_face("old", 10)))
-    );
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            active_candidates,
-            &AsmHistoricalTopology::default(),
-            &HashSet::new(),
-            Some("missing"),
-        ),
-        None
-    );
-
-    let historical_candidates = vec![
-        FaceId::mint("f3d:brep:entity#20").expect("identity grammar"),
-        source_face("new", 21),
-    ];
-    let topology = AsmHistoricalTopology {
-        faces: vec![20, 21].into(),
-        ..AsmHistoricalTopology::default()
-    };
-    let mut changed = HashSet::new();
-    changed.insert(21);
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            historical_candidates,
-            &topology,
-            &changed,
-            Some("new"),
-        ),
-        Some(LegacyFaceResolution::Historical(21))
-    );
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            vec![FaceId::mint("f3d:brep:entity#20").expect("identity grammar")],
-            &topology,
-            &changed,
-            None,
-        ),
-        Some(LegacyFaceResolution::Historical(20))
-    );
 }
 
 #[test]

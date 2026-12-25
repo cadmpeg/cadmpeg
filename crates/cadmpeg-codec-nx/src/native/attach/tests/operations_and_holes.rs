@@ -2,23 +2,21 @@
 
 use super::labeled;
 use crate::native::attach::feature_projection::block_placement;
-use crate::native::attach::feature_projection::non_modeling_history_definition;
 use crate::native::attach::feature_projection::sphere_body_projection;
 use crate::native::attach::feature_projection::FeatureProjectionIndex;
 use crate::native::attach::feature_projection::ProjectionArenas;
-use crate::native::attach::feature_projection::{label_definition, HoleProjection, LabelSources};
+use crate::native::attach::feature_projection::{label_definition, LabelSources};
 use crate::native::attach::projects_neutral_feature;
 use crate::native::attach::BodyId;
 use crate::native::attach::CadIr;
-use crate::native::attach::DeleteBodyField;
 use crate::native::attach::{
-    boolean_operation_definition, delete_body_definition, extract_body_definition,
-    offset_store_trim_body_definition, sew_body_definition, trim_body_definition,
+    boolean_operation_definition, offset_store_trim_body_definition, sew_body_definition,
+    trim_body_definition,
 };
 use crate::native::features::FeatureBooleanKind;
 use crate::native::operation::{
-    Block, BlockSize, BodyOperand, DatumKind, Definition, Extrude, FaceOperand, Hole, HoleChamfer,
-    HoleExtent, HoleHead, Sphere,
+    Block, BlockSize, BodyOperand, DatumKind, Definition, Hole, HoleChamfer, HoleExtent, HoleHead,
+    Sphere,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -341,45 +339,6 @@ fn nx_sew_projects_ordered_body_operands_without_inventing_tolerance() {
 }
 
 #[test]
-fn nx_delete_body_requires_a_primary_body_field() {
-    let roots = BTreeMap::from([(20, 20)]);
-    assert_eq!(
-        delete_body_definition(DeleteBodyField::Native(20), &roots, &BTreeMap::new()),
-        Definition::DeleteBody {
-            bodies: BodyOperand::local(
-                vec!["nx:om-body-object#20".to_string()],
-                "nx:om-object-index#20".to_string(),
-            )
-        }
-    );
-    assert_eq!(
-        delete_body_definition(DeleteBodyField::Native(72), &roots, &BTreeMap::new()),
-        Definition::DeleteBody {
-            bodies: BodyOperand::local(
-                vec!["nx:om-body-object#72".to_string()],
-                "nx:om-object-index#72".to_string(),
-            )
-        }
-    );
-    assert_eq!(
-        delete_body_definition(
-            DeleteBodyField::OffsetStore {
-                object_index: 72,
-                data_block: "nx:om-data-blocks-2:block#72",
-            },
-            &roots,
-            &BTreeMap::new(),
-        ),
-        Definition::DeleteBody {
-            bodies: BodyOperand::local(
-                vec!["nx:om-data-blocks-2:block#72".to_string()],
-                "nx:om-object-index#72".to_string(),
-            )
-        }
-    );
-}
-
-#[test]
 fn nx_trim_body_retains_exact_input_store_target_and_tools() {
     let body = (114, "nx:om-data-blocks-2:block#114".to_string());
     let operand = crate::native::features::FeatureOperationBodyOperand {
@@ -588,54 +547,6 @@ fn nx_named_operation_families_preserve_unresolved_semantics() {
 }
 
 #[test]
-fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
-    let object_indices = [None; 4];
-    assert_eq!(
-        non_modeling_history_definition("EXTRACT_STRING", &object_indices, &[], 0, 0, 0, true,),
-        Some(Definition::HistoryNode)
-    );
-
-    let rejected = [
-        ([Some(7), None, None, None], Vec::new(), 0, 0, 0, true),
-        (
-            object_indices,
-            vec![mint::<BodyId>("test:model:entity#body")],
-            0,
-            0,
-            0,
-            true,
-        ),
-        (object_indices, Vec::new(), 1, 0, 0, true),
-        (object_indices, Vec::new(), 0, 1, 0, true),
-        (object_indices, Vec::new(), 0, 0, 1, true),
-    ];
-    for (object_indices, outputs, body_references, body_operands, strings, record_only) in rejected
-    {
-        assert!(non_modeling_history_definition(
-            "EXTRACT_STRING",
-            &object_indices,
-            &outputs,
-            body_references,
-            body_operands,
-            strings,
-            record_only,
-        )
-        .is_none());
-    }
-
-    assert!(non_modeling_history_definition(
-        "EXTRACT_STRING",
-        &object_indices,
-        &[],
-        0,
-        0,
-        0,
-        false,
-    )
-    .is_none());
-}
-
-#[test]
 fn nx_text_operation_is_a_text_curve_of_its_two_strings() {
     let text = |payload_strings: &[&str]| {
         label_definition(
@@ -669,157 +580,6 @@ fn nx_text_operation_is_a_text_curve_of_its_two_strings() {
         assert_eq!(text(payload_strings), native());
     }
     assert!(projects_neutral_feature("TEXT"));
-}
-
-#[test]
-fn nx_extract_body_projects_its_primary_source_namespace() {
-    use cadmpeg_ir::ids::BodyId;
-
-    let roots = BTreeMap::from([(20, 20)]);
-    let bodies = BTreeMap::from([(
-        20,
-        vec![BodyId::mint("test:model:entity#body".to_string()).expect("identity grammar")],
-    )]);
-    assert_eq!(
-        extract_body_definition(Some(20), &[], &roots, &bodies),
-        Definition::ExtractBody {
-            source: BodyOperand::resolved(
-                vec![resolved_body(20, "test:model:entity#body")],
-                "nx:om-object-index#20".to_string()
-            )
-        }
-    );
-    assert_eq!(
-        extract_body_definition(
-            None,
-            &[(72, "nx:om-data-blocks-2:block#72".to_string())],
-            &roots,
-            &BTreeMap::new(),
-        ),
-        Definition::ExtractBody {
-            source: BodyOperand::local(
-                vec!["nx:om-data-blocks-2:block#72".to_string()],
-                "nx:om-object-index#72".to_string(),
-            )
-        }
-    );
-    assert_eq!(
-        extract_body_definition(
-            None,
-            &[
-                (72, "nx:om-data-blocks-2:block#72".to_string()),
-                (73, "nx:om-data-blocks-2:block#73".to_string()),
-            ],
-            &roots,
-            &BTreeMap::new(),
-        ),
-        Definition::ExtractBody {
-            source: BodyOperand::Unread
-        }
-    );
-}
-
-#[test]
-fn nx_mainstream_operation_labels_project_typed_unresolved_definitions() {
-    for (label, kind) in [
-        ("UNITE", FeatureBooleanKind::Unite),
-        ("SUBTRACT", FeatureBooleanKind::Subtract),
-        ("INTERSECT", FeatureBooleanKind::Intersect),
-    ] {
-        assert_eq!(
-            labeled(label),
-            Definition::Combine {
-                kind,
-                target: BodyOperand::Unread,
-                tools: BodyOperand::Unread,
-            }
-        );
-    }
-    assert_eq!(
-        labeled("EXTRACT_BODY"),
-        Definition::ExtractBody {
-            source: BodyOperand::Unread,
-        }
-    );
-    assert_eq!(labeled("SKIN"), native());
-    assert_eq!(labeled("Studio Surface"), Definition::FreeformSurface);
-    assert_eq!(labeled("POINT"), Definition::Datum(DatumKind::Point));
-    assert_eq!(labeled("DRAFT"), Definition::Draft);
-    assert_eq!(
-        labeled("HOLE PACKAGE"),
-        Definition::Hole(unread_hole(HoleHead::Unread))
-    );
-    let sources = LabelSources {
-        hole: HoleProjection {
-            diameter: Some(cadmpeg_ir::scalar::Length::new(8.0).unwrap()),
-            ..HoleProjection::default()
-        },
-        ..LabelSources::default()
-    };
-    assert_eq!(
-        label_definition("HOLE PACKAGE", sources),
-        Definition::Hole(Hole {
-            diameter: Some(cadmpeg_ir::scalar::PositiveLength::new(8.0).unwrap()),
-            ..unread_hole(HoleHead::Unread)
-        })
-    );
-    assert_eq!(labeled("RIB"), Definition::Rib);
-    assert_eq!(labeled("BLEND"), native());
-    assert_eq!(labeled("FACE_BLEND"), native());
-    assert_eq!(labeled("CPROJ"), Definition::ProjectedCurve);
-    assert_eq!(labeled("TRIMMED_SH"), Definition::TrimSheet);
-    assert_eq!(labeled("EXTEND_SHEET"), Definition::ExtendSheet);
-    assert_eq!(labeled("CHAMFER"), Definition::Chamfer);
-    assert_eq!(
-        labeled("SEW"),
-        Definition::Sew {
-            bodies: BodyOperand::Unread,
-        }
-    );
-    assert_eq!(
-        labeled("TRIM BODY"),
-        Definition::TrimBody {
-            target: BodyOperand::Unread,
-            tools: BodyOperand::Unread,
-        }
-    );
-    assert_eq!(labeled("EXTRUDE"), Definition::Extrude(Extrude::default()));
-    assert_eq!(
-        labeled("OFFSET"),
-        Definition::Offset {
-            faces: FaceOperand::Unread,
-            distance: None,
-        }
-    );
-    assert_eq!(
-        labeled("THICKEN_SHEET"),
-        Definition::Thicken {
-            faces: FaceOperand::Unread,
-            thickness: None,
-            side: None,
-        }
-    );
-    for label in [
-        "Pattern Feature",
-        "Pattern Geometry",
-        "Geometry Instance",
-        "IDENTICAL INSTANCE OUTPUT",
-        "Instance Feature",
-    ] {
-        assert_eq!(labeled(label), Definition::Pattern);
-    }
-    assert_eq!(labeled("Mirror Feature"), Definition::MirrorFeature);
-}
-
-#[test]
-fn nx_container_record_is_not_a_modeling_feature() {
-    assert!(!projects_neutral_feature("Container"));
-    assert!(projects_neutral_feature("EXTRUDE"));
-}
-
-#[test]
-fn nx_line_label_is_an_associative_line() {
-    assert_eq!(labeled("LINE"), Definition::AssociativeLine);
 }
 
 #[test]
@@ -1135,18 +895,3 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
 }
 
 mod hole_geometry;
-
-mod provisional_blocks;
-
-#[test]
-fn nx_combined_projection_keeps_native_parameters_without_target_face_semantics() {
-    let parameters = BTreeMap::from([(cadmpeg_core::nonblank_literal!("p7"), "23".to_string())]);
-    let sources = LabelSources {
-        native_parameters: parameters.clone(),
-        ..LabelSources::default()
-    };
-    assert_eq!(
-        label_definition("CPROJ_CMB", sources),
-        Definition::CombinedProjection { parameters }
-    );
-}

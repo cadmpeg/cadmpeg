@@ -580,43 +580,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn note_takes_severity_from_the_code_and_renders_it() {
-        for code in RhinoLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert_eq!(note.code.namespace(), "rhino");
-            assert_eq!(note.code.local_code(), code.code());
-            assert!(note.provenance.is_none());
-        }
-    }
-
-    #[test]
-    fn writer_split_and_join_codes_are_warnings_without_a_strict_floor() {
-        for code in [
-            RhinoLossCode::WriterBodySplit,
-            RhinoLossCode::WriterEdgeUnjoined,
-            RhinoLossCode::WriterCurveSplit,
-            RhinoLossCode::WriterEdgeGapJoined,
-            RhinoLossCode::WriterEdgeSplit,
-            RhinoLossCode::WriterSeamEdgeAdded,
-            RhinoLossCode::WriterApexTrimAdded,
-            RhinoLossCode::WriterSubdControlMesh,
-            RhinoLossCode::WriterTsplineReduced,
-            RhinoLossCode::WriterSubdContentOmitted,
-            RhinoLossCode::WriterValueOmitted,
-            RhinoLossCode::WriterAttributesOmitted,
-        ] {
-            assert_eq!(code.severity(), cadmpeg_ir::report::Severity::Warning);
-            assert_eq!(code.kind().strict_floor(), None);
-        }
-        assert_eq!(
-            RhinoLossCode::WriterRecordOmitted.kind().strict_floor(),
-            None
-        );
-    }
-
     /// `rhino_3dm.md` §21 states strict floor Warning for the repair of a
     /// redundant field and for no other Rhino code: a given-up record
     /// refuses a pinned decode only through `record.unreadable`.

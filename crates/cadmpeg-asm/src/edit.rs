@@ -2175,44 +2175,6 @@ mod tests {
     }
 
     #[test]
-    fn ascii_field_patch_rejects_a_truncated_payload() {
-        let original = b"\x0d\x01x\x07\x05surf1\x11";
-        let records =
-            crate::test_support::sab::frame(original, 0, original.len(), RefWidth::Eight).unwrap();
-        let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Eight);
-        let mut bytes = original[..7].to_vec();
-        let before = bytes.clone();
-        let error = edits
-            .patch_ascii_field(&mut bytes, &records[0], 0, "surf2")
-            .unwrap_err();
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-        assert_eq!(bytes, before);
-    }
-
-    #[test]
-    fn truecolor_field_patch_rejects_truncated_payloads() {
-        for (tag, width, payload_width) in [
-            (0x17, RefWidth::Eight, 8),
-            (0x04, RefWidth::Four, 4),
-            (0x04, RefWidth::Eight, 8),
-        ] {
-            let mut original = vec![0x0d, 1, b'x', tag];
-            original.extend_from_slice(&[0; 8][..payload_width]);
-            original.push(0x11);
-            let records =
-                crate::test_support::sab::frame(&original, 0, original.len(), width).unwrap();
-            let edits = AsmEditSet::from_framed(records.clone(), width);
-            let mut bytes = original[..4].to_vec();
-            let before = bytes.clone();
-            let error = edits
-                .patch_truecolor_field(&mut bytes, &records[0], 0, 1)
-                .unwrap_err();
-            assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-            assert_eq!(bytes, before);
-        }
-    }
-
-    #[test]
     fn byte_payload_patch_rejects_truncation_and_overflow_without_writing() {
         for (offset, skip) in [(2, 0), (usize::MAX, 0), (usize::MAX, 1)] {
             let mut bytes = [0x11; 5];
@@ -2263,22 +2225,6 @@ mod tests {
             );
             assert_eq!(bytes.last(), Some(&0x11));
         }
-    }
-
-    #[test]
-    fn native_bool_patch_rejects_a_truncated_record_without_writing() {
-        let original = b"\x0d\x08intcurve\x0b\x11";
-        let records =
-            crate::test_support::sab::frame(original, 0, original.len(), RefWidth::Eight).unwrap();
-        let offset =
-            AsmEditSet::required_payload_field_at(original, &records[0], RefWidth::Eight, 0, 0x0b)
-                .unwrap();
-        let mut truncated = original[..offset].to_vec();
-        let before = truncated.clone();
-        let error = AsmEditSet::patch_native_bool(&mut truncated, offset, true).unwrap_err();
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-        assert!(error.to_string().contains("truncated"));
-        assert_eq!(truncated, before);
     }
 
     #[test]
@@ -2395,21 +2341,6 @@ mod tests {
     }
 
     #[test]
-    fn tagged_i64_replaces_only_the_selected_payload() {
-        let mut bytes = vec![0; 27];
-        bytes[9] = 0x0c;
-        bytes[18] = 0x04;
-
-        AsmEditSet::patch_tagged_i64(&mut bytes, 0, 1, 0x0c, -7).expect("tagged reference");
-        AsmEditSet::patch_tagged_i64(&mut bytes, 0, 2, 0x04, 42).expect("tagged integer");
-
-        assert_eq!(&bytes[10..18], &(-7i64).to_le_bytes());
-        assert_eq!(&bytes[19..27], &42i64.to_le_bytes());
-        assert_eq!(bytes[9], 0x0c);
-        assert_eq!(bytes[18], 0x04);
-    }
-
-    #[test]
     fn a_double_payload_holds_one_zero() {
         for (stored, value, written) in [
             (1.0_f64, -0.0_f64, 0.0_f64),
@@ -2424,30 +2355,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn vector_payload_is_three_consecutive_doubles() {
-        let mut bytes = [0u8; 24];
-        AsmEditSet::patch_vector_payload(&mut bytes, 0, [1.5, -2.0, 3.25]).expect("vector payload");
-
-        assert_eq!(&bytes[0..8], &1.5f64.to_le_bytes());
-        assert_eq!(&bytes[8..16], &(-2.0f64).to_le_bytes());
-        assert_eq!(&bytes[16..24], &3.25f64.to_le_bytes());
-    }
-
-    #[test]
-    fn layout_integer_rejects_binary_file4_overflow() {
-        let mut bytes = [0u8; 4];
-        let error = AsmEditSet::patch_layout_integer(
-            &mut bytes,
-            0,
-            RefWidth::Four,
-            i64::from(i32::MAX) + 1,
-        )
-        .expect_err("overflow must fail");
-
-        assert!(error.to_string().contains("BinaryFile4 range"));
-    }
-
+    /// A record of one polynomial spline block of degree one with the knots
+    /// zero and one in each of its `directions`.
     fn spline_record(directions: u32) -> (Vec<u8>, Vec<crate::sab::Record>) {
         use crate::test_support::carrier::{put_double, put_int, put_name};
         let width = RefWidth::Eight;

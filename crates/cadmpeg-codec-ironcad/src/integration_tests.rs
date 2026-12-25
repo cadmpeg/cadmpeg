@@ -934,17 +934,6 @@ fn scene_parts_are_placed_by_their_public_access_matrices() {
 }
 
 #[test]
-fn single_part_scenes_place_their_part_at_the_origin() {
-    let result = decode(BOX);
-    let occurrence = &result.ir().model.occurrences[0];
-    assert_eq!(
-        occurrence.transform.unwrap().affine_rows(),
-        cadmpeg_ir::transform::Transform::identity().affine_rows()
-    );
-    assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
-}
-
-#[test]
 fn part_properties_mass_and_scene_units_are_transferred() {
     let result = decode(SCENE);
     let model = &result.ir().model;

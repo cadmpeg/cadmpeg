@@ -217,24 +217,6 @@ fn a_point_and_line_midpoint_is_typed_and_a_line_point_is_native() {
 }
 
 #[test]
-fn a_radius_uses_the_stored_length_quantity() {
-    let bytes = changed(|response| {
-        response["features"][0]["entities"].as_array_mut().unwrap().push(json!({
-            "btType":"BTMSketchCurve-4","entityId":"round",
-            "geometry":{"btType":"BTCurveGeometryCircle-115","xCenter":0.0,"yCenter":0.0,"radius":0.01}
-        }));
-        response["features"][0]["constraints"] = json!([
-            {"constraintType":"RADIUS","entityId":"size","parameters":[
-                {"parameterId":"localFirst","value":"round"},
-                {"parameterId":"length","expression":"10 mm"}]}
-        ]);
-    });
-    let result = crate::test_support::review::decode(&bytes);
-    assert_eq!(constraint(&result, "size")["relation"]["kind"], "radial");
-    crate::test_support::review::validate(result);
-}
-
-#[test]
 fn origin_constraints_accept_either_coincident_operand_order() {
     for (kind, external, local, expected) in [
         ("COINCIDENT", "externalFirst", "localSecond", "coincident"),

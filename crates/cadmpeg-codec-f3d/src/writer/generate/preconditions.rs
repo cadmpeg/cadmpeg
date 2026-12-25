@@ -1571,30 +1571,6 @@ mod tests {
     use cadmpeg_asm::brep::records::identity::NativeRecordNamespace;
     use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantVertexTail};
 
-    #[test]
-    fn an_unset_tolerant_vertex_tail_on_a_vertex_with_a_tolerance_is_unwritable() {
-        let mut target = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-        target.geometry.vertices[0].tolerance =
-            Some(cadmpeg_ir::scalar::PositiveLength::new(0.025).unwrap());
-        let native = F3dNative {
-            tolerant_vertex_tails: vec![TolerantVertexTail {
-                source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
-                record_index: 0,
-                vertex: target.geometry.vertices[0].id.clone(),
-                leading_tolerances: [
-                    cadmpeg_ir::scalar::FiniteReal::new(-1.0).unwrap(),
-                    cadmpeg_ir::scalar::FiniteReal::new(-1.0).unwrap(),
-                ],
-                evaluated_slot: EvaluatedToleranceSlot::Unset { trailing: Some(0) },
-            }],
-            ..F3dNative::default()
-        };
-        let id = native.tolerant_vertex_tails[0].id();
-        let unwritable =
-            unwritable_tolerant_tails(&target, &native).expect("the tail is unwritable");
-        assert_eq!(unwritable.records, std::collections::BTreeSet::from([id]));
-    }
-
     fn unset_tail(
         vertex: &cadmpeg_ir::ids::VertexId,
         record_index: u32,

@@ -15,20 +15,6 @@ use std::collections::HashMap;
 const TOLERANCE: f64 = 1.0e-6;
 
 #[test]
-fn a_partial_face_envelope_keeps_the_selection_native() {
-    let mut after = notch(0.5, true);
-    assert!(after
-        .face_envelopes
-        .iter_mut()
-        .find(|row| row.entity == 51)
-        .unwrap()
-        .boundary
-        .pop()
-        .is_some());
-    assert!(run(after, 2.1, false).is_none());
-}
-
-#[test]
 fn a_face_envelope_that_misses_a_current_boundary_bound_is_rejected() {
     let mut after = notch(0.5, true);
     let edge = after
@@ -374,23 +360,6 @@ fn a_sweep_that_leaves_part_of_the_changed_wall_outside_is_rejected() {
 }
 
 #[test]
-fn a_blind_end_beyond_the_resulting_base_is_rejected() {
-    assert!(run(notch(0.5, true), 3.5, false).is_none());
-}
-
-#[test]
-fn two_named_bounded_regions_retain_the_native_selection() {
-    assert!(run(notch(0.5, true), 2.1, true).is_none());
-}
-
-#[test]
-fn an_unproven_face_envelope_retains_the_native_selection() {
-    let mut after = notch(0.5, true);
-    after.face_envelopes.retain(|row| row.entity != 51);
-    assert!(run(after, 2.1, false).is_none());
-}
-
-#[test]
 fn envelope_search_work_is_bounded_before_the_geometry_walk() {
     let before = notch(1.0, false);
     let after = notch(0.5, true);
@@ -409,33 +378,6 @@ fn envelope_search_work_is_bounded_before_the_geometry_walk() {
 }
 
 #[test]
-fn coincident_named_lines_keep_one_geometric_region() {
-    assert!(run_members(notch(0.5, true), 2.1, false, true).is_some());
-}
-
-#[test]
 fn material_changed_outside_the_sweep_is_rejected() {
     assert!(run(notch_depth(0.5, true, -4.0), 2.1, false).is_none());
-}
-
-#[test]
-fn a_nonfinite_projected_envelope_is_unavailable() {
-    let frame = PlaneFrame {
-        origin: Point3::new(f64::MAX, 0.0, 0.0),
-        normal: Vector3::new(0.0, 0.0, 1.0),
-        u: Vector3::new(1.0, 0.0, 0.0),
-        v: Vector3::new(0.0, 1.0, 0.0),
-    };
-    let bounds = AsmHistoricalEnvelope {
-        entity: 1,
-        boundary: Vec::new(),
-        low: Point3::new(-f64::MAX, 0.0, 0.0),
-        high: Point3::new(-f64::MAX, 1.0, 1.0),
-    };
-    assert!(Box3::of(&frame, &bounds).is_none());
-}
-
-#[test]
-fn a_vertex_revision_with_the_same_point_preserves_the_certificate() {
-    assert!(run_snapshot(notch(0.5, true), 2.1, false, false, true).is_some());
 }

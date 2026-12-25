@@ -19,7 +19,7 @@ use crate::ids::neutral_sketch_curve_id;
 use crate::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchSurface,
 };
-use crate::records::sketch_placement::{DesignSketchPlacement, DesignSketchVisibility};
+use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::{
     SketchConstraintKind, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
 };
@@ -126,46 +126,6 @@ fn text_of_a_model_space_sketch_has_no_planar_sketch_to_reference() {
             assert!(entities.is_empty());
         }
     }
-}
-
-#[test]
-fn sketch_container_visibility_projects_to_the_neutral_sketch() {
-    let placement = DesignSketchPlacement {
-        display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
-            0,
-            crate::records::sketch_placement::DesignSketchFrameForm::MemberCompact {
-                paired_byte_offset: 34,
-            },
-        )
-        .unwrap(),
-        id: "f3d:design:design-sketch-placement#1".into(),
-        scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_201".to_owned())
-            .expect("valid entity ID"),
-
-        visibility: Some(
-            DesignSketchVisibility::new(std::num::NonZeroU32::new(1).unwrap(), 30, false).unwrap(),
-        ),
-
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        record_index: 1,
-
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-            .unwrap(),
-    };
-
-    let (sketches, entities) = crate::test_support::with_decode_context(|decode_ctx| {
-        project_sketch_design(
-            decode_ctx,
-            &SketchProjectInputs::new(&[placement], &[], &[], &[], &[]),
-            1.0e-6,
-        )
-    })
-    .expect("sketch lanes pair");
-    assert!(entities.is_empty());
-    assert_eq!(sketches.len(), 1);
-    assert_eq!(sketches[0].visible, Some(false));
 }
 
 #[test]

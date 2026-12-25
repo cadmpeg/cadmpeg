@@ -220,26 +220,6 @@ impl SourceStatus {
             hierarchy,
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn set_blank(&mut self, value: u8) {
-        self.blank = value;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_subordinate(&mut self, value: u8) {
-        self.subordinate = value;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_use_flag(&mut self, value: u8) {
-        self.use_flag = value;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_hierarchy(&mut self, value: u8) {
-        self.hierarchy = value;
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

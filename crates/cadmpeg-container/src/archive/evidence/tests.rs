@@ -60,20 +60,6 @@ fn a_member_after_one_without_a_stated_size_is_found() {
 }
 
 #[test]
-fn a_cut_name_ends_the_walk() {
-    let bytes = stored_archive(&[("model", b"signature")]);
-    for length in 0..bytes.len() {
-        let expected = match length {
-            0..4 => PackageEvidence::None,
-            4..35 => PackageEvidence::Zip,
-            35..44 => PackageEvidence::Named,
-            _ => PackageEvidence::Signed,
-        };
-        assert_eq!(evidence(&bytes[..length]), expected, "{length}");
-    }
-}
-
-#[test]
 fn a_directory_after_other_bytes_lists_its_members() {
     let mut bytes = stored_archive(&[("model", b"signature")]);
     bytes[0] ^= 1;

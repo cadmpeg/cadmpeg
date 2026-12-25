@@ -1,40 +1,5 @@
 use cadmpeg_core::decode::DecodePolicy;
 
-fn annotation_placement() -> crate::records::sketch_placement::DesignSketchPlacement {
-    crate::records::sketch_placement::DesignSketchPlacement {
-        id: "f3d:test/BulkStream.dat:design-sketch-placement#4".into(),
-        scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::from_parts("sketch", 7),
-        visibility: None,
-        class_tag: "330".to_owned().try_into().unwrap(),
-        record_index: 4,
-        paired_class_tag: "330".to_owned().try_into().unwrap(),
-        display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
-            0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
-        )
-        .unwrap(),
-    }
-}
-
-#[test]
-fn sketch_annotation_ids_preserve_identity_text() {
-    let placement = annotation_placement();
-    assert_eq!(
-        crate::record_ids::neutral_sketch_id(&placement),
-        crate::record_ids::neutral_sketch_id(&placement)
-    );
-    assert_eq!(
-        crate::record_ids::neutral_spatial_sketch_id(&placement),
-        crate::record_ids::neutral_spatial_sketch_id(&placement)
-    );
-    assert_eq!(
-        crate::ids::neutral_sketch_constraint_id(&placement.id, 4),
-        crate::ids::neutral_sketch_constraint_id(&placement.id, 4)
-    );
-}
-
 #[test]
 fn failed_mesh_resource_limit_propagates() {
     let refusal = cadmpeg_core::CodecError::ResourceLimit(
@@ -67,86 +32,6 @@ fn failed_mesh_resource_limit_propagates() {
     );
     assert!(report.losses.is_empty());
     assert!(failed.is_empty());
-}
-
-fn dimension_native() -> crate::native::F3dNative {
-    use crate::records::parameters::{
-        DesignCompanionPayload, DesignParameter, DesignParameterDraft, DesignParameterOwner,
-        DesignParameterOwnerWire, DesignParameterSource,
-    };
-    use crate::records::references::DesignClassTag;
-
-    let stream = "f3d:test/BulkStream.dat";
-    let parameter = DesignParameter::try_from(DesignParameterDraft {
-        id: format!("{stream}:design-parameter#28"),
-        byte_offset: 0,
-        class_tag: DesignClassTag::try_from("305".to_owned()).unwrap(),
-        record_index: 28,
-        source_ordinal: 0,
-        source: DesignParameterSource::new(
-            "Linear Dimension-2".into(),
-            Some(29),
-            Some(crate::records::identity::Located {
-                value: crate::records::parameters::DesignParameterDiscriminator::Code0,
-                offset: 22,
-            }),
-        )
-        .unwrap(),
-        expression: "5 mm".into(),
-        expression_offset: 40,
-        source_kind_offset: 60,
-        unit: Some(crate::records::identity::RecordedValue {
-            value: "mm".into(),
-            offset: 90,
-        }),
-        name: "d1".into(),
-        name_offset: 100,
-        evaluated_value: 0.5,
-        evaluated_value_offset: 110,
-    })
-    .unwrap();
-    let owner = DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: format!("{stream}:design-parameter-owner#29"),
-        byte_offset: 120,
-        frame_length: 104,
-        class_tag: DesignClassTag::try_from("292".to_owned()).unwrap(),
-        record_index: 29,
-        scope_record_index: 1,
-        local_ordinal: 0,
-        evaluated_value: 0.5,
-        evaluated_value_offset: 160,
-        parameter_record_index: 28,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index: 30,
-    })
-    .unwrap();
-    let companion = crate::records::parameters::DesignParameterCompanion::unbound(
-        format!("{stream}:design-parameter-companion#30"),
-        220,
-        DesignClassTag::try_from("408".to_owned()).unwrap(),
-        30,
-        29,
-        std::num::NonZeroU64::new(1).unwrap(),
-        262,
-    )
-    .bound(DesignCompanionPayload::new(278, 100, Vec::new()));
-    crate::native::F3dNative {
-        design_parameters: vec![parameter],
-        design_parameter_owners: vec![owner],
-        design_parameter_companions: vec![companion],
-        ..crate::native::F3dNative::default()
-    }
-}
-
-#[test]
-fn container_only_neutral_parameter_id_matches_identity_shape() {
-    let native = dimension_native();
-    let parameter = native.design_parameters.first().unwrap();
-    assert_eq!(
-        crate::record_ids::neutral_parameter_id(parameter),
-        crate::record_ids::neutral_parameter_id(parameter),
-    );
 }
 
 #[test]

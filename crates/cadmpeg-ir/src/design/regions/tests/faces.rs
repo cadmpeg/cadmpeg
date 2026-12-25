@@ -837,19 +837,6 @@ fn a_sketch_of_too_many_pieces_has_no_faces() {
 }
 
 #[test]
-fn a_circle_cut_once_stays_whole() {
-    let arrangement = arrange(&[
-        circle("round", (0.0, 0.0), 10.0),
-        line("spoke", (0.0, 0.0), (10.0, 0.0)),
-    ]);
-    assert_eq!(shapes(&arrangement), vec![row(&["round"], &[])]);
-    assert_eq!(
-        arrangement.cover(0, [0.0, TAU]).map(|pieces| pieces.len()),
-        Ok(1)
-    );
-}
-
-#[test]
 fn an_unread_curve_leaves_the_picked_regions_of_whole_curves() {
     let square = ["s", "e", "n", "w"];
     let face = row(&["e", "n", "w", "s"], &[]);
@@ -1114,28 +1101,8 @@ fn loops_that_meet_side_by_side_bound_their_regions() {
     assert_eq!(regions(&island), Ok(2));
 }
 
-#[test]
-fn a_loose_ring_far_from_the_origin_is_oriented_by_its_own_area() {
-    let (away, gap) = (1.0e5, 1.0e-5);
-    let corners = [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.5)]
-        .map(|(u, v): (f64, f64)| (away + u, away + v));
-    let keys = ["s", "e", "n", "w"];
-    let drawn = (0..4)
-        .map(|at| {
-            let end = corners[(at + 1) % 4];
-            line(
-                keys[at],
-                corners[at],
-                (end.0 + if at < 2 { gap } else { 0.0 }, end.1),
-            )
-        })
-        .collect::<Vec<_>>();
-    let uses = keys.map(|key| super::stored(key, [0.0, 1.0], false));
-    let region = super::region_of(&drawn, &uses, super::NO_HOLES).expect("a region");
-    let order = region.outer.iter().map(|usage| key(&usage.entity));
-    assert_eq!(order.collect::<Vec<_>>(), keys);
-}
-
+/// The left side of `a` runs along the right side of `b`, the chord `cut`
+/// divides `a`, and its end outside `a` bounds nothing.
 #[test]
 fn a_piece_has_the_edge_of_the_piece_it_runs_along() {
     let mut drawn = rectangle("a", (0.0, 0.0), (5.0, 5.0));

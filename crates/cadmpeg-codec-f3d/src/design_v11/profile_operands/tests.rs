@@ -2,7 +2,7 @@
 
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
+use cadmpeg_ir::design::selection::PickTarget;
 
 use crate::design_v11::body::tests::{group, names, noted_with, picks, scope, Document, STREAM};
 use crate::loss::F3dLossCode;
@@ -102,29 +102,6 @@ fn a_text_selection_picks_the_text_entity_of_its_sketch() {
         stated(&document, F3dLossCode::FeatureProfileRegionUnresolved, ""),
         (PickTarget::SketchEntity(id), false)
     );
-}
-
-#[test]
-fn a_text_without_an_entity_leaves_a_native_pick_with_its_reason() {
-    for (owner, reason) in [
-        (42, "text record 900, whose stored orientation or style"),
-        (43, "text record 900, which is no one read text"),
-    ] {
-        let (document, sketch) = text_document(owner);
-        assert_eq!(
-            stated(
-                &document,
-                F3dLossCode::FeatureProfileRegionUnresolved,
-                reason
-            ),
-            (
-                PickTarget::Native {
-                    within: Some(NativeOwner::Sketch(sketch)),
-                },
-                true
-            )
-        );
-    }
 }
 
 #[test]

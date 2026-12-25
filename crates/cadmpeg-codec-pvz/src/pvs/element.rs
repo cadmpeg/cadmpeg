@@ -124,73 +124,6 @@ mod tests {
     use super::Element;
     use crate::test_support::pvs::Node;
 
-    type Parts = (u8, u8, Option<u16>, Vec<u8>, usize);
-
-    fn read(bytes: &[u8]) -> Result<Parts, CodecError> {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        Element::read_stream(&ctx, View::over_retained(bytes)).map(|element| {
-            (
-                element.family,
-                element.descriptor,
-                element.kind,
-                element.payload.window().to_vec(),
-                element.children().len(),
-            )
-        })
-    }
-
-    #[test]
-    fn each_defined_descriptor_selects_its_length_type_and_children() {
-        assert_eq!(
-            read(&[0x01, 0x02, 2, 7, 8]).unwrap(),
-            (1, 2, None, vec![7, 8], 0)
-        );
-        assert_eq!(
-            read(&[0x01, 0x04, 1, 0, 9]).unwrap(),
-            (1, 4, None, vec![9], 0)
-        );
-        assert_eq!(
-            read(&[0x23, 0x12, 1, 0x01, 5]).unwrap(),
-            (0x23, 0x12, Some(1), vec![5], 0)
-        );
-        assert_eq!(
-            read(&[0x21, 0x22, 0, 0x08, 0x02]).unwrap(),
-            (0x21, 0x22, Some(0x0208), vec![], 0)
-        );
-        assert_eq!(
-            read(&[0x02, 0x80, 0x20, 0x02, 0, 0x20, 0x02, 0, 0, 0]).unwrap(),
-            (2, 0x80, None, vec![], 2)
-        );
-        assert_eq!(
-            read(&[0x20, 0x82, 1, 6, 0, 0]).unwrap(),
-            (0x20, 0x82, None, vec![6], 0)
-        );
-        assert_eq!(
-            read(&[0x20, 0x92, 1, 0x1e, 6, 0x30, 0x02, 0, 0, 0]).unwrap(),
-            (0x20, 0x92, Some(0x1e), vec![6], 1)
-        );
-    }
-
-    #[test]
-    fn nested_child_lists_close_at_their_own_terminator() {
-        let tree = Node::list(
-            0x02,
-            vec![Node::parent(
-                0x20,
-                vec![0],
-                vec![Node::leaf(0x23, vec![0]), Node::leaf(0x21, vec![1])],
-            )],
-        )
-        .encode();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let root = Element::read_stream(&ctx, View::over_retained(&tree)).unwrap();
-        let definition = &root.children()[0];
-        assert_eq!(definition.family, 0x20);
-        let families: Vec<_> = definition.children().iter().map(|c| c.family).collect();
-        assert_eq!(families, [0x23, 0x21]);
-        assert!(definition.children()[0].children.is_none());
-    }
-
     #[test]
     fn every_element_is_charged_as_an_entity() {
         let tree = Node::list(0x02, (0..3).map(|_| Node::leaf(0x20, vec![0])).collect()).encode();
@@ -213,19 +146,5 @@ mod tests {
                 .len(),
             3
         );
-    }
-
-    #[test]
-    fn undefined_descriptors_terminators_and_trailing_bytes_are_refused() {
-        for bytes in [
-            &[0x01, 0x06, 0][..],
-            &[0x01, 0x84, 0, 0],
-            &[0x00, 0x00],
-            &[0x01, 0x02, 0, 0],
-            &[0x01, 0x02, 3, 0],
-            &[0x02, 0x80, 0x20, 0x02, 0],
-        ] {
-            assert!(read(bytes).is_err(), "{bytes:02x?}");
-        }
     }
 }

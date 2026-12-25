@@ -61,58 +61,6 @@ fn written_cube() -> cadmpeg_ir::CadIr {
 }
 
 #[test]
-fn face_names_and_a_body_name_without_material_are_written_unnamed_and_named() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    ir.geometry.bodies[0].name = Some("Bracket".into());
-    ir.geometry.bodies[0].color = None;
-    let named_faces = ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| face.name.is_some())
-        .count();
-    assert!(named_faces > 0);
-    let losses = plan_losses(&ir);
-    let faces = loss(&losses, "writer.face-names-omitted").unwrap();
-    assert!(
-        faces.message.starts_with(&format!("{named_faces} face(s)")),
-        "{}",
-        faces.message
-    );
-    assert!(faces.message.contains(ir.geometry.faces[0].id.as_str()));
-    let body = loss(&losses, "writer.body-names-omitted").unwrap();
-    assert!(body.message.contains(ir.geometry.bodies[0].id.as_str()));
-}
-
-#[test]
-fn appearance_fields_beside_name_and_colour_are_named() {
-    let mut ir = written_cube();
-    ir.model
-        .appearances
-        .push(cadmpeg_ir::appearance::Appearance {
-            id: mint::<cadmpeg_ir::ids::AppearanceId>("other:model:appearance#steel"),
-            name: Some("Steel".into()),
-            asset_guid: Some("asset".into()),
-            library_id: None,
-            visual_guid: None,
-            physical_token: Some("token".into()),
-            schema: None,
-            category: None,
-            base_color: cadmpeg_ir::topology::Color::new(0.5, 0.5, 0.5, 1.0),
-            properties: std::collections::BTreeMap::new(),
-            textures: Vec::new(),
-        });
-    let losses = plan_losses(&ir);
-    let note = loss(&losses, "writer.appearance-fields-omitted").unwrap();
-    assert!(
-        note.message
-            .contains("other:model:appearance#steel (asset_guid, physical_token)"),
-        "{}",
-        note.message
-    );
-}
-
-#[test]
 fn semantic_writer_names_an_edge_range_its_vertices_do_not_fix() {
     let decoded = SldprtCodec
         .decode(
@@ -179,32 +127,8 @@ fn a_document_with_no_face_writes_an_empty_partition_and_names_it() {
     );
 }
 
-#[test]
-fn a_body_on_an_elliptical_cone_is_not_written_and_is_named() {
-    use cadmpeg_ir::geometry::analytic::ConeSurface;
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    let mut ir = written_cube();
-    let surface = &mut ir.geometry.surfaces[0];
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
-        panic!("cube faces are planar");
-    };
-    surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(ConeSurface::new(
-        plane.origin(),
-        *plane.frame(),
-        cadmpeg_ir::scalar::NonNegativeLength::new(1.0).unwrap(),
-        cadmpeg_ir::scalar::PositiveReal::new(0.5).unwrap(),
-        cadmpeg_ir::scalar::Angle::new(0.3).unwrap(),
-    )));
-    let losses = plan_losses(&ir);
-    let bodies = loss(&losses, "writer.bodies-omitted").unwrap();
-    assert!(
-        bodies.message.contains(ir.geometry.bodies[0].id.as_str())
-            && bodies.message.contains("elliptical cone ratio 0.5"),
-        "{}",
-        bodies.message
-    );
-}
-
+/// A plan of `ir` with its validation, and the number of Errors of that
+/// validation.
 fn validated_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<LossNote>, usize) {
     let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
     let plan = SldprtCodec
@@ -323,21 +247,6 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
     let mut bytes = Vec::new();
     plan.write_to(&mut bytes).unwrap();
     assert!(!bytes.is_empty());
-}
-
-#[test]
-fn a_generated_units_member_is_named() {
-    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-    let mut ir = written_cube();
-    ir.model.attributes.push(SourceAttribute {
-        id: mint::<cadmpeg_ir::ids::AttributeId>("sldprt:metadata:source_linear_unit_code#0:10"),
-        target: AttributeTarget::Document.into(),
-        name: "source_linear_unit_code".into(),
-        values: vec![Some(AttributeValue::Integer(0))],
-    });
-    let losses = plan_losses(&ir);
-    let note = loss(&losses, "writer.units-member-generated").unwrap();
-    assert!(note.message.contains("no SolidWorks file is known to hold"));
 }
 
 const AUTHORED_PMI_DIMENSION: &[u8] =

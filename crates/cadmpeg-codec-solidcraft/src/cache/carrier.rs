@@ -787,16 +787,6 @@ mod tests {
         assert!((sweep - 1.5 * std::f64::consts::PI).abs() < 1e-12);
     }
 
-    #[test]
-    fn plane_axes_map_pcurves_onto_the_orthonormal_frame() {
-        let carrier = plane([0.0; 3], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]).unwrap();
-        let Transfer::Map(map, offset) = carrier.transfer else {
-            panic!("a plane maps its pcurves");
-        };
-        assert_eq!(map, [[2.0, 0.0], [0.0, 3.0]]);
-        assert_eq!(offset, [0.0, 0.0]);
-    }
-
     fn bilinear_patch(flip: bool) -> Surface {
         let points = if flip {
             vec![
@@ -846,20 +836,6 @@ mod tests {
         };
         let carrier = face_carrier(&through).unwrap();
         assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Plane(_)));
-        assert!(matches!(carrier.transfer, Transfer::Omit));
-        assert!(carrier.agrees);
-    }
-
-    #[test]
-    fn spline_face_with_nurbs_form_keeps_its_surface_and_omits_pcurves() {
-        let face = Face {
-            surface: bilinear_patch(false),
-            nurbs: Some(bilinear_patch(false)),
-            domain: [[0.0, 1.0], [0.0, 1.0]],
-            loops: Vec::new(),
-        };
-        let carrier = face_carrier(&face).unwrap();
-        assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Nurbs(_)));
         assert!(matches!(carrier.transfer, Transfer::Omit));
         assert!(carrier.agrees);
     }

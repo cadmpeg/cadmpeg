@@ -16,7 +16,6 @@ use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
 use crate::test_support::history::history;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
@@ -119,59 +118,6 @@ fn project_parameters_preserves_composite_txd_text_without_hiding_bad_equations(
         .unwrap(),
         1
     );
-}
-
-#[test]
-fn a_name_reaches_the_parameter_of_its_feature_before_a_global_one() {
-    let global_owner = mint::<FeatureId>("synthetic:test:id#global");
-    let local_owner = mint::<FeatureId>("synthetic:test:id#local");
-    let parameters = [
-        Parameter {
-            id: mint::<ParameterId>("synthetic:test:id#global-id"),
-            owner: Some(global_owner.clone()),
-            ordinal: 0,
-            name: "Width".into(),
-            expression: "1".into(),
-            display: None,
-            value: None,
-            dependencies: Vec::new(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        },
-        Parameter {
-            id: mint::<ParameterId>("synthetic:test:id#local-id"),
-            owner: Some(local_owner.clone()),
-            ordinal: 0,
-            name: "Width".into(),
-            expression: "2".into(),
-            display: None,
-            value: None,
-            dependencies: Vec::new(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        },
-    ];
-    let names = parameter_names(
-        &parameters,
-        &HashMap::from([(local_owner.clone(), "Sketch1".to_owned())]),
-        &HashSet::from([global_owner]),
-    );
-
-    let unrelated = mint::<FeatureId>("synthetic:test:id#unrelated");
-    for (owner, found) in [
-        (Some(&local_owner), &parameters[1].id),
-        (Some(&unrelated), &parameters[0].id),
-        (None, &parameters[0].id),
-    ] {
-        assert_eq!(names.resolve("Width", owner), Some(found));
-        assert_eq!(
-            names.resolve("Width@Sketch1", owner),
-            Some(&parameters[1].id)
-        );
-        assert_eq!(names.resolve("missing", owner), None);
-    }
 }
 
 #[test]

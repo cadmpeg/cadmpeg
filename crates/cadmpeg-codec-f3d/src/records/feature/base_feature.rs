@@ -1694,24 +1694,6 @@ impl DesignBaseFeatureConstruction {
             }
         })
     }
-
-    #[cfg(test)]
-    pub(crate) fn body_reference_records(&self) -> impl Iterator<Item = u32> + '_ {
-        let (results, legacy, single) = match self {
-            Self::ResultBodies { bodies, .. } => (Some(bodies), &[][..], None),
-            Self::LegacyBodyBasedOnFaces { form, .. } => (None, form.bodies(), None),
-            Self::BodyBasedOnFaces { body, .. } => (None, &[][..], Some(body.value)),
-            Self::BodySnapshot { .. }
-            | Self::TimelineOwnedBodies { .. }
-            | Self::SuffixResultBodies { .. } => (None, &[][..], None),
-        };
-        results
-            .into_iter()
-            .flat_map(DesignBaseFeatureResults::iter)
-            .map(|body| body.reference.value)
-            .chain(legacy.iter().map(|body| body.entity.value))
-            .chain(single)
-    }
 }
 
 #[cfg(test)]

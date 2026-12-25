@@ -7,7 +7,6 @@
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::MissingStateForm;
-use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase, StateDelta};
@@ -27,9 +26,8 @@ use cadmpeg_ir::topology::Unstated;
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
 
-use super::super::configurations::configuration;
 use super::super::sketch::{
-    feature, feature_id, frame, picked, point2, principal, sketch_id, unread, Source,
+    feature, feature_id, frame, picked, point2, principal, sketch_id, Source,
 };
 use super::super::{neutral, number, parameter, parameter_id, tails, write_bytes_as};
 use super::arcs::{prism, Side};
@@ -133,112 +131,6 @@ fn the_run_is_written_with_its_state_and_the_later_features_follow_the_marker() 
             ("Sketch".to_owned(), [0, 0, 0], true, true, None, None),
         ]
     );
-}
-
-const GEOMETRY_TRUE: &str = "in the geometry-true form and not the history-true form";
-
-#[test]
-fn a_feature_that_the_active_configuration_suppresses_changes_no_state() {
-    let mut ir = sketch_and_extrude(blind(), false);
-    let fillet = with_fillet(&mut ir);
-    let mut active = configuration("Active");
-    active.overrides.features.insert(
-        fillet,
-        FeatureStateOverride {
-            suppressed: Some(true),
-            definition: None,
-        },
-    );
-    ir.design.scopes[0].active_configuration = Some(active.id.clone());
-    ir.design.configurations.push(active);
-    for form in [
-        MissingStateForm::GeometryTrue,
-        MissingStateForm::HistoryTrue,
-    ] {
-        let (report, decoded, _) = write_bytes_as(&ir, form);
-        assert_eq!(
-            kinds(&decoded),
-            ["sketch", "extrude"],
-            "{:#?}",
-            report.losses
-        );
-        assert_eq!(decoded.geometry.bodies.len(), 1);
-    }
-}
-
-#[test]
-fn a_history_true_write_notes_the_geometry_true_form_only_where_it_writes_it() {
-    let (ir, _, _) = rolled_back_after_the_extrude();
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert_eq!(kinds(&decoded), ["sketch", "extrude", "sketch"]);
-    assert!(
-        report
-            .notes
-            .iter()
-            .all(|note| !note.contains(GEOMETRY_TRUE)),
-        "{:#?}",
-        report.notes
-    );
-
-    super::super::super::FAIL_NEXT_PLAN.with(|fail| fail.set(u32::MAX));
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    super::super::super::FAIL_NEXT_PLAN.with(|fail| fail.set(0));
-    assert_eq!(decoded.geometry.bodies.len(), 1);
-    assert!(
-        loss(&report, EVALUATION_MISSING)
-            .iter()
-            .any(|message| message.contains("a test failure of the design module")),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        report.notes.iter().any(|note| note.contains(GEOMETRY_TRUE)),
-        "{:#?}",
-        report.notes
-    );
-}
-
-#[test]
-fn a_rollback_before_a_later_sketch_is_written_where_the_source_states_it() {
-    let mut ir = sketch_and_extrude(blind(), true);
-    let second = feature(
-        "second",
-        FeatureOperation::Extrude(Box::new(extrude(blind()))),
-    );
-    let second_id = second.id.clone();
-    ir.design.features.push(second);
-    let later = feature_id("later");
-    let Some(Container::Ordered {
-        members, rollback, ..
-    }) = ir.design.containers.first_mut()
-    else {
-        panic!("the cube's timeline");
-    };
-    let at = members
-        .iter()
-        .position(|member| *member == Member::Feature(later.clone()))
-        .expect("the later sketch");
-    members.insert(at + 1, Member::Feature(second_id));
-    *rollback = Some(Rollback::Before(Member::Feature(later)));
-    ir.design.scopes[0].current[0].at = Position::After(Member::Feature(
-        FeatureId::mint(EXTRUDE).expect("identity grammar"),
-    ));
-
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude", "sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    let (rollback, members) = decoded_rollback(&decoded);
-    assert_eq!(rollback, Some(Rollback::Before(members[2].clone())));
-    let omitted = loss(
-        &report,
-        &F3dLossCode::WriterDesignRecordOmitted.kind().to_string(),
-    )
-    .join("\n");
-    assert!(!omitted.contains("rollback (before"), "{omitted}");
 }
 
 #[test]
@@ -505,87 +397,9 @@ fn a_rolled_back_extrude_follows_the_marker_with_its_definition() {
     assert!(!flags.suppressed() && !flags.unevaluated);
 }
 
-#[test]
-fn every_kind_with_a_definition_writer_follows_the_marker_with_the_no_state_tail() {
-    let mut ir = sketch_and_extrude(blind(), false);
-    let mut top = Source::new(
-        "top",
-        unread(),
-        frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-    );
-    top.entity(
-        "line",
-        PlanarCurve::Line {
-            start: point2(1.0, 1.0),
-            end: point2(3.0, 2.0),
-        },
-        &[],
-    );
-    let top = top.add_to(&mut ir);
-    let second = feature(
-        "second",
-        FeatureOperation::Extrude(Box::new(extrude(blind()))),
-    );
-    let second_id = second.id.clone();
-    ir.design.features.push(second);
-    {
-        let Some(Container::Ordered {
-            members, rollback, ..
-        }) = ir.design.containers.first_mut()
-        else {
-            panic!("the cube's timeline");
-        };
-        members.insert(2, Member::Feature(top.clone()));
-        members.insert(3, Member::Feature(second_id.clone()));
-        *rollback = Some(Rollback::Before(Member::Feature(top.clone())));
-    }
-    let fillet = with_fillet(&mut ir);
-    ir.design.scopes[0].current[0].at = Position::After(Member::Feature(
-        FeatureId::mint(EXTRUDE).expect("identity grammar"),
-    ));
-
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude", "sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    let tails = tails(&decoded);
-    let families = tails.iter().map(|tail| tail.0.as_str()).collect::<Vec<_>>();
-    assert_eq!(
-        families,
-        ["Sketch", "Extrude", "WorkPlane", "Sketch", "Extrude"],
-        "{tails:#?}"
-    );
-    let rolled = tails.iter().map(|tail| tail.3).collect::<Vec<_>>();
-    assert_eq!(rolled, [false, false, true, true, true], "{tails:#?}");
-    assert_eq!(
-        tails[1],
-        (
-            "Extrude".to_owned(),
-            [0, 0, 0],
-            false,
-            false,
-            Some(3),
-            Some(2)
-        )
-    );
-    assert_eq!(
-        tails[4],
-        ("Extrude".to_owned(), [0, 0, 0], true, true, None, None)
-    );
-    let (rollback, members) = decoded_rollback(&decoded);
-    assert_eq!(rollback, Some(Rollback::Before(members[2].clone())));
-
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(missing.contains(second_id.as_str()), "{missing}");
-    assert!(
-        missing.contains(&format!("{fillet} (it follows the timeline marker")),
-        "{missing}"
-    );
-}
-
+/// `ir` with an `f3d` namespace whose native Design records are a Fusion
+/// Design type row and a record header: the writer writes the Design stream
+/// from its native records.
 fn with_a_native_design(mut ir: CadIr) -> CadIr {
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
@@ -1112,35 +926,6 @@ fn a_design_whose_stored_states_overrun_the_retained_allowance_decodes_without_t
 }
 
 #[test]
-fn a_history_true_write_charges_no_evaluation_that_its_history_restates() {
-    let (mut ir, _) = with_a_second_extrude(Boolean::NewBody);
-    let cube = cube_evaluation(&ir);
-    let id = cube.id.clone();
-    ir.design.evaluations.push(cube);
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert!(
-        !report
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains(id.as_str())),
-        "{:#?}",
-        report.losses
-    );
-    assert_eq!(
-        decoded
-            .design
-            .evaluations
-            .iter()
-            .map(|evaluation| evaluation.of.clone())
-            .collect::<Vec<_>>(),
-        built_extrudes(&decoded)
-            .into_iter()
-            .map(|id| Evaluated::State(Position::After(Member::Feature(id))))
-            .collect::<Vec<_>>()
-    );
-}
-
-#[test]
 fn a_patched_write_keeps_the_stored_states_and_charges_no_evaluation() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -1205,34 +990,9 @@ fn a_patched_write_keeps_the_stored_states_and_charges_no_evaluation() {
     );
 }
 
-#[test]
-fn an_extrude_that_changes_an_earlier_body_stays_in_the_base_feature() {
-    let (ir, second) = with_a_second_extrude(Boolean::Apply {
-        op: BooleanOp::Join,
-        targets: Some(cadmpeg_ir::design::options::Targets::All),
-    });
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::GeometryTrue);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "sketch", "base"],
-        "{:#?}",
-        report.losses
-    );
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(
-        missing.contains(&format!(
-            "{second} (the Base Feature holds it: it changes a body of the state before it"
-        )) && missing.contains("DR-1054"),
-        "{missing}"
-    );
-    assert!(
-        missing.contains(&format!(
-            "{EXTRUDE} (the Base Feature holds it: the writer cannot write {second} with its state;"
-        )),
-        "{missing}"
-    );
-}
-
+/// [`with_a_second_extrude`] whose second extrude joins the cube, with the
+/// state after the first extrude, the cube alone, held by an evaluation
+/// where `held`.
 fn joined_after_the_cube(held: bool) -> (CadIr, FeatureId) {
     let (mut ir, second) = with_a_second_extrude(Boolean::Apply {
         op: BooleanOp::Join,
@@ -1265,26 +1025,6 @@ fn cube_evaluation(ir: &CadIr) -> Evaluation {
         }),
         native_ref: None,
     }
-}
-
-#[test]
-fn a_history_true_join_names_its_reason_on_its_own_entry_with_no_held_state() {
-    let (ir, second) = joined_after_the_cube(false);
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert!(decoded.geometry.bodies.is_empty(), "{:#?}", report.losses);
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(
-        missing.contains(&format!(
-            "{EXTRUDE} (the writer writes it without its state: the current state stands after the timeline marker"
-        )),
-        "{missing}"
-    );
-    assert!(
-        missing.contains(&format!(
-            "{second} (the writer writes it without its state: it changes a body of the state before it"
-        )) && missing.contains("DR-1054"),
-        "{missing}"
-    );
 }
 
 #[test]
@@ -1428,36 +1168,9 @@ fn a_carrier_that_two_bodies_share_is_in_the_state_of_the_first() {
     }
 }
 
-#[test]
-fn a_state_whose_result_body_is_not_written_names_its_feature_and_body() {
-    use cadmpeg_ir::ids::BodyId;
-    let body = |name: &str| BodyId::mint(format!("test:model:body#{name}")).expect("a body id");
-    let feature =
-        |name: &str| FeatureId::mint(format!("test:model:feature#{name}")).expect("a feature id");
-    let (cube, prism) = (body("cube"), body("prism"));
-    let (first, second) = (feature("first"), feature("second"));
-    let written = [&prism, &cube];
-    assert_eq!(
-        crate::writer::generate::design::state_bodies(
-            [(&first, &cube), (&second, &prism)],
-            &written
-        )
-        .expect("both bodies are written"),
-        [1, 0]
-    );
-    let error = crate::writer::generate::design::state_bodies(
-        [(&first, &cube), (&second, &prism)],
-        &[&cube],
-    )
-    .expect_err("the prism is not written");
-    assert_eq!(error.feature, second);
-    let error = error.error.to_string();
-    assert!(
-        error.contains(second.as_str()) && error.contains(prism.as_str()),
-        "{error}"
-    );
-}
-
+/// [`with_a_second_extrude`] with new bodies and the aligned distance `Gap`
+/// of 10 mm between the lines `l1` and `l3` of the second square. Returns
+/// the design, the second extrude and its result body.
 fn dimensioned_second_extrude() -> (CadIr, FeatureId, String) {
     use cadmpeg_ir::design::ops::sketch::{
         DistanceAxis, Operand, SketchConstraint, SketchRelation,

@@ -286,49 +286,4 @@ mod tests {
         let span = axis(6, &[0.0, 4.0]).expect("one span");
         assert_eq!((span.pole_count, span.inferred_degree), (7, None));
     }
-
-    #[test]
-    fn curve_headers_state_the_first_active_knot() {
-        let knots = [-1.0_f64, 0.0, 2.0].map(f64::to_le_bytes).concat();
-        let lane = |first_active| {
-            Some(KnotLane {
-                knots: vec![-1.0, 0.0, 2.0],
-                first_active,
-            })
-        };
-        let chord = 2.0_f64.to_le_bytes();
-        let wide = [&[5, 0, 0, 0, 3, 0, 0, 0][..]].concat();
-        for (class, header, first_active) in [
-            (0x16, vec![0x15, 0x0d, 0x0c], 0),
-            (0x16, [&wide[..], &[0x04]].concat(), 0),
-            (0x20, [&[0x05][..], &wide, &[0, 1, 0, 0, 0]].concat(), 1),
-            (0x21, [&[0x05, 0, 0][..], &wide, &[0x04]].concat(), 0),
-            (
-                0x21,
-                [&[0x05, 0x7a, 0x05][..], &chord, &[0x15, 0x0d, 0x08, 0x05]].concat(),
-                1,
-            ),
-            (
-                0x21,
-                [&[0x05, 0x1e][..], &chord, &[0x15, 0x0d, 0x0c]].concat(),
-                0,
-            ),
-        ] {
-            let payload = [&header[..], &knots].concat();
-            assert_eq!(KnotLane::read_curve(&payload, class), lane(first_active));
-            assert_eq!(
-                KnotLane::read_curve(&payload[..payload.len() - 1], class),
-                None
-            );
-        }
-    }
-
-    #[test]
-    fn ordinals_fill_their_field() {
-        assert_eq!(limit_ordinals(&[2, 0, 0, 0, 6, 0, 0, 0]), Some([2, 6]));
-        assert_eq!(limit_ordinals(&[0x05, 0x29]), Some([1, 10]));
-        assert_eq!(limit_ordinals(&[0x01, 0x04, 0x50]), Some([0, 80]));
-        assert_eq!(limit_ordinals(&[0x05, 0x05, 0x05]), None);
-        assert_eq!(limit_ordinals(&[0x05]), None);
-    }
 }

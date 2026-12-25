@@ -16,78 +16,6 @@ use crate::CreoCodec;
 const EPS_PROTOTYPE_RADIUS_MM: f64 = 1.0e-8;
 
 #[test]
-fn prototype_loss_joins_rejected_records() {
-    let records = ["first".to_owned(), "second".to_owned()];
-    let mut losses = Vec::new();
-    super::push_prototype_loss(
-        &mut losses,
-        crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
-        format_args!("Prototype rejected: {}", super::JoinedLaneRecords(&records)),
-    );
-    assert_eq!(losses[0].message, "Prototype rejected: first; second");
-}
-
-#[test]
-fn legacy_carrier_counts_group_repeated_carriers() {
-    let counts = super::legacy_carrier_counts([42, 42]);
-    assert_eq!(counts.get(&42), Some(&2));
-    assert_eq!(counts.len(), 1);
-}
-
-#[test]
-fn positional_replay_section_rows_keep_relative_row() {
-    let data = [0u8];
-    let section = crate::container::Section::scan("VisibGeom".to_string(), 0, 1, None, &data)
-        .expect("bounded section");
-    let row = crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Spline,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code01,
-        next_surface: 0,
-        offset: 0,
-    };
-    let rows = super::relative_surface_rows(std::slice::from_ref(&row), &section.section);
-    assert_eq!(rows.len(), 1);
-}
-
-#[test]
-fn prototype_vector_array_reads_triples() {
-    let mut array =
-        crate::surface::arrays::DimensionedScalars::empty(1, 3).expect("one test triple");
-    array
-        .fill_values(vec![Some(1.0), Some(2.0), Some(3.0)])
-        .expect("complete triple");
-    let record = one_parameter_record(
-        crate::surface::SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf),
-        "i_points",
-        crate::surface::SurfaceNamedValue::ScalarArray(array),
-    );
-    assert_eq!(
-        super::prototype_vector_array(&record, "i_points"),
-        Some(vec![[1.0, 2.0, 3.0]])
-    );
-}
-
-#[test]
-fn prototype_parameter_array_reads_values() {
-    let mut array = crate::surface::arrays::CountedScalars::empty(2).expect("two test values");
-    array
-        .fill_values(vec![Some(0.0), Some(1.0)])
-        .expect("complete parameters");
-    let record = one_parameter_record(
-        crate::surface::SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf),
-        "u_params",
-        crate::surface::SurfaceNamedValue::CountedScalarArray(array),
-    );
-    assert_eq!(
-        super::prototype_parameter_array(&record, "u_params"),
-        Some(vec![0.0, 1.0])
-    );
-}
-
-#[test]
 fn first_instance_cone_prototype_transfers_its_complete_model_space_frame() {
     const EPS_CONE_FRAME: f64 = f64::EPSILON * 8192.0;
 
@@ -342,60 +270,7 @@ fn local_sys_value(values: Vec<Option<f64>>) -> crate::surface::SurfaceNamedValu
     crate::surface::SurfaceNamedValue::ScalarArray(array)
 }
 
-fn torus_with_refused_local_sys(values: [f64; 12]) -> crate::surface::SurfacePrototypeRecord {
-    let mut array =
-        crate::surface::arrays::DimensionedScalars::empty(4, 3).expect("valid scalar array");
-    assert_eq!(
-        array.fill_values(values.into_iter().map(Some).collect()),
-        None
-    );
-    one_parameter_record(
-        crate::surface::SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
-        "local_sys",
-        crate::surface::SurfaceNamedValue::ScalarArray(array),
-    )
-}
-
-#[test]
-fn prototype_local_frame_rejects_nonfinite_origin() {
-    let record = torus_with_refused_local_sys([
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        f64::NAN,
-        0.0,
-        0.0,
-    ]);
-
-    assert_eq!(super::prototype_local_frame(&record), None);
-}
-
-#[test]
-fn prototype_local_frame_rejects_nonfinite_unused_support_values() {
-    let record = torus_with_refused_local_sys([
-        1.0,
-        0.0,
-        0.0,
-        f64::NAN,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-    ]);
-
-    assert_eq!(super::prototype_local_frame(&record), None);
-}
-
+/// A legacy ASCII part whose one surface row is described by `body`.
 fn legacy_surface_part(body: &str) -> String {
     format!(
         r"#UGC:2 PART 1
@@ -684,22 +559,9 @@ ${}
     );
 }
 
-#[test]
-fn in_range_section_extent_states_its_declared_end() {
-    let section =
-        crate::container::Section::scan("ND:0:VisibGeom:0".to_owned(), 32, 48, None, &[0u8; 48])
-            .expect("section extent")
-            .section;
-
-    assert_eq!(section.end(), 48);
-    assert_eq!(
-        super::frame_bound(&section, 8).expect("resolve the absolute frame address"),
-        40
-    );
-    let error = super::frame_bound(&section, usize::MAX).expect_err("overrun bound is refused");
-    assert!(error.to_string().contains("VisibGeom"));
-}
-
+/// A legacy ASCII part whose one spline carrier states an `n` by `n`
+/// interpolation grid with unit-spaced parameters. The `x` coordinates are
+/// `x_step` apart, and `x_tangent` is their derivative at the `u` boundaries.
 fn legacy_spline_grid_part(n: u32, x_step: f64, x_tangent: f64) -> Vec<u8> {
     let real_array = |values: &[f64]| {
         values

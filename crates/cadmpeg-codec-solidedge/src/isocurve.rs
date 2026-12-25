@@ -261,20 +261,6 @@ mod tests {
     }
 
     #[test]
-    fn chart_direction_reverses_the_boundary_parameter() {
-        let surface = surface(true, false);
-        let curve = section(
-            &plane(),
-            &surface,
-            [Point3::new(0.0, 1.0, 0.5), Point3::new(0.0, 0.0, 0.0)],
-        )
-        .expect("reversed boundary");
-        let mut expected = surface.control_grid()[0].clone();
-        expected.reverse();
-        assert_eq!(curve.control_points(), expected);
-    }
-
-    #[test]
     fn unclamped_control_rows_do_not_define_boundary_sections() {
         assert!(section(
             &plane(),

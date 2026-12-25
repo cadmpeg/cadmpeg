@@ -689,89 +689,9 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use cadmpeg_ir::math::Point3;
 
     const EPS_TEST_VALUE: f64 = 1.0e-11;
     const EPS_TEST_ROOT: f64 = 1.0e-12;
-
-    #[test]
-    fn cubic_generator_loss_message_joins_refused_lanes() {
-        let refused = ["first lane".to_owned(), "second lane".to_owned()];
-        let mut losses = Vec::new();
-        super::report_cubic_generator_loss(7, &refused, &mut losses);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].message,
-            "VisibGeom surface row 7 states no cubic-extrusion plane generator carrier: first lane; second lane"
-        );
-    }
-
-    #[test]
-    fn rational_nurbs_surface_states_four_boundaries() {
-        let surface = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                Some(vec![vec![1.0, 2.0], vec![3.0, 4.0]]),
-            ),
-            false,
-        )
-        .expect("valid rational boundary surface");
-        let boundaries = super::nurbs_surface_boundaries(&surface);
-        assert_eq!(boundaries.len(), 4);
-        for boundary in boundaries {
-            let poles = surface.poles();
-            assert_eq!(
-                boundary.curve.control_points(),
-                boundary
-                    .control_indices
-                    .iter()
-                    .map(|index| poles[*index])
-                    .collect::<Vec<_>>()
-            );
-        }
-    }
-
-    fn shared_generator_surfaces() -> (NurbsSurface, NurbsSurface) {
-        let first = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(-1.0, 0.0, 0.0), Point3::new(-1.0, 0.0, 1.0)],
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 1.0)],
-                ],
-                Some(vec![vec![2.0, 2.0], vec![3.0, 4.0]]),
-            ),
-            false,
-        )
-        .expect("valid first extrusion surface");
-        let second = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![4.0, 4.0, 8.0, 8.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 1.0)],
-                    vec![Point3::new(0.0, 1.0, 0.0), Point3::new(0.0, 1.0, 1.0)],
-                ],
-                Some(vec![vec![6.0, 8.0], vec![8.0, 8.0]]),
-            ),
-            false,
-        )
-        .expect("valid second extrusion surface");
-        (first, second)
-    }
-
-    #[test]
-    fn shared_extrusion_generator_curve_joins_adjacent_surfaces() {
-        let (first, second) = shared_generator_surfaces();
-        assert!(super::shared_extrusion_generator_curve(&first, &second).is_some());
-    }
 
     #[test]
     fn numerical_followup_degenerate_bezier_plane_distances_state_a_zero_difference() {

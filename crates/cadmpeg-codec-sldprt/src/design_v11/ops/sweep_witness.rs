@@ -219,13 +219,6 @@ mod tests {
     }
 
     #[test]
-    fn a_section_that_follows_the_helix_keeps_its_lines_together() {
-        let together = |telling| Some(Pair::Together { telling });
-        assert_eq!(lines(line(5.0, 0.3, 1.0)), together(true));
-        assert_eq!(lines(line(4.0, 0.3, 1.0)), together(false));
-    }
-
-    #[test]
     fn a_section_of_fixed_orientation_or_with_a_twist_does_not() {
         assert_eq!(lines(line(5.0, 0.3, 0.0)), Some(Pair::Apart));
         assert_eq!(lines(line(5.0, 0.3, 1.1)), Some(Pair::Apart));

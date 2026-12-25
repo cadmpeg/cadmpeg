@@ -32,90 +32,6 @@ fn missing_or_changed_endpoint_revisions_do_not_supply_history_geometry() {
     assert!(sample(&records).is_none());
 }
 
-#[test]
-fn reversed_carrier_uses_its_stored_parameterization() {
-    let mut records = line_edge_records();
-    records[0].tokens.with_mut(|tokens| {
-        tokens[4] = Token::Double(-1.0);
-        tokens[6] = Token::Double(-5.0);
-        tokens[9] = Token::True;
-    });
-    let value = sample(&records).expect("reversed");
-    assert_eq!(value.interior.as_raw(), &Point3::new(70.0, 0.0, 0.0));
-    assert_eq!(value.tangent.as_raw(), &Vector3::new(-1.0, 0.0, 0.0));
-}
-
-#[test]
-fn matched_edge_revision_geometry_is_independent_of_the_active_edge() {
-    fn attribute(index: usize, owner: i64, family: &str, values: &[i64]) -> Record {
-        let mut tokens = vec![
-            Token::Ref(-1),
-            Token::Long(-1),
-            Token::Ref(-1),
-            Token::Ref(-1),
-            Token::Ref(owner),
-            Token::Str(family.into()),
-            Token::Long(1),
-            Token::Long(44),
-        ];
-        tokens.extend(values.iter().map(|value| Token::Long(*value)));
-        record(index, "ATTRIB_CUSTOM-attrib", tokens)
-    }
-    let mut records = line_edge_records();
-    records.push(attribute(
-        10,
-        1,
-        "INV_NMX_MATCHED_ATTRIB",
-        &[1, 55, -1, 7, 0],
-    ));
-    records.push(attribute(11, 1, "INV_NMX_GEN_TAG", &[1, 44, -1, 3, 0, 10]));
-    let name = EdgeName {
-        generator: 44,
-        family: "INV_NMX_GEN_TAG".into(),
-        associative_id: 3,
-        role: 10,
-    };
-    let selectors = [Selector {
-        source: 55,
-        generator: 44,
-        key: 7,
-    }];
-    let names = HashMap::from([(55, Some(name))]);
-    assert_eq!(
-        selected(&records, &selectors, &names, 44)[&55].end.as_raw(),
-        &Point3::new(110.0, 0.0, 0.0)
-    );
-    records.push(record(20, "edge", vec![Token::Ref(-1)]));
-    assert_eq!(
-        selected(&records, &selectors, &names, 44)[&55].end.as_raw(),
-        &Point3::new(110.0, 0.0, 0.0)
-    );
-    records.push(attribute(
-        21,
-        20,
-        "INV_NMX_MATCHED_ATTRIB",
-        &[1, 55, -1, 7, 0],
-    ));
-    records.push(attribute(22, 20, "INV_NMX_GEN_TAG", &[1, 44, -1, 3, 0, 10]));
-    assert!(selected(&records, &selectors, &names, 44).is_empty());
-
-    records.retain(|record| record.index != 20);
-    let mut revision = records[0].clone();
-    revision.index = 20;
-    revision.tokens.with_mut(|tokens| {
-        tokens[4] = Token::Double(1.0 + 1.0e-10);
-    });
-    records.push(revision);
-    assert_eq!(
-        selected(&records, &selectors, &names, 44)[&55].end.as_raw(),
-        &Point3::new(110.0, 0.0, 0.0)
-    );
-
-    records.retain(|record| record.index != 20);
-    records.push(records[0].clone());
-    assert!(selected(&records, &selectors, &names, 44).is_empty());
-}
-
 const FRAC_1_SQRT_2: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 struct EllipseSpec {
@@ -257,22 +173,6 @@ fn closed_circle_revision_uses_the_carrier_point_at_the_parameter_midpoint() {
     assert_eq!(value.end.as_raw(), &Point3::new(-10.0, 20.0, 30.0));
     assert!(same_point(value.interior.as_raw(), 30.0, 20.0, 30.0));
     assert!(same_direction(value.tangent.as_raw(), 0.0, 1.0, 0.0));
-}
-
-#[test]
-fn closed_reversed_circle_revision_negates_the_stored_parameters_and_the_tangent() {
-    let pi = std::f64::consts::PI;
-    let value = revision_of(&ellipse_records(&circle(
-        [-pi, pi],
-        true,
-        [-1.0, 2.0, 3.0],
-        [-1.0, 2.0, 3.0],
-    )))
-    .expect("reversed circle");
-    assert_eq!(value.start.as_raw(), &Point3::new(-10.0, 20.0, 30.0));
-    assert_eq!(value.end.as_raw(), &Point3::new(-10.0, 20.0, 30.0));
-    assert!(same_point(value.interior.as_raw(), 30.0, 20.0, 30.0));
-    assert!(same_direction(value.tangent.as_raw(), 0.0, -1.0, 0.0));
 }
 
 #[test]

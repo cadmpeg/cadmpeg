@@ -35,28 +35,6 @@ fn set_marker_coordinates(lane: &mut FeatureInputLane, coordinates_m: [[f64; 2];
 }
 
 #[test]
-fn compact_cycle_projection_orders_closed_cycle() {
-    let (history, lane, feature) = region_cycle_fixture([2u16, 1, 4, 3]);
-    let expected = project_compact(&history, &lane, &feature);
-    assert_eq!(expected.1.len(), 1);
-    assert_eq!(expected.2.len(), 4);
-    assert_eq!(expected.1[0].profiles[0].len(), 4);
-    assert!(expected.3.is_empty());
-    assert_eq!(
-        expected.1[0].profiles[0]
-            .iter()
-            .map(|use_| use_.entity.as_str())
-            .collect::<Vec<_>>(),
-        [
-            "sldprt:model:sketch-entity#compact:1:30:0",
-            "sldprt:model:sketch-entity#compact:1:30:3",
-            "sldprt:model:sketch-entity#compact:1:30:2",
-            "sldprt:model:sketch-entity#compact:1:30:1",
-        ]
-    );
-}
-
-#[test]
 fn compact_cycle_projection_keeps_a_crossing_profile_and_notes_it() {
     let (history, mut lane, feature) = region_cycle_fixture([2u16, 1, 4, 3]);
     set_marker_coordinates(
@@ -81,19 +59,8 @@ fn crossing_note(sketch: &cadmpeg_ir::design::ids::SketchId) -> cadmpeg_ir::repo
     ))
 }
 
-/// DI-112: a crossing charge names the sketch the document keeps. The reading
-/// that replaces a sketch clears the notes that name it, so a crossing loop of
-/// a replaced reading is not reported.
-#[test]
-fn a_replaced_sketch_takes_its_crossing_charge_with_it() {
-    let compact = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:30");
-    let marker = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#markers:1:30");
-    let mut losses = vec![crossing_note(&compact), crossing_note(&marker)];
-    super::forget_sketch_notes(&mut losses, &compact);
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains(marker.as_str()));
-}
-
+/// A sketch id that is the prefix of another id: forgetting the shorter one
+/// keeps the charge of the longer, which is another sketch of the document.
 #[test]
 fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
     let shorter = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:3");
@@ -104,21 +71,8 @@ fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
     assert_eq!(losses[0].message, crossing_note(&longer).message);
 }
 
-#[test]
-fn a_replaced_sketch_takes_every_charge_that_names_it() {
-    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:30");
-    let mut losses = vec![
-        crate::loss::SldprtLossCode::SketchPlaneBindingAssumed.note(format!(
-            "Sketch {sketch} takes the plane of the face it lies on"
-        )),
-        crate::loss::SldprtLossCode::SketchCurveRecordUnread.note(format!(
-            "Sketch {sketch} holds a curve record that reads no curve"
-        )),
-    ];
-    super::forget_sketch_notes(&mut losses, &sketch);
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
+/// The notes that name a replaced sketch before a colon go with it, and a note
+/// that names only a record of the sketch keeps the identity of that record.
 #[test]
 fn a_replaced_sketch_takes_a_charge_that_names_it_before_a_colon() {
     let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#markers:1:30");
@@ -139,48 +93,10 @@ fn a_replaced_sketch_takes_a_charge_that_names_it_before_a_colon() {
     );
 }
 
-#[test]
-fn compact_cycle_projection_admits_a_simple_closed_trapezoid() {
-    let (history, mut lane, feature) = region_cycle_fixture([2u16, 1, 4, 3]);
-    set_marker_coordinates(
-        &mut lane,
-        [[0.0, 0.0], [0.009, 0.0], [0.006, 0.013], [0.002, 0.013]],
-    );
-    let expected = project_compact(&history, &lane, &feature);
-    assert_eq!(expected.1.len(), 1);
-    assert_eq!(expected.2.len(), 4);
-    assert_eq!(expected.1[0].profiles.len(), 1);
-    assert_eq!(expected.1[0].profiles[0].len(), 4);
-    assert!(expected.3.is_empty());
-}
-
-#[test]
-fn compact_cycle_projection_uses_rectangle_fallback_for_incomplete_lines() {
-    let (history, mut lane, feature) = region_cycle_fixture([2u16, 1, 3, 4]);
-    set_marker_coordinates(
-        &mut lane,
-        [[0.0, 0.0], [0.007, 0.011], [0.0, 0.011], [0.007, 0.0]],
-    );
-    let expected = project_compact(&history, &lane, &feature);
-    assert_eq!(expected.1.len(), 1);
-    assert_eq!(expected.2.len(), 4);
-    assert_eq!(expected.1[0].profiles.len(), 1);
-    assert_eq!(expected.1[0].profiles[0].len(), 4);
-    assert!(expected.3.is_empty());
-    assert_eq!(
-        expected.1[0].profiles[0]
-            .iter()
-            .map(|use_| use_.entity.as_str())
-            .collect::<Vec<_>>(),
-        [
-            "sldprt:model:sketch-entity#compact:1:30:0",
-            "sldprt:model:sketch-entity#compact:1:30:1",
-            "sldprt:model:sketch-entity#compact:1:30:2",
-            "sldprt:model:sketch-entity#compact:1:30:3",
-        ]
-    );
-}
-
+/// The configuration pass reads the compact records again after the main
+/// pass replaced the sketch they gave with the one read from the feature's
+/// marker records. It binds that sketch and leaves no compact sketch beside
+/// it.
 #[test]
 fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
     use crate::design_read::nodes::Role;

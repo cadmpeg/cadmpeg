@@ -257,42 +257,6 @@ impl<'a> RefGraph<'a> {
     }
 }
 
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_parallel_sort_dedup_strs(
-    records: &mut Vec<&str>,
-    workers: usize,
-) {
-    parallel_sort_dedup_strs(records, workers);
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_parallel_map_own(
-    names: &[&str],
-    index: &FlatStrMap<'_, u32>,
-    workers: usize,
-) -> Vec<u32> {
-    parallel_map_own(names, index, workers)
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_merge_dedup_strs<'a>(
-    left: &[&'a str],
-    right: &[&'a str],
-) -> Vec<&'a str> {
-    merge_dedup_strs(left, right)
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_build_csr_referrers(
-    slot_count: usize,
-    num_ids: usize,
-    ends: &[u32],
-    targets: &[u32],
-    workers: usize,
-) -> Result<(Vec<u32>, Vec<u32>), CodecError> {
-    build_csr_referrers(slot_count, num_ids, ends, targets, workers)
-}
-
 fn parallel_sort_dedup_strs<'a>(records: &mut Vec<&'a str>, workers: usize) {
     if workers <= 1 || records.len() < 8192 {
         records.sort_unstable();

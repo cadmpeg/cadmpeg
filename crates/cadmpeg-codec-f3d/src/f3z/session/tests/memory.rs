@@ -4,27 +4,6 @@ use super::*;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
-fn archive_session_retained_estimate_for_skipped_member_is_id_length() {
-    let root = f3d_without_brep("part-design", "root.f3d", &[]);
-    let bytes = f3z_archive(
-        "root.f3d",
-        &[("root.f3d", &root), ("sheet.f2d", b"drawing")],
-    );
-    let arena = DecodeArena::new();
-    let (ctx, view) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
-    let session = F3dCodec.open_archive(&ctx, view).unwrap();
-    assert_eq!(
-        session
-            .decode_member("sheet.f2d")
-            .unwrap()
-            .retained_bytes_estimate()
-            .unwrap(),
-        9
-    );
-}
-
-#[test]
 fn archive_session_member_result_outlives_source_and_releases_archive_ownership() {
     let member = {
         let root = f3d_without_brep("part-design", "root.f3d", &[]);

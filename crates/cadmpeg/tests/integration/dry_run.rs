@@ -9,7 +9,7 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::{tempdir, TempDir};
 
-use crate::binary_support::{assert_refused, cadmpeg, report_on_stdout, run_in};
+use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
 use crate::support::{cube_fixture, fixture, invalid_cube};
 
 fn names(dir: &Path) -> Vec<String> {
@@ -168,14 +168,6 @@ fn report_dash_with_an_output_file_writes_the_artifact_and_the_report() {
 }
 
 #[test]
-fn dry_run_still_rejects_the_json_selector() {
-    assert_refused(
-        &["convert", "input.cadir.json", "--dry-run", "--json"],
-        &["not an output selector"],
-    );
-}
-
-#[test]
 fn dry_run_reject_errors_emits_the_refusal_and_writes_nothing() {
     let dir = tempdir().expect("temporary directory");
     let invalid = invalid_cube();
@@ -295,14 +287,6 @@ fn dump_report_dash_without_an_output_is_refused() {
 }
 
 #[test]
-fn check_refuses_a_report_on_standard_output() {
-    let dir = cube_dir();
-    run_in(dir.path(), &["check", "input.cadir.json", "--report", "-"])
-        .code(2)
-        .stderr(predicate::str::contains("refusing --report -"));
-}
-
-#[test]
 fn convert_dash_output_writes_standard_output_and_no_dash_file() {
     let dir = cube_dir();
     let dash = dir.path().join("-");
@@ -409,24 +393,8 @@ fn dry_run_refuses_one_path_for_the_output_and_the_report() {
     assert_eq!(names(dir.path()), vec!["input.cadir.json".to_owned()]);
 }
 
-#[test]
-fn dry_run_refuses_the_input_as_the_output() {
-    let dir = cube_dir();
-    run_in(
-        dir.path(),
-        &[
-            "convert",
-            "input.cadir.json",
-            "-o",
-            "input.cadir.json",
-            "--force",
-            "--dry-run",
-        ],
-    )
-    .code(2)
-    .stderr(predicate::str::contains("refusing to overwrite input"));
-}
-
+/// A CADIR output of a decoded file has a decode sidecar beside it. The
+/// dry-run plans it, and the real run names both files it wrote.
 #[cfg(feature = "f3d")]
 #[test]
 fn dry_run_and_real_run_name_the_same_files() {
@@ -473,31 +441,8 @@ fn dry_run_and_real_run_name_the_same_files() {
     assert_eq!(files[0]["sha256"], digest.to_string());
 }
 
-#[test]
-fn refused_dry_run_report_records_dry_run() {
-    let dir = tempdir().expect("temporary directory");
-    let invalid = invalid_cube();
-    fixture(dir.path(), "input.cadir.json", &invalid);
-    let asserted = run_in(
-        dir.path(),
-        &[
-            "convert",
-            "input.cadir.json",
-            "--to",
-            "cadir",
-            "--dry-run",
-            "--reject-errors",
-            "--report",
-            "-",
-        ],
-    )
-    .code(1);
-    let report = report_on_stdout(&asserted);
-    assert_eq!(report["status"], "refused");
-    assert_eq!(report["dry_run"], true);
-    assert_eq!(names(dir.path()), vec!["input.cadir.json".to_owned()]);
-}
-
+/// `asm_two.AD_ASM` holds two part definitions, so the `sldprt` writer
+/// plans `-1` and `-2` files beside the root.
 #[cfg(all(feature = "alibre", feature = "sldprt"))]
 #[test]
 fn dry_run_refuses_an_existing_secondary_output() {

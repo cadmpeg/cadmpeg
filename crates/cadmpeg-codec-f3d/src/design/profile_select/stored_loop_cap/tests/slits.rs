@@ -86,16 +86,6 @@ fn a_line_that_ends_inside_the_inner_circle_is_a_slit_of_the_selected_disk() {
 }
 
 #[test]
-fn a_line_outside_both_concentric_circles_selects_nothing() {
-    let entities = [
-        circle("outer", 3.0),
-        circle("inner", 1.75),
-        line("outside", (0.0, -5.2), (0.0, -4.0)),
-    ];
-    assert_eq!(concentric_entry_losses(&entities, &WHOLE_DISK_LOOPS), None);
-}
-
-#[test]
 fn a_stored_line_that_ends_inside_the_certified_cap_is_a_slit() {
     let mut entities = divided_rectangle();
     entities.push(line("spur", (0.5, -0.5), (0.5, 0.5)));

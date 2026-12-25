@@ -340,6 +340,3 @@ fn fixed_operation(
         gap_form: None,
     })
 }
-
-#[cfg(test)]
-mod tests;

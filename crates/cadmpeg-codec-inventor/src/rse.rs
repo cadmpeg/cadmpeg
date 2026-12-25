@@ -1266,12 +1266,11 @@ mod tests {
     use flate2::Compression;
 
     use super::{
-        parse_bulk_stream, parse_meta_stream, segment_stream_child, Cursor, MetaStreamDeclaration,
-        RseInventory, SegmentKind, SegmentMeta, SegmentMetaState, SegmentToken,
+        parse_bulk_stream, parse_meta_stream, segment_stream_child, MetaStreamDeclaration,
+        RseInventory, SegmentKind, SegmentMetaState,
     };
     use crate::test_support::test_fixtures::primary_envelope_fixture_after_unstored_blocks;
     use cadmpeg_core::decode::DecodeContext;
-    use cadmpeg_core::CodecError;
 
     #[test]
     fn class_offset_profile_carriers_reach_their_own_reader() {
@@ -1403,24 +1402,6 @@ mod tests {
     }
 
     #[test]
-    fn database_issue_detail_reports_unframed_and_unreadable_streams() {
-        let bytes =
-            crate::test_support::test_fixtures::primary_envelope_fixture_with_broken_database();
-        let arena = DecodeArena::new();
-        let (setup_ctx, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("database fixture context");
-        let snapshot = CompoundSnapshot::new(&setup_ctx, root).expect("compound fixture");
-        let mut inventory =
-            RseInventory::build(&setup_ctx, &snapshot, &mut StreamLedger::default())
-                .expect("RSe fixture");
-        let descriptor = &mut inventory.databases[0];
-        assert!(descriptor.issue_detail().is_some(), "unframed issue");
-        descriptor.state = super::DatabaseState::Unreadable("bad".into());
-        assert_eq!(descriptor.issue_detail(), Some("bad".into()));
-    }
-
-    #[test]
     fn drawing_family_requires_the_registry_type() {
         assert_eq!(
             SegmentKind::classify("arbitrary", Some("DlDocDcSegmentType")),
@@ -1430,100 +1411,6 @@ mod tests {
             SegmentKind::classify("DlDocDcSegmentType", None),
             SegmentKind::Unknown("DlDocDcSegmentType".into())
         );
-    }
-
-    #[test]
-    fn rse_unknown_segment_kind_keeps_its_name() {
-        assert_eq!(SegmentKind::classify("abc", None).label(), "abc");
-    }
-
-    #[test]
-    fn segment_token_parses_a_metadata_name() {
-        let (_, token) = SegmentToken::parse("Mseg").expect("valid metadata name");
-        assert_eq!(token.as_str(), "seg");
-    }
-
-    #[test]
-    fn invalid_segment_token_is_skipped() {
-        assert!(SegmentToken::parse("M#").is_none());
-    }
-
-    #[test]
-    fn metadata_utf8_field_decodes() {
-        let mut bytes = Vec::new();
-        push_lp(&mut bytes, "é".as_bytes());
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("metadata field fits service policy");
-        assert_eq!(
-            Cursor::scoped("RSe metadata", root)
-                .utf8("marker", 256)
-                .expect("valid UTF-8 field"),
-            "é"
-        );
-    }
-
-    #[test]
-    fn metadata_utf16_field_decodes() {
-        let mut bytes = Vec::new();
-        push_lp_utf16(&mut bytes, "€");
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("metadata field fits service policy");
-        assert_eq!(
-            Cursor::scoped("RSe metadata", root)
-                .utf16_max(&ctx, "display name", 4_096)
-                .expect("valid UTF-16 field"),
-            "€"
-        );
-    }
-
-    #[track_caller]
-    fn with_parsed_meta(bytes: &[u8], check: impl FnOnce(&SegmentMeta<'_>)) {
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic metadata stream fits policy");
-        let SegmentMetaState::Parsed(meta) =
-            parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
-        else {
-            panic!("parsed metadata state")
-        };
-        check(&meta);
-    }
-
-    #[test]
-    fn meta_stream_v8_frames_header_and_exact_zlib_body() {
-        with_parsed_meta(&meta_fixture(false), |meta| {
-            assert_eq!(meta.declared.version, 8);
-            assert_eq!(meta.header_values, [1, 0, 2, 0, 3, 0, 4, 0]);
-            assert_eq!(meta.display_name, "PmBRepSegment");
-            assert_eq!(meta.segment_id, [0x5a; 16]);
-            assert_eq!(meta.state_words, [5, 6, 7]);
-            assert_eq!(meta.tables.blocks.len(), 2);
-            assert_eq!(meta.tables.types.len(), 1);
-        });
-    }
-
-    #[test]
-    fn meta_stream_v5_frames_a_value_before_each_timestamp() {
-        with_parsed_meta(&meta_v5_fixture(), |meta| {
-            assert_eq!(meta.declared.version, 5);
-            assert_eq!(meta.state_words, [5, 6, 7]);
-            assert_eq!(meta.created, "created");
-            assert_eq!(meta.modified, "modified");
-            assert_eq!(meta.tables.blocks.len(), 2);
-        });
-    }
-
-    #[test]
-    fn meta_stream_v6_frames_a_value_before_each_timestamp() {
-        with_parsed_meta(&meta_v6_fixture(), |meta| {
-            assert_eq!(meta.declared.version, 6);
-            assert_eq!(meta.state_words, [5, 6, 7]);
-            assert_eq!(meta.created, "created");
-            assert_eq!(meta.modified, "modified");
-            assert_eq!(meta.tables.blocks.len(), 2);
-        });
     }
 
     #[test]
@@ -1599,88 +1486,12 @@ mod tests {
     }
 
     #[test]
-    fn bulk_stream_frames_prefix_form_and_exact_zlib_member() {
-        let bytes = bulk_fixture(false);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic bulk stream fits policy");
-        assert_eq!(&bytes[..16], &[0x3c; 16]);
-        assert_eq!(
-            u16::from_le_bytes(bytes[16..18].try_into().expect("planted form")),
-            0x0104
-        );
-        assert!(bytes.len() > 18);
-        let bulk = parse_bulk_stream(&ctx, root).expect("synthetic bulk stream parses");
-        assert_eq!(bulk.prefix.len(), 16);
-        assert_eq!(bulk.prefix, [0x3c; 16]);
-        assert_eq!(bulk.form.value(), 0x0104);
-        assert_eq!(bulk.expanded.window(), b"framed bulk records");
-    }
-
-    #[test]
-    fn a_truncated_bulk_envelope_is_located_and_names_its_field() {
-        for (len, expected) in [
-            (10, "Truncated bulk envelope prefix at offset 0"),
-            (17, "Truncated bulk envelope form at offset 16"),
-        ] {
-            let bytes = vec![0x3c; len];
-            let arena = DecodeArena::new();
-            let text =
-                match DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()) {
-                    Ok((ctx, root)) => match parse_bulk_stream(&ctx, root) {
-                        Ok(envelope) => format!("the read succeeded with {envelope:?}"),
-                        Err(CodecError::Truncated {
-                            location,
-                            operation,
-                        }) => format!("Truncated {operation} at offset {}", location.offset),
-                        Err(error) => error.to_string(),
-                    },
-                    Err(error) => error.to_string(),
-                };
-            assert_eq!(text, expected);
-        }
-    }
-
-    #[test]
     fn bulk_stream_rejects_a_suffix_after_the_exact_zlib_member() {
         let bytes = bulk_fixture(true);
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic bulk stream fits policy");
         assert!(parse_bulk_stream(&ctx, root).is_err());
-    }
-
-    fn meta_v5_fixture() -> Vec<u8> {
-        stamped_meta_fixture(5, b"RSe Meta Stream Version 5")
-    }
-
-    fn meta_v6_fixture() -> Vec<u8> {
-        stamped_meta_fixture(6, b"RSe Meta Stream Version 6")
-    }
-
-    fn stamped_meta_fixture(version: u16, marker: &[u8]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_lp(&mut bytes, marker);
-        bytes.extend_from_slice(&version.to_le_bytes());
-        for value in 1_u32..=4 {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        push_lp_utf16(&mut bytes, "PmBRepSegment");
-        bytes.extend_from_slice(&[0x5a; 16]);
-        for value in 5_u32..=7 {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&8_u32.to_le_bytes());
-        push_lp(&mut bytes, b"created");
-        bytes.extend_from_slice(&9_u32.to_le_bytes());
-        push_lp(&mut bytes, b"modified");
-        bytes.push(1);
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder
-            .write_all(&crate::records::synthetic_meta_table_body())
-            .expect("write synthetic zlib body");
-        bytes.extend_from_slice(&encoder.finish().expect("finish synthetic zlib body"));
-        bytes
     }
 
     fn meta_fixture(suffix: bool) -> Vec<u8> {

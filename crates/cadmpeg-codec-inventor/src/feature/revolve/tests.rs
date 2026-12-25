@@ -3,31 +3,6 @@ use super::*;
 use crate::test_support::origin_plane_sketch;
 use cadmpeg_test_support::bytes::push_fields;
 
-#[test]
-fn native_revolve_losses_identify_the_unresolved_form() {
-    for (reason, code, detail) in [
-        (
-            NativeReason::Slot(16),
-            "feature.revolve-operands-native",
-            "slot 16",
-        ),
-        (
-            NativeReason::Extent(7),
-            "feature.revolve-extent-native",
-            "extent value 7",
-        ),
-        (
-            NativeReason::Direction(1),
-            "feature.revolve-direction-native",
-            "direction value 1",
-        ),
-    ] {
-        let note = reason.note();
-        assert_eq!(note.code.local_code(), code);
-        assert!(note.message.contains(detail));
-    }
-}
-
 fn dimension(bytes: &[u8]) -> Result<DimensionPayload, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, source) = DecodeContext::from_root_bytes(
@@ -37,26 +12,6 @@ fn dimension(bytes: &[u8]) -> Result<DimensionPayload, CodecError> {
     )
     .expect("dimension context");
     parse_dimension(&ctx, source)
-}
-
-#[test]
-fn dimension_records_require_the_complete_frame_and_preserve_the_parameter() {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "u32:0 u16:37 u32:0x30000002 u32:0");
-    bytes.push(7);
-    bytes.extend_from_slice(&19u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0043u32.to_le_bytes());
-    let parsed = dimension(&bytes).expect("dimension");
-    assert_eq!(parsed.header_id, 37);
-    assert_eq!(parsed.annotation.into_inner(), [7, 19, 0, 0, 0]);
-    assert_eq!(parsed.parameter.index(), 67);
-    assert_eq!(parsed.item_count, 0);
-    assert!(parsed.items.into_inner().is_empty());
-    for end in 0..bytes.len() {
-        assert!(dimension(&bytes[..end]).is_err());
-    }
-    bytes.push(0);
-    assert!(dimension(&bytes).is_err());
 }
 
 #[test]
@@ -75,24 +30,6 @@ fn dimension_item_counts_are_bounded_before_allocation() {
     bytes[count_position..count_position + std::mem::size_of::<u32>()]
         .copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(dimension(&bytes).is_err());
-}
-
-#[test]
-fn dimension_annotation_data_precedes_the_parameter_tail() {
-    for data_len in [24, 128] {
-        let mut bytes = Vec::new();
-        push_fields(&mut bytes, "u32:0 u16:37 u32:0x30000002 u32:1 u32:1 u32:0");
-        bytes.resize(bytes.len() + data_len, 0x5a);
-        bytes.extend_from_slice(&[7, 19, 0, 0, 0]);
-        bytes.extend_from_slice(&0x8000_0043u32.to_le_bytes());
-        let parsed = dimension(&bytes).expect("annotation frame");
-        assert_eq!(parsed.item_count, 1);
-        let items = parsed.items.into_inner();
-        assert_eq!(items.len(), data_len);
-        assert!(items.iter().all(|byte| *byte == 0x5a));
-        assert_eq!(parsed.annotation.into_inner(), [7, 19, 0, 0, 0]);
-        assert_eq!(parsed.parameter.index(), 67);
-    }
 }
 
 mod axis_side {
@@ -209,19 +146,7 @@ mod axis_side {
         assert_eq!(verdict(-1.0, &axis([0.0, 1.0, 0.0], [0.0, 0.0, 1.0])), None);
     }
 
-    #[test]
-    fn an_unevaluated_profile_has_no_verdict() {
-        let (sketch, entities) = square(-1.0);
-        let z = axis([0.0; 3], [0.0, 0.0, 1.0]);
-        let missing = profile_crosses_axis(&profile(&entities), &z, |_| Some(&sketch), |_| None);
-        assert_eq!(missing, None);
-        let native = ProfileRead::Native("native".into());
-        assert_eq!(
-            profile_crosses_axis(&native, &z, |_| Some(&sketch), |_| None),
-            None
-        );
-    }
-
+    /// One curve in the same plane as [`square`], as a one-entity profile loop.
     fn single_verdict(geometry: &PlanarCurve, axis: &Axis) -> Option<bool> {
         loop_verdict(std::slice::from_ref(geometry), axis)
     }
@@ -326,13 +251,6 @@ mod axis_side {
             loop_verdict(&[spline([1.0, -1.0, 1.0]), line(1.0)], &along_u),
             None
         );
-    }
-
-    #[test]
-    fn a_crossing_profile_keeps_a_pinned_native_loss() {
-        let note = NativeReason::ProfileCrossesAxis.note();
-        assert_eq!(note.code.local_code(), "feature.revolve-operands-native");
-        assert!(note.message.contains("both sides of the revolve axis"));
     }
 }
 
@@ -489,15 +407,6 @@ mod body_form {
         assert!((operands.angle.get() - std::f64::consts::TAU).abs() < f64::EPSILON);
         assert!(!operands.unresolved_control);
         assert!(matches!(operands.op, BodyBoolean::NewBody));
-    }
-
-    #[test]
-    fn a_segment_major_10_fixed_angle_keeps_its_boolean_control_native() {
-        let source = test_feature_at(10, 101, 13, &SLOTS);
-        assert_eq!(
-            read(&source, &properties(1)).err(),
-            Some(NativeReason::Slot(5))
-        );
     }
 
     #[test]

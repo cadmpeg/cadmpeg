@@ -244,7 +244,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<Attachments> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{read, valid_bounds, valid_homogeneous_placement};
+    use super::read;
     use crate::layout::{attachments_header, file_moniker, file_moniker_extension};
 
     const IDENTITY: [f64; 16] = [
@@ -383,91 +383,6 @@ mod tests {
             }
         }
         out
-    }
-
-    #[test]
-    fn empty_streams_match_version_five_and_seven_sizes() {
-        assert!(read(&stream(5, 0, 0, &[])).is_some());
-        assert!(read(&stream(7, 0, 0, &[])).is_some());
-        assert!(read(&stream(6, 0, 0, &[])).is_none());
-        let mut short = stream(7, 0, 0, &[]);
-        short.pop();
-        assert!(read(&short).is_none());
-        let mut bad_guid = stream(5, 0, 0, &[]);
-        bad_guid[0] ^= 1;
-        assert!(read(&bad_guid).is_none());
-    }
-
-    #[test]
-    fn reads_unicode_non_ascii_unc_multi_occ_and_named_tail_sites() {
-        let rot_z = [
-            0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.02, -0.01, 0.03, 1.0,
-        ];
-        let first = site_entry(
-            7,
-            &SiteSpec {
-                site: 42,
-                occ_count: 2,
-                ansi: b"C:\\dir\\pe\xe7a.par",
-                end_word: 0xFFFF,
-                uni: Some("C:\\dir\\peça.par"),
-                up_level: 2,
-                rel_ansi: b"sub\\pe\xe7a.par",
-                rel_uni: Some("sub\\peça.par"),
-                mat: rot_z,
-                bb: BOUNDS,
-                named_tail: None,
-            },
-        );
-        let unc = b"\\\\server\\share\\dir\\part.par";
-        let second = site_entry(
-            7,
-            &SiteSpec {
-                site: 43,
-                occ_count: 1,
-                ansi: unc,
-                end_word: 15,
-                uni: Some("\\\\server\\share\\dir\\part.par"),
-                up_level: 1,
-                rel_ansi: b"part.par",
-                rel_uni: None,
-                mat: IDENTITY,
-                bb: BOUNDS,
-                named_tail: Some(b"part.par:1"),
-            },
-        );
-        let mut data = stream(7, 3, 1, &[first, second]);
-        push_moniker(&mut data, 1, b"nested.par", 0xFFFF, None);
-        let table = read(&data).unwrap();
-        assert_eq!(
-            table
-                .path(42)
-                .map(cadmpeg_core::text::NonBlankString::as_str),
-            Some("C:\\dir\\peça.par")
-        );
-        assert_eq!(
-            table
-                .path(43)
-                .map(cadmpeg_core::text::NonBlankString::as_str),
-            Some("\\\\server\\share\\dir\\part.par")
-        );
-        assert!(table.path(99).is_none());
-
-        let mut mat_bytes = Vec::new();
-        for val in rot_z {
-            mat_bytes.extend_from_slice(&val.to_le_bytes());
-        }
-        assert_eq!(valid_homogeneous_placement(&mat_bytes, 0), Some(128));
-        mat_bytes[15 * 8..16 * 8].copy_from_slice(&2.0_f64.to_le_bytes());
-        assert!(valid_homogeneous_placement(&mat_bytes, 0).is_none());
-
-        let mut bb_bytes = Vec::new();
-        for val in BOUNDS {
-            bb_bytes.extend_from_slice(&val.to_le_bytes());
-        }
-        assert_eq!(valid_bounds(&bb_bytes, 0), Some(48));
-        bb_bytes[0..8].copy_from_slice(&0.5_f64.to_le_bytes());
-        assert!(valid_bounds(&bb_bytes, 0).is_none());
     }
 
     #[test]

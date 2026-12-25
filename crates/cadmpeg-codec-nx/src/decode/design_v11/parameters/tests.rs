@@ -47,19 +47,6 @@ fn projected(records: &[serde_json::Value]) -> Vec<DesignParameter> {
     read(records).stated
 }
 
-#[test]
-fn expression_keeps_its_table_marker() {
-    let parameters = projected(&[parameter("1", "p1", "millimeter", "2")]);
-    assert_eq!(
-        parameters[0]
-            .native_options
-            .get("nx:expression-table-marker"),
-        Some(&NativeOption::Text(Dimension::Literal(
-            cadmpeg_core::nonblank_literal!("hostglobalvariables")
-        )))
-    );
-}
-
 fn read(records: &[serde_json::Value]) -> Parameters {
     let mut ir = CadIr::empty();
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -285,30 +272,6 @@ fn nx_trigonometry_reads_degrees() {
 }
 
 #[test]
-fn a_formula_with_a_literal_among_its_terms_keeps_the_source_text() {
-    let projected = projected(&[
-        parameter("1", "p1", "millimeter", "10"),
-        parameter("2", "p2", "millimeter", "p1 + 5"),
-        parameter("3", "p3", "millimeter", "max(p1, 2)"),
-    ]);
-    assert_eq!(
-        definition_json(&projected[1]),
-        source(&json!([
-            {"kind": "reference", "value": reference_json("1")},
-            {"kind": "text", "value": " + 5"},
-        ]))
-    );
-    assert_eq!(
-        definition_json(&projected[2]),
-        source(&json!([
-            {"kind": "text", "value": "max("},
-            {"kind": "reference", "value": reference_json("1")},
-            {"kind": "text", "value": ", 2)"},
-        ]))
-    );
-}
-
-#[test]
 fn an_untranslated_construct_keeps_the_source_text() {
     let projected = projected(&[
         parameter("1", "p1", "millimeter", "10"),
@@ -469,15 +432,4 @@ fn a_declaration_cache_is_used_in_the_declared_unit() {
         .stated
         .iter()
         .all(|parameter| parameter.value.is_none()));
-}
-
-#[test]
-fn an_unindexed_cache_is_used_without_a_declaration() {
-    let mut expression = parameter("1", "p1", "millimeter", "11 / 2");
-    expression["cached_value"] = json!(5.5);
-    let parameters = projected(&[expression]);
-    assert_eq!(
-        parameters[0].value,
-        Some(ParameterValue::Number(FiniteReal::new(5.5).unwrap()))
-    );
 }

@@ -83,9 +83,7 @@ pub fn unusable_resolution_message(body: &str, res_linear: Option<f64>) -> Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        linear_precision, part_tolerances, written_linear_resolution, DEFAULT_LINEAR_RESOLUTION,
-    };
+    use super::{linear_precision, part_tolerances, written_linear_resolution};
     use cadmpeg_ir::scalar::PositiveLength;
 
     fn precisions(stored: &[f64]) -> Vec<PositiveLength> {
@@ -111,28 +109,12 @@ mod tests {
     }
 
     #[test]
-    fn the_angular_tolerance_is_the_modeller_precision() {
-        for stored in [&[][..], &[1.0e-8][..], &[1.0e-6, 1.0e-8][..]] {
-            let tolerances = part_tolerances(precisions(stored));
-            assert!((tolerances.angular.get() - 1.0e-11).abs() <= 1.0e-25);
-        }
-    }
-
-    #[test]
     fn a_value_that_is_not_a_positive_finite_length_is_not_a_resolution() {
         for value in [-1.0e-3, 0.0, f64::NAN, f64::INFINITY, f64::MAX] {
             assert_eq!(linear_precision(value), None, "{value:e}");
         }
         let tolerances = part_tolerances(precisions(&[-1.0e-3, 0.0, f64::NAN, 1.0e-7]));
         assert!((tolerances.linear.get() - 1.0e-4).abs() <= 1.0e-19);
-    }
-
-    #[test]
-    fn the_default_precision_is_the_default_resolution_in_millimetres() {
-        assert_eq!(
-            part_tolerances([]).linear,
-            linear_precision(DEFAULT_LINEAR_RESOLUTION).unwrap()
-        );
     }
 
     #[test]

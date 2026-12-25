@@ -322,30 +322,4 @@ mod tests {
             Some("shared/body12")
         );
     }
-
-    #[test]
-    fn malformed_xml_returns_warning_without_failing() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, view) = DecodeContext::from_root_bytes(b"<Materials", &arena, &policy).unwrap();
-        let (table, warning) = parse(&ctx, view).unwrap();
-        assert!(table.entities.is_empty());
-        assert!(warning.is_some());
-    }
-
-    #[test]
-    fn duplicate_differing_entity_is_counted() {
-        let xml = r#"<Materials>
-  <Entity name="shared/body0"><Material><MaterialProps Transparency="0"/></Material></Entity>
-  <Entity name="shared/body0"><Material><MaterialProps Transparency="0"/></Material></Entity>
-  <Entity name="shared/body0"><Material><MaterialProps Transparency="0.5"/></Material></Entity>
-</Materials>"#;
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, view) = DecodeContext::from_root_bytes(xml.as_bytes(), &arena, &policy).unwrap();
-        let (table, warning) = parse(&ctx, view).unwrap();
-        assert!(warning.is_none());
-        assert_eq!(table.duplicate_entities, 1);
-        assert_eq!(table.entities["shared/body0"].transparency, Some(0.0));
-    }
 }

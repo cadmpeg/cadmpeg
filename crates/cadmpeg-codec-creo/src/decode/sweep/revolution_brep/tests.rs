@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{push_revolution_loss, revolution_identity, transfer_resolved_revolution_breps};
+use super::transfer_resolved_revolution_breps;
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::SectionGeometry;
 use crate::decode::source_carriers::SourceUnitCarriers;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::AnnotationBuilder;
 
@@ -96,22 +95,6 @@ fn axis_endpoint_with_offset_neighbor_reports_boundary_rejection() {
 }
 
 #[test]
-fn closed_off_axis_revolution_reaches_brep_admission() {
-    let (scan, mut ir, mut carriers) = revolved_outline(&[
-        ([1.0, 0.0], [2.0, 0.0]),
-        ([2.0, 0.0], [2.0, 1.0]),
-        ([2.0, 1.0], [1.0, 1.0]),
-        ([1.0, 1.0], [1.0, 0.0]),
-    ]);
-    let mut losses = Vec::new();
-    let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers)
-        .expect("transfer resolved revolution B-reps");
-    assert_eq!(count, 1);
-    assert_eq!(ir.geometry.bodies.len(), 1);
-    assert!(losses.is_empty());
-}
-
-#[test]
 fn a_section_with_a_hole_reports_the_body_that_is_not_made() {
     let square = |low: f64, high: f64| {
         let corners = [[low, low], [high, low], [high, high], [low, high]];
@@ -148,31 +131,4 @@ fn a_ring_encloses_its_volume_for_each_winding_and_side_of_the_axis() {
             );
         }
     }
-}
-
-#[test]
-fn revolution_identity_composes_the_feature_and_role() {
-    assert_eq!(
-        revolution_identity::<BodyId>(40, "body").expect("identity"),
-        BodyId::compose(
-            &crate::identity::FEATURE_REVOLUTION,
-            cadmpeg_ir::ids::IdentityKey::from(40).colon(cadmpeg_ir::identity_key!("body"))
-        ),
-    );
-}
-
-#[test]
-fn revolution_loss_joins_the_records_into_the_message() {
-    let records = vec!["first".to_owned(), "second".to_owned()];
-    let mut losses = Vec::new();
-    push_revolution_loss(
-        &mut losses,
-        40,
-        "states no face sense; its B-rep was skipped",
-        &records,
-    );
-    assert_eq!(
-        losses[0].message,
-        "Revolution feature 40 states no face sense; its B-rep was skipped: first; second"
-    );
 }

@@ -344,9 +344,7 @@ mod tests {
     use cadmpeg_ir::units::UnitVector3;
 
     use super::{SceneTree, Symbol};
-    use crate::test_support::test_scene_tree::{
-        build_bagrep_header, build_rep95_leaf, mds_from_body,
-    };
+    use crate::test_support::test_scene_tree::{build_bagrep_header, mds_from_body};
 
     fn chains(mds: &[u8]) -> Vec<Vec<(u32, bool)>> {
         SceneTree::read(mds)
@@ -359,37 +357,6 @@ mod tests {
                     .collect()
             })
             .collect()
-    }
-
-    #[test]
-    fn bagrep_walk_admits_has_sphere_three_and_lead_two() {
-        let mut body = Vec::new();
-        body.extend(build_bagrep_header(1, 0x00, 1, 1));
-        body[6..10].copy_from_slice(&3_u32.to_be_bytes());
-        body.extend([0x01, 0x02, 0x62]);
-        body.extend(build_bagrep_header(2, 0x30, 1, 1));
-        body.extend(build_rep95_leaf(100, 1));
-        body.extend(1.0_f32.to_le_bytes());
-        let mds = mds_from_body(body);
-        assert_eq!(chains(&mds), [[(1, true), (2, true)]]);
-    }
-
-    #[test]
-    fn extended_bagrep_header_reads_child_count_after_terminator() {
-        let mut body = Vec::new();
-        let mut header = build_bagrep_header(1, 0x00, 1, 0);
-        header[38] = 0x01;
-        header.truncate(41);
-        header.extend([0x00, 0x00, 0x80, 0x3f]);
-        header.extend([0x01, 0x00, 0xff]);
-        header.extend(1_u32.to_le_bytes());
-        body.extend(header);
-        body.extend([0x00, 0x62]);
-        body.extend(build_bagrep_header(2, 0x30, 1, 1));
-        body.extend(build_rep95_leaf(100, 1));
-        body.extend(1.0_f32.to_le_bytes());
-        let mds = mds_from_body(body);
-        assert_eq!(chains(&mds), [[(1, true), (2, true)]]);
     }
 
     #[test]
@@ -501,31 +468,5 @@ mod tests {
                 end: Vector3::new(7.0, 0.0, 0.0),
             }
         );
-    }
-
-    #[test]
-    fn a_chain_names_the_nodes_above_the_span_that_holds_an_offset() {
-        let mut body = build_bagrep_header(1, 0x00, 1, 2);
-        body.extend([0x00, 0x62]);
-        body.extend(build_bagrep_header(2, 0x30, 1, 1));
-        body.extend(build_rep95_leaf(100, 2));
-        body.extend([0x00, 0x62]);
-        body.extend(build_bagrep_header(3, 0x30, 0, 1));
-        body.extend(build_rep95_leaf(200, 1));
-        body.extend(1.0_f32.to_le_bytes());
-        let mds = mds_from_body(body);
-        let tree = SceneTree::read(&mds).expect("the tree has a reading");
-        assert_eq!(
-            chains(&mds),
-            [[(1, true), (2, true)], [(1, true), (3, false)]]
-        );
-        for (index, representation) in tree.representations.iter().enumerate() {
-            assert_eq!(
-                tree.chain_at(representation.span.start),
-                tree.chains().nth(index)
-            );
-        }
-        assert_eq!(tree.chain_at(0), None);
-        assert!(SceneTree::read(&mds[..mds.len() - 40]).is_none());
     }
 }

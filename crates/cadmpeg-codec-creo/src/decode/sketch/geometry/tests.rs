@@ -9,8 +9,6 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_test_support::ids::mint;
 
-mod missing_line;
-
 fn saved_profile_fixture() -> (SketchId, Vec<(u32, SectionGeometry)>) {
     let sketch = mint::<SketchId>("creo:model:sketch#917");
     let mut geometries = Vec::new();

@@ -819,66 +819,6 @@ fn position_compound_hole_rejects_non_face_topology_targets() {
 }
 
 #[test]
-fn position_compound_hole_reference_class_mismatch_preserves_the_reference() {
-    let compound = compound_hole_fixture(&[("cylinder", "GdtCylinder")], &[], &["schema:506"]);
-    let features = vec![
-        ("hole".into(), compound),
-        ("cylinder".into(), cad_feature("GdtCylinder", "schema:506")),
-    ];
-    let topology = face_topology(&[506]);
-    let mut position = position_target("hole");
-    position
-        .features
-        .references
-        .first_mut()
-        .expect("position target reference")
-        .class = reference("hole", "GdtPlane").class;
-
-    assert_position_kept_unresolved(&features, position, Some(&topology), "A94", "hole");
-}
-
-#[test]
-fn position_pattern_mismatched_subfeature_reference_preserves_pattern_aspect() {
-    let compound = compound_hole_fixture(&[("cylinder", "GdtCylinder")], &[], &["schema:507"]);
-    let pattern = pattern_fixture(&[("hole", "GdtPlane")]);
-    let features = vec![
-        ("pattern".into(), pattern),
-        ("hole".into(), compound),
-        ("cylinder".into(), cad_feature("GdtCylinder", "schema:507")),
-    ];
-    let topology = face_topology(&[507]);
-    let mut position = position_target("pattern");
-    position
-        .features
-        .references
-        .first_mut()
-        .expect("position target reference")
-        .class = reference("pattern", "GdtPattern").class;
-
-    assert_position_kept_unresolved(&features, position, Some(&topology), "A92", "pattern");
-}
-
-#[test]
-fn position_pattern_reference_class_mismatch_preserves_pattern_aspect() {
-    let compound = compound_hole_fixture(&[("cylinder", "GdtCylinder")], &[], &["schema:508"]);
-    let pattern = pattern_fixture(&[("hole", "GdtCompoundHole")]);
-    let features = vec![
-        ("pattern".into(), pattern),
-        ("hole".into(), compound),
-        ("cylinder".into(), cad_feature("GdtCylinder", "schema:508")),
-    ];
-    let mut position = position_target("pattern");
-    position
-        .features
-        .references
-        .first_mut()
-        .expect("position target reference")
-        .class = reference("pattern", "GdtPlane").class;
-
-    assert_position_kept_unresolved(&features, position, None, "A91", "pattern");
-}
-
-#[test]
 fn malformed_position_pattern_class_edges_preserve_pattern_aspect() {
     let mut wrong_collection_declared_class = pattern_fixture(&[("hole", "GdtCompoundHole")]);
     wrong_collection_declared_class

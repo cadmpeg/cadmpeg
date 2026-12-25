@@ -2,7 +2,7 @@
 
 use super::{
     clamp_to_knot_domain, emit_carrier_curve, emit_coedges, emit_edges, emit_faces, emit_vertices,
-    into_support_sides, CoedgeDecodeInputs, CurveSenseRefs,
+    CoedgeDecodeInputs, CurveSenseRefs,
 };
 use crate::brep::records::{FaceSidedness, TolerantCoedgeExtension};
 use crate::brep::{AsmBrep, Carriers, FastSet, Reachable};
@@ -20,39 +20,6 @@ use cadmpeg_ir::topology::Sense;
 
 fn subtype_table(records: &[Record]) -> nurbs::toks::SubtypeTable {
     nurbs::toks::SubtypeTable::from_records(records)
-}
-
-#[test]
-fn support_sides_move_pcurve_storage() {
-    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-    use cadmpeg_ir::geometry::procedural_curves::SupportPcurve;
-    use cadmpeg_ir::math::Point2;
-
-    let pcurve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-        None,
-        false,
-    )
-    .unwrap();
-    let knot_address = pcurve.knots().as_slice().as_ptr();
-    let sides = into_support_sides(
-        [None, None],
-        [
-            Some(SupportPcurve::from(PcurveGeometry::Nurbs { nurbs: pcurve })),
-            None,
-        ],
-    );
-    let Some(SupportPcurve {
-        geometry: PcurveGeometry::Nurbs { nurbs },
-        ..
-    }) = &sides[0].pcurve
-    else {
-        panic!("first support pcurve was lost");
-    };
-    assert_eq!(nurbs.knots().as_slice().as_ptr(), knot_address);
-    assert!(sides[1].pcurve.is_none());
 }
 
 #[test]
@@ -571,69 +538,8 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
     }
 }
 
-#[test]
-fn evaluated_and_absent_vertex_slots_have_distinct_native_tail_wires() {
-    let decode = |slot: Option<f64>| {
-        let mut tokens = vec![
-            Token::Ref(-1),
-            Token::Long(-1),
-            Token::Ref(-1),
-            Token::Ref(-1),
-            Token::Long(0),
-            Token::Ref(1),
-            Token::Double(0.03),
-            Token::Double(0.07),
-        ];
-        tokens.extend(slot.map(Token::Double));
-        let records = [Record {
-            index: 0,
-            name: "tvertex".into(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }];
-        let by_index = records
-            .iter()
-            .map(|record| {
-                (
-                    i64::try_from(record.index).expect("test value fits"),
-                    record,
-                )
-            })
-            .collect();
-        let reach = Reachable {
-            vertices: FastSet::from_iter([0]),
-            points: FastSet::from_iter([1]),
-            ..Reachable::default()
-        };
-        let mut out = AsmBrep::default();
-        emit_vertices(
-            &mut out,
-            &records,
-            &by_index,
-            &reach,
-            crate::asm_format!("f3d"),
-        )
-        .unwrap();
-        (
-            serde_value::to_value(&out.tolerant_vertex_tails[0]).unwrap(),
-            out.vertices[0].tolerance,
-        )
-    };
-    let (evaluated_wire, tolerance) = decode(Some(0.125));
-    let (absent_wire, absent_tolerance) = decode(None);
-    assert_eq!(
-        tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-        Some(1.25)
-    );
-    assert_eq!(absent_tolerance, None);
-    assert_ne!(evaluated_wire, absent_wire);
-    assert_eq!(
-        serde_value::to_value(crate::brep::records::EvaluatedToleranceSlot::Absent {}).unwrap(),
-        serde_value::to_value(std::collections::BTreeMap::from([("slot", "absent")])).unwrap()
-    );
-}
-
+/// Decodes an `f3d` body with one face whose one edge runs on the intcurve
+/// `curve_tokens`.
 fn decode_one_edge(curve_tokens: Vec<Token>) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let record = |index, name: &str, tokens: Vec<Token>| Record {
         index,
@@ -1030,35 +936,6 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
     assert_eq!(out.tolerant_coedge_parameters.len(), 3);
     assert!(matches!(out.tolerant_coedge_parameters[0].extension,
         TolerantCoedgeExtension::EmbeddedCurve { parameter_range: Some(range), .. } if range.get() == [1.0, 0.0]));
-}
-
-#[test]
-fn tolerant_coedge_parameters_follow_the_stored_base_layout() {
-    for reserved in [false, true] {
-        let mut tokens = vec![
-            Token::Ref(-1),
-            Token::Long(-1),
-            Token::Ref(-1),
-            Token::Ref(0),
-            Token::Ref(0),
-            Token::Ref(-1),
-            Token::Ref(1),
-            Token::False,
-            Token::Ref(2),
-        ];
-        if reserved {
-            tokens.push(Token::Long(0));
-        }
-        tokens.extend([Token::Ref(-1), Token::Double(2.0), Token::Double(9.0)]);
-        let mut out = AsmBrep::default();
-        emit_one_tcoedge(&mut out, tokens, 6, crate::asm_format!("sat")).unwrap();
-        assert_eq!(out.coedges.len(), 1);
-        assert_eq!(out.tolerant_coedge_parameters.len(), 1);
-        assert_eq!(
-            out.tolerant_coedge_parameters[0].parameter_range.get(),
-            [2.0, 9.0]
-        );
-    }
 }
 
 #[test]

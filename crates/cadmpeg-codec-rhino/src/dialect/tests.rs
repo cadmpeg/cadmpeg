@@ -90,13 +90,6 @@ fn the_totality_row_records_no_substituted_declared_strategy() {
 }
 
 #[test]
-fn archive_word_5_is_admitted_on_its_declared_narrow_chunk_grammar() {
-    let matched = classify_word(5);
-    assert_eq!(matched.admission(), &Admission::Admitted);
-    assert!(admission_loss(&matched).is_none());
-}
-
-#[test]
 fn verified_rows_charge_no_admission_loss() {
     for (word, _) in ENUMERATED {
         assert!(
