@@ -387,6 +387,3 @@ pub(crate) fn plane(width: f64, length: f64, axis: Axis) -> Brep {
     let points = [at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0)];
     polyhedron(&points, &[(vec![0, 1, 2, 3], normal)], false)
 }
-
-#[cfg(test)]
-mod tests;

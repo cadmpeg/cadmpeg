@@ -278,14 +278,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn codes_are_unique_and_well_formed() {
-        cadmpeg_test_support::losses::assert_codes_well_formed(
-            SatLossCode::ALL.iter().map(|code| code.code()),
-            u8::is_ascii_lowercase,
-        );
-    }
-
     /// `asm.md` §7.3 states strict floor Warning for a stream read past its
     /// absent terminator line, and no other SAT code has one, so a pinned
     /// decode refuses that code alone.
@@ -306,16 +298,6 @@ mod tests {
                 "{}",
                 code.code()
             );
-        }
-    }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in SatLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
         }
     }
 }

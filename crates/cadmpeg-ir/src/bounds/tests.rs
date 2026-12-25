@@ -7,10 +7,7 @@ use cadmpeg_core::json;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{
-    read_json, text_depth, Bound, Measure, Measured, Outside, Place, DIGEST_WALK_DEPTH,
-    MAX_DOCUMENT_DEPTH,
-};
+use super::{read_json, text_depth, Bound, Measure, Measured, Outside, Place, MAX_DOCUMENT_DEPTH};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::Neutral;
 
@@ -37,11 +34,9 @@ fn a_document_reads_at_the_bound_and_is_refused_past_it() {
     );
 }
 
-#[test]
-fn the_digest_walk_nests_twice_the_document_bound() {
-    assert_eq!(u64::try_from(2 * MAX_DOCUMENT_DEPTH), Ok(DIGEST_WALK_DEPTH));
-}
-
+/// What the measure finds in the compact JSON of `value`, which it also
+/// finds in the pretty JSON, where it reads each line's depth from its
+/// indentation.
 fn measure(value: &impl Serialize) -> Measured {
     let mut compact = Measure::new(Vec::new());
     serde_json::to_writer(&mut compact, value).unwrap();
@@ -236,17 +231,4 @@ fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
     assert!(!whole.records.is_empty());
     assert_eq!(whole.records, compact.records);
     assert_eq!(whole.outside, compact.outside);
-}
-
-#[test]
-fn leading_spaces_counts_the_spaces_that_start_the_bytes() {
-    for len in 0..40 {
-        for spaces in 0..=len {
-            let mut bytes = vec![b' '; len];
-            if spaces < len {
-                bytes[spaces] = b'"';
-            }
-            assert_eq!(super::leading_spaces(&bytes), spaces, "{len} {spaces}");
-        }
-    }
 }

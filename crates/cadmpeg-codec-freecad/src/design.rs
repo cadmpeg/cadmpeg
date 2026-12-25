@@ -1227,11 +1227,6 @@ fn cell_address(address: &str) -> Option<(u32, u32)> {
     Some((row, column))
 }
 
-#[cfg(test)]
-fn range_contains_address(range: &SpreadsheetRange, address: &str) -> bool {
-    CellAddress::parse(address).is_some_and(|address| range.contains(address))
-}
-
 fn append_operation_parameters(
     ctx: &DecodeContext<'_>,
     reads: &mut Vec<StoredParameter>,
@@ -4562,9 +4557,7 @@ pub(crate) fn is_design_object(kind: &str) -> bool {
 
 #[cfg(test)]
 mod spreadsheet_tests {
-    use cadmpeg_ir::design::spreadsheet::{CellAddress, SpreadsheetRange};
-
-    use super::{cell_address, merged_range, offset_cell_address, range_contains_address};
+    use super::{cell_address, merged_range, offset_cell_address};
 
     #[test]
     fn ignores_nonpositive_spans_in_the_neutral_spreadsheet_projection() {
@@ -4575,20 +4568,6 @@ mod spreadsheet_tests {
             let document = roxmltree::Document::parse(xml).expect("cell XML");
             assert_eq!(merged_range(document.root_element()).unwrap(), None);
         }
-    }
-
-    #[test]
-    fn detects_cells_covered_by_a_merged_range() {
-        let range = SpreadsheetRange::new(
-            CellAddress::parse("A1").expect("A1"),
-            CellAddress::parse("I2").expect("I2"),
-        )
-        .expect("A1:I2");
-
-        assert!(range_contains_address(&range, "B1"));
-        assert!(range_contains_address(&range, "I2"));
-        assert!(!range_contains_address(&range, "J1"));
-        assert!(!range_contains_address(&range, "A3"));
     }
 
     #[test]

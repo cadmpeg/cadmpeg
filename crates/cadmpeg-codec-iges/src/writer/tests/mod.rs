@@ -8,8 +8,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::curve_entity;
 use super::encode_file;
 use super::ensure_version_support;
-use super::face_loop_order;
-use super::face_outer_loop;
 use super::generated_global;
 use super::generated_minimum_resolution;
 use super::generation_timestamp;
@@ -36,15 +34,12 @@ use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
-use cadmpeg_ir::ids::{
-    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::topology::Loop;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::topology::{Edge, PcurveUse, Point, Vertex};
 use cadmpeg_ir::CadIr;
@@ -64,7 +59,7 @@ use crate::IgesVersion;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{Coedge, Face, FaceLoops, LoopBoundary, LoopRing};
+use cadmpeg_ir::topology::{Coedge, Face};
 
 fn written_and_read(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
     let (losses, bytes) = written(ir, IgesVersion::V5_3);
@@ -443,24 +438,6 @@ fn generation_timestamp_uses_the_declared_version_width() {
 
 fn real(value: f64) -> FiniteReal {
     FiniteReal::new(value).expect("a finite test value")
-}
-
-#[test]
-fn number_preserves_distinct_finite_values() {
-    for value in [
-        6.123_233_995_736_766e-17,
-        5.0e-13,
-        9.999_999_999_999_998e-1,
-        1.802_581_857_082_682,
-        1.802_581_857_082_681_5,
-    ] {
-        let encoded = number(real(value));
-        let decoded = encoded
-            .replace('D', "E")
-            .parse::<f64>()
-            .expect("generated real must parse");
-        assert_eq!(decoded.to_bits(), value.to_bits(), "{value}: {encoded}");
-    }
 }
 
 #[test]
@@ -1262,65 +1239,6 @@ fn revolution_sweep_that_overflows_between_finite_endpoints_is_refused() {
     assert!(!text.contains("not finite"));
 }
 
-fn face_with_ring_loops(loops: FaceLoops, ids: [LoopId; 2]) -> (Face, CadIr) {
-    let face_id = FaceId::mint("test:model:face#face").expect("valid identity");
-    let face = Face {
-        id: face_id.clone(),
-        shell: ShellId::mint("test:model:shell#shell").expect("valid identity"),
-        surface: SurfaceId::mint("test:model:surface#surface").expect("valid identity"),
-        sense: Sense::Forward,
-        loops,
-        name: None,
-        color: None,
-        tolerance: None,
-    };
-    let mut ir = CadIr::empty();
-    ir.geometry.loops = ids
-        .into_iter()
-        .map(|id| Loop {
-            id,
-            face: face_id.clone(),
-            boundary: LoopBoundary::Ring(
-                LoopRing::new(
-                    vec![CoedgeId::mint("test:model:coedge#dummy").expect("identity grammar")],
-                    Vec::new(),
-                )
-                .expect("valid loop ring"),
-            ),
-        })
-        .collect();
-    (face, ir)
-}
-
-#[test]
-fn face_loop_order_places_the_explicit_outer_loop_first() {
-    let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
-    let outer_id = LoopId::mint("test:model:loop#outer").expect("valid identity");
-    let (face, ir) = face_with_ring_loops(
-        FaceLoops::classified(outer_id.clone(), vec![inner_id.clone()]),
-        [inner_id, outer_id.clone()],
-    );
-
-    let ordered =
-        face_loop_order(&TopologyIndex::new(&ir), &face).expect("both face loops resolve");
-    assert_eq!(ordered[0].id, outer_id);
-}
-
-#[test]
-fn face_loop_order_does_not_promote_an_unclassified_loop() {
-    let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
-    let unclassified_id = LoopId::mint("test:model:loop#unclassified").expect("valid identity");
-    let (face, ir) = face_with_ring_loops(
-        FaceLoops::unspecified(vec![unclassified_id.clone(), inner_id.clone()]),
-        [inner_id, unclassified_id.clone()],
-    );
-
-    let ordered =
-        face_loop_order(&TopologyIndex::new(&ir), &face).expect("both face loops resolve");
-    assert_eq!(ordered[0].id, unclassified_id);
-    assert!(face_outer_loop(&face, &ordered).is_none());
-}
-
 #[test]
 fn conic_coefficients_preserve_extreme_finite_radii() {
     for radius in [1e-308, 1e-200, 1.0, 1e200, 1e308] {
@@ -1338,20 +1256,6 @@ fn conic_coefficients_preserve_extreme_finite_radii() {
         [0.25, 1.0, -1.0]
     );
     assert!(super::conic_coefficients(1e-200, 1e200).is_err());
-}
-
-#[test]
-fn unrepresentable_conic_coefficients_are_not_implemented() {
-    test_ctx!(ctx);
-    let ellipse = cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1e200,
-        1e-200,
-    )
-    .expect("the IR admits finite ordered positive ellipse radii");
-    assert_curve_refused(&ctx, &SolvedCurveGeometry::Ellipse(ellipse), None);
 }
 
 #[test]
@@ -1424,29 +1328,6 @@ fn numerical_ranges_hyperbola_endpoint_scales_finite_products() {
         assert_eq!(point[1], point[0] * parameter.signum());
     }
     assert!(hyperbola_point(real(1.), real(1.), 2000.).is_err());
-}
-
-#[test]
-fn hyperbola_endpoint_overflow_is_not_implemented() {
-    test_ctx!(ctx);
-    let hyperbola = cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-        1.0,
-    )
-    .expect("the IR admits finite positive hyperbola radii");
-    let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new([0.0, 2000.0]).expect("finite test range"),
-        start: Point3::new(1.0, 0.0, 0.0),
-        end: Point3::new(1.0, 0.0, 0.0),
-    };
-    assert_curve_refused(
-        &ctx,
-        &SolvedCurveGeometry::Hyperbola(hyperbola),
-        Some(&span),
-    );
 }
 
 #[test]

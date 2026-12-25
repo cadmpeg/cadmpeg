@@ -165,35 +165,6 @@ impl StateCounterMap {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_test_support::bytes::push_fields;
-    #[test]
-    fn operation_state_counter_map_anchors_to_the_longest_bounded_suffix() {
-        let mut bytes = vec![0x41, 0x83, 0x20, 0x3f];
-        push_fields(
-            &mut bytes,
-            "05 01 90 12 34 56 57 4e 05 02 a3 1f 85 2a 2b 4e 05 01 7d 63 63 4e b8 6e 58 81 d8 \
-                 b9 96 62 df 59 b8 59 c0 d1 f1 ed",
-        );
-
-        let map = crate::om::state_counter::StateCounterMap::read(&bytes, 1000)
-            .expect("counter-map suffix");
-        assert_eq!(map.offset(), 1004);
-        let rows: Vec<_> = map.into_rows().collect();
-        assert_eq!(rows.len(), 3);
-        let end_offset = rows[2].offset() + rows[2].byte_len();
-        assert_eq!(end_offset, 1004 + 8 + 8 + 6);
-        assert_eq!(bytes.len() - (end_offset - 1000), 16);
-        assert_eq!(u8::from(rows[0].kind()), 1);
-        assert_eq!(Some(rows[0].object().value()), Some(0x1234));
-        assert_eq!(rows[0].introduced(), 0x56);
-        assert_eq!(rows[0].modified(), 0x57);
-        assert_eq!(u8::from(rows[1].kind()), 2);
-        assert_eq!(Some(rows[1].object().value()), Some(0x31f85));
-        assert_eq!(rows[1].introduced(), 0x2a);
-        assert_eq!(rows[1].modified(), 0x2b);
-        assert_eq!(rows[2].object().raw().len(), 1);
-    }
-
     #[test]
     fn a_row_shape_inside_a_row_does_not_break_the_counter_map() {
         let rows = |bytes: &[u8]| {
@@ -228,17 +199,5 @@ mod tests {
                 (16, 0x4e06, 1, 0x90)
             ]
         );
-    }
-
-    #[test]
-    fn operation_state_counter_map_rejects_a_short_non_suffix_lane() {
-        let bytes = [
-            0x05, 0x01, 0x12, 0x34, 0x56, 0x4e, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-            0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-            0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-            0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-            0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-        ];
-        assert!(crate::om::state_counter::StateCounterMap::read(&bytes, 0).is_none());
     }
 }

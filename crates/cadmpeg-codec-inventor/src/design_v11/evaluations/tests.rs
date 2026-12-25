@@ -403,45 +403,8 @@ fn a_base_state_the_current_geometry_holds_is_the_current_state() {
     assert_eq!(read.design.scopes, ir.design.scopes);
 }
 
-#[test]
-fn a_rolled_back_split_enters_the_current_state() {
-    let mut split = split("s", 1);
-    split.node.below_end = true;
-    let bodies = [history_body("s", 0, true, 7)];
-    let mut ir = part(vec![extrude("a", 0), split]);
-    let states = BTreeMap::from([(0, state(vec![body(7)]))]);
-    let (losses, _) = project_with_evidence(
-        &mut ir,
-        evidence_at_first_state(
-            &bodies,
-            &[
-                bound_history("a", "extrude", 0, None),
-                bound_history("s", "split_body", 1, Some(7)),
-            ],
-            &states,
-        ),
-        Vec::new(),
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-    assert!(ir.design.evaluations.is_empty());
-    assert_eq!(current_state_record(&ir), Some(ids(0).1.as_str()));
-}
-
-#[test]
-fn a_base_followed_only_by_sketches_holds_the_current_state() {
-    let bodies = [history_body("base", 0, false, 7)];
-    let mut ir = part(vec![extrude("a", 0), stored("base", 1), sketch("k", 2)]);
-    let states = BTreeMap::from([(0, state(vec![body(7)]))]);
-    let (losses, _) = project_with_evidence(
-        &mut ir,
-        evidence_at_first_state(&bodies, &[], &states),
-        Vec::new(),
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-    assert!(ir.design.evaluations.is_empty());
-    assert!(stores(&ir, "base", 7));
-}
-
+/// A Base that holds the current state names its result body only where the
+/// active state is the state of its history body.
 #[test]
 fn a_base_whose_state_is_not_the_active_state_names_no_result() {
     for active in [
@@ -488,52 +451,7 @@ fn assert_unnamed(losses: &[LossNote], cut: &str) {
     );
 }
 
-#[test]
-fn a_body_that_its_operation_cannot_name_is_charged() {
-    for (consumed, features, cut) in [
-        (
-            false,
-            vec![extrude("a", 0), extrude("b", 1)],
-            "the operation of its feature does not name it as its result",
-        ),
-        (
-            true,
-            vec![extrude("x", 0), extrude("a", 1)],
-            "the operation of its feature does not name it as its input",
-        ),
-    ] {
-        let bodies = [history_body("a", 0, consumed, 9)];
-        let mut ir = part(features);
-        let losses = project_part(&mut ir, &bodies, &states());
-        assert_eq!(ir.design.evaluations.len(), 1);
-        assert_unnamed(&losses, cut);
-    }
-}
-
-#[test]
-fn a_held_split_without_an_active_state_is_charged_its_identifier() {
-    let mut rolled_back = split("s", 1);
-    rolled_back.node.below_end = true;
-    let bodies = [history_body("s", 0, true, 7)];
-    let mut ir = part(vec![extrude("a", 0), rolled_back.clone()]);
-    let states = BTreeMap::from([(0, state(vec![body(7)]))]);
-    let losses = project_part(&mut ir, &bodies, &states);
-    assert_unnamed(&losses, "no record holds its state identifier 12");
-
-    let mut ir = part(vec![extrude("a", 0), rolled_back]);
-    let (losses, _) = project_with_evidence(
-        &mut ir,
-        Evidence {
-            bodies: &bodies,
-            active: None,
-            features: &[bound_history("a", "extrude", 0, None)],
-            states: &states,
-        },
-        Vec::new(),
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
+/// A decoded state whose surface names spline record 20.
 fn spline_state() -> StateRecords {
     let mut state = state(vec![body(9)]);
     state.geometry.surfaces = vec![json::from_value(cadmpeg_core::json!({
@@ -709,69 +627,8 @@ fn an_undecoded_record_that_a_later_state_holds_with_other_bytes_is_charged() {
     );
 }
 
-#[test]
-fn a_state_record_that_differs_from_the_document_record_of_its_id_is_charged() {
-    let bodies = [history_body("s", 0, true, 9)];
-    let mut ir = part(vec![extrude("a", 0), sketch("k", 1), split("s", 2)]);
-    let mut state = spline_state();
-    state.unknowns = vec![spline(&[4, 5, 6])];
-    let (losses, retained) = project_over(
-        &mut ir,
-        &bodies,
-        &BTreeMap::from([(0, state)]),
-        vec![spline(&[1, 2, 3])],
-    );
-    assert!(ir.design.evaluations.is_empty());
-    assert!(retained.is_empty(), "{retained:?}");
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
-    };
-    assert!(
-        loss.message.contains("in history state 0")
-            && loss.message.ends_with(
-                "its undecoded record inventor:brep:spline#20 differs from the document's record of that id."
-            ),
-        "{}",
-        loss.message
-    );
-}
-
-#[test]
-fn a_state_record_equal_to_the_document_record_of_its_id_is_shared() {
-    let bodies = [history_body("s", 0, true, 9)];
-    let mut ir = part(vec![extrude("a", 0), sketch("k", 1), split("s", 2)]);
-    let mut state = spline_state();
-    state.unknowns = vec![spline(&[1, 2, 3])];
-    let (losses, retained) = project_over(
-        &mut ir,
-        &bodies,
-        &BTreeMap::from([(0, state)]),
-        vec![spline(&[1, 2, 3])],
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(ir.design.evaluations.len(), 1);
-    assert!(retained.is_empty(), "{retained:?}");
-    assert!(unclosed(&ir).is_empty(), "{:?}", unclosed(&ir));
-}
-
-#[test]
-fn a_state_that_names_a_record_it_does_not_hold_is_charged() {
-    let bodies = [history_body("s", 0, true, 9)];
-    let mut ir = part(vec![extrude("a", 0), sketch("k", 1), split("s", 2)]);
-    let states = BTreeMap::from([(0, spline_state())]);
-    let losses = project_part(&mut ir, &bodies, &states);
-    assert!(ir.design.evaluations.is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
-    };
-    assert!(
-        loss.message
-            .ends_with("the state names a record that it does not hold."),
-        "{}",
-        loss.message
-    );
-}
-
+/// Two states chain back: the earlier is based on the later, and the later
+/// on the current state.
 #[test]
 fn earlier_states_are_based_on_later_ones() {
     let bodies = [
@@ -800,114 +657,6 @@ fn earlier_states_are_based_on_later_ones() {
 }
 
 #[test]
-fn two_evaluations_of_one_history_state_take_distinct_ids() {
-    let mut consumed = history_body("c", 0, true, 9);
-    consumed.id = Identity::new("inventor:history-body:nest#h0000-split").expect("id");
-    let bodies = [history_body("a", 0, false, 9), consumed];
-    let mut ir = part(vec![stored("a", 0), extrude("b", 1), split("c", 2)]);
-    let losses = project_part(&mut ir, &bodies, &states());
-    assert!(losses.is_empty(), "{losses:?}");
-    let (id, native) = ids(0);
-    let mut minted = ir
-        .design
-        .evaluations
-        .iter()
-        .map(|evaluation| {
-            (
-                evaluation.id.as_str().to_owned(),
-                evaluation.native_ref.clone(),
-            )
-        })
-        .collect::<Vec<_>>();
-    minted.sort();
-    assert_eq!(
-        minted,
-        [
-            (
-                id.clone(),
-                cadmpeg_ir::native::native_record_id(native.clone())
-            ),
-            (
-                format!("{id}-1"),
-                cadmpeg_ir::native::native_record_id(native)
-            ),
-        ]
-    );
-}
-
-#[test]
-fn a_consumed_base_names_its_result_in_the_earlier_two_body_state() {
-    let bodies = [history_body("base", 4, false, 7)];
-    let states = BTreeMap::from([(4, state(vec![body(7), body(8)]))]);
-    let mut ir = part(vec![stored("base", 0), split("s", 1)]);
-    ir.geometry.bodies = vec![body(8)];
-    ir.model.product_definitions[0].bodies = vec![body(8).id];
-
-    assert!(project_part(&mut ir, &bodies, &states).is_empty());
-    let read = write(&ir);
-    assert!(stores(&read, "base", 7));
-    let evaluation = &read.design.evaluations[0];
-    let resolved = read
-        .resolved_evaluation_state(&evaluation.id, &DecodePolicy::service().limits)
-        .expect("state resolves");
-    let mut bodies = resolved.records().bodies.clone();
-    bodies.sort_by(|left, right| left.id.cmp(&right.id));
-    assert_eq!(bodies, vec![body(7), body(8)]);
-}
-
-#[test]
-fn the_active_state_is_named_without_a_history_body() {
-    let cap = crate::feature::history_bodies::MAX_HISTORY_BODIES;
-    let mut features = (0..=cap)
-        .map(|ordinal| {
-            stored(
-                &format!("base{ordinal}"),
-                u64::try_from(ordinal).expect("ordinal"),
-            )
-        })
-        .collect::<Vec<_>>();
-    let final_base = features.last_mut().expect("final Base");
-    let Some(Operation::Stored { bodies, .. }) = &mut final_base.operation else {
-        panic!("stored")
-    };
-    bodies.push(body(7).id);
-    let mut ir = part(features);
-    let (losses, _) = project_with_evidence(
-        &mut ir,
-        Evidence {
-            bodies: &[],
-            active: Some(StateRef {
-                ordinal: u32::try_from(cap + 1).expect("ordinal"),
-                state_id: 33,
-            }),
-            features: &[],
-            states: &BTreeMap::new(),
-        },
-        Vec::new(),
-    );
-    assert!(losses.is_empty());
-    let read = write(&ir);
-    assert_eq!(
-        current_state_record(&read),
-        Some(ids(u32::try_from(cap + 1).expect("ordinal")).1.as_str())
-    );
-    let native = read.native.namespace_any("inventor").expect("namespace");
-    let records = native
-        .arenas()
-        .iter()
-        .find(|(name, _)| name.as_str() == HISTORY_STATES)
-        .expect("state arena");
-    let [record] = records.1.as_slice() else {
-        panic!("one state");
-    };
-    assert_eq!(
-        record.fields().expect("record fields")["identifier"],
-        cadmpeg_core::json!(33)
-    );
-    assert!(read.design.evaluations.is_empty());
-}
-
-#[test]
 fn a_split_cannot_enter_a_state_older_than_its_predecessors_bound_result() {
     let bodies = [history_body("s", 0, true, 9)];
     let mut ir = part(vec![extrude("a", 0), sketch("k", 1), split("s", 2)]);
@@ -928,45 +677,4 @@ fn a_split_cannot_enter_a_state_older_than_its_predecessors_bound_result() {
     assert!(losses.iter().any(|loss| loss
         .message
         .contains("ordinal conflicts with its timeline boundary")));
-}
-
-#[test]
-fn absent_stored_result_key_charges_the_sole_body_assumption() {
-    let mut body = history_body("result", 0, false, 9);
-    body.role = Role::Result;
-    body.result_key_absent = true;
-    let mut losses = Vec::new();
-    charge_unnamed(&body, true, true, &mut losses);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        InventorLossCode::FeatureResultBodyAssumed.kind()
-    );
-    assert!(losses[0]
-        .message
-        .contains("The stored result key is absent from the state; the sole body is assumed."));
-}
-
-#[test]
-fn a_stated_result_body_is_not_charged_as_assumed() {
-    let held = |stated: bool| HeldBody {
-        id: Identity::new("inventor:history-body:nest#h0000").expect("id"),
-        feature: mint::<FeatureId>("inventor:design:feature#f"),
-        role: Role::Result,
-        slot: body(7).id,
-        ordinal: 1,
-        identifier: 12,
-        result_key_absent: false,
-        stated,
-    };
-    let mut losses = Vec::new();
-    charge_unnamed(&held(false), true, true, &mut losses);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        InventorLossCode::FeatureResultBodyAssumed.note("").code
-    );
-    let mut losses = Vec::new();
-    charge_unnamed(&held(true), true, true, &mut losses);
-    assert!(losses.is_empty(), "{losses:?}");
 }

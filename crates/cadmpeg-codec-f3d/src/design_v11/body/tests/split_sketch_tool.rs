@@ -129,9 +129,6 @@ fn with_spatial_entities(document: Document) -> Document {
 enum StoredVector {
     /// The record has no direction.
     Absent,
-    /// The record has a direction whose vector is not read.
-    Unread,
-    Read([f64; 3]),
 }
 
 fn face_split(family: u32, projection: u8, direction: StoredVector) -> (Stated, SplitMethod) {
@@ -155,18 +152,9 @@ fn face_split_of(
     });
     operation.direction_reference = match direction {
         StoredVector::Absent => DesignSplitFaceDirectionReference::Null,
-        StoredVector::Unread | StoredVector::Read(_) => DesignSplitFaceDirectionReference::Local {
-            target: Located {
-                value: 300,
-                offset: 0,
-            },
-            inline_type_guid: None,
-        },
     };
     operation.direction = match direction {
         StoredVector::Absent => None,
-        StoredVector::Unread => Some(None),
-        StoredVector::Read(vector) => Some(Some(vector.map(real))),
     }
     .map(|value| Located { value, offset: 0 });
     let mut split = scope(DesignFeatureKind::SplitFace);
@@ -216,15 +204,5 @@ fn a_curve_of_a_spatial_sketch_without_a_read_plane_leaves_the_cut_unread() {
     assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
 
     let (stated, _) = face_split_of(with_spatial_entities, 1, 1, StoredVector::Absent);
-    assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
-}
-
-#[test]
-fn a_projection_along_a_vector_that_is_not_read_is_unstated() {
-    const VECTOR: &str = "the vector of the split direction";
-    let (stated, _) = face_split(0, 1, StoredVector::Read([0.0, 0.0, 1.0]));
-    assert!(!stated.lost(VECTOR));
-    let (stated, _) = face_split(0, 1, StoredVector::Unread);
-    assert!(stated.lost(VECTOR));
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
 }

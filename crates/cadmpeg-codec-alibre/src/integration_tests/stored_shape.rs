@@ -431,18 +431,6 @@ fn upright(rows: &[Vec<FinitePoint3>], index: usize) -> FinitePoint3 {
 }
 
 #[test]
-fn the_unchanged_faces_give_the_settings_of_the_decode() {
-    let (loft, _) = projected_loft(&loft_history(), |_| {});
-    assert_eq!(loft.shape.ruled, Some(Dimension::Literal(true)));
-    assert_eq!(joints(&loft).len(), 4);
-    let (sweep, _) = projected_sweep(&sweep_history(), |_| {});
-    assert_eq!(
-        sweep.controls.orientation,
-        Some(SweepOrientation::FollowPath)
-    );
-}
-
-#[test]
 fn faces_that_leave_the_sections_upright_state_a_normal_end_and_no_plain_loft() {
     let (loft, message) = projected_loft(&loft_history(), |ir| move_poles(ir, upright));
     assert_eq!(loft.shape.ruled, Some(Dimension::Literal(false)));

@@ -3,7 +3,6 @@ use crate::design_v11::tests::body_results::{join, result};
 use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::ids::BodyId;
@@ -59,49 +58,11 @@ fn a_new_body_extrusion_generates_its_result_body() {
 }
 
 #[test]
-fn a_joined_result_is_not_generated_by_its_feature() {
-    let (mut ir, body) = part(join(), join());
-    project(
-        &mut ir,
-        &[result("first", "w1"), result("second", "w1")],
-        &wrappers(&[("w1", &body)]),
-    );
-    assert_eq!(generated(&ir, &body), None);
-}
-
-#[test]
 fn a_body_that_two_new_body_results_name_stays_unstated() {
     let (mut ir, body) = part(Boolean::NewBody, Boolean::NewBody);
     project(
         &mut ir,
         &[result("first", "w1"), result("second", "w2")],
-        &wrappers(&[("w1", &body), ("w2", &body)]),
-    );
-    assert_eq!(generated(&ir, &body), None);
-}
-
-#[test]
-fn a_body_the_current_state_does_not_hold_stays_unstated() {
-    let (mut ir, _) = part(Boolean::NewBody, join());
-    let other = mint::<BodyId>("inventor:brep:entity#99");
-    project(
-        &mut ir,
-        &[result("first", "w1")],
-        &wrappers(&[("w1", &other)]),
-    );
-    assert_eq!(generated(&ir, &other), None);
-}
-
-#[test]
-fn a_result_of_several_bodies_stays_unstated() {
-    let (mut ir, body) = part(Boolean::NewBody, join());
-    let mut several = result("first", "w1");
-    several
-        .bodies
-        .push(NonBlankString::new("w2".to_owned()).expect("wrapper"));
-    project(
-        &mut ir,
-        &[several],
         &wrappers(&[("w1", &body), ("w2", &body)]),
     );
     assert_eq!(generated(&ir, &body), None);

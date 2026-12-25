@@ -216,24 +216,7 @@ impl InstanceDefinition {
         }
     }
 
-    fn legacy_linked_path(&self) -> &str {
-        match &self.link {
-            LinkSource::LegacyFull(path) => path.as_str(),
-            LinkSource::LegacyRelative {
-                full_path: Some(path),
-                ..
-            } => path.as_str(),
-            _ => "",
-        }
-    }
-
-    fn legacy_relative_linked_path(&self) -> &str {
-        match &self.link {
-            LinkSource::LegacyRelative { relative_path, .. } => relative_path.as_str(),
-            _ => "",
-        }
-    }
-
+    #[cfg(test)]
     fn legacy_relative_path(&self) -> bool {
         matches!(self.link, LinkSource::LegacyRelative { .. })
     }

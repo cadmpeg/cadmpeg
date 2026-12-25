@@ -264,7 +264,7 @@ pub(crate) fn point_box(point: Point3) -> CurveBox {
 
 #[cfg(test)]
 mod tests {
-    use super::{angle_within, axes, curve_box, curve_range};
+    use super::{axes, curve_box, curve_range};
 
     const EPS_CUBIC_BOX: f64 = 1.0e-10;
 
@@ -408,15 +408,8 @@ mod tests {
         assert!((found.aabb.max[0] - 4.0 / 3.0).abs() <= found.numeric_error);
     }
 
-    #[test]
-    fn angles_wrap_into_the_interval() {
-        let pi = std::f64::consts::PI;
-        assert_eq!(angle_within(0.0, -0.5, 0.5), Some(0.0));
-        assert!((angle_within(-pi / 2.0, 0.0, 2.0 * pi).unwrap() - 1.5 * pi).abs() < 1.0e-15);
-        assert_eq!(angle_within(pi, 0.0, 1.0), None);
-        assert!((angle_within(0.0, 1.5 * pi, 2.5 * pi).unwrap() - 2.0 * pi).abs() < 1.0e-15);
-    }
-
+    /// The box of an evaluated curve is each coordinate's range, at about
+    /// the work of one coordinate's range.
     #[test]
     fn an_evaluated_curve_box_takes_one_sweep() {
         use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};

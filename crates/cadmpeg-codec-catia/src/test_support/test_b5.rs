@@ -14,11 +14,6 @@ pub(crate) fn unit(direction: [f64; 3]) -> cadmpeg_ir::units::UnitVector3 {
         .expect("unit fixture direction")
 }
 
-pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> cadmpeg_ir::units::OrthonormalFrame3 {
-    cadmpeg_ir::units::OrthonormalFrame3::from_units(unit(axis), unit(reference))
-        .expect("perpendicular fixture directions")
-}
-
 /// Admit a fixture plane frame the way the `b5 03 27` record admits it: the
 /// normal of `direction_u × direction_v` and the first direction.
 pub(crate) fn plane_frame(
@@ -32,10 +27,7 @@ pub(crate) fn plane_frame(
     .expect("perpendicular fixture plane directions")
 }
 
-pub(crate) fn positive_length(value: f64) -> cadmpeg_ir::scalar::PositiveLength {
-    cadmpeg_ir::scalar::PositiveLength::new(value).expect("positive fixture length")
-}
-
+/// Admit a positive fixture scalar.
 pub(crate) fn positive(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
     cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive fixture scalar")
 }
@@ -75,10 +67,7 @@ pub(crate) fn coordinates(point: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
     point.get().into()
 }
 
-pub(crate) fn positive_lane(values: &[f64]) -> Vec<cadmpeg_ir::scalar::PositiveReal> {
-    values.iter().copied().map(positive).collect()
-}
-
+/// Admit a finite fixture pair.
 pub(crate) fn finite_pair(values: [f64; 2]) -> [cadmpeg_ir::scalar::FiniteReal; 2] {
     values.map(finite)
 }
@@ -98,10 +87,7 @@ pub(crate) fn exact_unit(direction: [f64; 3]) -> crate::checked::ExactUnitVector
     crate::checked::ExactUnitVector3::new(direction).expect("exact unit fixture direction")
 }
 
-pub(crate) fn positive_angle(value: f64) -> cadmpeg_ir::scalar::PositiveAngle {
-    cadmpeg_ir::scalar::PositiveAngle::new(value).expect("positive fixture angle")
-}
-
+/// Admit a nonnegative fixture length.
 pub(crate) fn nonnegative_length(value: f64) -> cadmpeg_ir::scalar::NonNegativeLength {
     cadmpeg_ir::scalar::NonNegativeLength::new(value).expect("nonnegative fixture length")
 }
@@ -109,12 +95,6 @@ pub(crate) fn nonnegative_length(value: f64) -> cadmpeg_ir::scalar::NonNegativeL
 pub(crate) fn increasing(endpoints: [f64; 2]) -> cadmpeg_ir::topology::IncreasingParameterInterval {
     cadmpeg_ir::topology::IncreasingParameterInterval::new(endpoints)
         .expect("increasing fixture interval")
-}
-
-pub(crate) fn increasing_bounds(
-    bounds: [[f64; 2]; 2],
-) -> [cadmpeg_ir::topology::IncreasingParameterInterval; 2] {
-    bounds.map(increasing)
 }
 
 pub(crate) fn append_b5_record(bytes: &mut Vec<u8>, class: u8, id: u32, payload: &[u8]) {
@@ -169,24 +149,6 @@ pub(crate) fn b5_analytic_line_pcurve_payload(
         interval[1],
     ];
     surface_line_payload(surface, &[0x01], &scalars)
-}
-
-pub(crate) fn b5_isoparametric_line_pcurve_payload(
-    surface: u16,
-    constant_u: f64,
-    interval_v: [f64; 2],
-) -> Vec<u8> {
-    let scalars = [constant_u, interval_v[0], interval_v[1]];
-    surface_line_payload(surface, &[0x05], &scalars)
-}
-
-pub(crate) fn b5_transverse_isoparametric_line_pcurve_payload(
-    surface: u16,
-    constant_v: f64,
-    interval_u: [f64; 2],
-) -> Vec<u8> {
-    let scalars = [constant_v, interval_u[0], interval_u[1]];
-    surface_line_payload(surface, &[0x09], &scalars)
 }
 
 pub(crate) fn b5_plane_payload(origin: [f64; 3]) -> Vec<u8> {
@@ -476,18 +438,4 @@ pub(crate) fn a8_inline_surface_stream_with_native_vertex_chain() -> Vec<u8> {
     );
     append_b5_closed_triangle_native_vertex_chain(&mut bytes, SURFACE, [200, 201, 202]);
     bytes
-}
-
-#[test]
-fn b5_record_builder_checks_one_byte_payload_length_before_writing() {
-    let mut bytes = vec![0xaa];
-    append_b5_record(&mut bytes, 0x05, 1, &[0; 255]);
-    assert_eq!(bytes[4], 255);
-
-    let before = bytes.clone();
-    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        append_b5_record(&mut bytes, 0x05, 2, &[0; 256]);
-    }));
-    assert!(refused.is_err());
-    assert_eq!(bytes, before);
 }

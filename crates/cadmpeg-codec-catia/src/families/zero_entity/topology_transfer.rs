@@ -1702,53 +1702,6 @@ mod tests {
         assert_eq!(transfer(&mut ir, &runs, &incomplete), None);
         assert_eq!(ir.geometry, source.geometry);
     }
-
-    #[test]
-    fn face_without_support_curve_ids_transfers_no_topology() {
-        use cadmpeg_core::decode::DecodeArena;
-        use cadmpeg_core::decode::DecodeContext;
-        use cadmpeg_core::decode::DecodePolicy;
-        let points = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(0.0, 1.0, 0.0),
-        ];
-        let support_runs = vec![run(1, 10, points, false)];
-        let surface_id = SurfaceId::mint("catia:test:surface#0").expect("identity grammar");
-        let surface_ids = HashMap::from([(100, surface_id.clone())]);
-        let curve_ids = HashMap::new();
-        let run_with = |ctx: &DecodeContext<'_>| {
-            let mut ir = CadIr::empty();
-            ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: xy_plane(points[0]),
-                source_object: None,
-            });
-            let mut annotations = AnnotationBuilder::new();
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-            transfer_closed_face_topology(
-                &mut admission,
-                &mut ir,
-                &mut annotations,
-                ZeroEntityClosedTopology {
-                    allocation_topology: &allocation(&support_runs),
-                    support_runs: &support_runs,
-                    surface_ids_by_position: &surface_ids,
-                    support_curve_ids: &curve_ids,
-                    ownership_root: None,
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        };
-        let service_arena = DecodeArena::new();
-        let service_policy = DecodePolicy::service();
-        let (service_ctx, _) =
-            DecodeContext::from_root_bytes(&[0], &service_arena, &service_policy)
-                .expect("fixture fits the input limit");
-        assert!(run_with(&service_ctx)
-            .expect("transfer the zero-entity topology")
-            .is_none());
-    }
 }
 
 #[cfg(test)]

@@ -42,27 +42,7 @@ pub(crate) fn stream_outcome<T>(outcome: Result<T, StreamFailure>) -> Result<T, 
     }
 }
 
-#[cfg(test)]
-pub(crate) fn curve_nubs_tokens() -> Vec<crate::sab::Token> {
-    use crate::sab::Token;
-    vec![
-        Token::Ident("nubs".into()),
-        Token::Long(1),
-        Token::Enum(0),
-        Token::Long(2),
-        Token::Double(0.0),
-        Token::Long(1),
-        Token::Double(1.0),
-        Token::Long(1),
-        Token::Double(0.0),
-        Token::Double(0.0),
-        Token::Double(0.0),
-        Token::Double(1.0),
-        Token::Double(0.0),
-        Token::Double(0.0),
-    ]
-}
-
+/// The native token of a codec of format `test`.
 #[cfg(test)]
 pub(crate) fn native_token() -> cadmpeg_ir::native::NativeToken {
     use cadmpeg_core::decode::View;

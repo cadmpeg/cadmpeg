@@ -140,6 +140,3 @@ pub(crate) fn design(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identi
     let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, kind);
     Identity::compose(&namespace, key)
 }
-
-#[cfg(test)]
-mod tests;

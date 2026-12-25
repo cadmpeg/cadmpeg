@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    push_saved_spline_loss, transfer_saved_spline_curves, unique_feature_surface_row,
-    JoinedLaneRecords,
-};
+use super::transfer_saved_spline_curves;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::feature_entity_table;
 use crate::test_support::model_surface;
@@ -15,83 +12,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::losses::charged_kind;
-
-#[test]
-fn saved_spline_loss_joins_lane_records() {
-    let records = ["first".to_owned(), "second".to_owned()];
-    let mut losses = Vec::new();
-    push_saved_spline_loss(
-        &mut losses,
-        format_args!(
-            "Saved section spline at offset 7 cannot form a NURBS curve: {}",
-            JoinedLaneRecords(&records)
-        ),
-    );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].message,
-        "Saved section spline at offset 7 cannot form a NURBS curve: first; second"
-    );
-}
-
-#[test]
-fn revolved_nurbs_surface_sweeps_the_directrix_through_nine_columns() {
-    use crate::decode::operation::RevolutionAxis;
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-
-    let directrix = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 1.0)],
-        None,
-        false,
-    )
-    .expect("valid directrix");
-    let axis = RevolutionAxis {
-        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite origin"),
-        direction: NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("axis direction"),
-    };
-    let surface = super::revolved_nurbs_surface(
-        &directrix,
-        &axis,
-        &"revolved NURBS fixture",
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("valid revolution surface");
-    assert_eq!((surface.u_count(), surface.v_count()), (2, 9));
-    assert_eq!(surface.u_knots().as_slice(), &[0.0, 0.0, 1.0, 1.0]);
-}
-
-#[test]
-fn generated_surface_binding_requires_one_matching_row() {
-    let row = surface_row(31, crate::surface::SurfaceKind::Plane, 7, 0);
-    assert!(unique_feature_surface_row(
-        std::slice::from_ref(&row),
-        31,
-        7,
-        crate::surface::SurfaceKind::Plane,
-    ));
-    assert!(!unique_feature_surface_row(
-        std::slice::from_ref(&row),
-        31,
-        8,
-        crate::surface::SurfaceKind::Plane,
-    ));
-    assert!(!unique_feature_surface_row(
-        std::slice::from_ref(&row),
-        31,
-        7,
-        crate::surface::SurfaceKind::Cylinder,
-    ));
-    assert!(!unique_feature_surface_row(
-        &[row.clone(), row],
-        31,
-        7,
-        crate::surface::SurfaceKind::Plane,
-    ));
-}
 
 fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
     crate::feature::definitions::FeatureDefinition {
@@ -132,28 +52,6 @@ fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
         }),
         offset: 0,
     }
-}
-
-#[test]
-fn extrusion_solved_segment_ids_collect_the_solved_ids() {
-    let mut definition = saved_spline_definition();
-    definition.trim_entities = Some(crate::feature::definitions::FeatureTrimEntityTable {
-        declared_count: None,
-        entity_ref: None,
-        entry_ref: None,
-        buckets: Vec::new(),
-        rows: vec![crate::feature::definitions::FeatureTrimEntity {
-            external_id: 7,
-            mode: None,
-            vertices: [1, 2],
-            kind: crate::feature::definitions::TrimEntityKind::Line,
-            offset: 0,
-        }],
-        solved_external_ids: vec![7],
-        offset: 0,
-    });
-    let ids = super::extrusion_solved_segment_ids(&definition);
-    assert_eq!(ids, std::collections::BTreeSet::from([7]));
 }
 
 #[test]

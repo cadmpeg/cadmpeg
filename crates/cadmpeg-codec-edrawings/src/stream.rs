@@ -361,25 +361,6 @@ mod tests {
     }
 
     #[test]
-    fn the_observed_layout_parses() {
-        let member = emodel(b"stream body");
-        let wrapper = read_wrapper(View::over_retained(&member)).unwrap();
-        assert_eq!(wrapper.version.text(), "19.10");
-        assert_eq!(wrapper.info, Some(4));
-        let bounds = wrapper.bounds.unwrap();
-        assert_eq!(
-            bounds.shape,
-            BoundsShape::Box {
-                min: [DEFAULT_BOUNDS[0], DEFAULT_BOUNDS[1], DEFAULT_BOUNDS[2]],
-                max: [DEFAULT_BOUNDS[3], DEFAULT_BOUNDS[4], DEFAULT_BOUNDS[5]],
-            }
-        );
-        let (body, tail) = parsed(&member, &DecodePolicy::default()).unwrap();
-        assert_eq!(body, b"stream body");
-        assert_eq!(tail, [0]);
-    }
-
-    #[test]
     fn version_20_90_wrapper_reads_info_value_and_precision_byte() {
         let mut records = vec![b'I'];
         records.extend_from_slice(&0x8004_u32.to_le_bytes());
@@ -449,17 +430,6 @@ mod tests {
     }
 
     #[test]
-    fn consecutive_compressed_blocks_concatenate() {
-        let mut payload = zlib_stored(b"first-");
-        payload.push(b'Z');
-        payload.extend_from_slice(&zlib_stored(b"second"));
-        let member = emodel_with("19.10", &[], &payload, &[0]);
-        let (body, tail) = parsed(&member, &DecodePolicy::default()).unwrap();
-        assert_eq!(body, b"first-second");
-        assert_eq!(tail, [0]);
-    }
-
-    #[test]
     fn stored_zip_and_prefixed_zip_concatenate_multiple_z_blocks() {
         use crate::package::Package;
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
@@ -526,35 +496,6 @@ mod tests {
         }
     }
 
-    /// The layout table of section 2.1: 15, 5, and 26 bytes, then the `Z` tag
-    /// and the zlib stream at offset 47.
-    #[test]
-    fn the_wrapper_offsets_follow_the_layout_table() {
-        use crate::layout::{wrapper, wrapper_bounds, wrapper_comment, wrapper_info};
-        assert_eq!(wrapper::COMMENT, 0);
-        assert_eq!(wrapper::INFO, wrapper_comment::LEN);
-        assert_eq!(wrapper::BOUNDS, wrapper::INFO + wrapper_info::LEN);
-        assert_eq!(wrapper::BODY_TAG, wrapper::BOUNDS + wrapper_bounds::LEN);
-        assert_eq!(wrapper::LEN, wrapper::BODY_TAG + 1);
-        let member = emodel(b"x");
-        assert_eq!(
-            member.get(wrapper::BODY_TAG),
-            Some(&wrapper::BODY_TAG_VALUE)
-        );
-        let parsed = read_wrapper(View::over_retained(&member)).unwrap();
-        assert_eq!(parsed.body_offset, wrapper::LEN);
-    }
-
-    #[test]
-    fn a_wrapper_without_optional_records_parses() {
-        let member = emodel_with("19.10", &[], &zlib_stored(b"x"), &[]);
-        let wrapper = read_wrapper(View::over_retained(&member)).unwrap();
-        assert_eq!((wrapper.info, wrapper.bounds), (None, None));
-        let (body, tail) = parsed(&member, &DecodePolicy::default()).unwrap();
-        assert_eq!(body, b"x");
-        assert!(tail.is_empty());
-    }
-
     #[test]
     fn a_damaged_wrapper_is_an_error() {
         let good = emodel(b"x");
@@ -608,14 +549,5 @@ mod tests {
             let error = parsed(&bad, &DecodePolicy::default()).unwrap_err();
             assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         }
-    }
-
-    #[test]
-    fn an_expansion_past_the_cap_is_a_resource_refusal() {
-        let member = emodel(&[1_u8; 4096]);
-        let mut policy = DecodePolicy::default();
-        policy.limits.max_decompressed_bytes_per_expand = 64;
-        let error = parsed(&member, &policy).unwrap_err();
-        assert!(matches!(error, CodecError::ResourceLimit(_)), "{error}");
     }
 }

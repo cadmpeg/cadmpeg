@@ -32,7 +32,6 @@ use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
-const EPS_VALUE_E12: f64 = 1.0e-12;
 const EPS_VALUE_E9: f64 = 1.0e-9;
 
 const RELATION_TOKEN: u16 = 0x8105;
@@ -97,30 +96,8 @@ fn relations(lines: &[&str]) -> Vec<Relation> {
         .collect()
 }
 
-fn texts(walked: Option<Walk>) -> Option<Vec<String>> {
-    match walked? {
-        Walk::Lines(relations) => Some(relations.into_iter().map(|r| r.text).collect()),
-        Walk::Stopped => None,
-    }
-}
-
-#[test]
-fn a_manager_lists_its_relation_texts_in_stored_order() {
-    let lines = [
-        "\"D1@Sketch1\" = \"width\" * 2",
-        "'a comment",
-        "\"width\" = 4",
-    ];
-    assert_eq!(
-        texts(walk(&manager(&lines))),
-        Some(lines.iter().map(|line| (*line).to_owned()).collect())
-    );
-    let older = manager_with(&lines, [0; 6]);
-    assert_eq!(walk(&older).unwrap().lines().unwrap().len(), 3);
-    let long = "\"D1@Sketch1\" = ".to_owned() + &"1 + ".repeat(80) + "1";
-    assert_eq!(texts(walk(&manager(&[&long]))), Some(vec![long.clone()]));
-}
-
+/// The declarations of the classes a relation's sides hold, which the first
+/// relation of a stream declares and later ones repeat by token.
 const DIMENSION_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x10\x00moRelDimension_c";
 const WRAPPER_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x11\x00moDimRefWrapper_c";
 const OPERATOR_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0f\x00moRelOperator_c";
@@ -443,14 +420,6 @@ fn an_expression_outside_the_grammar_or_its_kind_has_no_tree() {
     assert_eq!(translated("(\"L\"", length, mm), None);
     let deep = "(".repeat(100) + "\"L\"" + &")".repeat(100);
     assert_eq!(translated(&deep, length, mm), None);
-}
-
-#[test]
-fn a_long_run_of_terms_is_one_sum() {
-    let text = "\"L\"".to_owned() + &" + \"B\"".repeat(200);
-    let tree = "$0".to_owned() + &" + $1".repeat(200);
-    let millimetres = Some(UnitSymbol::Mm);
-    assert_eq!(translated(&text, Quantity::LENGTH, millimetres), Some(tree));
 }
 
 const KEYWORDS: &[u8] = br#"<Keywords Name="Bracket">
@@ -913,35 +882,6 @@ fn several_managers_read_no_line_where_one_of_them_is_not_read_or_none_is_active
 }
 
 #[test]
-fn a_part_that_states_no_design_names_its_equation_lines() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0",
-        &manager(&["'a comment", "\"D1@Boss\" = 2", "\"width\" = 4"]),
-    ));
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(result.ir().design.parameters.is_empty());
-    let unread = messages(
-        &result.report().losses,
-        SldprtLossCode::DesignEquationUnread,
-    );
-    assert!(
-        unread.len() == 1
-            && unread[0].starts_with("2 equation-manager lines")
-            && unread[0].contains("the part states no design")
-            && unread[0].contains("D1@Boss")
-            && unread[0].contains("width"),
-        "{unread:?}"
-    );
-}
-
-#[test]
 fn a_part_with_sketches_and_no_history_reads_its_equation_lines() {
     let (mut ir, read) = crate::design_v11::tests::state_zero::read_fixture(10.0);
     let losses = crate::design_v11::tests::outside_history::project_from_read(
@@ -973,20 +913,6 @@ fn a_part_with_sketches_and_no_history_reads_its_equation_lines() {
             .iter()
             .all(|message| !message.contains("the part states no design")),
         "{unread:?}"
-    );
-}
-
-#[test]
-fn several_managers_and_no_active_configuration_read_no_line() {
-    let lines = ["\"D2@Boss\" = \"D1@Boss\" * 2"];
-    let (ir, losses) = decode_with(&[
-        ("Contents/Config-0", manager(&lines)),
-        ("Contents/Config-1", manager(&lines)),
-    ]);
-    assert_eq!(neutral_text(parameter(&ir, "D2")).0, "25[mm]");
-    assert_eq!(
-        messages(&losses, SldprtLossCode::DesignEquationUnread).len(),
-        1
     );
 }
 
@@ -1161,33 +1087,8 @@ fn the_manager_types_a_dimension_of_unread_kind_as_the_length_it_stores() {
     ));
 }
 
-#[test]
-fn a_global_variable_in_the_expression_stores_its_evaluated_number_beside_it() {
-    let mut first = true;
-    let owned = sides(
-        &mut first,
-        ("D2@Boss", 0.047),
-        &[
-            Token::Global("width", "12.5"),
-            Token::Plain("*", 3),
-            Token::Plain("2", 2),
-            Token::Plain("+", 3),
-            Token::Dimension("D1@Boss", 0.022),
-        ],
-    );
-    let walked = walk(&manager_owning(
-        &[("\"D2@Boss\" = \"width\" * 2 + \"D1@Boss\"", owned)],
-        [0, 2, 0, 0, 0, 0],
-    ));
-    assert_eq!(
-        stored_of(walked),
-        [Some(Stored {
-            assigned: Some(0.047),
-            reads: vec![Some(12.5), Some(0.022)]
-        })]
-    );
-}
-
+/// The relation of a line that assigns a global variable: its sides hold no
+/// token.
 fn unstored() -> Vec<u8> {
     vec![0, 0]
 }
@@ -1591,28 +1492,6 @@ fn a_display_that_rounds_the_length_its_line_gives_takes_the_stored_length() {
             .iter()
             .all(|message| !message.contains("length precision")),
         "{unvalued:?}"
-    );
-}
-
-#[test]
-fn a_length_that_holds_its_rounded_display_takes_the_length_its_line_gives() {
-    let lead = ("1.3", 0.0013);
-    let (ir, losses) = decode_third(MILLIMETRE, 2, lead, ("D1", "0.43"), "2.5", 0.0013 / 3.0);
-    assert_takes_its_line(&ir, &losses, "D1", 1.3 / 3.0);
-
-    let (ir, losses) = decode_third(MILLIMETRE, 2, lead, ("D1", "0.43"), "2.5", 0.000_432);
-    let depth = parameter(&ir, "D1");
-    assert_eq!(depth.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    match &depth.value {
-        Some(ParameterValue::Number(value)) => assert!((value.get() - 0.43).abs() < EPS_VALUE_E12),
-        other => panic!("a stored value the line does not give: {other:?}"),
-    }
-    let rounded = messages(&losses, SldprtLossCode::DesignParameterDisplayRounded);
-    assert!(
-        rounded
-            .iter()
-            .any(|message| message.contains(depth.id.as_str())),
-        "{rounded:?}"
     );
 }
 

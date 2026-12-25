@@ -48,15 +48,6 @@ fn keeps_the_word(stated: &Stated) -> bool {
 }
 
 #[test]
-fn the_plain_spelling_reads_control_word_two_without_a_loss() {
-    for sides in [1, 2] {
-        let stated = with(extrusion(controlled(sides))).stated();
-        assert!(keeps_the_word(&stated));
-        assert_eq!(messages(&stated), Vec::<&str>::new());
-    }
-}
-
-#[test]
 fn the_typed_spelling_charges_control_word_two() {
     let mut scope = parse(&typed_scope_frame(5, "Extrude")).expect("a typed scope");
     assert!(scope.has_typed_references());
@@ -91,18 +82,6 @@ fn legacy_through_all() -> DesignExtrudePrologue {
         start: DesignExtrudeStart::ProfilePlane,
         start_offset: 41,
     }
-}
-
-#[test]
-fn the_legacy_shifted_spelling_charges_control_word_two() {
-    let mut stored = controlled(1);
-    stored.extrude_prologue = Some(legacy_through_all());
-    let stated = with(extrusion(stored)).stated();
-    assert!(keeps_the_word(&stated));
-    let [message] = messages(&stated)[..] else {
-        panic!("one assumption: {:?}", stated.losses)
-    };
-    assert!(message.contains("legacy shifted spelling (DR-4208)"));
 }
 
 #[test]

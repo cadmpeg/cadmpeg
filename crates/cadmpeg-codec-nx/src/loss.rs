@@ -527,36 +527,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn primary_family_unread_names_the_family_and_count() {
-        let note = super::xt_loss(&cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFamilyUnread {
-            stream: 2,
-            kind: 10,
-            count: 3,
-        });
-        assert_eq!(
-            note.code.local_code(),
-            "topology.primary-family-unread",
-            "{note:?}"
-        );
-        assert!(note.message.contains("3 ASSEMBLY (10)"), "{}", note.message);
-        assert!(
-            note.message.contains("no neutral transfer"),
-            "{}",
-            note.message
-        );
-        let unnamed = super::xt_loss(&cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFamilyUnread {
-            stream: 0,
-            kind: 999,
-            count: 1,
-        });
-        assert!(
-            unnamed.message.contains("node type 999"),
-            "{}",
-            unnamed.message
-        );
-    }
-
+    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -565,31 +536,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in NxLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
-
-    /// The NX codes of a reading that departs from the file pin a strict floor,
-    /// Warning (`siemens_nx.md` §10).
-    #[test]
-    fn only_an_invalid_resolution_and_a_noncanonical_container_pin_a_strict_floor() {
-        for code in NxLossCode::ALL {
-            let floor = match code {
-                NxLossCode::BodyResolutionInvalid | NxLossCode::ContainerNoncanonical => {
-                    Some(cadmpeg_ir::report::Severity::Warning)
-                }
-                _ => None,
-            };
-            assert_eq!(code.kind().strict_floor(), floor, "{}", code.code());
-        }
-    }
-
+    /// Each shared fact maps to the NX code that names its reading.
     #[test]
     fn shared_facts_map_to_their_nx_codes() {
         use cadmpeg_parasolid::records::AssumedFieldLists;

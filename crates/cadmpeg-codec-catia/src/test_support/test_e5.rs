@@ -553,41 +553,7 @@ pub(crate) fn affine_support(
     }
 }
 
-pub(crate) fn e5_axis_system_stream(last_origin: f64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for (index, axes) in [
-        [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-        [0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let index = u8::try_from(index).expect("three planes");
-        let mut plane = vec![0x80];
-        for value in [1.0, 2.0, if index == 2 { last_origin } else { 3.0 }]
-            .into_iter()
-            .chain(axes)
-            .chain([1.0, 1.0, -1.0e6, 1.0e6, -1.0e6, 1.0e6])
-        {
-            plane.extend_from_slice(&value.to_le_bytes());
-        }
-        append_e5_record(&mut bytes, 0xc8, u32::from(1 + index), &plane);
-        append_e5_record(
-            &mut bytes,
-            0x00,
-            u32::from(61 + index),
-            &[0x82, 0x81 + index, 0x84 + index, 0x01, 0x00],
-        );
-    }
-    let mut root = vec![0x83, 0xbd, 0xbe, 0xbf, 0x83];
-    for sign in [3_i16, 1, 1, 1, -1] {
-        root.extend_from_slice(&sign.to_le_bytes());
-    }
-    append_e5_record(&mut bytes, 0x08, 71, &root);
-    bytes
-}
-
+/// Appends one E5 NURBS axis of `degree` with two knots over `[0, 1]`.
 pub(crate) fn append_nurbs_axis(payload: &mut Vec<u8>, degree: u32) {
     payload.extend_from_slice(&degree.to_le_bytes());
     payload.extend_from_slice(&[0; 8]);

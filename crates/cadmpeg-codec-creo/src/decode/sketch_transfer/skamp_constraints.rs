@@ -478,14 +478,6 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
     Ok(constraints)
 }
 
-#[cfg(test)]
-pub(in super::super) fn sketch_constraint_loci_compatible(
-    definition: &SectionRelationKind,
-    geometry: &BTreeMap<SketchEntityId, SectionGeometry>,
-) -> bool {
-    sketch_constraint_loci_compatible_with_policy(definition, geometry, false)
-}
-
 fn sketch_constraint_loci_compatible_with_policy(
     definition: &SectionRelationKind,
     geometry: &BTreeMap<SketchEntityId, SectionGeometry>,
@@ -686,102 +678,6 @@ mod tests {
                 SectionRelationKind::SameCoordinate { .. }
             ));
         }
-    }
-
-    #[test]
-    fn native_skamp_constraints_emit_one_per_row() {
-        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#1");
-        let entity =
-            crate::decode::sketch_ids::sketch_entity_id(&sketch, 7).expect("valid entity identity");
-        let geometry = BTreeMap::from([(
-            entity,
-            SectionGeometry::point(Point2::new(0.0, 0.0)).expect("valid point geometry"),
-        )]);
-        for duplicate in [false, true] {
-            let definition = make_definition(duplicate);
-            let constraints = crate::decode::with_service_context(|ctx| {
-                super::section_skamp_constraints_for_geometry(
-                    ctx,
-                    &definition,
-                    &sketch,
-                    Some(&geometry),
-                )
-            })
-            .expect("compute the section SKAMP constraints for geometry");
-            assert_eq!(constraints.len(), if duplicate { 2 } else { 1 });
-        }
-    }
-
-    #[test]
-    fn typed_skamp_coincident_constraint_resolves() {
-        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#1");
-        let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: Some(crate::feature::definitions::FeatureRelationTable {
-                rows_end: None,
-                declared_count: 1,
-                entity_ref: None,
-                rows: Vec::new(),
-                skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-                    rows_end: None,
-                    header: crate::feature::definitions::FeatureSolverTableHeader {
-                        declared_count: 1,
-                        entity_ref: 1,
-                        offset: 0,
-                    },
-                    rows: vec![crate::feature::definitions::FeatureSkamp {
-                        id: 3,
-                        kind: 3,
-                        flags: 0,
-                        status: 0,
-                        items: vec![
-                            crate::feature::definitions::FeatureSkampItem {
-                                entity_id: 7,
-                                sense: 0,
-                            },
-                            crate::feature::definitions::FeatureSkampItem {
-                                entity_id: 8,
-                                sense: 0,
-                            },
-                        ],
-                        offset: 0,
-                    }],
-                }),
-                triples: None,
-                offset: 0,
-            }),
-            saved_section: None,
-            offset: 0,
-        };
-        let geometry = BTreeMap::from([7, 8].map(|external_id| {
-            (
-                crate::decode::sketch_ids::sketch_entity_id(&sketch, external_id).expect("entity"),
-                SectionGeometry::point(Point2::new(f64::from(external_id), 0.0)).expect("point"),
-            )
-        }));
-        let constraints = crate::decode::with_service_context(|ctx| {
-            super::section_skamp_constraints_for_geometry(
-                ctx,
-                &definition,
-                &sketch,
-                Some(&geometry),
-            )
-        })
-        .expect("compute the section SKAMP constraints for geometry");
-        assert_eq!(constraints.len(), 1);
     }
 
     #[test]

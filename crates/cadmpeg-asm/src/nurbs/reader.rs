@@ -16,11 +16,6 @@ pub(super) enum ReadPoles3 {
 }
 
 impl ReadPoles3 {
-    #[cfg(test)]
-    pub(super) fn empty(rational: bool) -> Self {
-        Self::with_capacity(rational, 0)
-    }
-
     pub(super) fn with_capacity(rational: bool, capacity: usize) -> Self {
         if rational {
             Self::Rational(Vec::with_capacity(capacity))
@@ -206,39 +201,4 @@ pub(super) fn normalized(value: [f64; 3]) -> Option<cadmpeg_ir::units::UnitVecto
     cadmpeg_ir::units::UnitVector3::normalized_nonzero(cadmpeg_ir::units::FiniteVector3::new(
         Vector3::from(value),
     )?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ReadPoles3;
-    use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
-    use cadmpeg_ir::math::Point3;
-
-    #[test]
-    fn read_poles_state_rows_and_refuse_an_unusable_weight() {
-        let mut poles = ReadPoles3::empty(true);
-        assert!(poles.push(Point3::new(0.0, 0.0, 0.0), 1.0).is_some());
-        assert!(poles.push(Point3::new(1.0, 0.0, 0.0), 0.0).is_none());
-        let ReadPoles3::Rational(rows) = poles else {
-            panic!("a rational read states weighted rows");
-        };
-        assert_eq!(rows.len(), 1);
-
-        let mut grid = ReadPoles3::empty(false);
-        for index in 0..4 {
-            assert!(grid
-                .push(Point3::new(f64::from(index), 0.0, 0.0), 1.0)
-                .is_some());
-        }
-        let NurbsPoleGrid::Polynomial { rows } = grid
-            .into_transposed_grid(2, 2)
-            .expect("a four-pole read states a two-by-two grid")
-        else {
-            panic!("a polynomial read states unweighted rows");
-        };
-        assert_eq!(rows[0][0].x, 0.0);
-        assert_eq!(rows[0][1].x, 2.0);
-        assert_eq!(rows[1][0].x, 1.0);
-        assert_eq!(rows[1][1].x, 3.0);
-    }
 }

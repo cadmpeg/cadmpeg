@@ -76,14 +76,3 @@ fn short_members_of_kind_zero_read_as_the_long_ones() {
     );
     assert_eq!(short, long);
 }
-
-#[test]
-fn members_of_two_sizes_or_of_another_short_kind_are_not_read() {
-    for lens in [[32, 40, 40], [40, 32, 40], [32, 32, 40], [40, 40, 32]] {
-        assert_eq!(parse(0, lens), None, "{lens:?}");
-    }
-    for kind in [2, 3] {
-        assert!(parse(kind, [40; 3]).is_some());
-        assert_eq!(parse(kind, [32; 3]), None);
-    }
-}

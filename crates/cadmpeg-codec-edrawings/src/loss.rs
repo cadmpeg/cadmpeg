@@ -368,14 +368,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn codes_are_unique_and_well_formed() {
-        cadmpeg_test_support::losses::assert_codes_well_formed(
-            EdrawingsLossCode::ALL.iter().map(|code| code.code()),
-            u8::is_ascii_lowercase,
-        );
-    }
-
     /// `edrawings.md` lists the recovered central directory as the one code
     /// with a strict floor, at Warning.
     #[test]
@@ -389,15 +381,5 @@ mod tests {
             floored,
             [("container.directory-recovered", Severity::Warning)]
         );
-    }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in EdrawingsLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
     }
 }

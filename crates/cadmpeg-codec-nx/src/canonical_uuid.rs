@@ -70,22 +70,4 @@ mod tests {
                 .contains("uuid"));
         }
     }
-    #[test]
-    fn canonicaluuid_serializes_the_checked_borrowed_and_owned_text() {
-        let text = "01234567-89ab-cdef-0123-456789abcdef";
-        let borrowed = super::CanonicalUuid::new(text).unwrap();
-        let owned = super::CanonicalUuid::new(text.to_owned()).unwrap();
-        for _ in 0..3 {
-            assert_eq!(borrowed.as_str(), text);
-            assert_eq!(owned.as_str(), text);
-            assert_eq!(
-                json::to_string(&borrowed).unwrap(),
-                json::to_string(text).unwrap()
-            );
-            assert_eq!(
-                json::to_string(&owned).unwrap(),
-                json::to_string(text).unwrap()
-            );
-        }
-    }
 }

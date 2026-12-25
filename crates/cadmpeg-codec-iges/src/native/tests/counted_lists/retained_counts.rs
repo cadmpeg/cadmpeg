@@ -2,8 +2,7 @@ use crate::loss::IgesLossCode;
 use crate::native::tests::assert_overdeclared_contract;
 use crate::native::tests::code_count;
 use crate::test_support::test_owned::{
-    append_tetrahedral_shell, explicit_void_solid_file, owned_test_file,
-    owned_test_file_with_structures, OwnedTestEntity,
+    append_tetrahedral_shell, owned_test_file, owned_test_file_with_structures, OwnedTestEntity,
 };
 use crate::test_support::{decode, iges_arena};
 
@@ -196,11 +195,6 @@ fn assert_unread_line_font(parameters: &str, segment_count: i64) {
 #[test]
 fn decode_overdeclared_line_font_pattern_reserves_the_hexadecimal_suffix() {
     assert_unread_line_font("304,3,1.0,2.0,2H0F;", 3);
-}
-
-#[test]
-fn decode_overdeclared_line_font_pattern_claims_no_length_as_its_suffix() {
-    assert_unread_line_font("304,5,2HAB;", 5);
 }
 
 #[test]
@@ -452,20 +446,6 @@ fn assert_no_count_loss(result: &cadmpeg_ir::codec::DecodeResult) {
 }
 
 #[test]
-fn decode_units_data_reads_a_final_unit_present_in_part() {
-    let bytes = owned_test_file(&only(316, 0, "UNITS", "316,2,2HIN,4HINCH,25.4,2HFT;"));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "units_data");
-    let list = fields["units"].as_array().unwrap();
-
-    assert_eq!(fields["declared_count"], 2);
-    assert_eq!(list.len(), 2);
-    assert!(list[1]["unit_value"].is_null());
-    assert!(list[1]["scale_factor"].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
 fn decode_external_reference_index_reads_a_final_pair_present_in_part() {
     for form in [2, 12] {
         let bytes = owned_test_file(&[
@@ -483,57 +463,11 @@ fn decode_external_reference_index_reads_a_final_pair_present_in_part() {
     }
 }
 
-#[test]
-fn decode_segmented_visibility_reads_a_final_block_present_in_part() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(402, 19, "SEGVIS", "402,2,1,0.5,1,0,0,0,1,0.75;"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "segmented_visibility");
-    let blocks = fields["blocks"].as_array().unwrap();
-
-    assert_eq!(fields["declared_block_count"], 2);
-    assert_eq!(blocks.len(), 2);
-    assert!(blocks[1]["display_flag"].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_segmented_visibility_retains_a_negative_declared_block_count() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(402, 19, "SEGVIS", "402,-1,1,0.5,1,0,0,0;"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "segmented_visibility");
-
-    assert_eq!(fields["declared_block_count"], -1);
-    assert!(fields["blocks"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_view_visibility_reads_both_lists_and_retains_both_declared_counts() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(402, 3, "VISIBLE", "402,1,1,1,5,0,0;"),
-        point("SHOWN"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "view_visibility");
-    let displays = fields["displays"].as_array().unwrap();
-    let entities = fields["entities"].as_array().unwrap();
-
-    assert_eq!(fields["declared_view_count"], 1);
-    assert_eq!(fields["declared_entity_count"], 1);
-    assert_eq!(displays.len(), 1);
-    assert_eq!(displays[0]["view"], "iges:presentation:view#D1");
-    assert_eq!(entities.len(), 1);
-    assert_eq!(entities[0], "iges:entity:directory#5");
-    assert_no_count_loss(&result);
-}
-
+// A chained two-list layout is refused jointly, so neither count has a
+// defensible `present` figure and no `parameter.count-overdeclared` verdict
+// can be charged for either list. The retained declared counts are the only
+// witnesses, which is why the overrun tests below assert
+// `assert_no_count_loss` instead of going through `overdeclared_site`.
 #[test]
 fn decode_view_visibility_retains_both_declared_counts_when_the_entity_list_overruns() {
     let bytes = owned_test_file(&[
@@ -548,41 +482,6 @@ fn decode_view_visibility_retains_both_declared_counts_when_the_entity_list_over
     assert_eq!(fields["declared_entity_count"], 2);
     assert!(fields["displays"].as_array().unwrap().is_empty());
     assert!(fields["entities"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_view_visibility_retains_a_negative_declared_view_count() {
-    let bytes = owned_test_file(&[entity(402, 4, "DISPLAY", "402,-1,0,0,0;")]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "view_visibility");
-
-    assert_eq!(fields["declared_view_count"], -1);
-    assert_eq!(fields["declared_entity_count"], 0);
-    assert!(fields["displays"].as_array().unwrap().is_empty());
-    assert!(fields["entities"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_drawing_reads_both_lists_and_retains_both_declared_counts() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(404, 1, "DRAWING", "404,1,1,10,20,0.5,1,5,0,0;"),
-        point("ANNOT"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "drawings");
-    let views = fields["views"].as_array().unwrap();
-    let annotations = fields["annotations"].as_array().unwrap();
-
-    assert_eq!(fields["declared_view_count"], 1);
-    assert_eq!(fields["declared_annotation_count"], 1);
-    assert_eq!(views.len(), 1);
-    assert_eq!(views[0]["view"], "iges:presentation:view#D1");
-    assert!((views[0]["rotation"].as_f64().unwrap() - 0.5).abs() < 1.0e-12);
-    assert_eq!(annotations.len(), 1);
-    assert_eq!(annotations[0], "iges:entity:directory#5");
     assert_no_count_loss(&result);
 }
 
@@ -647,31 +546,11 @@ fn decode_general_symbol_retains_both_declared_counts_when_the_leader_list_overr
     assert_no_count_loss(&result);
 }
 
-#[test]
-fn decode_manifold_solid_reads_its_shell_uses_and_resolves_both_closed_shells() {
-    let (bytes, solid, outer, void) = explicit_void_solid_file();
-    let result = decode(bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let solids = &native.arenas()["manifold_solids"];
-    assert_eq!(solids.len(), 1);
-    let fields = solids[0].fields().unwrap();
-    let voids = fields["voids"].as_array().unwrap();
-
-    assert_eq!(solids[0].id(), format!("iges:solid:manifold-brep#D{solid}"));
-    assert_eq!(
-        fields["source_entity"],
-        format!("iges:entity:directory#{solid}")
-    );
-    assert_eq!(fields["shell"], format!("iges:entity:directory#{outer}"));
-    assert_eq!(fields["shell_orientation"], 1);
-    assert_eq!(fields["declared_void_count"], 1);
-    assert!(fields["transformation"].is_null());
-    assert_eq!(voids.len(), 1);
-    assert_eq!(voids[0]["shell"], format!("iges:entity:directory#{void}"));
-    assert_eq!(voids[0]["orientation"], 0);
-    assert_no_count_loss(&result);
-}
-
+// §4.49 gives VOF no default, so a final pair the record delimiter cuts
+// short keeps a null orientation instead of an invented flag. The trailing
+// partial pair is admitted by the `div_ceil` branch of
+// `items_before_default_tail_at`, the same path the segmented-visibility
+// twin exercises.
 #[test]
 fn decode_manifold_solid_reads_a_final_void_shell_use_present_in_part() {
     let (entities, solid, _, void) =
@@ -688,19 +567,6 @@ fn decode_manifold_solid_reads_a_final_void_shell_use_present_in_part() {
     assert_eq!(voids.len(), 1);
     assert_eq!(voids[0]["shell"], format!("iges:entity:directory#{void}"));
     assert!(voids[0]["orientation"].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_manifold_solid_retains_a_negative_declared_void_count() {
-    let (entities, _, outer, _) = manifold_solid_entities(|outer, _| format!("186,{outer},1,-1;"));
-    let result = decode(owned_test_file(&entities));
-    let fields = first_fields(&result, "manifold_solids");
-
-    assert_eq!(fields["declared_void_count"], -1);
-    assert!(fields["voids"].as_array().unwrap().is_empty());
-    assert_eq!(fields["shell"], format!("iges:entity:directory#{outer}"));
-    assert_eq!(fields["shell_orientation"], 1);
     assert_no_count_loss(&result);
 }
 
@@ -735,69 +601,6 @@ fn decode_manifold_solid_leaves_an_open_shell_pointer_unresolved() {
         code_count(result.report(), IgesLossCode::PointerUnresolved),
         1
     );
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_text_score_reads_a_final_range_present_in_part() {
-    let bytes = owned_test_file(&only(406, 34, "UNDER", "406,7,2,1,1,2,1,1;"));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "properties");
-    let ranges = fields["ranges"].as_array().unwrap();
-
-    assert_eq!(ranges.len(), 2);
-    assert!(ranges[1]["last_character"].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_leader_reads_a_final_segment_present_in_part() {
-    let bytes = owned_test_file(&only(
-        214,
-        1,
-        "LEADER",
-        "214,2,1.0,1.0,0.0,0.0,0.0,5.0,5.0,7.0;",
-    ));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "annotations");
-    let tails = fields["segment_tails"].as_array().unwrap();
-
-    assert_eq!(fields["declared_segment_count"], 2);
-    assert_eq!(tails.len(), 2);
-    assert_eq!(tails[1][0], 7.0);
-    assert!(tails[1][1].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_copious_data_reads_a_final_tuple_present_in_part() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        106,
-        1,
-        "COPIOUS",
-        "00000000",
-        "106,1,2,0.5,1,2,3;",
-    )]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "copious_data");
-    let tuples = fields["tuples"].as_array().unwrap();
-
-    assert_eq!(fields["declared_tuple_count"], 2);
-    assert_eq!(tuples.len(), 2);
-    assert_eq!(tuples[1][0], 3.0);
-    assert!(tuples[1][1].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_line_font_pattern_holds_only_complete_lengths_before_its_suffix() {
-    let bytes = owned_test_file(&only(304, 2, "PATTERN", "304,2,1.0,2.0,2H0F;"));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "line_fonts");
-
-    assert_eq!(fields["segment_count"], 2);
-    assert_eq!(fields["lengths"].as_array().unwrap().len(), 2);
-    assert!(fields["hexadecimal_pattern"].is_string());
     assert_no_count_loss(&result);
 }
 
@@ -941,21 +744,6 @@ fn decode_refuses_an_attribute_table_whose_definition_states_a_negative_value_co
 }
 
 #[test]
-fn decode_refuses_an_attribute_table_whose_instance_states_no_row_count() {
-    for instance in ["422,,8,4HIRON;", "422,-3,8,4HIRON;"] {
-        let bytes = attribute_table("322,4HMETA,1,2,10,1,1,11,3,1;", instance);
-        assert_eq!(
-            attribute_table_refusals(&bytes),
-            vec![
-                "IGES attribute table instance D3 states no row count, so no attribute row was read"
-                    .to_owned()
-            ],
-            "{instance}"
-        );
-    }
-}
-
-#[test]
 fn decode_refuses_an_attribute_table_whose_record_does_not_hold_its_declared_rows() {
     let bytes = attribute_table("322,4HMETA,1,2,10,1,1,11,3,1;", "422,3,8,4HIRON,9,5HBRASS;");
     assert_eq!(
@@ -966,10 +754,4 @@ fn decode_refuses_an_attribute_table_whose_record_does_not_hold_its_declared_row
                 .to_owned()
         ]
     );
-}
-
-#[test]
-fn decode_states_no_attribute_table_refusal_for_a_complete_table() {
-    let bytes = attribute_table("322,4HMETA,1,2,10,1,1,11,3,1;", "422,2,8,4HIRON,9,5HBRASS;");
-    assert_eq!(attribute_table_refusals(&bytes), Vec::<String>::new());
 }

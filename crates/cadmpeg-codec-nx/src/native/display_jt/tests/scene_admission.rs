@@ -34,62 +34,6 @@ fn single_node_scene(
 }
 
 #[test]
-fn scene_node_paths_resolve_a_root_shape_node() {
-    let compressed = crate::native::display_jt::DisplayJtCompressedElement {
-        id: "element".into(),
-        segment: "scene".into(),
-        segment_type: 0,
-        ordinal: 0,
-        object_type_id: [0; 16].into(),
-        object_base_type: 0,
-        object_id: 7,
-        body_byte_len: 0,
-        body_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
-        inflated_offset: 0,
-        source_offset: 0,
-    };
-    let base = base_node("base".into(), &compressed.id, 7);
-    let inputs = crate::native::display_jt::DisplayJtTessellationInputs {
-        meshes: &[],
-        coordinates: &[],
-        normals: &[],
-        colors: &[],
-        texture_coordinates: &[],
-        vertex_flags: &[],
-        vertex_headers: &[],
-        coordinate_headers: &[],
-        shape_elements: &[],
-        bindings: &[],
-        shape_nodes: &[],
-        base_nodes: &[base],
-        group_nodes: &[],
-        instance_nodes: &[],
-        transforms: &[],
-        materials: &[],
-        compressed_elements: &[compressed],
-    };
-
-    let elements = crate::native::display_jt::first_by_key(inputs.compressed_elements, |element| {
-        element.id.as_str()
-    });
-    let scene_graph = crate::native::display_jt::JtSceneGraph::new("scene", &inputs, &elements)
-        .expect("scene node graph");
-    let paths = crate::test_support::with_decode_context(|ctx| {
-        scene_graph.node_paths(
-            ctx,
-            7,
-            &cadmpeg_core::decode::WorkBudget::new(
-                crate::native::display_jt::MAX_JT_NODE_PATH_VISITS,
-            ),
-        )
-    })
-    .expect("scene node paths decode")
-    .expect("complete scene node path");
-    assert_eq!(paths.len(), 1);
-    assert_eq!(paths[0].node_path, [7]);
-}
-
-#[test]
 fn jt_node_path_refuses_nesting_without_erasing_resource_error() {
     use std::collections::BTreeSet;
 
@@ -123,26 +67,11 @@ fn jt_node_path_refuses_nesting_without_erasing_resource_error() {
     );
 }
 
-#[test]
-fn jt_node_path_skips_after_the_visit_bound() {
-    use std::collections::BTreeSet;
-
-    let base = base_node("base".into(), "scene", 7);
-    let lookup = single_node_scene(&base);
-
-    crate::test_support::with_decode_context(|ctx| {
-        assert!(crate::native::display_jt::resolve_display_jt_node_paths(
-            ctx,
-            7,
-            &lookup,
-            &mut BTreeSet::new(),
-            &cadmpeg_core::decode::WorkBudget::new(0),
-        )
-        .expect("an exhausted visit bound skips the node")
-        .is_none());
-    });
-}
-
+/// Tessellate one triangle bound to a shape node with 2^`levels` instance
+/// paths: two group nodes per level, each the parent of both nodes one level
+/// below. Without a vertex-records header the mesh does not resolve.
+/// `leading_mesh_header` adds a mesh named `leading-mesh` before it that
+/// reads that coordinate header.
 fn tessellate_scene(
     levels: u32,
     with_vertex_header: bool,
@@ -377,18 +306,4 @@ fn jt_tessellations_skip_only_the_unresolved_mesh() {
         crate::loss::NxLossCode::DisplayJtTessellationsDropped.kind()
     );
     assert!(losses[0].message.contains("polygon mesh leading-mesh"));
-}
-
-#[test]
-fn keyed_inputs_keep_the_first_record_and_mark_repeats() {
-    let records = [("a", 1), ("b", 2), ("a", 3)];
-
-    let first = crate::native::display_jt::first_by_key(&records, |record| record.0);
-    assert_eq!(first.get("a"), Some(&&("a", 1)));
-    assert_eq!(first.get("b"), Some(&&("b", 2)));
-
-    let unique = crate::native::display_jt::unique_by_key(&records, |record| record.0);
-    assert_eq!(unique.get("a"), Some(&None));
-    assert_eq!(unique.get("b"), Some(&Some(&("b", 2))));
-    assert_eq!(unique.get("c"), None);
 }

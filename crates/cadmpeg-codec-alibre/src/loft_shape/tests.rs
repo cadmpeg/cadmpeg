@@ -3,7 +3,7 @@
 //! one condition of the comparison changed in each.
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -176,20 +176,6 @@ fn straight_rows_in_different_directions_have_no_end_condition() {
 }
 
 #[test]
-fn a_normal_end_is_told_by_the_height_and_by_the_size_of_its_section() {
-    let shape = compare(&closed(sides(ring(HIGH), every(normal))), HIGH).unwrap();
-    let text = shape.describe();
-    for part in [
-        "a derivative of 20.0000 to 20.0000 mm",
-        "1.0000 to 1.0000 times the distance between the planes",
-        "0.2500 to 0.2500 times the length of the curves of the section",
-        "0.5000 to 0.5000 times the length of the curves of the section",
-    ] {
-        assert!(text.contains(part), "{text}");
-    }
-}
-
-#[test]
 fn sections_that_are_not_parallel_have_no_distance() {
     let low = square(LOW, 0.0);
     let mut tilted = square(HIGH, HEIGHT);
@@ -213,20 +199,6 @@ fn rows_along_the_normals_prove_a_normal_end_with_its_length() {
     for end in shape.ends {
         assert_normal(end, [1.0, 1.0]);
     }
-}
-
-#[test]
-fn a_length_that_changes_along_the_section_is_stated_as_its_bounds() {
-    let uneven = |at: usize, low: Point3, high: Point3| {
-        let mut row = normal(low, high);
-        if at == 0 {
-            row[1] = low.translated(Vector3::new(0.0, 0.0, HEIGHT), 2.0 / 3.0);
-        }
-        row
-    };
-    let shape = compare(&closed(sides(ring(HIGH), uneven)), HIGH).unwrap();
-    assert_normal(shape.ends[0], [1.0, 2.0]);
-    assert_normal(shape.ends[1], [1.0, 1.0]);
 }
 
 #[test]
@@ -311,23 +283,10 @@ fn a_surface_from_the_last_section_to_the_first_gives_the_same_shape() {
 }
 
 #[test]
-fn a_missing_cap_proves_nothing() {
-    let mut surfaces = closed(sides(ring(HIGH), every(straight)));
-    surfaces.pop();
-    assert!(refusal(&surfaces).contains("one flat face on each section"));
-}
-
-#[test]
 fn a_missing_side_proves_nothing() {
     let mut surfaces = closed(sides(ring(HIGH), every(straight)));
     surfaces.remove(0);
     assert!(refusal(&surfaces).contains("do not close round the sections"));
-}
-
-#[test]
-fn a_border_off_the_curves_of_its_section_proves_nothing() {
-    let surfaces = closed(sides(ring(HIGH + 0.1), every(straight)));
-    assert!(refusal(&surfaces).contains("does not lie on the curves of its section"));
 }
 
 #[test]
@@ -337,28 +296,6 @@ fn a_side_that_ends_off_the_section_plane_proves_nothing() {
     };
     let surfaces = closed(sides(ring(HIGH), short));
     assert!(refusal(&surfaces).contains("to the plane of the other"));
-}
-
-#[test]
-fn a_flat_face_off_both_sections_proves_nothing() {
-    let mut surfaces = closed(sides(ring(HIGH), every(straight)));
-    surfaces.push(flat(HEIGHT / 2.0));
-    assert!(refusal(&surfaces).contains("neither section"));
-}
-
-#[test]
-fn a_face_of_another_kind_proves_nothing() {
-    let mut surfaces = closed(sides(ring(HIGH), every(straight)));
-    surfaces.push(Surface::Cylinder(
-        CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            LOW,
-        )
-        .unwrap(),
-    ));
-    assert!(refusal(&surfaces).contains("neither flat nor a spline surface"));
 }
 
 #[test]

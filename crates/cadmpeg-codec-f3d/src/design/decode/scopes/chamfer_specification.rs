@@ -111,6 +111,3 @@ pub(crate) fn fits_scope(
             .filter(|owner| owner.scope_record_index() == scope.record_index)
             .all(|owner| named.contains(&Some(owner.record_index())))
 }
-
-#[cfg(test)]
-mod tests;

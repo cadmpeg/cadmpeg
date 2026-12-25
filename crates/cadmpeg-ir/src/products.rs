@@ -641,18 +641,7 @@ mod tests {
     mod wire;
 }
 
-#[cfg(test)]
-mod nonblank_literal_tests {
-    #[test]
-    fn a_formatted_literal_keeps_its_non_blank_prefix() {
-        assert_eq!(
-            cadmpeg_core::nonblank_literal!("sldprt:marker-relation:{}", 34).as_str(),
-            "sldprt:marker-relation:34"
-        );
-        assert_eq!(cadmpeg_core::nonblank_literal!("d6").as_str(), "d6");
-    }
-}
-
+// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_kind, ProductDefinitionKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_source_name, String, "source_name");

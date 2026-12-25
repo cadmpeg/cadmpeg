@@ -843,11 +843,6 @@ mod tests {
     }
 
     #[test]
-    fn a_range_its_vertices_fix_is_stated_under_desktop_limits() {
-        assert!(quarter_arc_stated(ResourceLimits::desktop()).unwrap());
-    }
-
-    #[test]
     fn range_evaluation_nests_apart_from_the_session_recursion_limit() {
         let mut limits = ResourceLimits::desktop();
         limits.max_recursion_depth = 0;

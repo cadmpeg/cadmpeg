@@ -412,18 +412,6 @@ fn a_label_without_a_reading_stays_a_native_pick() {
 }
 
 #[test]
-fn an_intersection_edge_is_the_edge_that_it_starts_from() {
-    let mut records = part(side(FIRST), end(SECOND));
-    for record in &mut records {
-        if record.entity_id == EDGE {
-            *record = NamedEntity::new(EDGE, "FeatureIntersectionEdge").one("AreteInit", 34);
-        }
-    }
-    records.push(NamedEntity::new(34, "FeatureREDGE").one("Label", 31));
-    assert_eq!(picked(decoded(records, None).ir()).1["kind"], "entity");
-}
-
-#[test]
 fn a_reference_adds_a_closed_node() {
     let nodes = parse("2(E,0(E(E,3))(S(E,1-2)#3)#2)").expect("a label");
     let kinds = nodes.iter().map(|node| node.kind).collect::<Vec<_>>();

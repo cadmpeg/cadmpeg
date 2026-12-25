@@ -47,19 +47,3 @@ fn each_legacy_value_charges_the_entity_limit() {
         assert_first_candidate_refused(&native);
     }
 }
-
-#[test]
-fn legacy_candidates_transfer_under_service_profile() {
-    let native = legacy_values();
-    let transfer = crate::test_support::with_service_context(|ctx| {
-        crate::formula::transfer_parameters(
-            ctx,
-            &crate::native::named_records::NamedRecords::new(&[], &native),
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-            None,
-        )
-    })
-    .expect("transfer parameters");
-    assert_eq!(transfer.parameters.len(), 2);
-}

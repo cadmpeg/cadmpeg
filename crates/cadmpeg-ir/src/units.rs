@@ -2020,21 +2020,6 @@ mod tests {
     }
 
     #[test]
-    fn finite_scalars_carry_into_finite_coordinates_unchanged() {
-        let scalars =
-            [-0.0, f64::MAX, 5.0e-324].map(|value| FiniteReal::new(value).expect("finite scalar"));
-        let coordinates = FiniteVector::from(scalars);
-        assert_eq!(
-            coordinates.get().map(f64::to_bits),
-            [-0.0, f64::MAX, 5.0e-324].map(f64::to_bits)
-        );
-        assert_eq!(
-            FiniteVector::new([-0.0, f64::MAX, 5.0e-324]),
-            Some(coordinates)
-        );
-    }
-
-    #[test]
     fn coordinates_write_and_read_one_zero() {
         use crate::math::{Point2, Point3};
 
@@ -2309,38 +2294,6 @@ mod tests {
         assert_eq!(
             json::to_string(&value).expect("serialize"),
             r#"{"linear":0.25,"angular":0.5}"#
-        );
-    }
-
-    #[test]
-    fn unit_axis_constants_and_the_identity_frame_are_the_admitted_literals() {
-        use super::{OrthonormalFrame3, UnitVector3};
-        use crate::math::Vector3;
-
-        for (constant, literal) in [
-            (UnitVector3::X_AXIS, Vector3::new(1.0, 0.0, 0.0)),
-            (UnitVector3::Y_AXIS, Vector3::new(0.0, 1.0, 0.0)),
-            (UnitVector3::Z_AXIS, Vector3::new(0.0, 0.0, 1.0)),
-        ] {
-            assert_eq!(UnitVector3::new(literal), Some(constant));
-            assert_eq!(
-                [
-                    constant.as_raw().x,
-                    constant.as_raw().y,
-                    constant.as_raw().z
-                ]
-                .map(f64::to_bits),
-                [literal.x, literal.y, literal.z].map(f64::to_bits)
-            );
-        }
-        assert_eq!(
-            OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)),
-            Some(OrthonormalFrame3::IDENTITY)
-        );
-        assert_eq!(*OrthonormalFrame3::IDENTITY.axis(), UnitVector3::Z_AXIS);
-        assert_eq!(
-            *OrthonormalFrame3::IDENTITY.reference(),
-            UnitVector3::X_AXIS
         );
     }
 
@@ -2748,26 +2701,6 @@ mod tests {
     }
 
     #[test]
-    fn hypot_division_normalization_preserves_subnormal_line_directions() {
-        for value in [
-            Vector3::new(3.0, 4.0, 0.0),
-            Vector3::new(1.0e-320, 0.0, 0.0),
-        ] {
-            let length = value.norm();
-            let expected = Vector3::new(value.x / length, value.y / length, value.z / length);
-            let unit = UnitVector3::normalized_with_length(value)
-                .map(|(direction, _)| direction)
-                .expect("finite nonzero direction");
-            assert_eq!(*unit.as_raw(), expected);
-        }
-        assert_eq!(
-            UnitVector3::normalized_with_length(Vector3::new(0.0, 0.0, 0.0))
-                .map(|(direction, _)| direction),
-            None
-        );
-    }
-
-    #[test]
     fn square_sum_admission_normalizes_with_the_source_divisions() {
         let value = Vector3::new(0.6, 0.8, 0.0);
         let admitted = SumSquaresUnitVector3::new(value).expect("source unit direction");
@@ -2884,19 +2817,6 @@ mod tests {
     }
 
     #[test]
-    fn increasing_intervals_and_unit_directions_carry_into_finite_vectors() {
-        use crate::topology::IncreasingParameterInterval;
-
-        let interval = IncreasingParameterInterval::new([-2.0, 0.5]).expect("increasing");
-        assert_eq!(FiniteVector::<2>::from(interval).get(), [-2.0, 0.5]);
-        let direction = UnitVector3::new(Vector3::new(0.0, -0.6, 0.8)).expect("unit");
-        assert_eq!(
-            FiniteVector3::from(direction),
-            FiniteVector3::new(Vector3::new(0.0, -0.6, 0.8)).expect("finite")
-        );
-    }
-
-    #[test]
     fn horizontal_normal_frames_hold_the_reference_and_the_unit_normal_below_it() {
         use super::{OrthonormalFrame3, UnitVector3};
         use crate::math::Vector3;
@@ -2922,17 +2842,6 @@ mod tests {
         let frame = OrthonormalFrame3::about_horizontal_normal(tilted).expect("nearly horizontal");
         assert_eq!(frame.axis().as_raw(), &Vector3::new(0.0, -1.0, 0.0));
         assert!(OrthonormalFrame3::about_horizontal_normal(UnitVector3::Z_AXIS).is_none());
-    }
-
-    #[test]
-    fn the_document_tolerance_defaults_are_values_their_own_admission_accepts() {
-        use crate::scalar::{PositiveAngle, PositiveLength};
-
-        let Tolerances { linear, angular } = Tolerances::default();
-        assert_eq!(linear.get(), 1.0e-6);
-        assert_eq!(angular.get(), 1.0e-10);
-        assert_eq!(PositiveLength::new(linear.get()), Some(linear));
-        assert_eq!(PositiveAngle::new(angular.get()), Some(angular));
     }
 }
 

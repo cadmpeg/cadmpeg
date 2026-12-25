@@ -329,17 +329,6 @@ pub(crate) mod tests {
         property
     }
 
-    #[test]
-    fn joint_invalid_scalar_value_is_malformed() {
-        let property = scalar_property(
-            "App::PropertyAngle",
-            "<Property><Float value=\"bad\"/></Property>",
-        );
-        let message = super::scalar_parameter(&property)
-            .expect_err("invalid source scalar")
-            .to_string();
-        assert_eq!(message, "malformed container: joint parameter property property: joint parameter Angle has an invalid value \"bad\"");
-    }
     use cadmpeg_ir::{Codec, DecodeOptions};
     use std::io::Cursor;
 

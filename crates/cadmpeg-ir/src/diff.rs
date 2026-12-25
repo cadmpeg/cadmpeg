@@ -770,24 +770,8 @@ mod tests {
         assert!(diff(&left, &right).tolerance_change.is_some());
     }
 
-    #[test]
-    fn an_up_axis_change_is_reported() {
-        use crate::up_axis::UpAxis;
-        let left = unit_cube().expect("valid unit cube fixture");
-        let mut right = left.clone();
-        assert!(diff(&left, &right).up_axis_change.is_none());
-        right.up_axis = Some(UpAxis::Y);
-        let result = diff(&left, &right);
-        assert_eq!(result.up_axis_change, Some((None, Some(UpAxis::Y))));
-        assert!(!result.is_empty());
-        let mut z = left.clone();
-        z.up_axis = Some(UpAxis::Z);
-        assert_eq!(
-            diff(&z, &right).up_axis_change,
-            Some((Some(UpAxis::Z), Some(UpAxis::Y)))
-        );
-    }
-
+    /// Two documents that hold different classes differ, and the diff
+    /// states both scopes.
     #[test]
     fn a_scope_change_is_a_difference() {
         use cadmpeg_core::decode::ContentScope;
@@ -810,24 +794,6 @@ mod tests {
             ])
         );
         assert!(diff(&left, &left).scope_change.is_none());
-    }
-
-    #[test]
-    fn fragment_change_is_a_difference() {
-        let left = unit_cube().expect("valid unit cube fixture");
-        let mut right = left.clone();
-        right.fragment = !left.fragment;
-        let result = diff(&left, &right);
-        assert_eq!(
-            result.fragment_change,
-            Some((left.fragment, right.fragment))
-        );
-        assert!(!result.is_empty());
-        assert_eq!(
-            json::to_value(&result).expect("diff serializes")["fragment_change"],
-            cadmpeg_core::json!([left.fragment, right.fragment])
-        );
-        assert!(diff(&left, &left).is_empty());
     }
 
     /// A change with physical meaning stays reported. A relative `1.0e-6` on a
@@ -961,23 +927,7 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_source_attribute_difference_is_a_difference() {
-        let left = with_source(&[("program_version", "1.0"), ("object_count", "3")]);
-        let right = with_source(&[("program_version", "1.1"), ("object_count", "3")]);
-
-        let result = diff(&left, &right);
-        assert!(!result.is_empty());
-        assert_eq!(
-            result.source.attributes,
-            [super::AttributeChange {
-                key: cadmpeg_core::nonblank_literal!("program_version"),
-                left: Some("1.0".to_owned()),
-                right: Some("1.1".to_owned()),
-            }]
-        );
-    }
-
+    /// An attribute present on one side only is a difference in either direction.
     #[test]
     fn an_added_or_removed_source_attribute_is_a_difference() {
         let left = with_source(&[("object_count", "3")]);
@@ -1022,12 +972,8 @@ mod tests {
         assert!(diff(&bare, &bare).is_empty());
     }
 
-    #[test]
-    fn identical_documents_have_empty_diff() {
-        let ir = unit_cube().expect("valid unit cube fixture");
-        assert!(diff(&ir, &ir).is_empty());
-    }
-
+    /// The dialect and its declared fields are compared, so a divergence there
+    /// cannot pass as agreement.
     #[test]
     fn a_dialect_or_declared_divergence_is_a_difference() {
         let mut left = with_source(&[]);

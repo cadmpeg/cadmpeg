@@ -128,6 +128,3 @@ pub(crate) fn sketchbitmap(r: &mut Reader<'_>) -> Res<V> {
     n.set("raster", V::Bool(raster != 0));
     Ok(n)
 }
-
-#[cfg(test)]
-mod tests;

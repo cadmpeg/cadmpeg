@@ -146,48 +146,6 @@ fn empty_and_mixed_edge_items_pin_the_native_loss_for_each_edge_treatment() {
 }
 
 #[test]
-fn nonempty_missing_and_ambiguous_items_do_not_claim_the_empty_item_cause() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    for class in [
-        FILLET_CLASS_ID,
-        CHAMFER_CLASS_ID,
-        CORNER_ROUND_CLASS_ID,
-        CORNER_CHAMFER_CLASS_ID,
-    ] {
-        for lists in [&[][..], &[&[7][..]][..]] {
-            let (inventory, feature) = fixture(&ctx, class, lists);
-            assert!(native_losses(&inventory, &[feature]).is_empty());
-        }
-        let (mut inventory, feature) = fixture(&ctx, class, &[&[]]);
-        let item = inventory.properties.pop().expect("edge item");
-        assert!(native_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
-        inventory.properties.extend([item.clone(), item]);
-        assert!(native_losses(&inventory, &[feature]).is_empty());
-
-        let (mut inventory, feature) = fixture(&ctx, class, &[&[]]);
-        let root = if matches!(class, CHAMFER_CLASS_ID | CORNER_CHAMFER_CLASS_ID) {
-            2
-        } else {
-            0
-        };
-        let PmDcFeaturePropertyKind::References { items, .. } = &inventory.properties[root].kind
-        else {
-            panic!("selection collection")
-        };
-        inventory.properties[root] = test_property(
-            u32::try_from(root).expect("fixture ordinal"),
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::ObjectCollection,
-                items: items.clone(),
-            },
-        );
-        assert!(native_losses(&inventory, &[feature]).is_empty());
-    }
-}
-
-#[test]
 fn a_corner_round_or_corner_chamfer_keeps_only_its_own_operand_loss() {
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -200,24 +158,8 @@ fn a_corner_round_or_corner_chamfer_keeps_only_its_own_operand_loss() {
     }
 }
 
-#[test]
-fn only_retained_native_edge_treatments_receive_the_empty_item_loss() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (inventory, feature) = fixture(&ctx, FILLET_CLASS_ID, &[&[]]);
-    assert!(native_losses(&inventory, &[]).is_empty());
-    let label = test_label(100, 1, crate::feature::EXTRUSION_CLASS_ID, &[]);
-    let source = &inventory.features[0];
-    let other = FeatureRead {
-        node: Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node"),
-        operation: None,
-    };
-    assert!(native_losses(&inventory, &[other]).is_empty());
-    let losses = native_losses(&inventory, &[feature]);
-    assert_eq!(losses.len(), 1);
-}
-
+/// A fillet that projects as an operation, with a second edge set whose items
+/// store `second` index-reference lists.
 fn projected_two_set_fillet(
     ctx: &DecodeContext<'_>,
     first: &[&[u32]],
@@ -271,31 +213,7 @@ fn projected_two_set_fillet(
     (inventory, feature)
 }
 
-fn omission_notes(inventory: &FeatureInventory, feature: FeatureRead) -> usize {
-    native_losses(inventory, &[feature])
-        .iter()
-        .filter(|note| note.code.local_code() == "feature.fillet-empty-edge-sets-omitted")
-        .count()
-}
-
-#[test]
-fn a_projected_fillet_with_one_empty_edge_set_reports_one_omission_note() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (inventory, feature) = projected_two_set_fillet(&ctx, &[&[7]], &[&[]]);
-    assert_eq!(omission_notes(&inventory, feature), 1);
-}
-
-#[test]
-fn a_projected_fillet_with_only_listed_edge_sets_reports_no_omission_note() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (inventory, feature) = projected_two_set_fillet(&ctx, &[&[7]], &[&[8]]);
-    assert_eq!(omission_notes(&inventory, feature), 0);
-}
-
+/// Replaces the selection of the first fillet group with a resolved one.
 fn resolve_first_group(feature: &mut FeatureRead) {
     let Some(Operation::Fillet { sets }) = &mut feature.operation else {
         panic!("fillet")

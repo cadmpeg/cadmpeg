@@ -116,11 +116,6 @@ impl RelationScalars {
     pub(crate) fn clear_parameter(&mut self) {
         self.parameter = None;
     }
-
-    #[cfg(test)]
-    pub(crate) fn clear_display(&mut self) {
-        self.display = None;
-    }
 }
 
 fn admit_distinct<'a>(seen: &mut HashSet<&'a str>, id: &'a str) -> Result<(), &'static str> {

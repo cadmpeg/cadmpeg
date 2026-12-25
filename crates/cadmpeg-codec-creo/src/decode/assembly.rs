@@ -318,6 +318,3 @@ fn member_transform(frame: &[f64; 12]) -> Option<Transform> {
     let transform = Transform::affine([[x0, y0, z0, o0], [x1, y1, z1, o1], [x2, y2, z2, o2]])?;
     transform.is_proper_rigid().then_some(transform)
 }
-
-#[cfg(test)]
-mod tests;

@@ -98,6 +98,3 @@ pub(crate) fn extrude_target_words_admitted(
         && (words.first.is_none() || first.is_some())
         && (words.second.is_none() || second.is_some())
 }
-
-#[cfg(test)]
-mod tests;

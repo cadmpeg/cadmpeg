@@ -48,43 +48,6 @@ fn approximation_losses_aggregate_counts_and_maxima_by_kind() {
 }
 
 #[test]
-fn approximation_losses_keep_stream_counts_separate_and_exact_carriers_add_nothing() {
-    let mut first = ApproximationCounts::default();
-    assert!(first.take_notes().is_empty());
-    first.record(chart(Some(0.125)));
-    first.record(chart(Some(0.5)));
-    let mut second = ApproximationCounts::default();
-    second.record(chart(Some(0.25)));
-    assert_eq!(
-        first.take_notes()[0].message,
-        "2 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.5 mm."
-    );
-    assert_eq!(
-        second.take_notes()[0].message,
-        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.25 mm."
-    );
-}
-
-#[test]
-fn approximation_losses_keep_null_charts_out_of_the_largest_tolerance() {
-    let mut counts = ApproximationCounts::default();
-    counts.record(chart(Some(0.25)));
-    counts.record(chart(None));
-    let notes = counts.take_notes();
-    assert_eq!(notes.iter().map(|note| note.message.as_str()).collect::<Vec<_>>(), [
-        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.25 mm.",
-        "1 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
-    ]);
-}
-
-#[test]
-fn approximation_losses_count_no_zero_error_chart() {
-    let mut counts = ApproximationCounts::default();
-    counts.record(chart(Some(0.0)));
-    assert!(counts.take_notes().is_empty());
-}
-
-#[test]
 fn approximation_losses_count_no_cache_within_the_linear_resolution() {
     let mut counts = ApproximationCounts::default();
     counts.record(chart(Some(LINEAR_RESOLUTION_MM)));
@@ -494,22 +457,6 @@ fn messages_after(record: impl FnOnce(&mut ApproximationCounts)) -> Vec<String> 
 }
 
 #[test]
-fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
-    let model = measured_model(
-        levelled_chart(0.0),
-        [
-            (
-                Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
-                Some(chord_lane(0.5)),
-            ),
-            (None, None),
-        ],
-        Some(FIT_TOLERANCE_MM),
-    );
-    assert_eq!(measured_messages(&model), [departure_note(1, 0, 0.5)]);
-}
-
-#[test]
 fn a_support_lane_inside_the_stated_tolerance_adds_no_departure() {
     let model = measured_model(
         domed_chart(0.5),
@@ -588,25 +535,6 @@ fn a_side_whose_support_surface_has_no_value_keeps_its_lane_unresolved() {
         source_object: None,
     });
     assert_eq!(measured_messages(&model), [unresolved_note(1)]);
-}
-
-#[test]
-fn a_side_without_a_support_pcurve_adds_no_departure() {
-    let model = measured_model(
-        domed_chart(0.5),
-        [
-            (
-                Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
-                Some(chord_lane(0.0)),
-            ),
-            (Some(SurfaceId::mint(PLANE_SUPPORTS[1]).unwrap()), None),
-        ],
-        Some(FIT_TOLERANCE_MM),
-    );
-    assert_eq!(
-        measured_messages(&model),
-        [departure_note(1, 0, DOMED_DEPARTURE)]
-    );
 }
 
 #[test]

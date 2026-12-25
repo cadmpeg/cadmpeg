@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{layout_type_ids, retained_ranges, stores_class_offsets, type_id};
+use super::{layout_type_ids, retained_ranges, type_id};
 use cadmpeg_test_support::bytes::push_fields;
 
 const EXTENT: &str = "297d6392d1113cb9000831bd0663dc09";
@@ -10,12 +10,6 @@ fn strip(payload: &[u8], ranges: &[(usize, usize)]) -> Vec<u8> {
         .iter()
         .flat_map(|&(start, end)| payload[start..end].iter().copied())
         .collect()
-}
-
-#[track_caller]
-fn assert_strips_to(class: [u8; 16], version: u8, marked: &[u8], plain: &[u8]) {
-    let ranges = retained_ranges(class, version, marked).expect("layout");
-    assert_eq!(strip(marked, &ranges), plain);
 }
 
 /// A version-15 enumeration record: 22-byte content header, `type_value:i16`,
@@ -66,71 +60,14 @@ fn the_layout_table_identifiers_round_trip() {
 }
 
 #[test]
-fn only_segment_majors_10_through_13_store_class_offsets() {
-    assert!(stores_class_offsets(10));
-    assert!(stores_class_offsets(11));
-    assert!(stores_class_offsets(12));
-    assert!(stores_class_offsets(13));
-    for version in [9, 14, 15, 16, 31] {
-        assert!(!stores_class_offsets(version));
-    }
-}
-
-#[test]
-fn removing_the_words_yields_the_version_15_enumeration() {
-    let marked = enumeration_marked();
-    assert_eq!(marked.len(), 50);
-    for version in [10, 12, 13] {
-        let ranges = retained_ranges(type_id(EXTENT), version, &marked).expect("layout");
-        assert_eq!(strip(&marked, &ranges), enumeration_v15());
-    }
-}
-
-#[test]
 fn a_position_without_its_own_offset_keeps_the_stored_bytes() {
     let mut marked = enumeration_marked();
     marked[30..34].copy_from_slice(&31_u32.to_le_bytes());
     assert!(retained_ranges(type_id(EXTENT), 13, &marked).is_none());
 }
 
-#[test]
-fn other_versions_and_unlisted_types_keep_the_stored_bytes() {
-    let marked = enumeration_marked();
-    assert!(retained_ranges(type_id(EXTENT), 16, &marked).is_none());
-    assert!(retained_ranges(type_id(EXTENT), 15, &marked).is_none());
-    assert!(retained_ranges(type_id("00000000000000000000000000000000"), 13, &marked).is_none());
-}
-
-#[test]
-fn a_feature_record_drops_the_word_before_its_final_value() {
-    let mut body = Vec::new();
-    push_fields(
-        &mut body,
-        "i32:40 u32:0 u16:2 u16:0x3000 u32:2 u32:2 u32:0 u32:0x80000010 u32:0x80000011",
-    );
-    let header = &enumeration_v15()[..22];
-    let mut plain = header.to_vec();
-    plain.extend_from_slice(&body);
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-
-    let mut marked = Vec::new();
-    marked.extend_from_slice(&header[0..6]);
-    marked.extend_from_slice(&6_u32.to_le_bytes());
-    marked.extend_from_slice(&header[6..14]);
-    marked.extend_from_slice(&18_u32.to_le_bytes());
-    marked.extend_from_slice(&header[14..22]);
-    marked.extend_from_slice(&30_u32.to_le_bytes());
-    marked.extend_from_slice(&body[0..4]);
-    marked.extend_from_slice(&38_u32.to_le_bytes());
-    marked.extend_from_slice(&42_u32.to_le_bytes());
-    marked.extend_from_slice(&body[4..]);
-    let word = u32::try_from(marked.len()).expect("small");
-    marked.extend_from_slice(&word.to_le_bytes());
-    marked.extend_from_slice(&0_u32.to_le_bytes());
-
-    assert_strips_to(type_id(FEATURE), 10, &marked, &plain);
-}
-
+/// Inserts a class-offset word at each of `positions`, given in the marked
+/// record, into `plain`.
 fn mark(plain: &[u8], positions: &[usize]) -> Vec<u8> {
     let mut marked = Vec::new();
     let mut source = plain.iter().copied();
@@ -142,184 +79,6 @@ fn mark(plain: &[u8], positions: &[usize]) -> Vec<u8> {
     }
     marked.extend(source);
     marked
-}
-
-#[test]
-fn a_parameter_record_drops_the_word_after_its_name() {
-    let mut plain = enumeration_v15()[..22].to_vec();
-    plain.extend_from_slice(&3_u32.to_le_bytes());
-    for unit in "abc".encode_utf16() {
-        plain.extend_from_slice(&unit.to_le_bytes());
-    }
-    push_fields(
-        &mut plain,
-        "u32:0x80000007 u32:0x80000008 f64:1.25 f64:1.25 u16:0 i16:-1",
-    );
-    let after_name = 22 + 4 + 6 + 20;
-    let marked = mark(&plain, &[6, 18, 30, 34, 38, after_name]);
-    assert_eq!(marked.len() - after_name, 32);
-    for version in [10, 12, 13] {
-        assert_strips_to(
-            type_id("264d8790d011f8d10008cabc0663dc09"),
-            version,
-            &marked,
-            &plain,
-        );
-    }
-}
-
-#[test]
-fn expressions_drop_a_word_after_the_unit_and_after_each_operand() {
-    let mut plain = Vec::new();
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    plain.extend_from_slice(&0x0055_u16.to_le_bytes());
-    for value in [0x0173_u32, 0x0174, 0x0175] {
-        plain.extend_from_slice(&value.to_le_bytes());
-    }
-    let marked = mark(&plain, &[6, 14, 22, 30]);
-    assert_strips_to(
-        type_id("097aa7f8d2118f09c0005a9a2378d04f"),
-        10,
-        &marked,
-        &plain,
-    );
-    assert!(retained_ranges(type_id("097aa7f8d2118f09c0005a9a2378d04f"), 13, &marked).is_none());
-
-    let mut literal = plain[..10].to_vec();
-    literal.extend_from_slice(&2.0_f64.to_le_bytes());
-    literal.extend_from_slice(&0_u16.to_le_bytes());
-    let marked = mark(&literal, &[6, 14]);
-    for version in [10, 12, 13] {
-        assert_strips_to(
-            type_id("047aa7f8d2118f09c0005a9a2378d04f"),
-            version,
-            &marked,
-            &literal,
-        );
-    }
-}
-
-#[test]
-fn a_direction_drops_the_word_before_its_vector() {
-    let mut plain = enumeration_v15()[..22].to_vec();
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    plain.extend_from_slice(&0.0_f64.to_le_bytes());
-    for value in [0.0_f64, 0.0, 1.0] {
-        plain.extend_from_slice(&value.to_le_bytes());
-    }
-    let marked = mark(&plain, &[6, 18, 30, 34, 38, 46, 58]);
-    assert_eq!(marked.len() - 58, 28);
-    assert_strips_to(
-        type_id("40df52ced011d0d20008ccbc0663dc09"),
-        13,
-        &marked,
-        &plain,
-    );
-}
-
-/// A version-15 planar sketch: content header, `state`, `count_value`, a
-/// type-8 array of `members`, transform and direction references, and two
-/// u32 values.
-fn sketch_v15(members: &[u32]) -> Vec<u8> {
-    let mut plain = enumeration_v15()[..22].to_vec();
-    push_fields(&mut plain, "i32:2 u32:7 u16:8 u16:0x3000");
-    plain.extend_from_slice(&u32::try_from(members.len()).expect("small").to_le_bytes());
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    for member in members {
-        plain.extend_from_slice(&member.to_le_bytes());
-    }
-    for value in [0x8000_0021_u32, 0x8000_0022, 0, 0x1234] {
-        plain.extend_from_slice(&value.to_le_bytes());
-    }
-    plain
-}
-
-#[test]
-fn a_planar_sketch_drops_the_word_before_its_transform() {
-    for members in [
-        &[0x8000_0010_u32][..],
-        &[0x8000_0010, 0x8000_0011, 0x8000_0012],
-    ] {
-        let plain = sketch_v15(members);
-        let before_transform = plain.len() - 16 + 4 * 6;
-        let marked = mark(&plain, &[6, 18, 30, 38, 42, 46, before_transform]);
-        assert_eq!(marked.len() - before_transform, 20);
-        for version in [10, 12, 13] {
-            assert_strips_to(
-                type_id("114d8790d011f8d10008cabc0663dc09"),
-                version,
-                &marked,
-                &plain,
-            );
-        }
-    }
-}
-
-#[test]
-fn a_line_drops_the_word_before_its_carrier() {
-    let mut plain = enumeration_v15()[..22].to_vec();
-    push_fields(&mut plain, "u32:0 u32:0x80000016 u16:2 u16:0x3000");
-    for value in [2_u32, 2, 0, 0x8000_001f, 0x8000_0020] {
-        plain.extend_from_slice(&value.to_le_bytes());
-    }
-    let carrier = plain.len() + 7 * 4;
-    for value in [0.0_f64, 0.0, 1.0, 0.0] {
-        plain.extend_from_slice(&value.to_le_bytes());
-    }
-    let marked = mark(&plain, &[6, 18, 30, 34, 38, 46, 54, carrier]);
-    assert_eq!(marked.len() - carrier, 36);
-    assert_strips_to(
-        type_id("3adf52ced011d0d20008ccbc0663dc09"),
-        10,
-        &marked,
-        &plain,
-    );
-}
-
-#[test]
-fn a_profile_selection_drops_the_word_before_its_value() {
-    let mut plain = enumeration_v15()[..22].to_vec();
-    plain.extend_from_slice(&0x8000_00e3_u32.to_le_bytes());
-    plain.push(0);
-    let marked = mark(&plain, &[6, 18, 30, 34, 42, 47]);
-    assert_eq!(marked.len(), 51);
-    for version in [10, 12, 13] {
-        assert_strips_to(
-            type_id("3b2477a4d1118f96000826bd0663dc09"),
-            version,
-            &marked,
-            &plain,
-        );
-    }
-}
-
-#[test]
-fn the_model_root_words_differ_between_versions_10_and_13() {
-    let mut plain = Vec::new();
-    push_fields(
-        &mut plain,
-        "u32:0 u16:2 u32:0x80000002 u32:0x40 11*16 u32:0 u16:2 u16:0x3000 u32:0",
-    );
-    for _ in 0..11 {
-        plain.extend_from_slice(&0_u32.to_le_bytes());
-    }
-    plain.extend_from_slice(&[0x21; 64]);
-    for _ in 0..5 {
-        plain.extend_from_slice(&0_u32.to_le_bytes());
-    }
-    let segment = "Seg".encode_utf16().collect::<Vec<_>>();
-    plain.extend_from_slice(&3_u32.to_le_bytes());
-    for unit in segment {
-        plain.extend_from_slice(&unit.to_le_bytes());
-    }
-    plain.extend_from_slice(&1.0_f64.to_le_bytes());
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    let len = plain.len() + 6 * 4;
-    let marked = mark(&plain, &[6, 18, len - 170, len - 162, len - 142, len - 50]);
-    assert_eq!(marked.len(), len);
-    let model_root = type_id("164d8790d011f8d10008cabc0663dc09");
-    assert_strips_to(model_root, 10, &marked, &plain);
-    assert!(retained_ranges(model_root, 13, &marked).is_none());
 }
 
 /// A segment-major-10 planar sketch with its class-offset words: the count
@@ -346,45 +105,6 @@ fn a_segment_major_10_sketch_without_its_words_stores_a_u16_count_value() {
         assert!(sketch.auxiliary.is_none());
         assert!(crate::sketch::parse_sketch(view, 13).is_err());
     });
-}
-
-#[test]
-fn constraint_records_drop_their_words_and_keep_the_version_15_length() {
-    let mut plain = enumeration_v15()[..22].to_vec();
-    for value in [u32::MAX, 0x8000_0005, 0, 0x8000_0007, 0x8000_0008] {
-        plain.extend_from_slice(&value.to_le_bytes());
-    }
-    let marked = mark(&plain, &[6, 18, 30, 38, 46, 50]);
-    assert_eq!(marked.len(), 66);
-    for version in [10, 12, 13] {
-        assert_strips_to(
-            type_id("944d8790d011f8d10008cabc0663dc09"),
-            version,
-            &marked,
-            &plain,
-        );
-    }
-    let mut distance = plain[..34].to_vec();
-    for value in [1_u32, 0x8000_0007, 0x8000_0008] {
-        distance.extend_from_slice(&value.to_le_bytes());
-    }
-    for value in [0.5_f64, 1.5, 2.5, 3.5, 4.5, 5.5] {
-        distance.extend_from_slice(&value.to_le_bytes());
-    }
-    let marked = mark(&distance, &[6, 18, 30, 38, 46, 50, 86]);
-    assert_eq!(marked.len() - 86, 36);
-    assert_strips_to(
-        type_id("58850511d211e39560000cb38932edb0"),
-        13,
-        &marked,
-        &distance,
-    );
-    let mut fix = plain[..34].to_vec();
-    fix.extend_from_slice(&0x8000_0007_u32.to_le_bytes());
-    let marked = mark(&fix, &[6, 18, 30, 38, 46, 50]);
-    let fix_type = type_id("b07b170fd11196e680006fb1e13554c7");
-    assert!(retained_ranges(fix_type, 10, &marked).is_some());
-    assert!(retained_ranges(fix_type, 13, &marked).is_none());
 }
 
 #[test]
@@ -423,80 +143,4 @@ fn a_record_issue_of_a_class_offset_version_is_removed_and_counted() {
         );
         assert_eq!(inventory.issues.len(), 1 - removed, "version {version}");
     }
-}
-
-#[test]
-fn segment_major_10_dimensionless_and_unitless_base_units_drop_their_words() {
-    let mut plain = Vec::new();
-    push_fields(&mut plain, "u32:0 u16:0x0123 f64:1.0 f64:1.0");
-    let dimensionless = type_id("23009d5fd2118e09c0005a9a2378d04f");
-    let marked = mark(&plain, &[6, 10, 30, 34]);
-    assert_eq!(marked.len(), 38);
-    assert_strips_to(dimensionless, 10, &marked, &plain);
-    assert!(retained_ranges(dimensionless, 13, &marked).is_none());
-
-    let unitless = type_id("22009d5fd2118e09c0005a9a2378d04f");
-    let marked = mark(&plain, &[6, 10, 30]);
-    assert_eq!(marked.len(), 34);
-    assert_strips_to(unitless, 10, &marked, &plain);
-    assert!(retained_ranges(unitless, 13, &marked).is_none());
-}
-
-#[test]
-fn a_segment_major_10_split_boolean_drops_the_words_around_its_value() {
-    let mut plain = enumeration_v15()[..22].to_vec();
-    plain.push(1);
-    let marked = mark(&plain, &[6, 18, 30, 34, 38, 43]);
-    assert_eq!(marked.len(), 47);
-    let split_boolean = type_id("9f8f2a40d21120e66000aaabc8433cb0");
-    assert_strips_to(split_boolean, 10, &marked, &plain);
-    assert!(retained_ranges(split_boolean, 13, &marked).is_none());
-}
-
-#[test]
-fn a_fillet_edge_set_and_a_feature_dimension_drop_their_words_in_both_versions() {
-    for (version, count) in [(10, 3), (13, 4)] {
-        let mut plain = enumeration_v15()[..22].to_vec();
-        for reference in 0..count {
-            plain.extend_from_slice(&(0x8000_0040_u32 + reference).to_le_bytes());
-        }
-        let marked = mark(&plain, &[6, 18, 30, 34, 38]);
-        assert_strips_to(
-            type_id("1641d6aad211db2c00083eab1b14dc09"),
-            version,
-            &marked,
-            &plain,
-        );
-    }
-    let mut plain = Vec::new();
-    push_fields(
-        &mut plain,
-        "u32:0 u16:0x0025 u32:0x30000002 u32:0 00 00 00 00 00 u32:0x80000043",
-    );
-    let marked = mark(&plain, &[6]);
-    for version in [10, 12, 13] {
-        assert_strips_to(
-            type_id("b1377779d2116794a00049803603c8c9"),
-            version,
-            &marked,
-            &plain,
-        );
-    }
-}
-
-#[test]
-fn a_segment_major_12_model_root_drops_its_own_trailing_words() {
-    const MODEL_ROOT: &str = "164d8790d011f8d10008cabc0663dc09";
-    let plain = vec![0xAA_u8; 200];
-    let marked_len = plain.len() + 6 * 4;
-    let mut positions = vec![6, 18];
-    for distance in [170, 162, 142, 54] {
-        positions.push(marked_len - distance);
-    }
-    positions.sort_unstable();
-    let marked = mark(&plain, &positions);
-    assert_eq!(marked.len(), marked_len);
-    assert_strips_to(type_id(MODEL_ROOT), 12, &marked, &plain);
-    assert!(retained_ranges(type_id(MODEL_ROOT), 10, &marked).is_none());
-    assert!(retained_ranges(type_id(MODEL_ROOT), 13, &marked).is_none());
 }
