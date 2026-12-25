@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Container IR bootstrap and model-entity assembly.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -36,19 +36,16 @@ use super::meta::source_meta;
 use super::passthrough::{emit_legacy_arenas, preserve_passthrough_sections};
 use super::report::has_transferred_geometry;
 use crate::decode::analytic::planes::placed_plane_surfaces;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 
 pub(in super::super) struct BuiltIr {
     pub(in super::super) ir: CadIr,
     pub(in super::super) annotations: cadmpeg_ir::Annotations,
-    pub(in super::super) unknowns: Vec<(UnknownRecord, BTreeSet<cadmpeg_core::decode::ArenaClass>)>,
+    pub(in super::super) unknowns: Vec<UnknownRecord>,
     pub(in super::super) coverage: cadmpeg_ir::report::decode::Coverage,
     pub(in super::super) brep_diagnostics: BrepTransferDiagnostics,
-    /// Whether the decoder read geometry beyond unread carriers.
     pub(in super::super) transferred_geometry: bool,
     pub(in super::super) transfer_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The source parts the build gives up, for the decode to commit after it
-    /// attaches the retained records that contain them.
     pub(in super::super) given_up: Vec<GivenUpPart>,
 }
 
@@ -77,7 +74,6 @@ pub(in super::super) fn build_container_ir(
     })
 }
 
-/// How many stored rows name each entity.
 fn entity_row_counts(entity_ids: impl Iterator<Item = u32>) -> BTreeMap<u32, usize> {
     let mut counts = BTreeMap::new();
     for entity_id in entity_ids {
@@ -86,8 +82,6 @@ fn entity_row_counts(entity_ids: impl Iterator<Item = u32>) -> BTreeMap<u32, usi
     counts
 }
 
-/// The curve and source-object identities of one reference row. A row that
-/// shares its entity with another row is told apart by its offset.
 fn reference_curve_identity(
     namespace: &cadmpeg_ir::ids::IdentityNamespace,
     family: &str,
@@ -433,7 +427,6 @@ fn transfer_display_tessellations(
             };
             TessellationMesh::ShadedStrips { strips }
         } else {
-            // An absent normal lane is an unshaded strip set.
             let Some(strips) = admitted_display_strips(positions, strip.strip_lengths()) else {
                 return Err(display_strip_error(
                     strip.offset,
@@ -466,38 +459,28 @@ fn transfer_datum_plane_surfaces(
             &crate::identity::ACTDATUM_SURFACE,
             plane.id,
         )?;
-        annotate(
-            annotations,
-            &id,
-            "ActDatums",
-            cadmpeg_core::decode::u64_from_index(plane.offset_in_payload),
-            "datum_plane_outline",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(
-                            normal[0] * plane.plane().offset(),
-                            normal[1] * plane.plane().offset(),
-                            normal[2] * plane.plane().offset(),
-                        ),
-                        Vector3::from(normal),
-                        cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
-                    )
-                    .map_err(CodecError::malformed)?,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: source_object_id_checked(format_args!("ActDatums:{}", plane.id))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(
+                        normal[0] * plane.plane().offset(),
+                        normal[1] * plane.plane().offset(),
+                        normal[2] * plane.plane().offset(),
+                    ),
+                    Vector3::from(normal),
+                    cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+                )
+                .map_err(CodecError::malformed)?,
+            )),
+            SurfaceRecord {
+                section: "ActDatums",
+                offset: plane.offset_in_payload,
+                tag: "datum_plane_outline",
+                object: format_args!("ActDatums:{}", plane.id),
             },
         )?;
     }
@@ -523,9 +506,6 @@ fn transfer_placed_plane_surfaces_into_ir(
     )
 }
 
-/// Places the planes of positional and outline candidates. A complete
-/// first-instance prototype chart takes precedence over the neutral chart of
-/// an outline that places the same plane; the prototype stage places it.
 fn transfer_placed_planes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -591,43 +571,30 @@ fn transfer_placed_planes(
         } else {
             "plane_local_system"
         };
-        annotate(
-            annotations,
-            &id,
-            section_name,
-            cadmpeg_core::decode::u64_from_index(offset),
-            tag,
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::from(plane.origin),
-                        Vector3::from(plane.normal),
-                        Vector3::from(u_axis),
-                    )
-                    .map_err(CodecError::malformed)?,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: source_object_id_checked(format_args!(
-                        "{section_name}:{surface_id}"
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::from(plane.origin),
+                    Vector3::from(plane.normal),
+                    Vector3::from(u_axis),
+                )
+                .map_err(CodecError::malformed)?,
+            )),
+            SurfaceRecord {
+                section: section_name,
+                offset,
+                tag,
+                object: format_args!("{section_name}:{surface_id}"),
             },
         )?;
     }
     Ok(())
 }
 
-/// Build source metadata, preserved geometry records, and transferred entities.
 pub(in super::super) fn build_ir(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -643,8 +610,6 @@ pub(in super::super) fn build_ir(
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
     let mut source_carriers = SourceUnitCarriers::new(length_scale_mm);
-    // The native arenas restate scanned records for a design-depth reader; no
-    // stage of the decode reads them back, so a geometry decode omits them.
     let native_arenas = ctx.depth() >= DecodeDepth::Design;
     if native_arenas {
         emit_legacy_arenas(ctx, token, scan, &mut ir, &mut annotations)?;

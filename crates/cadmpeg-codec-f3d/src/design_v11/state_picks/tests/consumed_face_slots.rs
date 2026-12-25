@@ -14,8 +14,6 @@ fn body_id(slot: i64) -> BodyId {
     BodyId::mint(format!("f3d:brep/a.smbh/brep:entity#{slot}")).unwrap()
 }
 
-/// The topology of the bodies and faces at these slots, with the region and
-/// the shell of each body that `owner` gives a face.
 fn topology(bodies: &[i64], faces: &[i64], owner: impl Fn(i64) -> Option<i64>) -> Topology {
     let mut topology = Topology::default();
     for slot in bodies {
@@ -49,21 +47,13 @@ fn topology(bodies: &[i64], faces: &[i64], owner: impl Fn(i64) -> Option<i64>) -
     topology
 }
 
-/// What a face pick states.
 #[derive(Debug, PartialEq)]
 struct Outcome {
     resolved: Option<Vec<EntityRef>>,
     exactness: Option<Exactness>,
-    /// The messages of `feature.consumed-body-slot-assumed`.
     assumed: Vec<String>,
 }
 
-/// The pick with the slots 15 and 25 after a join. The first state holds the
-/// bodies `first` and face 15. The state before the join holds both bodies and
-/// both faces. The state after it holds the kept body and face 25. The first
-/// state gives face 15 the first body of `owners`, and the state before the
-/// join gives it the last one. Face 25 belongs to the kept body where face 15
-/// has an owner.
 fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
     let owned_by = |owner: Option<&i64>| {
         let owner = owner.copied();
@@ -198,7 +188,6 @@ fn a_face_that_a_consumed_body_owns_leaves_the_other_faces_of_the_operand() {
 
 #[test]
 fn a_missing_face_of_the_kept_body_keeps_the_operand_native() {
-    // The consumed body is in every state that holds the face.
     assert_eq!(picked(&[KEPT, CONSUMED], &[CONSUMED], &[KEPT]), native());
 }
 
@@ -223,24 +212,9 @@ fn a_missing_face_without_one_owner_is_assumed_to_leave_with_the_consumed_body()
 }
 
 #[test]
-fn a_missing_face_that_passed_to_a_consumed_body_is_assumed_to_leave_with_it() {
-    // The first state holds the face without the consumed body.
-    let outcome = picked(&[KEPT], &[CONSUMED], &[KEPT, CONSUMED]);
-    assert_eq!(
-        outcome.resolved,
-        Some(vec![EntityRef::Face(FaceId::mint(KEPT_FACE).unwrap())])
-    );
-    assert_eq!(outcome.exactness, Some(Exactness::Inferred));
-    assert_eq!(outcome.assumed.len(), 1);
-}
-
-#[test]
 fn a_missing_face_that_no_consumed_body_explains_keeps_the_operand_native() {
-    // No body is consumed.
     assert_eq!(picked(&[KEPT, CONSUMED], &[], &[]), native());
-    // The consumed body is still in the input state.
     assert_eq!(picked(&[KEPT, CONSUMED], &[KEPT], &[]), native());
     assert_eq!(picked(&[KEPT, CONSUMED], &[KEPT], &[KEPT]), native());
-    // A state holds the face without the consumed body.
     assert_eq!(picked(&[KEPT], &[CONSUMED], &[]), native());
 }

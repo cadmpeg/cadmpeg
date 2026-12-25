@@ -8,17 +8,14 @@ use std::hash::Hash;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
-/// The key that a component occurrence carrier stores, after its record id.
 pub(crate) fn carrier_key(carrier: &DesignComponentOccurrence) -> (&str, &str) {
     (carrier.id.as_str(), carrier.occurrence_guid.as_str())
 }
 
-/// The key that the placement source of an external reference stores, after the
-/// id of the reference.
 pub(crate) fn reference_key(reference: &XrefReference) -> Option<(&str, &str)> {
     let source = reference.placement_source.as_ref()?;
     Some((
@@ -27,8 +24,6 @@ pub(crate) fn reference_key(reference: &XrefReference) -> Option<(&str, &str)> {
     ))
 }
 
-/// The key that the construction of a component insert stores, after the id of
-/// its scope.
 pub(crate) fn insert_key(scope: &DesignParameterScope) -> Option<(&str, &str)> {
     let construction = scope.component_insert_construction()?;
     Some((
@@ -37,8 +32,6 @@ pub(crate) fn insert_key(scope: &DesignParameterScope) -> Option<(&str, &str)> {
     ))
 }
 
-/// The native occurrence key of each record that places an occurrence, by the
-/// id of the record.
 pub(crate) struct OperandKeys<'a>(BTreeMap<&'a str, &'a str>);
 
 impl<'a> OperandKeys<'a> {
@@ -62,8 +55,6 @@ impl<'a> OperandKeys<'a> {
         self.0.get(record.as_str()).copied()
     }
 
-    /// The children of each parent by their native keys and by their identity
-    /// segments. Each item is a parent, what stands for its child, and the child.
     pub(crate) fn index<'c, P: Clone + Eq + Hash, C: Copy + Eq>(
         &self,
         children: impl IntoIterator<Item = (P, C, &'c Occurrence)>,
@@ -78,7 +69,6 @@ impl<'a> OperandKeys<'a> {
         index
     }
 
-    /// The children of each occurrence. `parents` gives each occurrence's parent.
     pub(crate) fn children<'o>(
         &self,
         occurrences: &'o [Occurrence],
@@ -92,19 +82,15 @@ impl<'a> OperandKeys<'a> {
     }
 }
 
-/// What a key names below one parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Named<C> {
     Child(C),
-    /// Two children have the key.
     Shared,
 }
 
-/// What each key names below each parent, without regard to case.
 #[derive(Clone)]
 pub(crate) struct KeyedChildren<P, C>(HashMap<P, HashMap<String, Named<C>>>);
 
-/// The child occurrences of each occurrence.
 pub(crate) type KeyedOccurrences<'o> = KeyedChildren<OccurrenceId, &'o OccurrenceId>;
 
 impl<P: Eq + Hash, C: Copy + Eq> KeyedChildren<P, C> {
@@ -125,12 +111,10 @@ impl<P: Eq + Hash, C: Copy + Eq> KeyedChildren<P, C> {
             .or_insert(Named::Child(child));
     }
 
-    /// What `key` names below `parent`; `None` where no child has the key.
     pub(crate) fn step(&self, parent: &P, key: &str) -> Option<Named<C>> {
         self.0.get(parent)?.get(&key.to_ascii_lowercase()).copied()
     }
 
-    /// What `key` names below any parent; `None` where no child has the key.
     pub(crate) fn anywhere(&self, key: &str) -> Option<Named<C>> {
         let key = key.to_ascii_lowercase();
         let mut named = self.0.values().filter_map(|children| children.get(&key));
@@ -147,18 +131,13 @@ impl<P: Eq + Hash, C: Copy + Eq> KeyedChildren<P, C> {
     }
 }
 
-/// Where the leading keys of an operand lead.
 pub(crate) struct Descent<'o, 'k> {
     pub(crate) occurrence: &'o OccurrenceId,
-    /// The count of the keys that each name one child.
     pub(crate) consumed: usize,
-    /// The next key, where two children share it.
     pub(crate) ambiguous: Option<&'k str>,
 }
 
 impl<'o> KeyedOccurrences<'o> {
-    /// Move from `start` to the child that each leading key names, while
-    /// exactly one child has the key.
     pub(crate) fn descend<'s, 'k>(
         &self,
         start: &'s OccurrenceId,

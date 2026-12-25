@@ -22,7 +22,6 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 
 use super::super::{selections, swept, Projected};
 
-/// The plane of a mirror: its value, coincident with the plane record.
 fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
     let record = selections::named(&plane.record, None)?;
     Ok(PatternLayout::Mirror(MirrorLayout {
@@ -40,16 +39,12 @@ fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
     }))
 }
 
-/// The instance count of a run. A count that a parameter drives binds that
-/// parameter.
 fn count_dimension(count: u32, parameter: Option<&ParameterId>) -> Dimension<u32> {
     parameter.map_or(Dimension::Literal(count), |parameter| {
         Dimension::Parameter(parameter.clone())
     })
 }
 
-/// One run of a linear pattern. A whole-length run states the distance from its
-/// first instance to its last, so its instances split that distance evenly.
 fn run(
     spacing: cadmpeg_ir::scalar::PositiveLength,
     count: u32,
@@ -208,8 +203,6 @@ pub(in crate::design_v11::operations) fn from_record(
     })
 }
 
-/// Bodies mirrored across a plane. The record does not say whether the source
-/// stays, so the pattern states no join.
 pub(in crate::design_v11::operations) fn mirrored_bodies(
     source: &BodyOperand,
     plane: &MirrorPlane,

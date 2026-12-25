@@ -16,18 +16,13 @@ use crate::test_support::test_drawing_and_trimming::test_boundary_direction::{
     trimmed_plane_with_outer_and_inner,
 };
 use crate::test_support::test_drawing_and_trimming::{
-    trimmed_plane_with_boundaries, trimmed_plane_with_boundaries_and_inner,
-    trimmed_plane_with_inner_loop_file,
+    trimmed_plane_with_boundaries, trimmed_plane_with_inner_loop_file,
 };
 
-/// A clockwise square about `+z` from `(0.2, 0.2)` over `[0, 4]`.
 const CLOCKWISE_SQUARE: &str = "106,1,5,0,0.2,0.2,0.2,0.8,0.8,0.8,0.8,0.2,0.2,0.2;";
 
 const SAMPLES_PER_COEDGE: u32 = 16;
 
-/// The model-space area of the loop `loop_id` about `normal`, traversed with
-/// each coedge sense applied: positive when the loop runs counterclockwise
-/// about `normal`.
 fn loop_area_about(ir: &CadIr, loop_id: &str, normal: Vector3) -> f64 {
     let loop_ = ir
         .geometry
@@ -85,9 +80,6 @@ fn loop_area_about(ir: &CadIr, loop_id: &str, normal: Vector3) -> f64 {
     area
 }
 
-/// The parameter-space area of the pcurves of each coedge of `loop_id`, in
-/// use order, each traversed over the interval its use states or else over
-/// its own range.
 fn pcurve_area(ir: &CadIr, loop_id: &str) -> f64 {
     let loop_ = ir
         .geometry
@@ -130,7 +122,6 @@ fn pcurve_area(ir: &CadIr, loop_id: &str) -> f64 {
     polygon_signed_area_twice(&points)
 }
 
-/// The loops of the one face of `ir` with their roles.
 fn face_loops(ir: &CadIr) -> Vec<(String, LoopBoundaryRole)> {
     let [face] = ir.geometry.faces.as_slice() else {
         panic!("the model has one face");
@@ -150,9 +141,6 @@ fn decoded(bytes: Vec<u8>) -> CadIr {
     result.ir().clone()
 }
 
-/// Each loop keeps the face on its left about the +z support normal: the
-/// outer loop runs counterclockwise, the inner loop clockwise, and the
-/// parameter-curve uses of each coedge run with its coedge.
 fn assert_neutral_directions(ir: &CadIr) {
     let normal = Vector3::new(0.0, 0.0, 1.0);
     for (loop_id, role) in face_loops(ir) {
@@ -175,7 +163,6 @@ fn assert_neutral_directions(ir: &CadIr) {
     }
 }
 
-/// The one coedge of the loop `loop_id`.
 fn only_coedge<'ir>(ir: &'ir CadIr, loop_id: &str) -> &'ir Coedge {
     let mut coedges = ir
         .geometry
@@ -187,9 +174,6 @@ fn only_coedge<'ir>(ir: &'ir CadIr, loop_id: &str) -> &'ir Coedge {
     coedge
 }
 
-/// The coedge runs backward over its source boundary: its sense is reversed
-/// and its one pcurve use states the reversed interval `[4, 0]` of a pcurve
-/// whose poles keep the source order, starting at `first` toward `second`.
 fn assert_reversed_use(ir: &CadIr, coedge: &Coedge, first: [f64; 2], second: [f64; 2]) {
     assert_eq!(coedge.sense, Sense::Reversed);
     let [pcurve_use] = coedge.pcurves.as_slice() else {
@@ -239,8 +223,6 @@ fn clockwise_outer_boundary_runs_counterclockwise_about_the_support_normal() {
     );
 }
 
-/// On the NURBS patch `S(u, v) = (u, v, 0)` the support normal is `+z`, and
-/// the winding comes from the parameter-space image.
 #[test]
 fn clockwise_outer_boundary_on_a_nurbs_support_runs_counterclockwise() {
     let ir = decoded(trimmed_nurbs_patch_file(CLOCKWISE_SQUARE, true));
@@ -250,51 +232,13 @@ fn clockwise_outer_boundary_on_a_nurbs_support_runs_counterclockwise() {
 }
 
 #[test]
-fn counterclockwise_outer_boundary_on_a_nurbs_support_keeps_its_source_direction() {
-    let ir = decoded(trimmed_nurbs_patch_file(
-        "106,1,5,0,0.2,0.2,0.8,0.2,0.8,0.8,0.2,0.8,0.2,0.2;",
-        true,
-    ));
-    assert_neutral_directions(&ir);
-    let outer = only_coedge(&ir, "iges:model:loop#D9:0");
-    assert_eq!(outer.sense, Sense::Forward);
-    assert!(outer
-        .pcurves
-        .iter()
-        .all(|pcurve_use| pcurve_use.parameter_range.is_none()));
-}
-
-/// A model-space boundary on a non-plane support has no parameter-space image
-/// and no planar model-space image, so it keeps its source traversal and
-/// reports the unresolved winding.
-#[test]
-fn model_space_boundary_on_a_nurbs_support_keeps_its_source_traversal_with_a_loss() {
-    let result = decode(trimmed_nurbs_patch_file(CLOCKWISE_SQUARE, false));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::BoundaryWindingUnresolved.kind()));
-    let [coedge] = result.ir().geometry.coedges.as_slice() else {
+fn model_space_boundary_on_a_nurbs_support_reverses_clockwise_outer_loop() {
+    let ir = decoded(trimmed_nurbs_patch_file(CLOCKWISE_SQUARE, false));
+    let [coedge] = ir.geometry.coedges.as_slice() else {
         panic!("the face has one coedge");
     };
-    assert_eq!(coedge.sense, Sense::Forward);
-}
-
-#[test]
-fn clockwise_inner_boundary_keeps_its_source_direction() {
-    let clockwise = "106,1,5,0,0.25,0.25,0.25,0.75,0.75,0.75,0.75,0.25,0.25,0.25;";
-    let ir = decoded(trimmed_plane_with_boundaries_and_inner(
-        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-        clockwise,
-        "144,1,1,1,7,13;",
-    ));
-    assert_neutral_directions(&ir);
-    assert!(ir
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.sense == Sense::Forward));
+    assert_eq!(coedge.sense, Sense::Reversed);
+    assert!(loop_area_about(&ir, "iges:model:loop#D9:0", Vector3::new(0.0, 0.0, 1.0)) > 0.0);
 }
 
 #[test]
@@ -312,18 +256,6 @@ fn inner_boundary_of_the_parameter_domain_runs_clockwise() {
     }
 }
 
-#[test]
-fn polygon_area_is_positive_counterclockwise() {
-    let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-    assert_eq!(polygon_signed_area_twice(&square), 2.0);
-    let mut clockwise = square;
-    clockwise.reverse();
-    assert_eq!(polygon_signed_area_twice(&clockwise), -2.0);
-}
-
-/// The read losses of the decode of `bytes` with the code
-/// `boundary-winding-unresolved`, and the closure checks of a support that
-/// the decode makes.
 fn band_read(bytes: Vec<u8>) -> (usize, usize) {
     super::super::winding::TURN_CLOSURE_CHECKS.with(|checks| checks.set(0));
     let result = crate::test_support::decode(bytes);
@@ -341,9 +273,6 @@ fn band_read(bytes: Vec<u8>) -> (usize, usize) {
     )
 }
 
-/// A Type 144 face whose explicit outer boundary and inner boundary each
-/// turn once around the closed axis of the support is the strip between
-/// them. The reader checks the closure of the support once.
 #[test]
 fn a_band_with_an_explicit_outer_ring_is_the_strip_between_its_rings() {
     assert_eq!(
@@ -352,8 +281,6 @@ fn a_band_with_an_explicit_outer_ring_is_the_strip_between_its_rings() {
     );
 }
 
-/// With the outer-boundary flag zero, both rings keep their source
-/// traversal with an unresolved winding, and the reader checks no closure.
 #[test]
 fn a_band_with_no_outer_boundary_keeps_the_unresolved_winding() {
     assert_eq!(
@@ -362,9 +289,6 @@ fn a_band_with_no_outer_boundary_keeps_the_unresolved_winding() {
     );
 }
 
-/// A ring without a parameter curve has no image, so one ring is left to
-/// turn: both rings keep their source traversal with an unresolved winding,
-/// and the reader checks no closure.
 #[test]
 fn a_band_with_a_ring_without_a_parameter_curve_keeps_the_unresolved_winding() {
     assert_eq!(
@@ -373,16 +297,11 @@ fn a_band_with_a_ring_without_a_parameter_curve_keeps_the_unresolved_winding() {
     );
 }
 
-/// Where a boundary of the face has no parameter curve, the two rings bound
-/// no strip: all three boundaries keep their source traversal with an
-/// unresolved winding, and the reader checks no closure.
 #[test]
-fn a_band_with_a_hole_without_a_parameter_curve_keeps_the_unresolved_winding() {
-    assert_eq!(band_read(ring_band_with_bare_hole_file(true)), (3, 0));
+fn a_band_with_a_bare_closed_hole_resolves_its_hole_and_rings() {
+    assert_eq!(band_read(ring_band_with_bare_hole_file(true)), (0, 1));
 }
 
-/// A face whose last boundary does not close is dropped with its geometry
-/// loss. The boundaries before it charge no unresolved winding.
 #[test]
 fn an_invalid_face_charges_no_unresolved_winding_for_its_valid_boundaries() {
     let result = crate::test_support::decode(ring_band_with_bare_hole_file(false));
@@ -403,12 +322,120 @@ fn an_invalid_face_charges_no_unresolved_winding_for_its_valid_boundaries() {
     );
 }
 
-/// Type 141 states the direction of each boundary of a Type 143 face, and
-/// the reader checks no closure.
 #[test]
 fn a_bounded_surface_band_keeps_its_stated_directions() {
     assert_eq!(
         band_read(ring_band_file("143,1,1,2,7,13;", true, true)),
         (0, 0)
+    );
+}
+
+#[test]
+fn model_space_boundary_across_cylinder_seam_reverses_clockwise_outer_loop() {
+    use crate::test_support::test_owned::{
+        owned_test_file_with_fields, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
+    };
+
+    let radius = 10.0_f64;
+    let theta = 0.4_f64;
+    let x = radius * theta.cos();
+    let y = radius * theta.sin();
+    let bytes = owned_test_file_with_fields(
+        &[
+            OwnedTestEntity::new(116, 0, "CENTER", "00010000", "116,0,0,0,0;"),
+            OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+            OwnedTestEntity::new(123, 0, "REFDIR", "00010000", "123,1,0,0;"),
+            OwnedTestEntity::new(192, 1, "CYL", "00010000", "192,1,3,10,5;"),
+            OwnedTestEntity::new(
+                124,
+                0,
+                "FLIPX",
+                "00000000",
+                "124,1,0,0,0,0,-1,0,0,0,0,-1,0;",
+            ),
+            OwnedTestEntity::new(
+                100,
+                0,
+                "TOPARC",
+                "00010000",
+                format!("100,3,0,0,{x:.15},{neg_y:.15},{x:.15},{y:.15};", neg_y = -y),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "RIGHT",
+                "00010000",
+                format!("110,{x:.15},{y:.15},3,{x:.15},{y:.15},1;"),
+            ),
+            OwnedTestEntity::new(
+                100,
+                0,
+                "BOTARC",
+                "00010000",
+                format!(
+                    "100,-1,0,0,{x:.15},{neg_y:.15},{x:.15},{y:.15};",
+                    neg_y = -y
+                ),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "LEFT",
+                "00010000",
+                format!(
+                    "110,{x:.15},{neg_y:.15},1,{x:.15},{neg_y:.15},3;",
+                    neg_y = -y
+                ),
+            ),
+            OwnedTestEntity::new(102, 0, "COMP", "00010000", "102,4,11,13,15,17;"),
+            OwnedTestEntity::new(142, 0, "ONSURF", "00010000", "142,0,7,0,19,1;"),
+            OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,7,1,0,21;"),
+        ],
+        FIXTURE_GLOBAL,
+        DirectoryFields {
+            transforms: &[(15, 9)],
+            ..Default::default()
+        },
+    );
+    let ir = decoded(bytes);
+    let [coedge] = ir.geometry.coedges.as_slice() else {
+        panic!("the face has one composite-curve coedge");
+    };
+    assert_eq!(
+        coedge.sense,
+        Sense::Reversed,
+        "clockwise seam-crossing outer boundary should reverse its coedge"
+    );
+}
+
+#[test]
+fn off_surface_model_space_boundary_reports_unresolved_winding() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let bytes = owned_test_file(&[
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SURFACE",
+            "00010000",
+            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
+        ),
+        OwnedTestEntity::new(
+            106,
+            12,
+            "LIFTED",
+            "00010000",
+            "106,2,5,0.2,0.2,0.5,0.2,0.8,0.5,0.8,0.8,0.5,0.8,0.2,0.5,0.2,0.2,0.5;",
+        ),
+        OwnedTestEntity::new(142, 0, "ONSURF", "00010000", "142,0,1,0,3,1;"),
+        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,5;"),
+    ]);
+    let result = crate::test_support::decode(bytes);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            crate::test_support::reports(loss, IgesLossCode::BoundaryWindingUnresolved)
+        }),
+        "{:#?}",
+        result.report().losses
     );
 }

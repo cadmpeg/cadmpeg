@@ -12,10 +12,8 @@ use cadmpeg_ir::topology::Sense;
 use super::{face_sides, rational_line, turn_arc, LoopSpan, Slope};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 
-/// Bound on the distance of an image angle from the parameter line.
 const ON_LINE: f64 = 1.0e-9;
 
-/// The angle of the point at arc parameter `parameter`.
 fn angle(arc: &RationalArc, parameter: f64) -> f64 {
     let [start, end] = arc.span_at(parameter);
     let sweep = end - start;
@@ -162,7 +160,6 @@ fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
     }
 }
 
-/// The form of a sphere with the offset zero or of a torus.
 fn circular_form(offset: f64, radius: f64) -> RevolvedForm {
     RevolvedForm {
         origin: Point3::new(1.0, -2.0, 0.5),
@@ -173,7 +170,6 @@ fn circular_form(offset: f64, radius: f64) -> RevolvedForm {
     }
 }
 
-/// The loop that winds once by `turn` about the axis at the latitude `v`.
 fn parallel_loop(turn: i32, v: f64) -> LoopSpan {
     LoopSpan {
         winding: [turn, 0],
@@ -199,6 +195,20 @@ fn a_cap_reaches_the_pole_that_the_sense_of_its_face_states() {
                 "radius {radius}, {sense:?}, turn {turn}"
             );
         }
+    }
+}
+
+#[test]
+fn two_loops_of_a_torus_at_one_height_bound_the_whole_tube() {
+    let form = circular_form(20.0, 5.0);
+    for rise in [0.0, 1e-12, -1e-12] {
+        let loops = [parallel_loop(1, 0.5), parallel_loop(-1, 0.5 + rise)];
+        let (shifts, _) = face_sides(&form, Sense::Forward, &loops).expect("one band");
+        assert_eq!(
+            shifts,
+            [Point2::new(0.0, 0.0), Point2::new(0.0, TAU)],
+            "rise {rise}"
+        );
     }
 }
 

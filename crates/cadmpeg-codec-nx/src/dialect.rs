@@ -61,24 +61,16 @@ use self::registry_ids::{NX_LEGACY_CFB, NX_SPLMSSTR};
 #[cfg(test)]
 const PARASOLID_FORMAT: &str = "parasolid";
 
-/// Key of the modern container version byte in [`DialectMatch::declared`].
-///
-/// A successful modern scan always reads this byte from the source.
 const DECLARED_SPLMSSTR_VERSION: &str = "splmsstr_version";
-/// Key of the legacy UGII payload version byte in [`DialectMatch::declared`].
 const DECLARED_UGII_VERSION: &str = "ugii_version";
 
 /// One reportable row of `crates/cadmpeg-registry/docs/dialects.toml` under the `nx` namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum NxDialect {
-    /// The `SPLMSSTR` member table.
     Splmsstr,
-    /// The legacy Compound File envelope around a `UG_PART/UG_PART` stream.
     LegacyCfb,
 }
 
-/// The host and kernel identities admitted from one scan, plus recoverable
-/// damage to the unique layer set.
 pub(crate) struct LayerClassification {
     host: NxDialect,
     layers: DialectLayers,
@@ -100,7 +92,6 @@ impl LayerClassification {
     }
 }
 
-/// Classify the host container and every schema-bearing Parasolid stream.
 pub(crate) fn classify_layers(scan: &crate::decode::Scan<'_>) -> LayerClassification {
     let mut carriers = Vec::new();
     for stream in &scan.streams {
@@ -133,11 +124,9 @@ pub(crate) fn classify_layers(scan: &crate::decode::Scan<'_>) -> LayerClassifica
 }
 
 impl NxDialect {
-    /// Every reportable dialect identity this enum can name.
     #[cfg(test)]
     const ALL: [Self; 2] = [Self::Splmsstr, Self::LegacyCfb];
 
-    /// The registry-generated id for this variant.
     pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::Splmsstr => NX_SPLMSSTR,
@@ -145,10 +134,6 @@ impl NxDialect {
         }
     }
 
-    /// The `ContainerSummary::container_kind` label for this row.
-    ///
-    /// One source for the label and the id, so a summary cannot name a
-    /// container the classification disagrees with.
     const fn container_kind(self) -> cadmpeg_ir::ContainerKind {
         match self {
             Self::Splmsstr => cadmpeg_ir::ContainerKind::Splmsstr,
@@ -156,7 +141,6 @@ impl NxDialect {
         }
     }
 
-    /// Construct this host row's identity and arm-owned declaration.
     fn matched(self, version: u8) -> DialectMatch {
         let (key, value) = match self {
             Self::LegacyCfb => (
@@ -172,10 +156,6 @@ impl NxDialect {
         DialectMatch::admitted(self.id()).with_declared(declared)
     }
 
-    /// The row for a parsed container.
-    ///
-    /// The layout is the dispatch itself: whichever parser built the container
-    /// selected its enum variant.
     fn of_container(container: &Container<'_>) -> Self {
         match container.layout {
             crate::container::ContainerLayout::Modern { .. } => Self::Splmsstr,
@@ -184,7 +164,6 @@ impl NxDialect {
     }
 }
 
-/// Canonical report rendering of the version byte read by either container arm.
 fn format_version_byte(version: u8) -> String {
     version.to_string()
 }

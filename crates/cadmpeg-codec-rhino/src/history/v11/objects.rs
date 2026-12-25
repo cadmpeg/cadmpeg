@@ -26,35 +26,28 @@ use crate::polyedge::PersistentPolyEdge;
 use crate::settings::{MillimeterScale, Plane, Xform};
 use crate::wire::Uuid;
 
-/// The native feature of one object of the object table, or of one insert of
-/// it. The design states it at commit, where the producers of the objects it
-/// picks are known.
 pub(crate) struct PendingNative {
     pub(crate) id: FeatureId,
     pub(super) name: Option<String>,
     pub(super) kind: CodecName,
     pub(super) native_options: NativeOptions,
-    /// The objects each option of this feature picks.
     pub(super) picks: BTreeMap<CodecName, Vec<Uuid>>,
     pub(super) unstated: Option<Unstated>,
     pub(super) native_ref: String,
 }
 
 impl PendingNative {
-    /// The stored values the feature copies.
     pub(crate) fn value_count(&self) -> usize {
         let options = self.native_options.values().map(value_count);
         options.chain(self.picks.values().map(Vec::len)).sum()
     }
 }
 
-/// The object a native feature states.
 pub(crate) struct NativeObject<'c, 'd> {
     pub(crate) ctx: &'c DecodeContext<'d>,
     pub(crate) key: IdentityKey,
     pub(crate) name: Option<String>,
     pub(crate) native_ref: String,
-    /// The placement of the insert that states the object, in millimetres.
     pub(crate) placement: Option<Transform>,
 }
 
@@ -93,8 +86,6 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         })
     }
 
-    /// A trivariate NURBS cage. The positions of a cage of another dimension
-    /// than three have no placed form.
     pub(crate) fn cage(self, cage: &Cage) -> Result<PendingNative, CodecError> {
         let id = FeatureId::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "cage", "feature"),
@@ -117,8 +108,6 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         )
     }
 
-    /// A morph control. An insert of a morph control states no position: the
-    /// deformation of a placed control has no stated form.
     pub(crate) fn morph(self, morph: &Morph) -> Result<PendingNative, CodecError> {
         let id = FeatureId::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "morph", "feature"),
@@ -154,7 +143,6 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         self.state(id, "morph_control", options, picks, unstated)
     }
 
-    /// A hatch of a document whose unit is `scale`.
     pub(crate) fn hatch(
         self,
         hatch: &Hatch,
@@ -212,8 +200,6 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         self.state(id, "hatch", options, BTreeMap::new(), None)
     }
 
-    /// The transform from the coordinates of a stored plane to the model, in
-    /// millimetres on both sides.
     fn plane(&self, plane: &Plane, scale: MillimeterScale) -> Result<NativeOption, CodecError> {
         let out_of_range = || {
             CodecError::NotImplemented(
@@ -248,7 +234,6 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         Ok(transform_option(&stated))
     }
 
-    /// A polyedge of persistent references to curves and edges.
     pub(crate) fn polyedge(self, value: &PersistentPolyEdge) -> Result<PendingNative, CodecError> {
         let id = FeatureId::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "polyedge", "feature"),
@@ -284,7 +269,6 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         self.state(id, "polyedge_reference", options, picks, None)
     }
 
-    /// A curve on a surface: each of its carriers under its role.
     pub(crate) fn curve_on_surface(
         self,
         carriers: &[(&str, String)],
@@ -305,8 +289,6 @@ fn coordinate_list(coordinates: &[FiniteReal]) -> NativeOption {
     NativeOption::List(coordinates.iter().copied().map(length).collect())
 }
 
-/// The fields of a cage under `prefix`. `false` where `position` states no
-/// position of a control point, and the control points have no key.
 fn cage_options(
     options: &mut Options<'_, '_>,
     prefix: &str,

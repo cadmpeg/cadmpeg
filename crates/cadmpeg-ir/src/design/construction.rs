@@ -62,7 +62,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The kind's name in a finding.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Point => "point",
@@ -415,8 +414,6 @@ impl ConstructionInput {
         Self::whole(Some(Relation::Coincident), reference)
     }
 
-    /// The picks that the whole subject holds `relation` with, or picks of no
-    /// stated role.
     fn whole(relation: Option<Relation>, reference: OrderedSelection) -> Self {
         Self {
             role: relation.map(|relation| InputRole {

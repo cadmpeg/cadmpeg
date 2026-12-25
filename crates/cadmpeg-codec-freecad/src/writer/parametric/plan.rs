@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, FuzzyTolerance};
+use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::options::{Boolean, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterOwner;
@@ -99,7 +99,6 @@ struct Entry<'a> {
     body: Option<&'a ContainerId>,
 }
 
-/// The features of the scope in the order in which a rebuild runs them.
 fn history<'a>(
     ir: &'a CadIr,
     scope: &'a DesignScope,
@@ -209,7 +208,6 @@ fn history<'a>(
     if ordered.len() != features.len() || timeline.containers.len() != containers.len() {
         return Err(unsupported("feature or container outside the design scope"));
     }
-    // A group's independent sweeps can depend on sketches in that group.
     for group in &timeline.containers {
         if matches!(group.container, Container::Unordered { .. }) {
             ordered[group.features.clone()].sort_by_key(|entry| {
@@ -252,14 +250,18 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
             .component
             .as_ref()
             .is_some_and(|c| c != &scope.definition)
-            || feature.placement.is_some()
-            || feature.driven_by.is_some()
-            || feature.unstated.is_some()
-            || feature.definition.assembly.is_some()
-            || !matches!(
-                feature.definition.fuzzy_tolerance,
-                None | Some(FuzzyTolerance::KernelDefault)
-            )
+            || feature
+                .beside_operation(&feature.definition)
+                .any(|beside| match beside {
+                    BesideOperation::Unstated
+                    | BesideOperation::Placement
+                    | BesideOperation::DrivenBy
+                    | BesideOperation::Assembly => true,
+                    BesideOperation::FuzzyTolerance(tolerance) => {
+                        *tolerance != FuzzyTolerance::KernelDefault
+                    }
+                    BesideOperation::Refine(_) => false,
+                })
         {
             return Err(refuse(
                 "unresolved operands, placement, assembly context or custom tolerance",

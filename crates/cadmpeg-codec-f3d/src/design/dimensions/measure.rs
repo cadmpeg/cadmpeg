@@ -2,7 +2,7 @@
 //! What a dimension measures on the points and the lines of a solved sketch,
 //! in the plane or in space, and the search for those that have its value.
 
-use crate::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::math::Vector3;
 
@@ -12,12 +12,10 @@ const EPS_PARALLEL_LINES: f64 = 1.0e-9;
 const EPS_LINE_LENGTH: f64 = 1.0e-12;
 const EPS_ANGLE_OF_ENDS: f64 = 1.0e-4;
 
-/// The largest difference of two equal lengths, where the greater is `size`.
 pub(super) fn length_tolerance(size: f64, linear_tolerance: f64) -> f64 {
     linear_tolerance.max(EPS_EQUAL_LENGTH * (1.0 + size))
 }
 
-/// Whether two lengths of any sign have the same magnitude.
 pub(super) fn linear_measurement_matches(
     measured: f64,
     expected: f64,
@@ -34,9 +32,7 @@ pub(super) fn linear_measurement_matches(
     (measured - expected).abs() <= length_tolerance(measured.max(expected), linear_tolerance)
 }
 
-/// The distance of two points, of a point from the carrier of a line, or of
-/// the carriers of two parallel lines.
-pub(super) fn separation(first: Shape, second: Shape) -> Option<f64> {
+pub(in crate::design) fn separation(first: Shape, second: Shape) -> Option<f64> {
     let has_direction = |shape| match shape {
         Shape::Line(line) => line.length.is_none_or(|length| length > EPS_LINE_LENGTH),
         _ => true,
@@ -52,7 +48,6 @@ pub(super) fn separation(first: Shape, second: Shape) -> Option<f64> {
     }
 }
 
-/// Whether the [`separation`] is `expected`.
 pub(super) fn separated_by(
     first: Shape,
     second: Shape,
@@ -63,7 +58,6 @@ pub(super) fn separated_by(
         .is_some_and(|measured| linear_measurement_matches(measured, expected, linear_tolerance))
 }
 
-/// Whether the angle of two lines or its supplement is `expected` radians.
 pub(super) fn angle_matches(
     first: Straight,
     second: Straight,
@@ -85,7 +79,6 @@ pub(super) fn angle_matches(
     (angle - expected).abs() <= tolerance || (supplement - expected).abs() <= tolerance
 }
 
-/// The lines of `shapes`.
 pub(super) fn lines<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Straight)> {
     shapes
         .filter_map(|(item, shape)| match shape {
@@ -95,7 +88,6 @@ pub(super) fn lines<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Stra
         .collect()
 }
 
-/// The points of `shapes`.
 pub(super) fn points<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Vector3)> {
     shapes
         .filter_map(|(item, shape)| match shape {
@@ -105,7 +97,6 @@ pub(super) fn points<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Vec
         .collect()
 }
 
-/// Each pair of `items`, in order of the first member and then the second.
 pub(super) fn unordered_pairs<T: Copy>(
     items: impl Iterator<Item = T> + Clone,
 ) -> impl Iterator<Item = (T, T)> {
@@ -117,7 +108,6 @@ pub(super) fn unordered_pairs<T: Copy>(
     })
 }
 
-/// The lines whose length `fits` accepts.
 pub(super) fn lines_of_length<T: Copy>(
     lines: &[(T, Straight)],
     fits: impl Fn(f64) -> bool,
@@ -129,7 +119,6 @@ pub(super) fn lines_of_length<T: Copy>(
         .collect()
 }
 
-/// The only two lines that `fits` accepts.
 pub(super) fn only_line_pair<T: Copy>(
     lines: &[(T, Straight)],
     fits: impl Fn(Straight, Straight) -> bool,
@@ -139,8 +128,6 @@ pub(super) fn only_line_pair<T: Copy>(
     Some([first.0, second.0])
 }
 
-/// The only point and line whose distance `fits` accepts. Points at one place
-/// are one point, that of the first of them.
 pub(super) fn only_point_and_line<T: Copy + PartialEq>(
     points: &[(T, Vector3)],
     lines: &[(T, Straight)],
@@ -166,8 +153,6 @@ fn at_one_place(first: Vector3, second: Vector3, linear_tolerance: f64) -> bool 
     (second - first).norm() <= length_tolerance(size, linear_tolerance)
 }
 
-/// The first of the points at each place. A chain of points, each at the place
-/// of the next, is at one place.
 pub(super) fn places<T: Copy>(
     points: Vec<(T, Vector3)>,
     linear_tolerance: f64,
@@ -197,9 +182,6 @@ pub(super) fn places<T: Copy>(
     places.into_iter().map(|place| place[0]).collect()
 }
 
-/// Group `lines` into carriers of mutually collinear members, and return the
-/// only two carriers, not both of one line, whose spans meet at a distance
-/// that `fits` accepts. `None` also when a line joins more than one carrier.
 pub(super) fn only_line_carrier_pair<T: Copy>(
     lines: &[(T, Straight)],
     linear_tolerance: f64,

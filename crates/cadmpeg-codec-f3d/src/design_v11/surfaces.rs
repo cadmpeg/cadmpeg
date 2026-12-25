@@ -34,22 +34,20 @@ use crate::design::feature_project::reverse_normal::{
 };
 use crate::design::feature_project::unstitch::known_unstitch_frame;
 use crate::loss::F3dLossCode;
-use crate::records::feature::body_ops::{
+use cadmpeg_f3d_native::records::feature::body_ops::{
     DesignCopyPasteBodiesOperation, DesignReverseNormalOperation,
 };
-use crate::records::feature::scope::DesignWorkPlaneInputSelection;
-use crate::records::feature::silhouette_split::DesignSilhouetteSplit;
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInputSelection;
+use cadmpeg_f3d_native::records::feature::silhouette_split::DesignSilhouetteSplit;
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceMethod, DesignRuledSurfaceOperation,
     DesignSurfaceExtendOperation, DesignSurfaceStitchOperation, DesignSurfaceUntrimLoops,
     DesignSurfaceUntrimOperation, RuledInputDeviation,
 };
-use crate::records::feature::unstitch::DesignUnstitchOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::unstitch::DesignUnstitchOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
-/// A knit of the surface of each group. It merges coincident entities and
-/// makes a closed result solid.
 pub(super) fn stitch(
     stored: &DesignSurfaceStitchOperation,
     source: &mut Source<'_>,
@@ -137,10 +135,6 @@ pub(super) fn unstitch(
     }))
 }
 
-/// The prologue separates the member faces of `group`: the ordered-reference
-/// table holds the group and its distinct face members alone, and the prologue
-/// names the group, one new body for each member, and at most one consumed
-/// body, which chain selection requires. No record plays two of these parts.
 fn separates_group(
     stored: &DesignUnstitchOperation,
     group: &DesignConstructionOperandGroup,
@@ -223,8 +217,6 @@ pub(super) fn extend(
     }))
 }
 
-/// An extension of the faces to their natural boundary. The loops that it
-/// removes are those of the loop groups, or the loops of one kind.
 pub(super) fn untrim(
     stored: Option<&DesignSurfaceUntrimOperation>,
     source: &mut Source<'_>,
@@ -318,8 +310,6 @@ pub(super) fn untrim(
     }))
 }
 
-/// A line swept along boundary edges, at an angle from the adjacent faces or
-/// from a direction.
 pub(super) fn ruled(
     stored: &DesignRuledSurfaceOperation,
     source: &mut Source<'_>,
@@ -449,8 +439,6 @@ fn direction(
     Construction::new(vec![selector], resolved)
 }
 
-/// The entity that gives a direction whose solved vector is `vector`: the
-/// selector at `record`, with its one persistent identity `selection`.
 fn selected_direction(
     record: Option<u32>,
     selection: Option<&DesignWorkPlaneInputSelection>,
@@ -473,8 +461,6 @@ fn selected_direction(
     }
 }
 
-/// A trim of the bodies of the first group by the members of the second. The
-/// scope lists the pieces of each region that it removes.
 pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     let groups = source.read.groups(source.scope);
     let (target, tool) = match groups {
@@ -531,9 +517,6 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     }))
 }
 
-/// The pieces that the trim removes. Each is one of the numbered pieces of the
-/// face that its recipe names. A trim removes at least one piece, so an empty
-/// list is unread.
 fn removed(source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
     let operation = source.read.trim_cells(source.scope)?;
     if operation.removed_pieces.is_empty() {
@@ -557,8 +540,6 @@ fn removed(source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
     })
 }
 
-/// A split of the body of the scope's group along its silhouette. The scope
-/// stores the solved direction beside the record that gives it.
 pub(super) fn silhouette(
     stored: &DesignSilhouetteSplit,
     source: &mut Source<'_>,
@@ -610,8 +591,6 @@ pub(super) fn silhouette(
     }))
 }
 
-/// Whether the operand record of `pick` names no sketch, datum or origin
-/// entity.
 fn can_be_body(pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::Native { within } => !matches!(
@@ -622,7 +601,6 @@ fn can_be_body(pick: &Picked) -> bool {
     }
 }
 
-/// A reversal of the normals of the bodies of the scope's group.
 pub(super) fn reverse_normal(
     stored: Option<&DesignReverseNormalOperation>,
     source: &mut Source<'_>,
@@ -691,7 +669,6 @@ pub(super) fn reverse_normal(
     }))
 }
 
-/// A copy of the bodies whose entity ids end in the stored source suffixes.
 pub(super) fn copied_bodies(
     stored: Option<&DesignCopyPasteBodiesOperation>,
     source: &mut Source<'_>,
@@ -709,7 +686,6 @@ pub(super) fn copied_bodies(
     extract(picks, source)
 }
 
-/// A copy of the bodies `picks`.
 pub(super) fn extract(picks: Vec<Picked>, source: &mut Source<'_>) -> FeatureOperation {
     FeatureOperation::Extract(Box::new(Extract {
         source: source.selection(picks, "the copied bodies"),

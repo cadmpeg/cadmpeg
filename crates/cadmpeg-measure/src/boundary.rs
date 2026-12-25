@@ -33,89 +33,61 @@ use crate::traversal::traverse;
 use pcurve::UseFrame;
 use piece::{CoedgeUse, Piece};
 
-/// The boundary of one face.
 pub(crate) struct ResolvedFace<'ir> {
     pub(crate) loops: Vec<LoopResolution<'ir>>,
 }
 
-/// One loop of a face: its stored facts and its resolution.
 pub(crate) struct LoopResolution<'ir> {
     pub(crate) face_loop: &'ir Loop,
     pub(crate) declared_role: DeclaredRole,
-    /// Coedges in traversal order when the ring chains, else in listed order.
     pub(crate) coedges: Vec<&'ir Coedge>,
     pub(crate) listed: Option<ListedOrder>,
     pub(crate) outcome: Measure<ResolvedLoop<'ir>>,
 }
 
-/// What a loop is.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum LoopKind {
-    /// A coedge ring.
     Ring,
-    /// One vertex at a surface singularity, at this model point.
     Vertex(Point3),
 }
 
-/// A loop as a closed chain of pieces.
 pub(crate) struct ResolvedLoop<'ir> {
     pub(crate) kind: LoopKind,
     pub(crate) pieces: Vec<Piece<'ir>>,
     pub(crate) net_shift: [i32; 2],
-    /// The largest accepted junction, closure or vertex-to-curve gap.
     pub(crate) max_gap: f64,
-    /// The largest distance between a boundary point and its inverted
-    /// surface point.
     pub(crate) off_surface: f64,
-    /// Each edge's largest measured deviation: the gaps at its vertices and
-    /// at the junctions it meets, and its pieces' distance from the surface.
     pub(crate) deviations: Vec<(&'ir str, f64)>,
-    /// Whether the traversal direction is known for every coedge.
     pub(crate) directed: bool,
-    /// The coedges whose pcurve uses are listed from their end to their
-    /// start, in traversal order.
     pub(crate) pcurve_order: Vec<&'ir Coedge>,
 }
 
-/// A coedge's 3D curve, its interval in traversal order, and the source
-/// its inverted image reports.
 type ThreeD<'ir> = (Arc<CurveChart<'ir>>, [f64; 2], UvSource);
 
-/// Two consecutive boundary points and their parameters.
 #[derive(Clone, Copy)]
 struct Join {
     from_point: Point3,
     to_point: Point3,
     from: [f64; 2],
     to: [f64; 2],
-    /// The model distance between the points.
     gap: f64,
-    /// The largest gap the two pieces may leave.
     allowance: f64,
 }
 
-/// The piece before a junction and the piece after it, and their points there.
 struct JunctionEnds<'a, 'ir> {
     pieces: [&'a Piece<'ir>; 2],
     points: [Point3; 2],
 }
 
-/// The pieces of one coedge.
 enum CoedgePieces<'ir> {
-    /// Pieces in traversal order; `directed` is false when the direction of
-    /// a closed pcurve-only coedge is not known, and `listed_backward` is
-    /// true when its pcurve uses are listed from its end to its start.
     Pieces {
         pieces: Vec<Piece<'ir>>,
         directed: bool,
         listed_backward: bool,
     },
-    /// A degenerate coedge at a singular point: a segment along the singular
-    /// line between its neighbours.
     Pole,
 }
 
-/// What the resolver needs to know about the face.
 pub(crate) struct FaceFrame<'a, 'ir> {
     pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
@@ -126,7 +98,6 @@ pub(crate) struct FaceFrame<'a, 'ir> {
 }
 
 impl<'ir> FaceFrame<'_, 'ir> {
-    /// Resolve every loop of the face.
     pub(crate) fn resolve(&self, eval: &Eval<'_, '_>) -> Measure<ResolvedFace<'ir>> {
         let mut loops = Vec::new();
         let Some(boundary) = self.face.loops.boundary() else {
@@ -151,8 +122,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
         Ok(ResolvedFace { loops })
     }
 
-    /// Resolve one loop. Unavailability is recorded in the outcome; only a
-    /// session refusal returns an error.
     fn resolve_loop(
         &self,
         eval: &Eval<'_, '_>,
@@ -298,7 +267,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
         })
     }
 
-    /// Whether a coedge is a separate point component at a sphere pole.
     pub(crate) fn detached_pole(&self, coedge: &'ir Coedge) -> bool {
         if !matches!(self.chart, Chart::Sphere(_)) {
             return false;
@@ -334,7 +302,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
         isolated && pole
     }
 
-    /// Whether another coedge of the same edge belongs to this face.
     pub(crate) fn is_seam(owners: &Owners<'_, '_>, face: &Face, coedge: &Coedge) -> bool {
         owners
             .edge_coedges(coedge.edge.as_str())
@@ -344,7 +311,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
             })
     }
 
-    /// The traversed coedges as a closed, lifted chain of pieces.
     fn chain(&self, eval: &Eval<'_, '_>, coedges: &[&'ir Coedge]) -> Measure<ResolvedLoop<'ir>> {
         let periods = self.chart.periods();
         let mut pieces: Vec<Piece<'ir>> = Vec::new();
@@ -539,17 +505,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
         })
     }
 
-    /// The whole periods to add to the `u` jump `jump` of a junction at a
-    /// pole of a sphere or spindle-torus sheet, so that the segment along
-    /// the pole keeps the region on its left: `−u` at the upper pole and
-    /// `+u` at the lower pole for loops oriented with the region on their
-    /// left, reversed for a face whose declared normal is reversed, by an
-    /// amount in `[0, 2π)`. The center of a horn torus is the upper pole for
-    /// a loop that reaches it in `+v` and leaves it in `−v`, and the lower
-    /// pole for the opposite directions; a loop that passes through it is not
-    /// at a pole. `None` when the junction is not at a pole, or when the
-    /// amount lies within the angular allowance of 0 or a full turn, where
-    /// the nearest lift stands.
     fn pole_turn(
         &self,
         eval: &Eval<'_, '_>,
@@ -600,8 +555,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
         Ok((turn != 0.0).then_some(turn))
     }
 
-    /// The gap two consecutive pieces may leave: the sum of their edges'
-    /// tolerances or pcurve fit tolerances, at least the face's allowance.
     fn join_allowance(&self, from: &Piece<'ir>, to: &Piece<'ir>) -> f64 {
         let tau = |piece: &Piece<'ir>| {
             let fit = match &piece.source {
@@ -617,9 +570,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
         self.alpha.max(tau(from) + tau(to))
     }
 
-    /// A synthesized segment that bridges a parameter jump between two
-    /// boundary points that coincide within the allowance. `None` when there
-    /// is no jump.
     fn junction(
         &self,
         eval: &Eval<'_, '_>,
@@ -656,8 +606,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
         Ok(Some(Piece::segment(from, to, from_point, singular)))
     }
 
-    /// Require the straight parameter segment between two junction points to
-    /// map within the junction's allowance of both.
     fn check_segment(
         &self,
         eval: &Eval<'_, '_>,
@@ -677,8 +625,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
         Ok(())
     }
 
-    /// The pieces of one coedge: a pole, its pcurve uses, or its 3D curve
-    /// interval inverted onto the carrier.
     fn coedge_pieces(
         &self,
         eval: &Eval<'_, '_>,
@@ -800,9 +746,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
         })
     }
 
-    /// The coedge's 3D curve and its interval in traversal order: the
-    /// use-curve, else the edge curve on its interval by sense. `None` when
-    /// the edge has no usable curve interval.
     fn three_d(
         &self,
         coedge: &'ir Coedge,
@@ -833,7 +776,6 @@ impl<'ir> FaceFrame<'_, 'ir> {
     }
 }
 
-/// The stored role of a loop as the report states it.
 fn declared(role: cadmpeg_ir::topology::LoopBoundaryRole) -> DeclaredRole {
     match role {
         cadmpeg_ir::topology::LoopBoundaryRole::Outer => DeclaredRole::Outer,
@@ -842,12 +784,6 @@ fn declared(role: cadmpeg_ir::topology::LoopBoundaryRole) -> DeclaredRole {
     }
 }
 
-/// On a nesting domain a segment along a singular line may run either way
-/// around it. When the loop has such segments and a nonzero net shift in `u`,
-/// a singular segment takes the length that makes the loop contractible if that
-/// length is less than one period (choosing the segment most shortened when more
-/// than one singular segment exists). Otherwise the loop keeps its shift and
-/// the region rules read it as non-contractible.
 fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2], period: f64) {
     if net_shift[0] == 0 {
         return;
@@ -862,10 +798,6 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
     let index = match singular.as_slice() {
         [index] => *index,
         multiple => {
-            // Multiple singular jumps at a pole (for example a chain junction
-            // inside the pole ball followed by a pole apex junction) can each
-            // turn positively and wrap an extra full turn together. Shorten the
-            // jump that shrinks the most toward a sub-period step.
             let mut best = None;
             for &candidate in multiple {
                 let Some(piece::Source::Segment { from, to, .. }) =

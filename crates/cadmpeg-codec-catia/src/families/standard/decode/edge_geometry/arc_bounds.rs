@@ -13,7 +13,6 @@ use super::{ANALYTIC_CURVE_ENDPOINT_TOLERANCE, STANDARD_FACE_BOUNDS_TOLERANCE};
 
 const ARC_BOUND_SOURCE_ROUNDOFF_FACTOR: f64 = 3.0;
 
-/// The binary32 error of a stored bound computed from `values`.
 pub(super) fn source_roundoff(values: [f64; 3]) -> f64 {
     let scale = values
         .into_iter()
@@ -85,7 +84,6 @@ fn branch_fits_bounds(
         .all(|bounds| branch_bounds_gap(center, cosine, sine, range, bounds).1 == 0.0)
 }
 
-/// The largest [`branch_bounds_gap`] values over `bounds`.
 pub(in crate::families::standard::decode) fn branch_bounds_gaps(
     center: Point3,
     cosine: Vector3,

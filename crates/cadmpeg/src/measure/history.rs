@@ -45,7 +45,6 @@ pub(super) struct MeasuredState {
 }
 
 impl MeasuredState {
-    /// The text line for this state.
     pub(super) fn line(&self) -> String {
         let at = self
             .position
@@ -59,8 +58,6 @@ impl MeasuredState {
         )
     }
 
-    /// The note that the selected state holds fewer bodies than the
-    /// document as loaded.
     pub(super) fn note(&self) -> Option<String> {
         let (document, state) = self.dropped?;
         Some(format!(
@@ -71,7 +68,6 @@ impl MeasuredState {
         ))
     }
 
-    /// The warning for a state that is not current.
     pub(super) fn warning(&self) -> Option<String> {
         if self.status == StateStatus::Current {
             return None;
@@ -138,10 +134,6 @@ impl Serialize for StateStatus {
     }
 }
 
-/// Select the measured state and install its geometry.
-///
-/// `None` measures the document as loaded. `--reject-stale` with no selector
-/// refuses a current state that is not current.
 pub(super) fn select(
     loaded: &mut LoadedDocument,
     history: &HistoryArgs,
@@ -170,8 +162,6 @@ pub(super) fn select(
     Ok(state)
 }
 
-/// The warning for a document measured as loaded whose current state is
-/// not current: an edit left the stored geometry behind its design.
 pub(super) fn stale_current_warning(ir: &CadIr) -> Option<String> {
     ir.design.scopes.iter().find_map(|scope| {
         let current = scope
@@ -214,8 +204,6 @@ fn evaluation_state(
     let document_bodies = loaded.ir.geometry.bodies.len();
     let poses = resolved.poses().clone();
     install_only(&mut loaded.ir, &scope, resolved);
-    // The rollback states which occurrences exist in the current state, not in
-    // the installed one.
     for container in &mut loaded.ir.design.containers {
         if let Container::Ordered { rollback, .. } = container {
             *rollback = None;
@@ -300,8 +288,6 @@ fn configuration_state(
     Ok(measured_configuration(&config, &scope, status))
 }
 
-/// The configuration `--config` names, of the scope `--scope` names where
-/// it names one, and the scope that holds it.
 fn resolve_configuration(
     ir: &CadIr,
     request: &str,
@@ -480,8 +466,6 @@ fn configured_terminal_position(
     Ok(last.map(|feature| Position::After(Member::Feature(feature.clone()))))
 }
 
-/// The bodies that the current states of `scope` list and no current state of
-/// another scope lists.
 fn bodies_of_only(ir: &CadIr, scope: &ProductDefinitionId) -> BTreeSet<BodyId> {
     let (own, others): (Vec<_>, Vec<_>) = ir
         .design
@@ -646,7 +630,6 @@ fn resource(limit: cadmpeg_core::decode::ResourceLimit) -> ApplicationError {
     .into()
 }
 
-/// Installs `state` as the whole geometry of the document.
 fn install_only(ir: &mut CadIr, scope: &ProductDefinitionId, state: ResolvedState) {
     let present: BTreeSet<&BodyId> = state.owners().keys().collect();
     for definition in &mut ir.model.product_definitions {
@@ -661,7 +644,6 @@ fn install_only(ir: &mut CadIr, scope: &ProductDefinitionId, state: ResolvedStat
     ir.finalize();
 }
 
-/// Installs `state` with the occurrence membership it holds.
 fn install_state(ir: &mut CadIr, scope: &ProductDefinitionId, state: ResolvedState) {
     let members = state.members().clone();
     ir.install_state(scope, state);

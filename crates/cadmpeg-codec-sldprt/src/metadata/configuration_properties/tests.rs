@@ -6,6 +6,7 @@ use crate::metadata::saved_properties::tests::{
 use crate::metadata::tests::appended;
 use crate::test_support::container::outer_header;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_test_support::ids::mint;
 
 fn xml(records: &str) -> String {
     format!(
@@ -265,8 +266,6 @@ fn compound_payload() -> Vec<u8> {
     )
 }
 
-/// Adds to `scan` the root compound streams `names`, each of which holds
-/// `payload`.
 fn push_streams(scan: &mut ContainerScan<'_>, names: &[&str], payload: &[u8]) {
     for (i, name) in names.iter().enumerate() {
         scan.compound_streams
@@ -423,7 +422,6 @@ fn a_utf16_carrier_states_the_properties_of_the_utf8_one() {
     assert_eq!(rows, expected);
 }
 
-/// A history of configurations with the names and stated `id`s `stated`.
 fn history(stated: &[(&str, Option<&str>)]) -> FeatureHistory {
     let configurations = stated
         .iter()
@@ -448,8 +446,6 @@ fn history(stated: &[(&str, Option<&str>)]) -> FeatureHistory {
     .unwrap()
 }
 
-/// The carrier index and the configuration record of each owner that `scan`
-/// and `history` give.
 fn owner_records(scan: &ContainerScan<'_>, history: FeatureHistory) -> Vec<(u32, String)> {
     owners(scan, &[history])
         .unwrap()
@@ -554,8 +550,7 @@ fn a_bound_property_has_its_own_name_and_value_on_its_configuration() {
     );
     let (facts, ..) = facts(&[(MEMBER, source.as_bytes())]);
     let mut rows = facts.clone();
-    let configuration =
-        ConfigurationId::mint("sldprt:model:configuration#0:0").expect("configuration id");
+    let configuration = mint::<ConfigurationId>("sldprt:model:configuration#0:0");
     bind(&mut rows, &BTreeMap::from([(7, configuration.clone())]));
     assert_eq!(rows, facts);
     bind(&mut rows, &BTreeMap::from([(3, configuration.clone())]));

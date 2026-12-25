@@ -3,21 +3,20 @@
 
 use super::construction_groups::{extrude_operand_role, PendingExtrudeRole};
 use crate::design::extrude_travel::start_group_unclosed;
-use crate::ids::native_stream;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
 use std::collections::HashSet;
 
-/// The face groups that end the extent.
 fn terminations(extent: DesignExtrudeExtent) -> usize {
     match extent {
         DesignExtrudeExtent::OneSidedToFace
@@ -110,12 +109,6 @@ pub(in crate::design) fn assign_extrude_face_roles(
     }
 }
 
-/// Return the group that the seventh slot of a one-sided through-all Extrude
-/// names to the start faces, when one of its members selects a face and the
-/// scope has no other start group.
-///
-/// `selections` gives each face-recipe or entity-selection operand by its id,
-/// the record of its scope, and the record of its group.
 pub(crate) fn restore_extrude_start_groups<'a>(
     scopes: &[DesignParameterScope],
     groups: &mut [DesignConstructionOperandGroup],

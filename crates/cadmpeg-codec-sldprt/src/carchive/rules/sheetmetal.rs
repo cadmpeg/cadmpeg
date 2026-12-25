@@ -8,24 +8,18 @@ use super::feature::{
 };
 use crate::layout::fold_head;
 
-/// The zero bytes before a flat pattern's component list after its feature component.
 const FLAT_PATTERN_COMPONENTS_LEAD: usize = 6;
 
-/// The most components a flat pattern lists after its feature component.
 const FLAT_PATTERN_COMPONENTS: u16 = 64;
 
-/// The bytes between a flat pattern's fixed face and its feature state
-/// data.
 const FLAT_PATTERN_STATE_AT: usize = 14;
 
 /// The u32 `1` that precedes a flat pattern's per-body sheet-metal data.
 const FLAT_PATTERN_DATA_FLAG: usize = 4;
 
-/// `moTemplateFlatPattern_c`, `moFlatPattern_c`.
 pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moTemplateFlatPattern_c")?;
     if r.p >= r.len() {
-        // The flat pattern's children reach the stream's end.
         return Ok(n);
     }
     if isclass(r, r.p + FLAT_PATTERN_MARK_AT, PMARK)? {
@@ -101,14 +95,11 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("n", n), ("body", body)]));
         }
         if let Some(at) = (r.p..r.p + FLAT_PATTERN_DATA_REACH).find(|&q| per_body_data_at(r, q)) {
-            // The flat pattern's block values, then its per-body sheet-metal
-            // data before the next object.
             r.p = at;
             let data = r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
             return Ok(V::map([("n", n), ("body", body), ("data", V::from(data))]));
         }
         if rest > 400 && super::feature::flat_tail_block(r)? {
-            // Objects follow: the flat pattern of a sheet-metal body that is not the last one.
             return Ok(V::map([("n", n)]));
         }
         if rest > 400 {
@@ -200,7 +191,6 @@ fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     r.expect_bytes(&[0, 0], "flat pattern u16 0")?;
     let second_at = r.p;
     let second = r.ptr(Some(&["moCompFace_c"]))?;
-    // The second face can refer back to the reference of the first.
     let again = r.entity_in(second_at..r.p);
     if let (V::Str(name), Some(WalkedEntity::Face(list))) = (pattern.get("name"), &named) {
         if again.is_none() || again == named {
@@ -210,11 +200,8 @@ fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     Ok([first, second])
 }
 
-/// The most bytes of a flat pattern's block values before its per-body
-/// sheet-metal data.
 const FLAT_PATTERN_DATA_REACH: usize = 512;
 
-/// The most bodies a per-body sheet-metal data counts.
 const PER_BODY_DATA_BODIES: u16 = 64;
 
 /// Whether a `moPerBodySheetMetalDataNew_c` object with no bodies (u16 `0`
@@ -252,9 +239,7 @@ pub(crate) fn perbodysm(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(vec![V::from(objs), V::from(a), V::from(b)]))
 }
 
-/// How far apart the objects of a fold sketch transform's object form can stand.
 const FOLD_XFORM_REACH: usize = 512;
-/// The most bytes after a fold transform property data's strings before the next object.
 const FOLD_PROPERTY_TAIL: usize = 16;
 
 /// `moFoldUpDownSketchXformData_c`: sixteen zero bytes, or a little-endian u16 count, then
@@ -274,7 +259,6 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
                     .checked_sub(r.p)
                     .is_some_and(|rest| rest <= FOLD_XFORM_REACH)
             {
-                // The last object's values reach the stream's end.
                 let at = r.p;
                 tail = V::Bytes(r.slice(at, r.len() - at).to_vec());
                 r.layout_assumptions.push(format!(
@@ -331,7 +315,6 @@ pub(crate) fn foldxformproperty(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The f64 values of an unfold's transform (a 4 by 4 matrix).
 const UNFOLD_TRANSFORM_VALUES: usize = 16;
 
 /// `moFold_c`, `moUnFold_c`: the feature, 58 bytes, a mark record, a u16-counted list of u16
@@ -379,9 +362,7 @@ fn fold_visual_at(r: &Reader<'_>) -> Res<Option<usize>> {
     Ok(None)
 }
 
-/// The bytes a fold can write in place of its mark record.
 const FOLD_UNMARKED_RECORD: usize = 64;
-/// The most identities a fold lists.
 const FOLD_IDENTITIES: u16 = 64;
 
 /// Whether a fold's head at the reader's position is followed by 64 bytes in place of its mark
@@ -398,13 +379,11 @@ fn unmarked_fold_at(r: &Reader<'_>) -> Res<bool> {
         && isclass(r, ids_at + 2 + 2 * usize::from(count), &["moCompFace_c"])?)
 }
 
-/// A fold's own bytes from its mark record on.
 pub(crate) fn fold_own(r: &mut Reader<'_>, unfold: bool) -> Res<V> {
     r.ptr(Some(PMARK))?;
     fold_after_mark(r, unfold)
 }
 
-/// A fold's own bytes after its mark record.
 fn fold_after_mark(r: &mut Reader<'_>, unfold: bool) -> Res<V> {
     let count = r.u16()?;
     let mut identities = Vec::new();
@@ -443,11 +422,8 @@ fn fold_after_mark(r: &mut Reader<'_>, unfold: bool) -> Res<V> {
     Ok(out)
 }
 
-/// The most zero bytes between an unfold's edge and its value.
 const UNFOLD_VALUE_LEAD: usize = 96;
 
-/// The zero bytes at the reader's position before an unfold's value: a finite nonzero f64 that
-/// the next object follows at once.
 fn unfold_value_lead(r: &Reader<'_>) -> Option<usize> {
     (1..=UNFOLD_VALUE_LEAD).find(|&z| {
         r.zeros(r.p, z)
@@ -456,42 +432,31 @@ fn unfold_value_lead(r: &Reader<'_>) -> Option<usize> {
     })
 }
 
-/// `moFoldUpDownFeatXformData_c`.
 pub(crate) fn foldfeatxform(r: &mut Reader<'_>) -> Res<V> {
     r.expect_zeros(8, "fold feature xform 8 zero")?;
     Ok(V::None)
 }
 
-/// The most bytes between a flat pattern's feature component and its
-/// compressed body.
 const FLAT_PATTERN_BODY_REACH: usize = 16;
 
-/// The bytes between a flat pattern's feature block and its feature
-/// component's null pointer.
 const FLAT_PATTERN_HEAD: usize = 122;
 
-/// Where a flat pattern's mark record stands after its feature block.
 const FLAT_PATTERN_MARK_AT: usize = 58;
 
 /// Where a flat pattern block's four u32 `4` start.
 const FLAT_PATTERN_WORDS_AT: usize = 237;
 
-/// How far after a flat pattern's feature component its fixed face can start.
 const FLAT_PATTERN_FACE_REACH: usize = 64;
 
-/// How far after a flat pattern's second face its words block can start.
 const FLAT_PATTERN_FACE_WORDS_REACH: usize = 512;
 
 /// The furthest a flat pattern block's four u32 `4` start after zero bytes.
 const FLAT_PATTERN_WORDS_REACH: usize = 400;
 
-/// The bytes of a flat pattern's block before its sheet-metal data.
 const FLAT_PATTERN_BLOCK: usize = 269;
 
-/// The most zero bytes between a flange edge's component and its geometry.
 const FLANGE_EDGE_ZERO_REACH: usize = 128;
 
-/// The zero bytes between a flange edge's component and its geometry pointer.
 const FLANGE_EDGE_GEOM_GAP: usize = 66;
 
 /// `moMultiEdgeFlangeDataPerEdge_c`: a reference, the edge component, zero
@@ -513,6 +478,3 @@ pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     let geom = r.ptr(Some(&["moLinearEdgeGeom_c"]))?;
     Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]))
 }
-
-#[cfg(test)]
-mod tests;

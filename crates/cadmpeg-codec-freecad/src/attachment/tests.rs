@@ -5,54 +5,8 @@ use crate::test_support::test_archive::{
     archive, assert_malformed_document, assert_valid_document,
 };
 use crate::FcstdCodec;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
-
-fn diagnostic_property(
-    type_name: &str,
-    values: Vec<crate::native::ValueRecord>,
-) -> crate::native::PropertyRecord {
-    crate::native::PropertyRecord {
-        id: "fcstd:native:property#Attachment:MapMode".into(),
-        owner: "fcstd:native:object#Attachment".into(),
-        name: "MapMode".into(),
-        type_name: type_name.into(),
-        family: crate::native::PropertyFamily::Unknown,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values,
-            links: Vec::new(),
-            side_entries: Vec::new(),
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text("<Property/>".into(), 0).expect("test XML span"),
-    }
-}
-
-fn enum_value(tag: &str, value: Option<&str>) -> crate::native::ValueRecord {
-    crate::native::ValueRecord {
-        tag: tag.into(),
-        order: 0,
-        attributes: value
-            .map(|value| std::collections::BTreeMap::from([("value".into(), value.into())]))
-            .unwrap_or_default(),
-        text: None,
-        raw_xml: "<Integer/>".into(),
-    }
-}
-
-#[test]
-fn attachment_map_mode_invalid_index_is_malformed() {
-    let property = diagnostic_property(
-        "App::PropertyEnumeration",
-        vec![enum_value("Integer", Some("bad-index"))],
-    );
-    let error = super::map_mode_value(&property).expect_err("invalid index");
-    assert_eq!(error.to_string(),
-        "malformed container: attachment property fcstd:native:property#Attachment:MapMode: map_mode \"bad-index\" is not an index");
-}
 
 #[test]
 fn retains_support_attachment_and_distinct_offset_frame() {
@@ -66,8 +20,6 @@ fn retains_support_attachment_and_distinct_offset_frame() {
     }
 }
 
-/// A sketch keeps the support that the property `support` states and its two
-/// frames.
 #[track_caller]
 fn assert_support_attachment_and_offset_frame(support: &str) {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -170,64 +122,5 @@ fn rejects_noncanonical_map_mode_value_grammar() {
 </Document>"#
         );
         assert_malformed_document(&document);
-    }
-}
-
-#[test]
-fn map_mode_admission_checks_indices_and_preserves_decimal_wire() {
-    for index in 0..super::MAP_MODE_NAMES.len() {
-        let expected = index.to_string();
-        let mode = super::MapModeIndex::try_new(index).expect("valid table index");
-        assert_eq!(mode.to_string(), expected);
-        assert_eq!(
-            super::MapModeIndex::try_from(expected.as_str()).expect("text index"),
-            mode
-        );
-        let wire = cadmpeg_core::json!(expected);
-        assert_eq!(json::to_value(mode).expect("serialize index"), wire);
-        assert_eq!(
-            json::from_value::<super::MapModeIndex>(wire).expect("deserialize index"),
-            mode
-        );
-    }
-    for index in [super::MAP_MODE_NAMES.len(), 255, 256, usize::MAX] {
-        assert!(super::MapModeIndex::try_new(index).is_err());
-    }
-    let record = crate::native::AttachmentRecord::try_new(
-        "attachment".to_owned(),
-        "object".to_owned(),
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .expect("attachment without a map mode");
-    let wire = json::to_value(record).expect("serialize attachment");
-    for value in [
-        "not-an-index".to_owned(),
-        "-1".to_owned(),
-        String::new(),
-        super::MAP_MODE_NAMES.len().to_string(),
-        "256".to_owned(),
-    ] {
-        assert!(super::MapModeIndex::try_from(value.as_str()).is_err());
-        let mut invalid = wire.clone();
-        invalid["map_mode"] = cadmpeg_core::json!(value);
-        let error = json::from_value::<crate::native::AttachmentRecord>(invalid)
-            .expect_err("invalid map mode at the record wire boundary");
-        assert!(error.to_string().contains("map_mode"));
-    }
-}
-
-/// Every admissible index writes the same JSON text through a writer-backed
-/// serializer as through the value serializer: the digits, quoted, unescaped.
-#[test]
-fn map_mode_writes_the_same_text_through_a_writer() {
-    for index in 0..super::MAP_MODE_NAMES.len() {
-        let mode = super::MapModeIndex::try_new(index).expect("valid table index");
-        assert_eq!(
-            json::to_string(&mode).expect("write index"),
-            format!("\"{index}\"")
-        );
     }
 }

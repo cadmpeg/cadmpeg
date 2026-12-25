@@ -12,41 +12,29 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design_v11::read::takes_body_tails;
 use crate::design_v11::records::{BodySlotIndex, IndexedHistoryBodySlots, Records};
 use crate::history::brep_source::{historical_brep_source, is_history_of_blob};
-use crate::ids::native_stream;
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
-/// The body slot of one browser node, with the state that holds the body.
 pub(super) struct TailSlot {
     pub(super) slot: i64,
-    /// Whether the slot is the one body that the creating transition
-    /// inserts, with no stored number to confirm it.
     pub(super) assumed: bool,
-    /// The feature after which the body is read. `None` reads the entering
-    /// state of the consuming feature.
     pub(super) after: Option<FeatureId>,
-    /// The ASM history that holds the slot.
     pub(super) history: String,
 }
 
-/// The browser nodes of the whole-body reference tails of the scopes of a
-/// document, and the slots of those that bind.
 #[derive(Default)]
 pub(super) struct TailBodies<'a> {
-    /// The consuming scope and the record of every browser node.
     pub(super) nodes: HashSet<OperandKey<'a>>,
     pub(super) slots: HashMap<OperandKey<'a>, TailSlot>,
-    /// Multi-node operand tails where every node binds to a distinct slot.
     pub(super) multi_slots: HashMap<OperandKey<'a>, Vec<TailSlot>>,
 }
 
 impl<'a> TailBodies<'a> {
-    /// Bind the nodes of the tails in `tails`. A consuming scope binds
-    /// none of its nodes when two of them name one slot.
     pub(super) fn new(
         records: &'a Records,
         scope_histories: &HashMap<String, String>,
@@ -174,7 +162,6 @@ impl<'a> TailBodies<'a> {
         bound
     }
 
-    /// Whether the scope names browser nodes.
     pub(super) fn names_nodes(&self, stream: &str, scope_record_index: u32) -> bool {
         self.nodes
             .iter()
@@ -210,9 +197,6 @@ fn push_tail_for(
     }
 }
 
-/// Operand-record-keyed body browser nodes on scopes that reference tails by
-/// operand record rather than expanding browser-node records (Combine, Split,
-/// Extrude, etc.).
 fn operand_tail_nodes(
     records: &Records,
     scope: &DesignParameterScope,
@@ -263,8 +247,6 @@ fn operand_tail_nodes(
     out
 }
 
-/// Disambiguate a state pair shared by several histories using scope history
-/// bindings and the blob of a solved or history-only body binding.
 fn disambiguated_history_state_pair<'a>(
     body_slots: &'a BodySlotIndex,
     scope_histories: &HashMap<String, String>,
@@ -302,14 +284,6 @@ fn disambiguated_history_state_pair<'a>(
     matches.next().filter(|_| matches.next().is_none())
 }
 
-/// The slot of `node`, the body that the transition into the state of its
-/// creating scope inserts.
-///
-/// A consuming scope with a history state reads the slot in the history that
-/// holds that state and the preceding state of the scope, and the slot is a
-/// body of the preceding state. A scope with no history state reads the slot
-/// in the history of the creating scope, for a node whose body-map pair
-/// either is history-only or names a solved body.
 fn node_slot(
     records: &Records,
     (body_rows, body_slots): (&BodyRows<'_>, &BodySlotIndex),
@@ -336,7 +310,7 @@ fn node_slot(
     let new_component = scope.combine_operation().is_some_and(|operation| {
         matches!(
             operation.destination,
-            crate::records::feature::combine::DesignCombineDestination::NewComponent { .. }
+            cadmpeg_f3d_native::records::feature::combine::DesignCombineDestination::NewComponent { .. }
         )
     });
     let entering = scope

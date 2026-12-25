@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retain conservative geometry envelopes for transition certificates.
 
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::AsmHistoricalEnvelope;
 use cadmpeg_asm::brep::AsmBrep;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;

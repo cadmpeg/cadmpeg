@@ -33,21 +33,16 @@ use crate::layout::shifted_extrude_offset_profile_extent_lane as offset_lane;
 use crate::layout::shifted_extrude_prologue as shifted;
 use crate::layout::shifted_reference_aware_extrude_class_323_symmetric_prefix as class_323_symmetric;
 use crate::layout::shifted_reference_aware_extrude_scope_prefix as shifted_to_faces;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// The properties of one Extrude scope that select its layout.
 #[derive(Clone, Copy)]
 pub(in crate::design::decode::scopes) struct ScopeFrame<'a> {
-    /// Classes of the primary and the paired header.
     pub(in crate::design::decode::scopes) classes: (&'a str, &'a str),
-    /// Distance between the two headers with the canonical kind name.
     pub(in crate::design::decode::scopes) length: usize,
-    /// Offset of the reference count.
     pub(in crate::design::decode::scopes) reference_count: usize,
-    /// Number of reference members.
     pub(in crate::design::decode::scopes) references: usize,
 }
 
@@ -67,15 +62,12 @@ impl<'a> ScopeFrame<'a> {
     }
 }
 
-/// The frame lengths of a layout, with the number of reference members.
 enum Frames {
     AnyLength { references: usize },
     Exact(&'static [(usize, usize)]),
 }
 
-/// A layout that states every offset and code of its prologue.
 pub(crate) struct FixedLayout {
-    /// The class pairs of the layout. An empty list admits every pair.
     classes: &'static [(&'static str, &'static str)],
     frames: Frames,
     reference_count: usize,
@@ -102,8 +94,6 @@ impl FixedLayout {
         ScopeFrame::of(scope).is_some_and(|frame| self.matches(frame))
     }
 
-    /// Read the prologue of the frame at `start`. The caller has matched the
-    /// frame and checks the bytes that the prologue does not keep.
     pub(in crate::design::decode::scopes) fn read(
         &self,
         bytes: &[u8],
@@ -131,7 +121,6 @@ impl FixedLayout {
     }
 }
 
-/// The stream offsets of two offsets in a frame at `start`.
 pub(super) fn stream_offsets(start: usize, [first, second]: [usize; 2]) -> Option<[usize; 2]> {
     Some([start.checked_add(first)?, start.checked_add(second)?])
 }
@@ -357,21 +346,18 @@ static FIXED: [&FixedLayout; 13] = [
     &CLASS_415_DISTANCE,
 ];
 
-/// A layout of the early distance prologue, which stores no side extents.
 pub(super) struct EarlyDistance {
     prefix_zero: Option<usize>,
     operation: usize,
     reference_count: usize,
 }
 
-/// The layout whose prefix flag is zero.
 pub(super) static EARLY_ABSENT: EarlyDistance = EarlyDistance {
     prefix_zero: None,
     operation: early_absent::OPERATION,
     reference_count: 208,
 };
 
-/// The layout whose prefix flag is one and a zero word follows it.
 pub(super) static EARLY_PRESENT: EarlyDistance = EarlyDistance {
     prefix_zero: Some(early_present::PREFIX_VALUE),
     operation: early_present::OPERATION,
@@ -379,8 +365,6 @@ pub(super) static EARLY_PRESENT: EarlyDistance = EarlyDistance {
 };
 
 impl EarlyDistance {
-    /// The prologue of this layout in a frame at `start` whose reference count
-    /// is at the offset `reference_count`.
     pub(super) fn complete(
         &self,
         start: usize,
@@ -409,9 +393,6 @@ impl EarlyDistance {
     }
 }
 
-/// Where the compact distance prologue of a frame at `start` stores its side
-/// extents. They follow the seven reference slots, and a present slot is ten
-/// bytes longer than an absent one.
 pub(super) fn compact_side_extents(start: usize, reference_count: usize) -> Option<[usize; 2]> {
     let first = reference_count
         .checked_sub(compact_extent::REFERENCE_COUNT - compact_extent::FIRST_SIDE_EXTENT)?;
@@ -423,8 +404,6 @@ pub(super) fn compact_side_extents(start: usize, reference_count: usize) -> Opti
     stream_offsets(start, [first, first + width])
 }
 
-/// The one-sided or symmetric compact distance prologue with its side extents
-/// at the stream offsets `side_extents`.
 pub(super) fn compact_distance(
     fields: Fields,
     side_extents: [usize; 2],
@@ -434,18 +413,13 @@ pub(super) fn compact_distance(
     (codes == [1, 0]).then(|| fields.legacy_shifted(side_extents, codes, extent))
 }
 
-/// The shifted prologue of one frame. An optional marker byte stands before the
-/// operation and moves each later field by one byte.
 pub(super) struct Shifted {
     marker: Option<usize>,
-    /// The offset that the fields count from.
     pub(super) origin: usize,
-    /// The reference count, from `origin`.
     reference_count: usize,
 }
 
 impl Shifted {
-    /// The offset that a two-sided prologue needs before its reference count.
     const TWO_SIDED_END: usize = 193;
     pub(super) const PROFILE_LANE: [usize; 2] = [106, 110];
     pub(super) const OFFSET_LANE: [usize; 2] = [
@@ -456,7 +430,6 @@ impl Shifted {
         five_slot_lane::FIRST_SIDE_EXTENT,
         five_slot_lane::SECOND_SIDE_EXTENT,
     ];
-    /// The side extents after three, four, and five present reference slots.
     pub(super) const SLOT_LANES: [[usize; 2]; 3] =
         [Self::PROFILE_LANE, Self::OFFSET_LANE, Self::FIVE_SLOT_LANE];
 
@@ -473,9 +446,6 @@ impl Shifted {
         self.origin.checked_add(shifted::OPERATION)
     }
 
-    /// Where the reference count places the first side extent of a one-sided or
-    /// symmetric prologue and, for a first side that does not end at a face, its
-    /// second.
     pub(super) fn lane(&self, start: DesignExtrudeStart) -> Option<[usize; 2]> {
         match self.reference_count {
             262 if start == DesignExtrudeStart::OffsetProfilePlane => Some(Self::OFFSET_LANE),
@@ -486,8 +456,6 @@ impl Shifted {
         }
     }
 
-    /// The side extents of `lane` for the first-side code `first_side`. The
-    /// second extent of a face target ends at the reference count.
     pub(super) fn side_extents(&self, lane: [usize; 2], first_side: u32) -> Option<[usize; 2]> {
         let [first, second] = lane;
         Some([
@@ -500,8 +468,6 @@ impl Shifted {
         ])
     }
 
-    /// Where a two-sided prologue can store its side extents: in the general
-    /// tail and in the tail that ends at a reference count at 283.
     pub(super) fn two_sided_tails(&self) -> [Option<[usize; 2]>; 2] {
         [
             (self.reference_count >= Self::TWO_SIDED_END).then_some([155, 178]),
@@ -543,8 +509,6 @@ impl Shifted {
     }
 }
 
-/// Whether a layout that the frame of `scope` can have stores `prologue`, and
-/// its distance tail stands before the scope reference count.
 pub(crate) fn frame_stores(
     scope: &DesignParameterScope,
     mut prologue: DesignExtrudePrologue,

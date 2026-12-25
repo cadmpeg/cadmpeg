@@ -15,14 +15,12 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::body::{Source, MM_PER_CM};
 use crate::loss::F3dLossCode;
-use crate::records::feature::rib::DesignRibOperation;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::rib::DesignRibOperation;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const CURVES: &str = "the curves of the wall";
 const BODY: &str = "the body that the wall joins";
 
-/// The wall of a `Rib`, which grows in the sketch plane of its curves, or of a
-/// `Web`, which grows normal to that plane.
 pub(super) fn rib(
     stored: &DesignRibOperation,
     growth: RibGrowth,
@@ -94,7 +92,6 @@ pub(super) fn rib(
     }))
 }
 
-/// Whether `record` is a group of the scope with `role`.
 fn grouped(source: &Source<'_>, record: u32, role: DesignOperandRole) -> bool {
     source
         .read
@@ -103,8 +100,6 @@ fn grouped(source: &Source<'_>, record: u32, role: DesignOperandRole) -> bool {
         .any(|group| group.record_index == record && group.role() == role)
 }
 
-/// The value of owner record `record`, unless a parameter of another role
-/// holds it.
 fn owned<T>(
     source: &mut Source<'_>,
     record: u32,
@@ -121,10 +116,6 @@ fn owned<T>(
     source.scalar(record, quantity, literal)
 }
 
-/// The draft angle and the root fillet radius. A zero value is the wall finish
-/// that `draft: None` and `root_fillet: None` state, so the native options keep
-/// only its parameter. The native options keep every other value, and the
-/// draft or the root fillet stays unstated.
 fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOptions {
     let mut options = NativeOptions::new();
     let mut kept = Vec::new();
@@ -183,9 +174,6 @@ fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOp
     options
 }
 
-/// The set wall-control bytes and the curve entries with flag `0`, whose effect
-/// is not established. The native options keep each set byte, and the wall reads
-/// as if the byte were `0` and the flag `1`.
 fn wall_controls(
     stored: &DesignRibOperation,
     source: &mut Source<'_>,
@@ -220,9 +208,6 @@ fn wall_controls(
     }
 }
 
-/// Whether `stated`, the value of owner record `record`, is 0: the owner record
-/// stores the evaluated value 0, and a parameter that states the value is the
-/// literal 0.
 fn states_zero<T>(
     source: &Source<'_>,
     record: u32,
@@ -243,7 +228,6 @@ fn states_zero<T>(
         }
 }
 
-/// Whether `parameter` is defined as the literal 0 and caches 0.
 fn literal_zero(parameter: &DesignParameter) -> bool {
     matches!(&parameter.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
         && matches!(

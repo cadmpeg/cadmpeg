@@ -4,7 +4,7 @@
 use crate::history::treatment_candidates::{
     treatment_edge_candidates, treatment_radius_candidates,
 };
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalRelation,
     AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
@@ -159,10 +159,8 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
     .is_empty());
 }
 
-/// Faces 10 and 11 meet at edge 17 along z, and face 12 caps them at edges
-/// 18 and 19 along y. Blend face 20 on new surface 200 meets all three.
 fn capped_blend(cylinder: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdgeSample,
         AsmHistoricalOptionalCarrierBinding,
     };

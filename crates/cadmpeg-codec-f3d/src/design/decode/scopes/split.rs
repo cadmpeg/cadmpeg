@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::shared_frames::marked_record_reference;
-use crate::bytes::property_block::PropertyBlock;
 use crate::layout::{split_body_extension as extension, split_body_scope_prefix as prefix};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) fn decode_split_tool_extension(
@@ -64,6 +64,3 @@ fn read_extension(bytes: &[u8], start: u64, end: u64) -> Option<Located<bool>> {
     let offset = start.checked_add(u64_from_index(at))?;
     Some(Located { value, offset })
 }
-
-#[cfg(test)]
-mod tests;

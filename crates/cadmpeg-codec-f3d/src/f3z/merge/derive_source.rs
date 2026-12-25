@@ -10,16 +10,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::decode::joint_descent::bind_standalone_joints;
-use crate::records::feature::scope_joint::ScopeJoint;
 use crate::xref::operation_pose::OperationPose;
 use crate::xref_compose::insertion_frame::InsertionFrames;
 use crate::xref_compose::operation_pose::{project_protected, POSED_ARENAS};
 use crate::xref_compose::own_path::place_with_rigid_groups;
+use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
 
-/// Charges the placements `frames` of the derive source `ir` by the poses that
-/// the source states for its own occurrences. The archive places none of them,
-/// so `ir` keeps its occurrences and native records, and the losses of the
-/// pose passes describe no output.
 pub(crate) fn charge_insertion_frames(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

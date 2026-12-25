@@ -8,7 +8,6 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
@@ -16,20 +15,17 @@ use crate::layout::{
     paste_typed_context_owner_tail as typed_context_tail,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::occurrence_transfer::{
+use cadmpeg_f3d_native::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     DesignPasteOwner, COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// The type versions whose layouts [`owners`] reads.
 const CONTEXT_VERSION: u32 = 2;
 const COLLECTION_VERSION: u32 = 0;
-/// The bytes of an untyped local reference.
 const PLAIN_REFERENCE_LEN: usize = 11;
 
-/// The target of the local reference after the eight zero bytes of the paired
-/// record of `index` at `paired`.
 pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
     (View::u32_le_at(bytes, paired.checked_add(7)?)? == index).then_some(())?;
     let mut view = View::over_retained(bytes);
@@ -38,15 +34,12 @@ pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u6
         return None;
     }
     let mut cursor = 0;
-    let value = crate::bytes::take_reference(view.unread(), &mut cursor)?
+    let value = cadmpeg_f3d_native::bytes::take_reference(view.unread(), &mut cursor)?
         .into_local()?
         .0;
     Some(value)
 }
 
-/// The owner collection and the component that the frame of `context` names:
-/// its two last references and its paired record, with the collection directly
-/// after them. The frame can hold other records.
 pub(super) fn context_owner(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -89,8 +82,6 @@ pub(super) fn context_owner(
     })
 }
 
-/// The component of each owner collection of a stream. One context at most
-/// stands directly before a collection.
 fn owners(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -117,7 +108,6 @@ fn owners(
     owners
 }
 
-/// Whether `scope` is a joint or a rigid group.
 pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.kind(),
@@ -125,9 +115,6 @@ pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     )
 }
 
-/// The record index of the component that owns each of `scopes`, by scope id;
-/// `None` where the paired record of the scope names no owner collection of one
-/// component.
 pub(crate) fn scope_components(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
@@ -139,10 +126,12 @@ pub(crate) fn scope_components(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let mut scopes = scopes
             .iter()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
+            .filter(|scope| {
+                cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+            })
             .peekable();
         if scopes.peek().is_none() {
             continue;
@@ -161,6 +150,3 @@ pub(crate) fn scope_components(
     }
     Ok(components)
 }
-
-#[cfg(test)]
-mod tests;

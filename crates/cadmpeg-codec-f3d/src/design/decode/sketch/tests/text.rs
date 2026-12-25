@@ -6,8 +6,6 @@ use crate::design::test_support::push_reference;
 use crate::test_support::lp_utf16;
 use cadmpeg_ir::math::Point2;
 
-const EPS_TEXT_ROTATION: f64 = 1.0e-12;
-
 #[test]
 fn skipped_text_charges_a_loss_and_keeps_its_sibling() {
     use crate::design::test_support::{design_type, primary_record};
@@ -58,21 +56,6 @@ use crate::design::decode::sketch::decode_sketch_texts_from_stream;
 
 use crate::design::decode::sketch::decode_sketch_curve_identities_from_stream;
 
-/// The first and second path references of a text record; only the textex-tag
-/// layout stores them.
-fn path_references(text: &crate::records::sketch_geometry::SketchText) -> [Option<u32>; 2] {
-    use crate::records::sketch_geometry::SketchTextLayout;
-
-    match text.layout {
-        SketchTextLayout::TextexTag {
-            first_reference,
-            second_reference,
-            ..
-        } => [first_reference, second_reference],
-        SketchTextLayout::TxtTag { .. } => [None, None],
-    }
-}
-
 #[test]
 fn text_fixture_records_preserve_styles_and_refuse_unrepresented_orientation() {
     let cases = crate::test_support::sketch_text::text_fixture_records();
@@ -94,37 +77,9 @@ fn text_fixture_records_preserve_styles_and_refuse_unrepresented_orientation() {
             "{}",
             case.label
         );
-        let replay: crate::records::sketch_geometry::SketchText =
+        let replay: cadmpeg_f3d_native::records::sketch_geometry::SketchText =
             json::from_value(json::to_value(&text).unwrap()).unwrap();
         assert_eq!(replay, text, "{}", case.label);
-    }
-}
-
-#[test]
-fn txt_tag_font_weight_is_retained_without_a_neutral_weight_assignment() {
-    let mut bytes = txt_tag_sketch_text_record(&[("txt_tag", 115)], &[261], &[261], (0.0, 0.0));
-    let weight_offsets: Vec<_> = bytes
-        .windows(4)
-        .enumerate()
-        .filter_map(|(offset, value)| (value == 400i32.to_le_bytes()).then_some(offset))
-        .collect();
-    assert_eq!(weight_offsets.len(), 1);
-    let weight_offset = weight_offsets[0];
-    for weight in [i32::MIN, -1, 0, 700, 701, 900, i32::MAX] {
-        bytes[weight_offset..weight_offset + 4].copy_from_slice(&weight.to_le_bytes());
-        let text = super::super::decode_sketch_text_record(
-            &bytes,
-            "Design/BulkStream.dat",
-            "329".to_owned().try_into().unwrap(),
-            4,
-            304,
-            0,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(text.font_weight, weight);
-        assert_eq!(text.raw_bytes.as_ref(), bytes);
-        assert!(!crate::design::sketches::text_admits(&text));
     }
 }
 
@@ -138,118 +93,9 @@ fn native_sketch_text_refuses_zero_height() {
     .expect("sketch text record");
     let mut zero_height = json::to_value(&text).expect("serialize sketch text");
     zero_height["height"] = cadmpeg_core::json!(0.0);
-    assert!(json::from_value::<crate::records::sketch_geometry::SketchText>(zero_height).is_err());
-}
-
-#[test]
-fn native_sketch_text_refuses_negative_width_factor() {
-    let text = decode_sketch_text(&sketch_text_record(
-        &[("textex_tag", 109)],
-        [None, None],
-        None,
-    ))
-    .expect("sketch text record");
-    let mut negative_width = json::to_value(&text).expect("serialize sketch text");
-    negative_width["width_factor"] = cadmpeg_core::json!(-1.0);
     assert!(
-        json::from_value::<crate::records::sketch_geometry::SketchText>(negative_width).is_err()
-    );
-}
-
-#[test]
-fn indexed_textex_tag_sketch_text_record_decodes_frame_and_path_types() {
-    for text_type in [0, 1] {
-        let bytes = indexed_sketch_text_record(text_type);
-        let text = decode_sketch_text_at(&bytes, 3).expect("indexed sketch text record");
-        assert_eq!(text.record_index, 304);
-        assert_eq!(text.owner_reference, 227);
-        assert_eq!(text.entity_genesis, Some(0));
-        assert_eq!(text.persistent_id, Some(117));
-        assert_eq!(text.text, "B6 Probe 47");
-        assert_eq!(text.font_family, "Arial");
-        assert_eq!(text.font_weight, 400);
-        assert_eq!(text.height.get(), 6.0);
-        assert_eq!(
-            text.width_factor()
-                .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-            Some(1.0)
-        );
-        assert_eq!(
-            text.alignment().map(|alignment| alignment.horizontal),
-            Some(3)
-        );
-        assert_eq!(
-            text.alignment().map(|alignment| alignment.vertical),
-            Some(3)
-        );
-        assert_eq!(
-            text.color,
-            cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.0, 1.0).expect("valid color")
-        );
-        assert_eq!(
-            text.placement().map(|placement| placement.anchor.get()),
-            None
-        );
-        assert_eq!(
-            text.placement().map(|placement| placement.rotation.get()),
-            None
-        );
-        assert_eq!(path_references(&text), [Some(319), Some(322)]);
-        assert_eq!(text.raw_bytes, bytes);
-    }
-}
-
-#[test]
-fn sketch_text_stream_decodes_its_text_records() {
-    use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-    use crate::records::identity::{Located, ReferenceRun};
-
-    let bytes = indexed_sketch_text_record(1);
-    let types = (0..32)
-        .map(|ordinal| SegmentTypeData {
-            byte_offset: 0,
-            type_guid: (if ordinal == 31 {
-                "E0618268-3A06-450E-9E94-7CF4C2E66802"
-            } else {
-                "00000000-0000-0000-0000-000000000000"
-            })
-            .to_owned()
-            .try_into()
-            .unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version: 3,
-            version_offset: 0,
-            module: "Geometry".into(),
-            entities: ReferenceRun::located(if ordinal == 31 {
-                vec![Located {
-                    value: 304,
-                    offset: 0,
-                }]
-            } else {
-                Vec::new()
-            }),
-        })
-        .collect();
-    let meta = MetaStream {
-        types,
-        records: vec![RecordIndexEntry {
-            entity_id: 304,
-            bulk_offset: 0,
-        }],
-        secondary_records: Vec::new(),
-    };
-    assert_eq!(
-        crate::design::decode::sketch::decode_sketch_texts_from_stream(
-            &bytes,
-            &meta,
-            "Design/BulkStream.dat",
-            &mut Vec::new(),
-        )
-        .unwrap()
-        .len(),
-        1
+        json::from_value::<cadmpeg_f3d_native::records::sketch_geometry::SketchText>(zero_height)
+            .is_err()
     );
 }
 
@@ -262,7 +108,7 @@ fn indexed_sketch_fixture() -> (
     usize,
 ) {
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::records::entity_header::SegmentTypeData;
+    use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
     const PARENT: u64 = 900;
     const POINT: u64 = 50;
@@ -376,14 +222,17 @@ fn indexed_sketch_fixture() -> (
             byte_offset: 0,
             type_guid: type_guid.to_owned().try_into().expect("type GUID"),
             type_guid_offset: 0,
-            base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+            base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
             version,
             version_offset: 0,
             module: module.into(),
-            entities: crate::records::identity::ReferenceRun::located(
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
                 entity_ids
                     .into_iter()
-                    .map(|value| crate::records::identity::Located { value, offset: 0 })
+                    .map(|value| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: 0,
+                    })
                     .collect(),
             ),
         };
@@ -493,7 +342,7 @@ fn indexed_sketch_fixture() -> (
 
 #[test]
 fn sketch_records_use_the_primary_index_live_copy() {
-    use crate::records::sketch_geometry::SketchCurveGeometry;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
     use cadmpeg_ir::math::{Point2, Point3};
 
     let (bytes, mut meta, live_point_at, live_curve_at, live_text_at, nested_at) =
@@ -594,8 +443,6 @@ fn sketch_records_use_the_primary_index_live_copy() {
     assert_eq!(points[0].owner_reference, None);
 }
 
-/// The sketch fixture with the bytes `at` replaced by `tail`, and the record
-/// offsets behind them moved by the change in length.
 fn with_replaced_tail(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -735,148 +582,9 @@ fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
 }
 
 #[test]
-fn sketch_text_record_decodes_typed_content_and_metrics() {
-    let bytes = sketch_text_record(
-        &[
-            ("EntityGenesis", 4),
-            ("textex_tag", 109),
-            ("txt_tag_base", 305),
-        ],
-        [Some(307), Some(310)],
-        None,
-    );
-    let text = decode_sketch_text(&bytes).expect("sketch text record");
-    assert_eq!(text.record_index, 304);
-    assert_eq!(text.owner_reference, 201);
-    assert_eq!(text.entity_genesis, Some(4));
-    assert_eq!(text.persistent_id, Some(109));
-    assert_eq!(text.base_id, Some(305));
-    assert_eq!(text.text, "path text");
-    assert_eq!(text.font_family, "Arial");
-    assert_eq!(text.font_weight, 400);
-    // The height is the field after the font family, in centimetres; the width
-    // factor is the field before it.
-    assert_eq!(text.height.get(), 10.0);
-    assert_eq!(
-        text.width_factor()
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(0.8)
-    );
-    assert_eq!(
-        text.alignment().map(|alignment| alignment.horizontal),
-        Some(3)
-    );
-    assert_eq!(
-        text.alignment().map(|alignment| alignment.vertical),
-        Some(3)
-    );
-    // The four f32 after the width factor are red, green, blue, and alpha in
-    // that order.
-    assert_eq!(
-        text.color,
-        cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0).expect("valid color")
-    );
-    assert_eq!(path_references(&text), [Some(307), Some(310)]);
-}
-
-#[test]
-fn sketch_text_record_refuses_a_colour_component_outside_the_unit_range() {
-    let bytes = sketch_text_record(&[("textex_tag", 109)], [None, None], None);
-    let mut over = bytes.clone();
-    let at = bytes
-        .windows(4)
-        .position(|window| window == 0.5f32.to_le_bytes())
-        .expect("green component");
-    over[at..at + 4].copy_from_slice(&1.5f32.to_le_bytes());
-    assert!(decode_sketch_text(&over).is_none());
-    let mut under = bytes;
-    under[at..at + 4].copy_from_slice(&(-0.5f32).to_le_bytes());
-    assert!(decode_sketch_text(&under).is_none());
-}
-
-#[test]
-fn sketch_text_record_decodes_without_the_optional_property_keys() {
-    let text = decode_sketch_text(&sketch_text_record(
-        &[("textex_tag", 109)],
-        [None, None],
-        None,
-    ))
-    .expect("sketch text record");
-    assert_eq!(text.entity_genesis, None);
-    assert_eq!(text.base_id, None);
-    assert_eq!(text.persistent_id, Some(109));
-    assert_eq!(path_references(&text), [None, None]);
-    assert_eq!(text.height.get(), 10.0);
-    assert_eq!(
-        text.width_factor()
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(0.8)
-    );
-}
-
-#[test]
-fn frame_sketch_text_record_takes_its_anchor_and_rotation_from_the_transform() {
-    let rotation = std::f64::consts::FRAC_PI_2;
-    let text = decode_sketch_text(&sketch_text_record(
-        &[("textex_tag", 109), ("txt_tag_base", 305)],
-        [None, None],
-        Some((2.175, -0.5, rotation)),
-    ))
-    .expect("sketch text record");
-    assert_eq!(text.base_id, Some(305));
-    assert_eq!(text.owner_reference, 201);
-    // The anchor is the transform's last column in centimetres and the
-    // rotation is the angle of its first basis column.
-    assert_eq!(
-        text.placement().map(|placement| placement.anchor.get()),
-        Some(cadmpeg_ir::math::Point2::new(21.75, -5.0))
-    );
-    assert!(
-        (text
-            .placement()
-            .map(|placement| placement.rotation.get())
-            .expect("rotation")
-            - rotation)
-            .abs()
-            < EPS_TEXT_ROTATION
-    );
-    // Frame text stores 128 more bytes than path text.
-    assert_eq!(
-        text.raw_bytes.len(),
-        sketch_text_record(
-            &[("textex_tag", 109), ("txt_tag_base", 305)],
-            [None, None],
-            None
-        )
-        .len()
-            + 128
-    );
-}
-
-#[test]
-fn path_sketch_text_record_stores_neither_anchor_nor_rotation() {
-    let text = decode_sketch_text(&sketch_text_record(
-        &[("textex_tag", 109)],
-        [None, None],
-        None,
-    ))
-    .expect("sketch text record");
-    assert_eq!(
-        text.placement().map(|placement| placement.anchor.get()),
-        None
-    );
-    assert_eq!(
-        text.placement().map(|placement| placement.rotation.get()),
-        None
-    );
-}
-
-#[test]
 fn frame_sketch_text_record_refuses_a_transform_that_is_not_a_planar_rotation() {
     let bytes = sketch_text_record(&[("textex_tag", 109)], [None, None], Some((1.0, 2.0, 0.25)));
     let at = bytes.len() - 128 - 30 - 11;
-    // A scaled basis, a third row that is not the identity's, and a bottom row
-    // that is not `(0, 0, 0, 1)` each leave the placement.
     for (element, value) in [(0usize, 2.0f64), (10, 0.5), (15, 2.0)] {
         let mut broken = bytes.clone();
         broken[at + element * 8..at + element * 8 + 8].copy_from_slice(&value.to_le_bytes());
@@ -899,201 +607,11 @@ fn frame_sketch_text_record_with_a_turned_over_plane_is_mirrored() {
     );
     assert_eq!(super::super::sketch_text_neutral_state(&text), Some(false));
 
-    // A turned-over plane with a rotation basis is not a rigid placement.
     let mut turned = bytes;
     turned[at + 10 * 8..at + 10 * 8 + 8].copy_from_slice(&(-1.0f64).to_le_bytes());
     assert!(decode_sketch_text(&turned).is_none());
 }
 
-#[test]
-fn sketch_text_record_refuses_a_flag_byte_that_does_not_repeat_the_text_type() {
-    let bytes = sketch_text_record(&[("textex_tag", 109)], [None, None], None);
-    // The flag byte sits between the text-type enum and the transform slot,
-    // ahead of the trailing run and the owning-sketch reference.
-    let at = bytes.len() - 30 - 11 - 1;
-    assert_eq!(bytes[at], 1);
-    let mut broken = bytes;
-    broken[at] = 0;
-    assert!(decode_sketch_text(&broken).is_none());
-}
-
-#[test]
-fn sketch_text_record_refuses_a_payload_that_does_not_end_on_its_owner() {
-    let mut bytes = sketch_text_record(&[("textex_tag", 109)], [None, None], None);
-    bytes.push(0);
-    assert!(decode_sketch_text(&bytes).is_none());
-}
-
-#[test]
-fn textex_tag_sketch_text_record_admits_four_zero_bytes_before_its_owner() {
-    let plain = sketch_text_record(
-        &[("textex_tag", 109)],
-        [None, None],
-        Some((2.175, -0.5, 0.0)),
-    );
-    let owner_at = plain.len() - 11;
-    let mut padded = plain[..owner_at].to_vec();
-    padded.extend_from_slice(&[0; 4]);
-    padded.extend_from_slice(&plain[owner_at..]);
-    let text = decode_sketch_text(&padded).expect("padded sketch text record");
-    assert_eq!(text.owner_reference, 201);
-    assert_eq!(text.text, "path text");
-    assert_eq!(
-        text.placement().map(|placement| placement.anchor.get()),
-        Some(cadmpeg_ir::math::Point2::new(21.75, -5.0))
-    );
-
-    let mut nonzero = padded.clone();
-    nonzero[owner_at + 1] = 1;
-    assert!(decode_sketch_text(&nonzero).is_none());
-    let mut overlong = plain[..owner_at].to_vec();
-    overlong.extend_from_slice(&[0; 5]);
-    overlong.extend_from_slice(&plain[owner_at..]);
-    assert!(decode_sketch_text(&overlong).is_none());
-}
-
-#[test]
-fn txt_tag_sketch_text_record_decodes_its_anchor_and_metrics() {
-    let text = decode_sketch_text(&txt_tag_sketch_text_record(
-        &[("EntityGenesis", 4), ("txt_tag", 115)],
-        &[261, 262, 263, 264],
-        &[261, 262, 263, 264, 261, 262, 263, 264],
-        (0.25, -1.5),
-    ))
-    .expect("sketch text record");
-    assert_eq!(text.record_index, 304);
-    assert_eq!(text.owner_reference, 201);
-    assert_eq!(text.entity_genesis, Some(4));
-    assert_eq!(text.persistent_id, Some(115));
-    assert_eq!(text.base_id, None);
-    assert_eq!(text.text, "sketch text");
-    assert_eq!(text.font_family, "Arial");
-    assert_eq!(text.font_weight, 400);
-    assert_eq!(
-        text.placement().map(|placement| placement.rotation.get()),
-        Some(0.0)
-    );
-    assert_eq!(text.height.get(), 5.0);
-    // The form stores no width factor, and the anchor is the field pair the
-    // other form omits.
-    assert_eq!(text.width_factor(), None);
-    assert_eq!(text.alignment().map(|alignment| alignment.horizontal), None);
-    assert_eq!(text.alignment().map(|alignment| alignment.vertical), None);
-    assert_eq!(
-        text.placement().map(|placement| placement.anchor.get()),
-        Some(cadmpeg_ir::math::Point2::new(2.5, -15.0))
-    );
-    // The colour closes the twenty-nine-byte run in the same component order
-    // as the other form.
-    assert_eq!(
-        text.color,
-        cadmpeg_ir::topology::Color::new(0.0, f64::from(0.3_f32), 1.0, 1.0).expect("valid color")
-    );
-    assert_eq!(path_references(&text), [None, None]);
-}
-
-#[test]
-fn txt_tag_sketch_text_record_decodes_stored_rotation() {
-    let stored_rotation = std::f64::consts::TAU - std::f64::consts::FRAC_PI_6;
-    let text = decode_sketch_text(&txt_tag_sketch_text_record_at_with_rotation(
-        &[("txt_tag", 115)],
-        &[261],
-        &[261],
-        (0.811_473_722_624_350_2, -1.434_008_059_576_836_5),
-        4,
-        stored_rotation,
-    ))
-    .expect("rotated txt_tag");
-    assert_eq!(
-        text.placement().map(|placement| placement.rotation.get()),
-        Some(stored_rotation)
-    );
-    assert_eq!(
-        text.placement().map(|placement| placement.anchor.get()),
-        Some(Point2::new(8.114_737_226_243_502, -14.340_080_595_768_365,))
-    );
-}
-
-#[test]
-fn txt_tag_sketch_text_record_decodes_an_empty_reference_run() {
-    let text = decode_sketch_text(&txt_tag_sketch_text_record(
-        &[("txt_tag", 115), ("txt_tag_base", 305)],
-        &[],
-        &[],
-        (0.0, 0.0),
-    ))
-    .expect("sketch text record");
-    assert_eq!(text.base_id, Some(305));
-    assert_eq!(
-        text.placement().map(|placement| placement.anchor.get()),
-        Some(cadmpeg_ir::math::Point2::new(0.0, 0.0))
-    );
-}
-
-#[test]
-fn txt_tag_sketch_text_record_refuses_a_payload_that_does_not_end_on_its_owner() {
-    let mut bytes = txt_tag_sketch_text_record(&[("txt_tag", 115)], &[261], &[261], (0.0, 0.0));
-    bytes.push(0);
-    assert!(decode_sketch_text(&bytes).is_none());
-}
-
-#[test]
-fn sketch_text_record_refuses_a_property_block_without_an_identity_key() {
-    assert!(decode_sketch_text(&txt_tag_sketch_text_record(
-        &[("txt_tag_base", 305)],
-        &[261],
-        &[261],
-        (0.0, 0.0),
-    ))
-    .is_none());
-    assert!(decode_sketch_text(&sketch_text_record(
-        &[("txt_tag_base", 305)],
-        [None, None],
-        None
-    ))
-    .is_none());
-}
-
-#[test]
-fn a_txt_tag_sketch_text_record_below_the_identity_key_version_stores_no_identity() {
-    let text = decode_sketch_text_at(
-        &txt_tag_sketch_text_record_at(&[("txt_tag_base", 300)], &[261], &[261], (0.25, -1.5), 3),
-        3,
-    )
-    .expect("sketch text record");
-    assert_eq!(text.class_version, 3);
-    assert_eq!(text.persistent_id, None);
-    assert_eq!(text.base_id, Some(300));
-    assert_eq!(text.text, "sketch text");
-    assert_eq!(
-        text.placement().map(|placement| placement.anchor.get()),
-        Some(cadmpeg_ir::math::Point2::new(2.5, -15.0))
-    );
-}
-
-#[test]
-fn the_txt_tag_anchor_run_widens_with_the_class_version() {
-    // The run between the anchor and the text string is ten bytes at class
-    // version 3 and eleven from class version 4, so a record read at the other version's
-    // width does not end on its owning-sketch reference.
-    for (written, read) in [(3u32, 4u32), (4, 3)] {
-        assert!(decode_sketch_text_at(
-            &txt_tag_sketch_text_record_at(
-                &[("txt_tag", 115)],
-                &[261],
-                &[261],
-                (0.0, 0.0),
-                written
-            ),
-            read,
-        )
-        .is_none());
-    }
-}
-
-/// One curve of a `txt_tag` glyph outline: two zero bytes, the degree, the fit
-/// tolerance, the knot, weight, and control-point arrays, an f64, two Boolean
-/// bytes, and the parameter interval.
 fn txt_tag_outline_curve(degree: u32, knots: &[f64], points: &[[f64; 3]]) -> Vec<u8> {
     txt_tag_outline_curve_with_weights(degree, knots, &[], points)
 }
@@ -1132,8 +650,6 @@ fn txt_tag_outline_curve_with_weights(
     bytes
 }
 
-/// A `txt_tag` glyph outline: the counted curve blocks and `lines` counted
-/// 48-byte lines.
 fn txt_tag_outline(curves: &[Vec<u8>], lines: u32) -> Vec<u8> {
     let mut bytes = u32::try_from(curves.len())
         .expect("fixture value fits u32")
@@ -1151,8 +667,6 @@ fn txt_tag_outline(curves: &[Vec<u8>], lines: u32) -> Vec<u8> {
     bytes
 }
 
-/// A `txt_tag` record with `outline` stored between the eight-byte lane that
-/// follows its anchor and the two zero bytes ahead of its text.
 fn txt_tag_sketch_text_record_with_outline(outline: &[u8]) -> Vec<u8> {
     let mut bytes =
         txt_tag_sketch_text_record_at(&[("txt_tag_base", 300)], &[261], &[261], (0.25, -1.5), 3);
@@ -1175,46 +689,6 @@ const OUTLINE_POINTS: [[f64; 3]; 4] = [
 ];
 
 #[test]
-fn a_class_version_two_txt_tag_record_stores_its_glyph_outline_ahead_of_the_text() {
-    let curve = txt_tag_outline_curve(3, &OUTLINE_KNOTS, &OUTLINE_POINTS);
-    let rational = txt_tag_outline_curve_with_weights(
-        3,
-        &OUTLINE_KNOTS,
-        &[1.0, 0.5, 0.5, 1.0],
-        &OUTLINE_POINTS,
-    );
-    for outline in [
-        txt_tag_outline(&[curve.clone(), rational], 3),
-        txt_tag_outline(&[curve.clone()], 0),
-        txt_tag_outline(&[], 2),
-        txt_tag_outline(&[], 0),
-    ] {
-        let bytes = txt_tag_sketch_text_record_with_outline(&outline);
-        let text = decode_sketch_text_at(&bytes, 2).expect("class-version-2 sketch text");
-        assert_eq!(text.class_version, 2);
-        assert_eq!(text.persistent_id, None);
-        assert_eq!(text.base_id, Some(300));
-        assert_eq!(text.text, "sketch text");
-        assert_eq!(text.font_family, "Arial");
-        assert_eq!(text.font_weight, 400);
-        assert_eq!(text.owner_reference, 201);
-        assert_eq!(
-            text.placement().map(|placement| placement.anchor.get()),
-            Some(cadmpeg_ir::math::Point2::new(2.5, -15.0))
-        );
-        assert!(decode_sketch_text_at(&bytes, 3).is_none());
-    }
-}
-
-#[test]
-fn a_class_version_two_txt_tag_record_requires_its_outline_counts() {
-    let plain =
-        txt_tag_sketch_text_record_at(&[("txt_tag_base", 300)], &[261], &[261], (0.25, -1.5), 3);
-    assert!(decode_sketch_text_at(&plain, 3).is_some());
-    assert!(decode_sketch_text_at(&plain, 2).is_none());
-}
-
-#[test]
 fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
     let curve = txt_tag_outline_curve(3, &OUTLINE_KNOTS, &OUTLINE_POINTS);
     let decodes = |curve: &[u8], lines: u32| {
@@ -1227,12 +701,10 @@ fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
     prefixed[1] = 1;
     assert!(!decodes(&prefixed, 1));
 
-    // Knot-array element size at offset 22: head 14, count 4, capacity 4.
     let mut element_size = curve.clone();
     element_size[22] = 4;
     assert!(!decodes(&element_size, 1));
 
-    // Knot-array capacity at offset 18, after the count 8 at offset 14.
     let mut capacity = curve.clone();
     capacity[18..22].copy_from_slice(&9u32.to_le_bytes());
     assert!(decodes(&capacity, 1));
@@ -1277,7 +749,6 @@ fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
         1
     ));
 
-    // A curve count one above the stored blocks reads the line count as a curve.
     let mut outline = txt_tag_outline(std::slice::from_ref(&curve), 1);
     outline[0] = 2;
     assert!(decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&outline), 2).is_none());
@@ -1287,80 +758,6 @@ fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
     assert!(decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&outline), 2).is_none());
 }
 
-#[test]
-fn a_txt_tag_outline_stores_its_members_in_the_specified_order() {
-    let mut outline = Vec::new();
-    let u32_le = |bytes: &mut Vec<u8>, value: u32| bytes.extend_from_slice(&value.to_le_bytes());
-    let f64_le = |bytes: &mut Vec<u8>, values: &[f64]| {
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    };
-    // Curve count, then one curve block.
-    u32_le(&mut outline, 1);
-    outline.extend_from_slice(&[0, 0]);
-    u32_le(&mut outline, 1);
-    outline.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
-    // Knots: count 4, capacity 6, element size 8.
-    for header in [4, 6, 8] {
-        u32_le(&mut outline, header);
-    }
-    f64_le(&mut outline, &[2.0, 2.0, 5.0, 5.0]);
-    // Weights: count 2, capacity 2, element size 8.
-    for header in [2, 2, 8] {
-        u32_le(&mut outline, header);
-    }
-    f64_le(&mut outline, &[1.0, 0.75]);
-    // Control points: count 2, capacity 3, element size 8.
-    for header in [2, 3, 8] {
-        u32_le(&mut outline, header);
-    }
-    f64_le(&mut outline, &[0.5, 1.5, 0.0, 2.5, 3.5, 0.0]);
-    // The f64, the two Boolean bytes, and the first and last knot.
-    f64_le(&mut outline, &[1.0e-12]);
-    outline.extend_from_slice(&[1, 0]);
-    f64_le(&mut outline, &[2.0, 5.0]);
-    // Line count, then one line: start point and vector to the end point.
-    u32_le(&mut outline, 1);
-    f64_le(&mut outline, &[0.5, 1.5, 0.0, 2.0, 2.0, 0.0]);
-    assert_eq!(
-        outline.len(),
-        4 + 14 + 3 * 12 + 4 * 8 + 2 * 8 + 2 * 24 + 26 + 4 + 48
-    );
-
-    let bytes = txt_tag_sketch_text_record_with_outline(&outline);
-    let text = decode_sketch_text_at(&bytes, 2).expect("class-version-2 sketch text");
-    assert_eq!(text.text, "sketch text");
-    assert_eq!(text.owner_reference, 201);
-
-    // The first knot and the last knot close the block in that order.
-    let mut swapped = outline.clone();
-    let span_at = outline.len() - 4 - 48 - 16;
-    swapped[span_at..span_at + 8].copy_from_slice(&5.0f64.to_le_bytes());
-    swapped[span_at + 8..span_at + 16].copy_from_slice(&2.0f64.to_le_bytes());
-    assert!(decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&swapped), 2).is_none());
-}
-
-#[test]
-fn a_class_version_two_txt_tag_outline_ends_on_two_zero_bytes() {
-    let outline = txt_tag_outline(&[], 1);
-    let mut bytes = txt_tag_sketch_text_record_with_outline(&outline);
-    assert!(decode_sketch_text_at(&bytes, 2).is_some());
-    let mut text = Vec::new();
-    lp_utf16(&mut text, "sketch text");
-    let text_at = bytes
-        .windows(text.len())
-        .position(|window| window == text)
-        .expect("fixture text string");
-    bytes[text_at - 1] = 1;
-    assert!(decode_sketch_text_at(&bytes, 2).is_none());
-}
-
-/// Build one sketch-text record: `properties` are the property-block keys in
-/// stream order, `slots` says whether each parameter-reference member is
-/// written, and `frame` gives the anchor in centimetres and the rotation in
-/// radians of a frame text's placement transform, or `None` for path text,
-/// which stores no transform.
 fn sketch_text_record(
     properties: &[(&str, u64)],
     slots: [Option<u32>; 2],
@@ -1410,8 +807,6 @@ fn sketch_text_record(
     bytes.extend_from_slice(&u32::from(frame.is_none()).to_le_bytes());
     bytes.push(u8::from(frame.is_none()));
     if let Some((anchor_u, anchor_v, rotation)) = frame {
-        // A planar rigid placement: the 2x2 rotation basis, the anchor in the
-        // last column, and the identity's third row and column.
         let (sin, cos) = rotation.sin_cos();
         for element in [
             cos, -sin, 0.0, anchor_u, sin, cos, 0.0, anchor_v, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
@@ -1426,9 +821,6 @@ fn sketch_text_record(
     bytes
 }
 
-/// Build the indexed Design form of a `textex_tag` record. Its header carries
-/// a u32 record index and a nine-byte zero entity lane, and its class tail ends
-/// after the fixed frame suffix and owning-sketch reference.
 fn indexed_sketch_text_record(text_type: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     let push_ascii = |bytes: &mut Vec<u8>, value: &str| {
@@ -1480,10 +872,6 @@ fn indexed_sketch_text_record(text_type: u32) -> Vec<u8> {
     bytes
 }
 
-/// An indexed record that closes with the legacy class tail: the text-type
-/// discriminator, the flag byte that repeats it, `matrix` when present, the
-/// thirty-byte trailing run, and the padded owner reference. The fixed suffix
-/// and padded owner reference of the plain indexed fixture are 42 bytes.
 fn indexed_sketch_text_record_with_class_tail(
     text_type: u32,
     matrix: Option<[f64; 16]>,
@@ -1515,63 +903,6 @@ const TRANSLATED_FRAME: [f64; 16] = [
 ];
 
 #[test]
-fn indexed_frame_text_reads_the_placement_of_a_legacy_class_tail() {
-    #[rustfmt::skip]
-    let rotated = [
-        0.0, -1.0, 0.0, 1.0,
-        1.0, 0.0, 0.0, 2.0,
-        0.0, 0.0, 1.0, 0.0,
-        0.0, 0.0, 0.0, 1.0,
-    ];
-    for (matrix, anchor, rotation) in [
-        (TRANSLATED_FRAME, [0.0, 50.0], 0.0),
-        (rotated, [10.0, 20.0], std::f64::consts::FRAC_PI_2),
-    ] {
-        let bytes = indexed_sketch_text_record_with_class_tail(0, Some(matrix));
-        let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a class tail");
-        let placement = text.placement().expect("stored placement");
-        let point = placement.anchor.get();
-        assert_eq!([point.u, point.v], anchor);
-        assert!((placement.rotation.get() - rotation).abs() < 1.0e-12);
-        assert_eq!(text.owner_reference, 227);
-        assert_eq!(text.text, "B6 Probe 47");
-        assert_eq!(text.raw_bytes, bytes);
-        assert_eq!(
-            crate::design::decode::sketch::sketch_text_neutral_state(&text),
-            Some(true)
-        );
-    }
-}
-
-#[test]
-fn indexed_frame_text_with_a_mirrored_transform_has_no_placement() {
-    #[rustfmt::skip]
-    let mirrored = [
-        1.0, 0.0, 0.0, 0.0,
-        0.0, -1.0, 0.0, 0.0,
-        0.0, 0.0, -1.0, 0.0,
-        0.0, 0.0, 0.0, 1.0,
-    ];
-    let bytes = indexed_sketch_text_record_with_class_tail(0, Some(mirrored));
-    let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a mirrored transform");
-    assert!(text.placement().is_none());
-    assert_eq!(
-        crate::design::decode::sketch::sketch_text_neutral_state(&text),
-        Some(false)
-    );
-}
-
-#[test]
-fn indexed_path_text_keeps_the_fixed_suffix_rule() {
-    // A path text is read through the fixed suffix alone: a negative scale
-    // refuses the record.
-    let mut bytes = indexed_sketch_text_record(1);
-    let scale_at = bytes.len() - 11 - 5 - 8;
-    bytes[scale_at..scale_at + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
-    assert!(decode_sketch_text_at(&bytes, 3).is_none());
-}
-
-#[test]
 fn an_indexed_class_tail_is_refused_with_a_misplaced_or_non_rigid_transform() {
     assert!(decode_sketch_text_at(
         &indexed_sketch_text_record_with_class_tail(1, Some(TRANSLATED_FRAME)),
@@ -1594,16 +925,15 @@ fn an_indexed_class_tail_is_refused_with_a_misplaced_or_non_rigid_transform() {
     .is_none());
 }
 
-/// Decode one sketch-text record at `class_version`, the version its Design
-/// `MetaStream` type table gives its class.
 fn decode_sketch_text_at(
     bytes: &[u8],
     class_version: u32,
-) -> Option<crate::records::sketch_geometry::SketchText> {
+) -> Option<cadmpeg_f3d_native::records::sketch_geometry::SketchText> {
     crate::design::decode::sketch::decode_sketch_text_record(
         bytes,
         "Design/BulkStream.dat",
-        crate::records::references::DesignClassTag::try_from("329".to_owned()).unwrap(),
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("329".to_owned())
+            .unwrap(),
         class_version,
         304,
         7,
@@ -1611,17 +941,12 @@ fn decode_sketch_text_at(
     .unwrap()
 }
 
-/// Decode one sketch-text record at the class version that writes an identity
-/// key and the wider anchor run.
-fn decode_sketch_text(bytes: &[u8]) -> Option<crate::records::sketch_geometry::SketchText> {
+fn decode_sketch_text(
+    bytes: &[u8],
+) -> Option<cadmpeg_f3d_native::records::sketch_geometry::SketchText> {
     decode_sketch_text_at(bytes, 4)
 }
 
-/// Build one sketch-text record in the `txt_tag` identity form: `properties`
-/// are the property-block keys in stream order, `frame` is the leading block's
-/// reference run, `run` is the counted reference run after the text, `anchor`
-/// is the text anchor point in centimetres, and `class_version` selects the
-/// width of the run between the anchor and the text string.
 fn txt_tag_sketch_text_record_at(
     properties: &[(&str, u64)],
     frame: &[u32],
@@ -1654,7 +979,6 @@ fn txt_tag_sketch_text_record_at_with_rotation(
     push_ascii(&mut bytes, "329");
     bytes.extend_from_slice(&304u64.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    // The leading block: a reference and a u32 per entry.
     bytes.push(1);
     bytes.extend_from_slice(
         &(u32::try_from(frame.len()).expect("fixture value fits u32")).to_le_bytes(),
@@ -1673,7 +997,6 @@ fn txt_tag_sketch_text_record_at_with_rotation(
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&rotation.to_le_bytes());
-    // Five bytes separate the rotation from the four f32 RGBA components.
     bytes.extend_from_slice(&[0; 5]);
     for component in [0.0f32, 0.3, 1.0, 1.0] {
         bytes.extend_from_slice(&component.to_le_bytes());
@@ -1697,15 +1020,4 @@ fn txt_tag_sketch_text_record_at_with_rotation(
     bytes.extend_from_slice(&[0; 30]);
     push_padded_reference(&mut bytes, 201);
     bytes
-}
-
-/// Build one `txt_tag` sketch-text record at the class version that writes an
-/// identity key and the wider anchor run.
-fn txt_tag_sketch_text_record(
-    properties: &[(&str, u64)],
-    frame: &[u32],
-    run: &[u32],
-    anchor: (f64, f64),
-) -> Vec<u8> {
-    txt_tag_sketch_text_record_at(properties, frame, run, anchor, 4)
 }

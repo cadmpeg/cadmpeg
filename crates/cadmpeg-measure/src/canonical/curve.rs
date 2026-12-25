@@ -20,16 +20,15 @@ use crate::geom::{combine, offset};
 use crate::reason::UnavailableReason;
 use crate::report::CurveKind;
 
-/// Gauss-Newton steps that move an accepted curve parameter to the foot point.
 // resource-cap: MAX_FOOT_POINT_STEPS = 4
 const MAX_FOOT_POINT_STEPS: usize = 16;
 
-/// A model-space chart of a curve.
 #[derive(Debug, Clone)]
 pub(crate) enum CurveShape {
-    /// `P = origin + t·direction`; `direction` has the curve's speed.
-    Line { origin: Point3, direction: Vector3 },
-    /// `P = center + a·cos t·e1 + b·sin t·e2` with unit orthogonal `e1`, `e2`.
+    Line {
+        origin: Point3,
+        direction: Vector3,
+    },
     Conic {
         center: Point3,
         e1: Vector3,
@@ -37,21 +36,18 @@ pub(crate) enum CurveShape {
         major: f64,
         minor: f64,
     },
-    /// One point.
-    Degenerate { point: Point3 },
-    /// Evaluated by the IR evaluators and mapped by the body placement.
+    Degenerate {
+        point: Point3,
+    },
     Evaluated,
-    /// No parameterization in this build.
     Unsupported(UnavailableReason),
 }
 
-/// A curve carrier in model space.
 #[derive(Debug)]
 pub(crate) struct CurveChart<'ir> {
     pub(crate) curve: &'ir Curve,
     pub(crate) kind: CurveKind,
     pub(crate) body: Placement,
-    /// The composed placement of the curve's chain and the body.
     pub(crate) placement: Placement,
     pub(crate) shape: CurveShape,
     nurbs: Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve>,
@@ -72,7 +68,6 @@ impl Clone for CurveChart<'_> {
     }
 }
 
-/// The leaf of a curve's placement chain and the chain's composed placement.
 fn leaf(geometry: &SolvedCurveGeometry) -> Measure<(&SolvedCurveGeometry, Placement)> {
     let mut chain = Placement::identity();
     for transform in geometry.placements() {
@@ -98,7 +93,6 @@ fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {
 }
 
 impl<'ir> CurveChart<'ir> {
-    /// The chart of `curve` placed by `body`.
     pub(crate) fn new(curve: &'ir Curve, body: Placement) -> Measure<Self> {
         let (kind, placement, shape, nurbs) = match &curve.geometry {
             CurveGeometry::Procedural {
@@ -226,18 +220,14 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// The curve's ID.
     pub(crate) fn id(&self) -> &'ir str {
         self.curve.id.as_str()
     }
 
-    /// The underlying NURBS leaf curve, if this chart wraps one.
     pub(crate) fn nurbs(&self) -> Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve> {
         self.nurbs
     }
 
-    /// Evaluate curve speeds `|C'(t)|` across `K` ordered nodes inside one
-    /// knot span using a single cache lock and `SoA` Horner loop.
     pub(crate) fn sample_speeds_batch<const K: usize>(
         &self,
         eval: &Eval<'_, '_>,
@@ -258,7 +248,6 @@ impl<'ir> CurveChart<'ir> {
         )
     }
 
-    /// The parameter period of a closed curve.
     pub(crate) fn period(&self) -> Option<f64> {
         if matches!(self.shape, CurveShape::Conic { .. }) {
             return Some(std::f64::consts::TAU);
@@ -301,7 +290,6 @@ impl<'ir> CurveChart<'ir> {
         (start.distance(end) <= scale * (f64::EPSILON * 1024.0)).then_some(high - low)
     }
 
-    /// The finite parameter domain the carrier states, when it states one.
     pub(crate) fn domain(&self) -> Option<[f64; 2]> {
         if let Some(range) = self.curve.parameter_range {
             return Some(range.endpoints());
@@ -315,8 +303,6 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// Parameters where the curve's smoothness may break: the knots of a
-    /// NURBS leaf.
     pub(crate) fn breaks(&self) -> Vec<f64> {
         match self.curve.geometry.solved().map(leaf) {
             Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) => nurbs.knots().to_vec(),
@@ -324,7 +310,6 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// Arithmetic scale of a continuous, nonperiodic spline of degree one to three.
     pub(crate) fn cubic_box_magnitude(&self) -> Option<f64> {
         let (SolvedCurveGeometry::Nurbs(nurbs), _) = self
             .curve
@@ -369,8 +354,6 @@ impl<'ir> CurveChart<'ir> {
         magnitude.is_finite().then_some(magnitude)
     }
 
-    /// The model-space point and first derivative at `t`, computed in one pass
-    /// for closed-form and NURBS curves.
     pub(crate) fn point_and_tangent(
         &self,
         eval: &Eval<'_, '_>,
@@ -430,7 +413,6 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// The model-space point at `t`.
     pub(crate) fn point(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Point3> {
         match &self.shape {
             CurveShape::Line { origin, direction } => Ok(offset(*origin, direction.scale(t))),
@@ -483,7 +465,6 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// The model-space derivative at `t`.
     pub(crate) fn tangent(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Vector3> {
         match &self.shape {
             CurveShape::Line { direction, .. } => Ok(*direction),
@@ -536,9 +517,6 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// The model-space second derivative at `t`; `None` for a curve with no
-    /// second-derivative evaluator: a procedural curve without a solved
-    /// cache, a degenerate curve, or one without a parameterization.
     pub(crate) fn second_derivative(
         &self,
         eval: &Eval<'_, '_>,
@@ -598,8 +576,6 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// The parameter of `point` on a closed-form chart, or `None` for an
-    /// evaluated chart.
     pub(crate) fn closed_form_parameter(&self, point: Point3) -> Option<f64> {
         match &self.shape {
             CurveShape::Line { origin, direction } => {
@@ -628,8 +604,6 @@ impl<'ir> CurveChart<'ir> {
         CurveInverter::new(basis)
     }
 
-    /// The parameter of a model point on the curve within `tolerance`, near
-    /// `seed`.
     pub(crate) fn parameter(
         &self,
         eval: &Eval<'_, '_>,

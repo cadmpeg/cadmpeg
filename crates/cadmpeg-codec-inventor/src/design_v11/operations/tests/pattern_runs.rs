@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
-/// A whole-length direction states the distance from its first instance to its
-/// last, and a bound count states its parameter.
 #[test]
 fn a_whole_length_direction_states_one_span_and_bound_counts() {
     let bound =
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#synthetic-count")
-            .expect("parameter");
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#synthetic-count");
     let second_bound =
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#second-count")
-            .expect("parameter");
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#second-count");
     let FeatureOperation::Pattern(value) = admit(&operation::Operation::Pattern {
         seeds: vec![operation::Seed::Feature(feature_id(
             "inventor:design:feature#seed",
@@ -61,53 +58,14 @@ fn a_whole_length_direction_states_one_span_and_bound_counts() {
     );
 }
 
-/// The count parameters of both directions of a typed linear pattern are the
-/// parameters that the design layer states as integers.
-#[test]
-fn both_directions_of_a_linear_pattern_name_their_count_parameters() {
-    let id = |key: &str| {
-        cadmpeg_ir::design::ids::ParameterId::mint(format!("inventor:design:parameter#{key}"))
-            .expect("parameter")
-    };
-    let mut fixture = crate::feature::pattern::tests::projected_pattern(23, true, 0);
-    let operation::Operation::Pattern {
-        law:
-            operation::PatternLaw::Linear {
-                count_parameter,
-                second: Some(second),
-                ..
-            },
-        ..
-    } = &mut fixture.operation
-    else {
-        panic!("linear pattern")
-    };
-    *count_parameter = Some(id("first"));
-    second.count_parameter = Some(id("second"));
-    let ir = part(&fixture.operation);
-    let operations = BTreeMap::from([(ir.node.record.clone(), fixture.operation.clone())]);
-    let nodes = Nodes {
-        nodes: std::slice::from_ref(&ir.node),
-        operations: &operations,
-    };
-    assert_eq!(
-        crate::design_v11::parameters::count_parameters(nodes),
-        std::collections::BTreeSet::from([&id("first"), &id("second")])
-    );
-}
-
-/// A circular record states the angle of the whole run or the angle of one
-/// step, also at a full turn, and the angle and the count keep their parameters.
 #[test]
 fn a_circular_run_states_and_binds_its_angle_and_count() {
     use cadmpeg_ir::scalar::Angle;
 
     let parameter =
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#synthetic-angle")
-            .expect("parameter");
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#synthetic-angle");
     let count =
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#synthetic-count")
-            .expect("parameter");
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#synthetic-count");
     let spacing = |step: bool, bound: bool| {
         let mut operation = admit(&operation::Operation::Pattern {
             seeds: vec![operation::Seed::Feature(feature_id(

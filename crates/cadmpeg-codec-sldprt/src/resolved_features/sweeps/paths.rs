@@ -13,32 +13,18 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::Sense;
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
-/// The distance within which a path curve and a sketch entity are one curve.
 const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
-/// The relative difference within which two knots are one knot.
 const SAME_KNOT_TOLERANCE: f64 = 1.0e-12;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
 const MAX_SWEEP_PATH_CURVES: usize = 1024;
 
-/// A reading of a path curve record that the format does not establish.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Assumption {
-    /// An unframed spatial line with an identifier trailer, read by one-based
-    /// position in the primary-point roster.
     Roster,
-    /// The endpoint indices of a curve record of a curve list of a spatial
-    /// sketch, read as point-record positions by the basis that the curve
-    /// lists of a planar sketch establish. No stored result tests that basis
-    /// in a spatial sketch.
     PointBasis,
-    /// The selected curves form one chain or one cycle, but their stored
-    /// directions are not already one open chain. A path of one full circle
-    /// uses the same reading.
     Orientation,
 }
 
-/// The ordered curves of one path, and whether that order assumes a direction
-/// the records do not already state.
 pub(super) struct ReadPath<G> {
     pub(super) curves: Vec<Curve<G>>,
     pub(super) orientation_assumed: bool,
@@ -54,8 +40,6 @@ pub(super) struct Curve<G> {
     pub(super) assumed: Option<Assumption>,
 }
 
-/// Whether `left` and `right` are one curve, as two readings of the
-/// same record differ in the last digits of their coordinates.
 pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
     let near = |left: Point2, right: Point2| {
         (left.u - right.u).abs() <= SAME_CURVE_TOLERANCE_MM
@@ -175,9 +159,6 @@ pub(super) fn planar(
             Some(ListedRecord::Curve { later: false, .. }) => {}
             _ => return None,
         }
-        // The record's own geometry from the point records of its sketch, with
-        // no chord test: the projection only scales, so it cannot move an arc's
-        // ends off its endpoint point records.
         let entity = off_chord_arc(
             &lane.native_payload,
             &lists,
@@ -270,8 +251,6 @@ pub(super) fn spatial(
         };
         let form = curve_form(payload, offset);
         let CurveForm::Line { start, end } = (match (form, sketch) {
-            // An unlisted primary point record is read through the point roster; any
-            // other unlisted selected record may be a path member, so the path stays native.
             (None, None) if record_selector(payload, offset)? & 15 == 4 => {
                 continue;
             }
@@ -365,10 +344,6 @@ fn point3_at(payload: &[u8], offset: usize) -> Option<Point3> {
     cadmpeg_ir::units::FinitePoint3::new(point).map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
-/// The curves as one chain or one cycle, joined at either end of each curve, and
-/// whether that order assumes a direction. The order is the one with fewer
-/// reversals; a tie keeps the earliest record and then the stored direction of
-/// that record.
 fn ordered<G>(curves: Vec<Curve<G>>) -> Option<(Vec<Curve<G>>, bool)> {
     let mut joints = PointGrid::<Point3, 3>::new(PATH_JOIN_TOLERANCE_MM);
     let ends: Vec<_> = curves

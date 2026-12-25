@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, ParabolaCurve};
+use cadmpeg_ir::geometry::analytic::{LineCurve, ParabolaCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -16,14 +16,10 @@ use cadmpeg_ir::CadIr;
 use crate::loss::UsdLossCode;
 use crate::test_support::{decode, has, losses, round_trip};
 
-/// Distance in millimetres within which a point read back equals the written
-/// one. The layer holds binary32 points in metres.
 const READ_BACK: f64 = 1e-6;
 
 const LINE: &str = "#usda 1.0\ndef BasisCurves \"C\"\n{\n    uniform token type = \"linear\"\n    int[] curveVertexCounts = [2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0)]\n}\n";
 
-/// A document whose one edge lies on `geometry`, states no range, and runs
-/// from the first of `vertices` to the last.
 fn wire_edge(geometry: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
     let (mut ir, _, _) = decode(LINE).into_parts();
     let topology = &mut ir.geometry;
@@ -50,8 +46,6 @@ fn wire_edge(geometry: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
     ir
 }
 
-/// The points at nine even steps of the one edge of `ir`, written and read
-/// back.
 pub(super) fn read_back(ir: &CadIr) -> Vec<Point3> {
     let back = round_trip(ir, "usda-1.0");
     let [curve] = back.geometry.curves.as_slice() else {
@@ -81,15 +75,12 @@ pub(super) fn near(point: Point3, [x, y, z]: [f64; 3]) -> bool {
     point.distance(Point3::new(x, y, z)) < READ_BACK
 }
 
-/// Whether the write of `ir` reports `code`.
 fn reports(ir: &CadIr, code: UsdLossCode) -> bool {
     has(&losses(ir), &code.kind().to_string())
 }
 
-/// The corners, first and last alike, of a square with sides of 4.
 const SQUARE: [[f64; 2]; 5] = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]];
 
-/// The spline that runs along [`SQUARE`] with one parameter unit for a side.
 fn square(knots: [f64; 7], periodic: bool) -> SolvedCurveGeometry {
     let corners = SQUARE.map(|[x, y]| Point3::new(x, y, 0.0)).to_vec();
     SolvedCurveGeometry::Nurbs(
@@ -98,34 +89,7 @@ fn square(knots: [f64; 7], periodic: bool) -> SolvedCurveGeometry {
 }
 
 fn unit_circle() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("circle"),
-    )
-}
-
-#[test]
-fn a_circle_edge_with_no_range_runs_between_its_vertices() {
-    let ir = wire_edge(
-        unit_circle(),
-        &[Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-    );
-    let points = read_back(&ir);
-    assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
-    assert!(near(points[8], [1.0, 0.0, 0.0]), "{points:?}");
-    // Counterclockwise from (0, 1) to (1, 0), the arc stays out of the first
-    // quadrant.
-    assert!(
-        points[1..8]
-            .iter()
-            .all(|point| point.x <= READ_BACK || point.y <= READ_BACK),
-        "{points:?}"
-    );
+    cadmpeg_test_support::model::xy_circle(1.0)
 }
 
 #[test]
@@ -147,18 +111,6 @@ fn a_circle_edge_on_one_vertex_starts_there_on_a_circle_with_an_interval() {
 }
 
 #[test]
-fn a_circle_edge_with_a_vertex_off_the_circle_ends_at_the_foot_of_the_vertex() {
-    let ir = wire_edge(
-        unit_circle(),
-        &[Point3::new(0.0, 1.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-    );
-    let points = read_back(&ir);
-    assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
-    assert!(near(points[8], [1.0, 0.0, 0.0]), "{points:?}");
-    assert!(has(&losses(&ir), "record.invalid"));
-}
-
-#[test]
 fn a_spline_edge_with_no_range_runs_between_its_vertices() {
     let line = NurbsCurve::from_lanes(
         1,
@@ -177,14 +129,8 @@ fn a_spline_edge_with_no_range_runs_between_its_vertices() {
     assert!(near(points[8], [5.0, 0.0, 0.0]), "{points:?}");
 }
 
-/// The placement that moves a point by 5 along z.
 fn lift() -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 5.0],
-    ])
-    .expect("transform")
+    cadmpeg_test_support::model::translate(0.0, 0.0, 5.0)
 }
 
 #[test]
@@ -194,7 +140,6 @@ fn a_periodic_spline_edge_across_the_seam_keeps_its_part() {
         PlacedCurve::try_new(Box::new(periodic.clone()), lift()).expect("placement"),
     );
     for (geometry, z) in [(periodic, 0.0), (placed, 5.0)] {
-        // The edge runs from the last side of the square to the first.
         let ir = wire_edge(
             geometry,
             &[Point3::new(0.0, 2.0, z), Point3::new(2.0, 0.0, z)],
@@ -207,9 +152,6 @@ fn a_periodic_spline_edge_across_the_seam_keeps_its_part() {
     }
 }
 
-/// The edge runs from the last side of the square to the first. The spline
-/// does not repeat, so the edge takes the three corners between them and not
-/// the one where the spline closes.
 #[test]
 fn an_edge_against_a_closed_spline_that_does_not_repeat_reports_its_arc() {
     let ir = wire_edge(
@@ -223,8 +165,6 @@ fn an_edge_against_a_closed_spline_that_does_not_repeat_reports_its_arc() {
     assert!(reports(&ir, UsdLossCode::ExportEdgeRangeAssumed));
 }
 
-/// The tolerance of one vertex admits both ends of the edge. The other vertex
-/// lies off the circle by more than its own.
 #[test]
 fn a_vertex_off_its_circle_within_the_tolerance_of_the_edge_is_widened() {
     let mut ir = wire_edge(
@@ -258,7 +198,6 @@ fn a_placed_line_runs_between_its_vertices() {
     assert!(near(points[8], [3.0, 0.0, 5.0]), "{points:?}");
 }
 
-/// The parabola of the points `(t² / 2, t)`.
 fn parabola() -> SolvedCurveGeometry {
     SolvedCurveGeometry::Parabola(
         ParabolaCurve::try_new(

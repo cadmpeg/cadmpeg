@@ -2,12 +2,13 @@
 //! Trace the closed loops of the pieces that the entries of stored rings name.
 
 use super::{
-    collect_coincident_cuts, collect_crossing_cuts, full_segment, CountedMembers, CurvePieces,
-    FULL_CIRCLE_SPAN_TOLERANCE,
+    collect_coincident_cuts, collect_crossing_cuts, collect_near_cuts, full_segment,
+    CountedMembers, CurvePieces, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::geometry::{
     arrangement_focus_bounds, bounds_meet, certified_pieces_separated, collinear_line_segments,
-    point_distance, sketch_geometry_point, CertifiedProfileLoop, ProfileGeometryWork,
+    line_or_arc_point, point_distance, point_in_segment_loop, sketch_geometry_point,
+    CertifiedProfileLoop, ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
@@ -21,22 +22,47 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::TAU;
 
-/// The loops around one region.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::design) enum Flags {
+    WithLoop,
+    FewLinesAgainst,
+}
+
 pub(in crate::design) struct RegionLoops {
     pub(in crate::design) outer: Vec<SketchProfileBoundaryUse>,
     pub(in crate::design) holes: Vec<Vec<SketchProfileBoundaryUse>>,
-    /// Whether two curves run along one another on a loop.
     pub(in crate::design) coincident: bool,
 }
 
-/// The loops that `rings` make, the exterior ring first. A hole ring can make
-/// several loops, and each one is a hole.
-///
-/// `None` when a curve has another number of pieces than its entries count,
-/// when the named pieces do not close the rings in the directions of the
-/// entries, when a hole does not lie apart from the other holes inside the
-/// exterior loop, or for a curve other than a line, an arc, or a circle.
 pub(in crate::design) fn loops_of_rings(
+    rings: &[CountedMembers],
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    (tolerance, flags): (f64, Flags),
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<RegionLoops>, CodecError> {
+    let mut loops = Vec::new();
+    for (index, ring) in rings.iter().enumerate() {
+        let reading = (tolerance, flags);
+        let traced = loops_of_ring(ring, index == 0, sketch, entities, reading, work, ctx)?;
+        let Traced::Loops(traced) = traced else {
+            return Ok(None);
+        };
+        loops.extend(traced);
+    }
+    Ok(separate_loops(&loops, work))
+}
+
+/// As [`loops_of_rings`] with [`Flags::WithLoop`], where a ring that does not
+/// close can have curves that were changed after the pick: today they have
+/// another number of pieces than their entries count.
+///
+/// Such a curve bounds the ring with one or more adjacent pieces of today, or
+/// it no longer lies on the ring. `None` when these choices close no loop or
+/// more than one, when a choice is not read, when a changed curve divides the
+/// area of the loop, or when half of the curves of a ring or more were changed.
+pub(in crate::design) fn loops_of_changed_rings(
     rings: &[CountedMembers],
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -44,39 +70,262 @@ pub(in crate::design) fn loops_of_rings(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<RegionLoops>, CodecError> {
+    let reading = (tolerance, Flags::WithLoop);
     let mut loops = Vec::new();
     for (index, ring) in rings.iter().enumerate() {
         let exterior = index == 0;
-        let Some(edges) = ring_edges(ring, sketch, entities, tolerance, work, ctx)? else {
+        match loops_of_ring(ring, exterior, sketch, entities, reading, work, ctx)? {
+            Traced::Loops(traced) => {
+                loops.extend(traced);
+                continue;
+            }
+            Traced::Open | Traced::Miscounted => {}
+            Traced::Unread => return Ok(None),
+        }
+        let Some(choices) = ChangedCurves::of(ring, entities, tolerance, work) else {
             return Ok(None);
         };
-        let Some(traced) = directed_loops(edges, exterior, tolerance) else {
+        let mut found: Option<Vec<Edge<'_>>> = None;
+        for number in 0..choices.count {
+            let ring = choices.ring(number);
+            let traced = match loops_of_ring(&ring, exterior, sketch, entities, reading, work, ctx)?
+            {
+                Traced::Loops(traced) => traced,
+                Traced::Open | Traced::Miscounted => continue,
+                Traced::Unread => return Ok(None),
+            };
+            let Ok([walk]) = <[Vec<Edge<'_>>; 1]>::try_from(traced) else {
+                continue;
+            };
+            // A closed curve makes a loop without the other curves of the ring.
+            if walk.len() < 2 {
+                continue;
+            }
+            match &found {
+                None => found = Some(walk),
+                Some(known) if same_walk(known, &walk, tolerance) => {}
+                Some(_) => return Ok(None),
+            }
+        }
+        let Some(walk) = found else {
             return Ok(None);
         };
-        if exterior && traced.len() != 1 {
+        // The pick can be either part of a divided area.
+        if choices.divide(&walk, tolerance) != Some(false) {
             return Ok(None);
         }
-        loops.extend(traced);
+        loops.push(walk);
     }
     Ok(separate_loops(&loops, work))
 }
 
-/// The pieces of one or more curves that run along one another between two
-/// nodes, as a piece of the first of them.
+/// The loops of one ring, and one loop for an exterior ring.
+fn loops_of_ring<'a>(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    exterior: bool,
+    sketch: &Sketch,
+    entities: &'a [SketchEntity],
+    (tolerance, flags): (f64, Flags),
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Traced<'a>, CodecError> {
+    let Some(curves) = ring_curves(ring, entities, work) else {
+        return Ok(Traced::Unread);
+    };
+    let trace = |near_first: bool| -> Result<Traced<'a>, CodecError> {
+        let context = (sketch, entities, work, ctx);
+        let edges = match ring_edges(ring, &curves, context, (tolerance, near_first))? {
+            RingEdges::Named(edges) => edges,
+            RingEdges::TooShort => return Ok(Traced::Open),
+            RingEdges::Miscounted => return Ok(Traced::Miscounted),
+            RingEdges::Unread => return Ok(Traced::Unread),
+        };
+        Ok(directed_loops(edges, exterior, flags, tolerance)
+            .filter(|loops| !exterior || loops.len() == 1)
+            .map_or(Traced::Open, Traced::Loops))
+    };
+    let traced = trace(false)?;
+    if matches!(traced, Traced::Open) && near_cuts_differ(ring, &curves, tolerance) {
+        return trace(true);
+    }
+    Ok(traced)
+}
+
+/// Whether two walks have the same edges.
+fn same_walk(left: &[Edge<'_>], right: &[Edge<'_>], tolerance: f64) -> bool {
+    left.len() == right.len()
+        && left.iter().all(|edge| {
+            right
+                .iter()
+                .any(|other| near(edge.middle, other.middle, tolerance))
+        })
+}
+
+/// The largest number of entry choices that are tried for one ring.
+// resource-cap: MAX_CHANGED_RING_CHOICES = 4
+const MAX_CHANGED_RING_CHOICES: usize = 256;
+
+/// The entries that a ring can have today, where some of its curves have
+/// another number of pieces than their entries count.
+struct ChangedCurves {
+    /// The entries of the other curves.
+    kept: CountedMembers,
+    /// The entries that each changed curve can have. The first choice has none.
+    choices: Vec<Vec<CountedMembers>>,
+    /// The number of combinations of these choices.
+    count: usize,
+    /// The middle of each piece of a changed curve that joins two points of
+    /// the other curves, or that is a full circle.
+    joining: Vec<Point2>,
+}
+
+impl ChangedCurves {
+    /// `None` when no curve was changed, when half of the curves or more were
+    /// changed, when a changed curve has several entries, or when there are
+    /// more than [`MAX_CHANGED_RING_CHOICES`] combinations.
+    fn of(
+        ring: &[(SketchEntityUse, [u32; 2])],
+        entities: &[SketchEntity],
+        tolerance: f64,
+        work: &ProfileGeometryWork,
+    ) -> Option<Self> {
+        if !ring
+            .len()
+            .checked_mul(ring.len())
+            .is_some_and(|count| work.arrangement.charge_by(count))
+        {
+            work.arrangement_skipped.set(true);
+            return None;
+        }
+        let curves = ring_curves(ring, entities, work)?;
+        let mut changed = Vec::new();
+        let mut joining = Vec::new();
+        for (index, (curve, _)) in curves.iter().enumerate() {
+            let as_stored = |pieces: &CurvePieces| named_directions(ring, curve, pieces).is_some();
+            let crossings = pieces_among(&curves, index, false, tolerance)?;
+            let near_cuts = pieces_among(&curves, index, true, tolerance);
+            if !as_stored(&crossings) && !near_cuts.as_ref().is_some_and(as_stored) {
+                changed.push((curve.id(), u32::try_from(crossings.ranges.len()).ok()?));
+                joining.extend(joining_middles(&curves, index, &near_cuts?, tolerance)?);
+            }
+        }
+        if changed.is_empty() || changed.len().checked_mul(2)? >= curves.len() {
+            return None;
+        }
+        let mut kept = ring.to_vec();
+        let mut choices = Vec::new();
+        let mut count = 1_usize;
+        for (curve, pieces) in changed {
+            let mut entries = ring.iter().filter(|(use_, _)| &use_.entity == curve);
+            let (Some((entry, _)), None) = (entries.next(), entries.next()) else {
+                return None;
+            };
+            let runs_of_pieces = pieces.checked_mul(pieces.checked_add(1)?)? / 2;
+            count = count.checked_mul(usize::try_from(runs_of_pieces).ok()?.checked_add(1)?)?;
+            if count > MAX_CHANGED_RING_CHOICES {
+                work.arrangement_skipped.set(true);
+                return None;
+            }
+            let runs = (1..=pieces).flat_map(|first| {
+                (first..=pieces).map(move |last| {
+                    (first..=last)
+                        .map(|ordinal| (entry.clone(), [ordinal, pieces]))
+                        .collect::<CountedMembers>()
+                })
+            });
+            choices.push(std::iter::once(Vec::new()).chain(runs).collect::<Vec<_>>());
+            kept.retain(|(use_, _)| &use_.entity != curve);
+        }
+        Some(Self {
+            kept,
+            choices,
+            count,
+            joining,
+        })
+    }
+
+    /// Whether a piece of a changed curve divides the area inside `walk`.
+    fn divide(&self, walk: &[Edge<'_>], tolerance: f64) -> Option<bool> {
+        let segments = walk.iter().map(Edge::segment).collect::<Option<Vec<_>>>()?;
+        Some(self.joining.iter().any(|middle| {
+            segments
+                .iter()
+                .all(|segment| segment.distance(*middle) > tolerance)
+                && point_in_segment_loop(*middle, segments.iter().copied())
+        }))
+    }
+
+    /// The ring with the combination `number` of the choices.
+    fn ring(&self, mut number: usize) -> CountedMembers {
+        let mut ring = self.kept.clone();
+        for choices in &self.choices {
+            ring.extend_from_slice(&choices[number % choices.len()]);
+            number /= choices.len();
+        }
+        ring
+    }
+}
+
+/// The middles of those `pieces` of the curve at `index` that end at other
+/// `curves` on both sides, or that are a full circle.
+fn joining_middles(
+    curves: &[RingCurve<'_>],
+    index: usize,
+    pieces: &CurvePieces,
+    tolerance: f64,
+) -> Option<Vec<Point2>> {
+    let geometry = curves.get(index)?.0.geometry.curve()?;
+    let mut middles = Vec::new();
+    for &[low, high] in &pieces.ranges {
+        let ends = [
+            line_or_arc_point(geometry, low)?,
+            line_or_arc_point(geometry, high)?,
+        ];
+        let joins = ends.iter().all(|end| {
+            curves
+                .iter()
+                .enumerate()
+                .any(|(other, (_, segment))| other != index && segment.distance(*end) <= tolerance)
+        });
+        let closed = pieces.periodic && high - low >= TAU - FULL_CIRCLE_SPAN_TOLERANCE;
+        if joins || closed {
+            middles.push(line_or_arc_point(geometry, f64::midpoint(low, high))?);
+        }
+    }
+    Some(middles)
+}
+
+/// A curve that entries of a ring name, and the whole of it.
+type RingCurve<'a> = (&'a SketchEntity, PlanarSegment);
+
+enum Traced<'a> {
+    Loops(Vec<Vec<Edge<'a>>>),
+    /// The pieces do not close the ring.
+    Open,
+    /// No cuts give each curve the pieces that its entries count.
+    Miscounted,
+    /// A curve is not read, or the work budget is exhausted.
+    Unread,
+}
+
+enum RingEdges<'a> {
+    Named(Vec<Edge<'a>>),
+    /// A named piece is no longer than the tolerance.
+    TooShort,
+    /// As [`Traced::Miscounted`].
+    Miscounted,
+    /// As [`Traced::Unread`].
+    Unread,
+}
+
 struct Edge<'a> {
     curve: &'a SketchEntity,
-    /// The parameters of the piece, low end first.
     range: [f64; 2],
-    /// Whether the walk runs from the high parameter to the low one.
     reversed: bool,
-    /// The points where the walk enters and leaves the edge.
     ends: [Point2; 2],
     middle: Point2,
-    /// The edge is a full circle.
     closed: bool,
-    /// Whether an entry runs with the walk, and whether one runs against it.
     entries: [bool; 2],
-    /// Pieces of several curves make the edge.
     coincident: bool,
 }
 
@@ -100,7 +349,6 @@ impl Edge<'_> {
             SketchGeometry::Curve(
                 PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
             ) => {
-                // A node on a whole circle does not divide it.
                 let [low, high] = if self.closed { [0.0, TAU] } else { self.range };
                 let (start_angle, end_angle) = if self.reversed {
                     (high, low)
@@ -127,49 +375,110 @@ impl Edge<'_> {
     }
 }
 
-/// The edges of the pieces that the entries of `ring` name. An edge is
-/// coincident also when a curve along it has no entry there.
-fn ring_edges<'a>(
+/// The curves that the entries of `ring` name, each once. `None` when one is
+/// construction geometry or no line, arc, or circle.
+fn ring_curves<'a>(
     ring: &[(SketchEntityUse, [u32; 2])],
-    sketch: &Sketch,
     entities: &'a [SketchEntity],
-    tolerance: f64,
     work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<Edge<'a>>>, CodecError> {
-    let mut curves = Vec::<(&SketchEntity, PlanarSegment)>::new();
+) -> Option<Vec<RingCurve<'a>>> {
+    let mut curves = Vec::<RingCurve<'a>>::new();
     for (use_, _) in ring {
         if curves.iter().any(|(curve, _)| curve.id() == &use_.entity) {
             continue;
         }
-        let Some(curve) = work.find_entity(entities, &use_.entity) else {
-            return Ok(None);
-        };
-        if curve.construction {
-            return Ok(None);
-        }
-        let Some(segment) = full_segment(curve) else {
-            return Ok(None);
-        };
-        curves.push((curve, segment));
+        let curve = work
+            .find_entity(entities, &use_.entity)
+            .filter(|curve| !curve.construction)?;
+        curves.push((curve, full_segment(curve)?));
     }
+    Some(curves)
+}
+
+/// The pieces into which the other `curves` cut the one at `index`, at their
+/// crossings or at their near cuts.
+fn pieces_among(
+    curves: &[RingCurve<'_>],
+    index: usize,
+    near: bool,
+    tolerance: f64,
+) -> Option<CurvePieces> {
+    let (curve, segment) = curves.get(index)?;
+    let mut cuts = Vec::new();
+    for (_, (_, other)) in curves
+        .iter()
+        .enumerate()
+        .filter(|(other, _)| *other != index)
+    {
+        if collect_coincident_cuts(segment, other, tolerance, &mut cuts, &mut Vec::new()) {
+            continue;
+        }
+        if near {
+            collect_near_cuts(segment, other, tolerance, &mut cuts);
+        } else {
+            collect_crossing_cuts(segment, other, tolerance, &mut cuts);
+        }
+    }
+    CurvePieces::of(curve, &cuts, tolerance)
+}
+
+/// The pieces of the curve `index` of `curves`, and the direction in which an
+/// entry of `ring` names each one. `None` when the curve has another number of
+/// pieces than its entries count.
+fn named_pieces(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    curves: &[RingCurve<'_>],
+    index: usize,
+    (tolerance, near): (f64, bool),
+) -> Option<(CurvePieces, Vec<Option<bool>>)> {
+    let (curve, _) = curves.get(index)?;
+    let partition = pieces_among(curves, index, near, tolerance)?;
+    let named = named_directions(ring, curve, &partition)?;
+    Some((partition, named))
+}
+
+/// Whether the near cuts and the crossings both give a curve the pieces that
+/// its entries count, and divide it at different parameters. In a ring without
+/// such a curve, the order in which the cuts are tried changes nothing.
+fn near_cuts_differ(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    curves: &[RingCurve<'_>],
+    tolerance: f64,
+) -> bool {
+    (0..curves.len()).any(|index| {
+        let ranges = |near| {
+            named_pieces(ring, curves, index, (tolerance, near))
+                .map(|(partition, _)| partition.ranges)
+        };
+        ranges(false)
+            .zip(ranges(true))
+            .is_some_and(|(crossing, near)| crossing != near)
+    })
+}
+
+/// The edges that the entries of `ring` name.
+///
+/// The crossings of the curves divide them, or their near cuts when
+/// `near_first`. A curve that then has another number of pieces than its
+/// entries count takes the other cuts. The two numbers can also agree by
+/// chance: a line that crosses one circle twice where it touches it, and misses
+/// another one that it touches, has as many pieces as with one cut at each.
+fn ring_edges<'a>(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    curves: &[RingCurve<'a>],
+    (sketch, entities, work, ctx): (
+        &Sketch,
+        &'a [SketchEntity],
+        &ProfileGeometryWork,
+        &DecodeContext<'_>,
+    ),
+    (tolerance, near_first): (f64, bool),
+) -> Result<RingEdges<'a>, CodecError> {
     let mut edges = Vec::<Edge<'a>>::new();
     for (index, &(curve, segment)) in curves.iter().enumerate() {
-        let mut cuts = Vec::new();
-        for (_, (_, other)) in curves
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-        {
-            if !collect_coincident_cuts(&segment, other, tolerance, &mut cuts, &mut Vec::new()) {
-                collect_crossing_cuts(&segment, other, tolerance, &mut cuts);
-            }
-        }
-        let Some(partition) = CurvePieces::of(curve, &cuts, tolerance) else {
-            return Ok(None);
-        };
-        let Some(mut named) = named_directions(ring, curve, &partition) else {
-            return Ok(None);
+        let read = |near| named_pieces(ring, curves, index, (tolerance, near));
+        let Some((partition, mut named)) = read(near_first).or_else(|| read(!near_first)) else {
+            return Ok(RingEdges::Miscounted);
         };
         let charged = edges
             .len()
@@ -179,7 +488,7 @@ fn ring_edges<'a>(
             .is_some_and(|count| work.arrangement.charge_by(count));
         if !charged {
             work.arrangement_skipped.set(true);
-            return Ok(None);
+            return Ok(RingEdges::Unread);
         }
         if let PlanarSegment::Line { start, end } = segment {
             let point = |parameter: f64| {
@@ -199,14 +508,14 @@ fn ring_edges<'a>(
                 sketch_geometry_point(&curve.geometry, high, ctx)?,
                 sketch_geometry_point(&curve.geometry, f64::midpoint(low, high), ctx)?,
             ) else {
-                return Ok(None);
+                return Ok(RingEdges::Unread);
             };
             let closed = partition.periodic && high - low >= TAU - FULL_CIRCLE_SPAN_TOLERANCE;
             if !closed && near(from, to, tolerance) {
                 if against.is_none() {
                     continue;
                 }
-                return Ok(None);
+                return Ok(RingEdges::TooShort);
             }
             let edge = Edge {
                 curve,
@@ -222,11 +531,9 @@ fn ring_edges<'a>(
         }
     }
     edges.retain(Edge::is_named);
-    Ok(Some(edges))
+    Ok(RingEdges::Named(edges))
 }
 
-/// Add `edge`, or merge it with the edge that it runs along. The merged edge
-/// is a piece of a curve that an entry names there, when one does.
 fn add_edge<'a>(edges: &mut Vec<Edge<'a>>, mut edge: Edge<'a>, tolerance: f64) {
     for known in edges.iter_mut() {
         if known.closed != edge.closed || !near(known.middle, edge.middle, tolerance) {
@@ -254,8 +561,6 @@ fn add_edge<'a>(edges: &mut Vec<Edge<'a>>, mut edge: Edge<'a>, tolerance: f64) {
     edges.push(edge);
 }
 
-/// For each piece of `curve`, whether its entry runs against the curve. `None`
-/// when an entry counts other pieces, or when two entries name one piece.
 fn named_directions(
     ring: &[(SketchEntityUse, [u32; 2])],
     curve: &SketchEntity,
@@ -274,14 +579,11 @@ fn named_directions(
     Some(named)
 }
 
-/// Name each piece of a line that makes one edge of the Sketch with a named
-/// piece. The edge runs on through a node where no curve leaves the line.
 fn join_along_line(
     named: &mut [Option<bool>],
     partition: &CurvePieces,
     ends_edge: impl Fn(f64) -> bool,
 ) {
-    // Node `i` lies between the pieces `i` and `i + 1`.
     let nodes = partition
         .ranges
         .iter()
@@ -300,8 +602,6 @@ fn join_along_line(
     }
 }
 
-/// Whether a curve of the Sketch passes through `node` or ends there, and does
-/// not run along `line`.
 fn leaves_line(
     node: Point2,
     line: &PlanarSegment,
@@ -325,22 +625,21 @@ fn leaves_line(
         })
 }
 
-/// Whether two points are one node.
 fn near(left: Point2, right: Point2, tolerance: f64) -> bool {
     point_distance(left, right) <= 2.0 * tolerance
 }
 
 /// The loops that `edges` make, an exterior one counterclockwise and a hole
 /// clockwise. `None` when a node does not have exactly two ends of edges, or
-/// when no entry of an edge runs with its loop.
+/// when a loop runs against more entries than `flags` accepts.
 fn directed_loops(
     mut edges: Vec<Edge<'_>>,
     exterior: bool,
+    flags: Flags,
     tolerance: f64,
 ) -> Option<Vec<Vec<Edge<'_>>>> {
     edges.reverse();
     let mut nodes = PointGrid::<Point2, 2>::new(2.0 * tolerance);
-    // A node on a whole circle does not divide it, so its ends meet no other.
     let ends = edges
         .iter()
         .enumerate()
@@ -378,13 +677,20 @@ fn directed_loops(
                     edge.turn();
                 }
             }
-            walk.iter().all(|edge| edge.entries[0]).then_some(walk)
+            let mut against = 0_usize;
+            for edge in walk.iter().filter(|edge| !edge.entries[0]) {
+                if flags == Flags::WithLoop
+                    || !matches!(edge.segment()?, PlanarSegment::Line { .. })
+                {
+                    return None;
+                }
+                against += 1;
+            }
+            (against < walk.len() - against).then_some(walk)
         })
         .collect()
 }
 
-/// `loops` as a region, the exterior loop first. `None` when a hole does not
-/// lie inside it, or when a hole meets or holds another one.
 fn separate_loops(loops: &[Vec<Edge<'_>>], work: &ProfileGeometryWork) -> Option<RegionLoops> {
     let count = loops.iter().map(Vec::len).sum::<usize>();
     if !count
@@ -423,4 +729,163 @@ fn separate_loops(loops: &[Vec<Edge<'_>>], work: &ProfileGeometryWork) -> Option
         holes: uses.collect(),
         coincident: loops.iter().flatten().any(|edge| edge.coincident),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::test_support::sketch_with_loops;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::scalar::{Angle, Length};
+
+    const BUDGET: usize = 10_000;
+    const TOLERANCE: f64 = 1.0e-7;
+
+    /// Three sides of a square, the first two joined at a corner.
+    fn sides() -> (Sketch, Vec<SketchEntity>) {
+        let id = SketchId::mint("synthetic:test:id#counted-ring").unwrap();
+        let entities = [
+            [(0.0, 0.0), (10.0, 0.0)],
+            [(10.0, 0.0), (10.0, 10.0)],
+            [(10.0, 10.0), (0.0, 10.0)],
+        ]
+        .into_iter()
+        .zip(["bottom", "right", "top"])
+        .map(|(ends, name)| {
+            let [start, end] = ends.map(|(u, v)| Point2::new(u, v));
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:id#counted-ring-{name}")).unwrap(),
+                id.clone(),
+                SketchGeometry::line(start, end).unwrap(),
+            )
+        })
+        .collect();
+        (sketch_with_loops(id, &[]), entities)
+    }
+
+    /// A ring that the pieces do not close, and one with a side that no cuts
+    /// divide into its counted pieces, are traced once.
+    #[test]
+    fn a_ring_whose_near_cuts_change_nothing_is_charged_once() {
+        let (sketch, entities) = sides();
+        for (pieces, reads) in [([1, 1], true), ([1, 2], false)] {
+            let ring: CountedMembers = entities
+                .iter()
+                .zip([[1, 1], pieces, [1, 1]])
+                .map(|(entity, pieces)| {
+                    let use_ = SketchEntityUse {
+                        entity: entity.id().clone(),
+                        reversed: false,
+                    };
+                    (use_, pieces)
+                })
+                .collect();
+            let once = ProfileGeometryWork::with_arrangement_work(BUDGET);
+            let traced = ProfileGeometryWork::with_arrangement_work(BUDGET);
+            crate::test_support::with_decode_context(|ctx| {
+                let curves = ring_curves(&ring, &entities, &once).unwrap();
+                let context = (&sketch, entities.as_slice(), &once, ctx);
+                let edges = ring_edges(&ring, &curves, context, (TOLERANCE, false)).unwrap();
+                assert_eq!(matches!(edges, RingEdges::Named(_)), reads);
+                assert!(!near_cuts_differ(&ring, &curves, TOLERANCE));
+                let loops = loops_of_rings(
+                    std::slice::from_ref(&ring),
+                    &sketch,
+                    &entities,
+                    (TOLERANCE, Flags::WithLoop),
+                    &traced,
+                    ctx,
+                );
+                assert!(loops.unwrap().is_none());
+            });
+            assert!(once.arrangement.remaining() < BUDGET);
+            assert_eq!(
+                traced.arrangement.remaining(),
+                once.arrangement.remaining(),
+                "{pieces:?}"
+            );
+        }
+    }
+
+    /// Three sides of a rectangle, and a line and an arc between the two
+    /// uprights, each of which can be the fourth side.
+    fn two_tops() -> (Sketch, Vec<SketchEntity>) {
+        let id = SketchId::mint("synthetic:test:id#changed-ring").unwrap();
+        let line = |[from, to]: [(f64, f64); 2]| {
+            SketchGeometry::line(Point2::new(from.0, from.1), Point2::new(to.0, to.1)).unwrap()
+        };
+        let arc = SketchGeometry::arc(
+            Point2::new(5.0, 7.0),
+            Length::new(34.0_f64.sqrt()).unwrap(),
+            Angle::new(0.4).unwrap(),
+            Angle::new(std::f64::consts::PI - 0.4).unwrap(),
+        )
+        .unwrap();
+        let entities = [
+            ("bottom", line([(0.0, 0.0), (10.0, 0.0)])),
+            ("right", line([(10.0, 0.0), (10.0, 12.0)])),
+            ("left", line([(0.0, 12.0), (0.0, 0.0)])),
+            ("line", line([(11.0, 10.0), (-1.0, 10.0)])),
+            ("arc", arc),
+        ]
+        .into_iter()
+        .map(|(name, geometry)| {
+            let entity = format!("synthetic:test:id#changed-ring-{name}");
+            SketchEntity::new(SketchEntityId::mint(entity).unwrap(), id.clone(), geometry)
+        })
+        .collect();
+        (sketch_with_loops(id, &[]), entities)
+    }
+
+    fn changed_ring(entities: &[SketchEntity]) -> CountedMembers {
+        let stored = [[1, 1], [1, 2], [2, 2], [1, 1], [1, 1]];
+        entities
+            .iter()
+            .zip(stored)
+            .map(|(entity, pieces)| {
+                let use_ = SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                };
+                (use_, pieces)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_changed_ring_is_read_when_one_choice_closes() {
+        let (sketch, entities) = two_tops();
+        let is_read = |curves: usize, budget: usize| {
+            let ring = changed_ring(&entities[..curves]);
+            let work = ProfileGeometryWork::with_arrangement_work(budget);
+            let loops = crate::test_support::with_decode_context(|ctx| {
+                loops_of_changed_rings(&[ring], &sketch, &entities, TOLERANCE, &work, ctx)
+            })
+            .unwrap();
+            (loops.is_some(), budget - work.arrangement.remaining())
+        };
+        assert!(is_read(4, BUDGET).0);
+        let (both, used) = is_read(5, BUDGET);
+        assert!(!both);
+        for budget in [used / 2, used - 1] {
+            assert!(!is_read(5, budget).0, "{budget}");
+        }
+    }
+
+    #[test]
+    fn an_exhausted_budget_is_no_wrong_count_of_pieces() {
+        let (sketch, entities) = two_tops();
+        let ring = changed_ring(&entities);
+        let trace = |work: &ProfileGeometryWork| {
+            let reading = (TOLERANCE, Flags::WithLoop);
+            crate::test_support::with_decode_context(|ctx| {
+                loops_of_ring(&ring, true, &sketch, &entities, reading, work, ctx)
+            })
+            .unwrap()
+        };
+        let work = ProfileGeometryWork::with_arrangement_work(BUDGET);
+        assert!(matches!(trace(&work), Traced::Miscounted));
+        let exhausted = ProfileGeometryWork::with_arrangement_work(0);
+        assert!(matches!(trace(&exhausted), Traced::Unread));
+    }
 }

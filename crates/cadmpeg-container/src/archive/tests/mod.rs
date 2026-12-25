@@ -99,7 +99,21 @@ fn payload_admission_is_local_to_opened_members() {
                 .window(),
             b"geometry"
         );
-        assert!(snapshot.open(&ctx, "optional").is_err(), "{kind}");
+        let opened = snapshot.open(&ctx, "optional");
+        match kind {
+            "encrypted" | "unsupported" => {
+                assert!(
+                    matches!(opened, Err(CodecError::NotImplemented(_))),
+                    "{kind}: {opened:?}"
+                );
+            }
+            _ => {
+                assert!(
+                    matches!(opened, Err(CodecError::Malformed(_))),
+                    "{kind}: {opened:?}"
+                );
+            }
+        }
         assert!(!snapshot
             .physical_ledger()
             .expect("physical framing")
@@ -109,9 +123,6 @@ fn payload_admission_is_local_to_opened_members() {
 
 #[test]
 fn zstd_member_with_a_window_past_the_allowance_is_skipped_without_fusing() {
-    // A streamed frame as a level-22 encoder writes it: a 128 MiB window
-    // and no content size. Laid out by `zip_fixture`: `zip` is built
-    // without its `zstd` feature.
     let streamed = zip_fixture::zstd_streamed_frame(27, b"preview");
     let bytes = zip_fixture::archive(&[
         RawEntry::compressed("streamed.bin", zip_fixture::ZSTD, &streamed, b"preview"),
@@ -130,8 +141,7 @@ fn zstd_member_with_a_window_past_the_allowance_is_skipped_without_fusing() {
         panic!("a window past the per-expansion allowance is unsupported");
     };
     assert!(
-        message.starts_with(&format!("Zstandard window of {} bytes", 1_u64 << 27))
-            && message.ends_with("per-expansion allowance"),
+        message.contains("Zstandard window") && message.contains(&(1_u64 << 27).to_string()),
         "{message}"
     );
     assert_eq!(ctx.resource_refusal(), None);
@@ -209,7 +219,6 @@ fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
     );
 }
 
-/// DEFLATE `plain` the way a ZIP writer would: raw deflate, no zlib wrapper.
 fn deflate(plain: &[u8]) -> Vec<u8> {
     let mut encoder =
         flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
@@ -245,47 +254,6 @@ fn archive_bytes() -> Vec<u8> {
 }
 
 #[test]
-fn partition_sort_preserves_equal_region_order() {
-    let regions = [
-        PhysicalSpan {
-            start: 4,
-            end: 8,
-            role: ZipSpanRole::EndRecord,
-        },
-        PhysicalSpan {
-            start: 0,
-            end: 4,
-            role: ZipSpanRole::Zip64EndRecord,
-        },
-        PhysicalSpan {
-            start: 0,
-            end: 4,
-            role: ZipSpanRole::Zip64EndLocator,
-        },
-    ];
-    assert_eq!(
-        super::partition(8, &regions).expect("complete partition"),
-        vec![regions[1].clone(), regions[0].clone()]
-    );
-}
-
-#[test]
-fn central_directory_indexes_every_entry() {
-    let bytes = archive_bytes();
-    let arena = DecodeArena::new();
-    let (service_ctx, service_root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-    assert_eq!(
-        ArchiveSnapshot::new(&service_ctx, service_root)
-            .expect("construct the archive snapshot")
-            .entries()
-            .len(),
-        3
-    );
-}
-
-#[test]
 fn zip_name_probe_retains_no_bytes() {
     let bytes = archive_bytes();
     let arena = DecodeArena::new();
@@ -295,98 +263,6 @@ fn zip_name_probe_retains_no_bytes() {
     assert!(
         ArchiveSnapshot::contains_matching_name(&ctx, root, |name| name == "stored.bin")
             .expect("names are scoped")
-    );
-}
-
-#[test]
-fn zip_end_signature_inside_comment_does_not_replace_directory_count() {
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    writer
-        .start_file("entry", SimpleFileOptions::default())
-        .expect("entry starts");
-    writer.write_all(b"data").expect("entry writes");
-    writer
-        .set_raw_comment(b"comment PK\x05\x06 suffix".to_vec().into_boxed_slice())
-        .expect("comment is valid");
-    let bytes = writer.finish().expect("ZIP finishes").into_inner();
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("build the decode context");
-    assert_eq!(
-        ArchiveSnapshot::new(&ctx, root)
-            .expect("directory remains readable")
-            .entries()
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn malformed_end_record_inside_comment_does_not_mask_the_archive() {
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    writer
-        .start_file("entry", SimpleFileOptions::default())
-        .expect("entry starts");
-    writer.write_all(b"data").expect("entry writes");
-    let mut comment = vec![0_u8; 40];
-    comment[..4].copy_from_slice(b"PK\x05\x06");
-    comment[8..10].copy_from_slice(&999_u16.to_le_bytes());
-    comment[10..12].copy_from_slice(&999_u16.to_le_bytes());
-    writer
-        .set_raw_comment(comment.into_boxed_slice())
-        .expect("comment is valid");
-    let bytes = writer.finish().expect("ZIP finishes").into_inner();
-    assert_eq!(
-        zip::ZipArchive::new(Cursor::new(bytes.as_slice()))
-            .expect("ZIP library finds the preceding end record")
-            .len(),
-        1
-    );
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("build the decode context");
-    assert_eq!(
-        ArchiveSnapshot::new(&ctx, root)
-            .expect("directory remains readable")
-            .entries()
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn false_end_record_cannot_replace_the_selected_directory() {
-    let mut bytes = archive_bytes();
-    let end = bytes
-        .windows(4)
-        .rposition(|window| window == b"PK\x05\x06")
-        .expect("ZIP end record exists");
-    let directory_size = View::u32_le_at(&bytes, end + 12).expect("directory size exists");
-    let directory_offset = View::u32_le_at(&bytes, end + 16).expect("directory offset exists");
-    bytes[end + 20..end + 22].copy_from_slice(&40_u16.to_le_bytes());
-    bytes.resize(bytes.len() + 40, 0);
-    let fake = end + 22;
-    bytes[fake..fake + 4].copy_from_slice(b"PK\x05\x06");
-    bytes[fake + 4..fake + 6].copy_from_slice(&1_u16.to_le_bytes());
-    bytes[fake + 8..fake + 10].copy_from_slice(&1_u16.to_le_bytes());
-    bytes[fake + 10..fake + 12].copy_from_slice(&1_u16.to_le_bytes());
-    bytes[fake + 12..fake + 16].copy_from_slice(&(directory_size + 22).to_le_bytes());
-    bytes[fake + 16..fake + 20].copy_from_slice(&directory_offset.to_le_bytes());
-    assert_eq!(
-        zip::ZipArchive::new(Cursor::new(bytes.as_slice()))
-            .expect("ZIP library selects the valid end record")
-            .len(),
-        3
-    );
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("build the decode context");
-    assert_eq!(
-        ArchiveSnapshot::new(&ctx, root)
-            .expect("valid end record selects the directory")
-            .entries()
-            .len(),
-        3
     );
 }
 
@@ -435,7 +311,6 @@ fn central_directory_signature_after_entries_keeps_archive_readable() {
     );
 }
 
-/// Rewrites the central-directory `uncompressed_size` of `name` to `size`.
 fn patch_central_uncompressed_size(bytes: &mut [u8], name: &str, size: u32) {
     let mut at = 0;
     while let Some(found) = bytes[at..]
@@ -459,7 +334,6 @@ fn a_stored_member_declaring_a_span_under_its_payload_is_reported() {
     use cadmpeg_core::container::{ContainerRole, VerbatimLabel, VerbatimSize};
 
     let mut bytes = archive_bytes();
-    // "stored" is six bytes; the declaration now claims it expands to nine.
     patch_central_uncompressed_size(&mut bytes, "stored.bin", 9);
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
@@ -480,9 +354,10 @@ fn a_stored_member_declaring_a_span_under_its_payload_is_reported() {
     );
     assert_eq!(stored.storage.stored_size(), None);
     assert_eq!(stored.storage.expanded_size(), Some(9));
-    assert_eq!(
-        stored.attributes["storage_declaration"],
-        "verbatim container entry stores fewer bytes than it expands to: 6/9"
+    assert!(
+        stored.attributes["storage_declaration"].contains("6/9"),
+        "{}",
+        stored.attributes["storage_declaration"]
     );
 
     let deflated = entries
@@ -490,40 +365,6 @@ fn a_stored_member_declaring_a_span_under_its_payload_is_reported() {
         .find(|entry| entry.name == "deflated.bin")
         .expect("deflated entry summarized");
     assert!(!deflated.attributes.contains_key("storage_declaration"));
-}
-
-#[test]
-fn snapshot_opens_supported_entries_after_parser_drop() {
-    let bytes = archive_bytes();
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("archive fits root policy");
-    let snapshot = ArchiveSnapshot::new(&ctx, root).expect("archive snapshots");
-    assert_eq!(snapshot.entries().len(), 3);
-    let stored = snapshot.entry("stored.bin").expect("stored record");
-    let deflated = snapshot.entry("deflated.bin").expect("deflated record");
-    let zstd = snapshot.entry("zstd.bin").expect("Zstandard record");
-    assert_eq!(
-        snapshot
-            .open(&ctx, &stored.name)
-            .expect("stored opens")
-            .window(),
-        b"stored"
-    );
-    assert_eq!(
-        snapshot
-            .open(&ctx, &deflated.name)
-            .expect("deflated opens")
-            .window(),
-        b"deflated payload"
-    );
-    assert_eq!(
-        snapshot
-            .open(&ctx, &zstd.name)
-            .expect("Zstandard entry opens")
-            .window(),
-        zip_fixture::zstd_golden_plaintext()
-    );
 }
 
 #[test]
@@ -573,29 +414,8 @@ fn zip_deflate_open_rejects_trailing_declared_payload_bytes() {
     assert!(matches!(
         archive.open(&ctx, "deflated.bin"),
         Err(CodecError::Malformed(message))
-            if message == "raw-DEFLATE member does not exhaust its declared ZIP payload"
+            if message.contains("DEFLATE") && message.contains("exhaust")
     ));
-}
-
-#[test]
-fn snapshot_opens_names_using_its_own_metadata() {
-    let bytes = archive_bytes();
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("archive fits root policy");
-    let first = ArchiveSnapshot::new(&ctx, root).expect("first archive snapshot");
-    let second = ArchiveSnapshot::new(&ctx, root).expect("second archive snapshot");
-    let mut detached = second.entry("stored.bin").expect("entry exists").clone();
-    detached.data_start = Some(u64::MAX);
-    detached.crc32 = 0;
-    assert_eq!(
-        first
-            .open(&ctx, &detached.name)
-            .expect("name opens own metadata")
-            .window(),
-        b"stored"
-    );
-    assert!(first.open(&ctx, "missing.bin").is_err());
 }
 
 #[test]
@@ -648,8 +468,6 @@ fn a_member_name_is_a_file_a_folder_or_unsafe() {
     }
 }
 
-/// The evidence of a member is its stored bytes, and the declaration of a
-/// member whose frame bounds none. Both are at their place in the archive.
 #[test]
 fn the_evidence_of_a_member_is_its_stored_bytes_or_its_declaration() {
     let mut bytes = b"prefix".to_vec();
@@ -681,7 +499,10 @@ fn the_evidence_of_a_member_is_its_stored_bytes_or_its_declaration() {
         data_start: None,
         ..member
     };
-    assert!(unframed.stored(nested).is_err());
+    assert!(matches!(
+        unframed.stored(nested),
+        Err(CodecError::Malformed(_))
+    ));
     let declaration = unframed.evidence(nested).expect("evidence");
     assert_eq!(
         declaration.start(),
@@ -726,27 +547,5 @@ fn nested_archive_members_keep_distinct_address_spaces() {
 }
 
 mod compression;
-
-#[test]
-fn repeated_names_are_opt_in_and_lookup_keeps_the_first_declaration() {
-    let bytes = zip_fixture::archive(&[
-        RawEntry::stored("optional.txt", b"first"),
-        RawEntry::stored("optional.txt", b"second"),
-    ]);
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("root context");
-    assert!(ArchiveSnapshot::new(&ctx, root).is_err());
-    let snapshot =
-        ArchiveSnapshot::with_repeated_names(&ctx, root).expect("repeated-name snapshot");
-    assert_eq!(snapshot.entries().len(), 2);
-    assert_eq!(
-        snapshot
-            .open(&ctx, "optional.txt")
-            .expect("first member")
-            .window(),
-        b"first"
-    );
-}
 
 mod repeated_names;

@@ -82,14 +82,15 @@ pub(super) fn sphere_great_circle_pcurve(
     pcurve: &B5SphereGreatCirclePcurve,
 ) -> Option<(PcurveGeometry, [FiniteReal; 2])> {
     let chart_scale = pcurve.chart_scale.get();
-    let (azimuth_origin, azimuth_rate, bounds) = match pcurve.reflected {
-        Some((direction, t_bounds)) => (
+    let (azimuth_origin, azimuth_rate) = if pcurve.uses_affine_parameter() {
+        (
             pcurve.chart_shift.get() / chart_scale,
-            direction.get() / chart_scale,
-            t_bounds.finite_endpoints(),
-        ),
-        None => (0.0, chart_scale.recip(), pcurve.u_bounds.finite_endpoints()),
+            pcurve.direction.get() / chart_scale,
+        )
+    } else {
+        (0.0, chart_scale.recip())
     };
+    let bounds = pcurve.parameter_bounds().finite_endpoints();
     Some((
         PcurveGeometry::SphericalGreatCircle(
             cadmpeg_ir::geometry::pcurve::SphericalGreatCirclePcurve::try_new(
@@ -275,8 +276,6 @@ fn isoparametric_angle_coordinate(
     }
 }
 
-/// Run a lifted NURBS curve from the first to the second vertex of an edge.
-/// The range is absent when a vertex is off the curve.
 pub(super) fn oriented_nurbs_range(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -431,7 +430,6 @@ pub(super) fn neutral_pcurve_point(
     }
 }
 
-/// Lift in the pcurve's parameter gauge, as required by an extrusion directrix.
 pub(super) fn parameterized_lift(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
@@ -445,7 +443,6 @@ pub(super) fn parameterized_lift(
         return Ok(None);
     };
     if let B5Surface::Nurbs(surface) = surface {
-        // Only a clamped polynomial line states an affine coordinate map.
         if pcurve.degree == 1
             && pcurve.weights.is_none()
             && pcurve.control_points.len() == 2
@@ -546,8 +543,6 @@ pub(super) fn parameterized_lift(
     }))
 }
 
-/// The pcurve of the record with each pole mapped by `map`. The record states
-/// clamped knots.
 pub(super) fn record_spline(
     pcurve: &B5Pcurve,
     map: impl Fn([f64; 2]) -> Point2,
@@ -572,20 +567,12 @@ pub(super) fn record_spline(
     ))
 }
 
-/// The model curve of the record on a surface that `lift` states, where `lift`
-/// is affine over the poles.
 fn lifted_spline(pcurve: &B5Pcurve, lift: impl Fn([f64; 2]) -> [f64; 3]) -> Option<CurveGeometry> {
     let nurbs = record_spline(pcurve, |[u, v]| Point2::new(u, v))?.ok()?;
     let nurbs = nurbs.lift(|uv| point3(lift([uv.u, uv.v]))).ok()?;
     Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)))
 }
 
-/// The model curve of a pcurve that lies in a plane or keeps one parameter of a
-/// cylinder, a cone, a torus or a spline surface constant.
-///
-/// A pcurve on a sphere has none: the great circles of that surface have their
-/// own route, and a circle beside another carrier of the same edge would drop
-/// both.
 pub(super) fn lifted_curve_geometry(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
@@ -614,8 +601,6 @@ pub(super) fn lifted_curve_geometry(
     Ok(revolved_isocurve(pcurve, surface).map(CurveGeometry::Solved))
 }
 
-/// The line or circle of a pcurve that keeps one parameter of a cylinder, a cone
-/// or a torus constant.
 fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCurveGeometry> {
     let first = pcurve.control_points.first()?.get();
     let fixed = if constant_coordinate(&pcurve.control_points, 0).is_some() {
@@ -625,8 +610,6 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
         SurfaceParameterAxis::V
     };
     let Point2 { u, v } = neutral_pcurve_point(first, surface, None);
-    // A line of a cylinder starts at the first pole, and a line of a cone at the
-    // section that states its radius.
     let (form, v, line_start) = match surface {
         B5Surface::Cylinder {
             origin,
@@ -638,8 +621,6 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
             v,
             v,
         ),
-        // The neutral carrier of a cone starts at the active interval and can
-        // be absent. The section that states the radius always exists.
         B5Surface::Cone {
             origin,
             frame,
@@ -824,12 +805,8 @@ pub(super) fn cylinder_helix(
     }))
 }
 
-/// Emitted pcurve carriers and intervals indexed by native loop and member.
 pub(super) type PcurveUses = HashMap<(u32, usize), (PcurveId, [FiniteReal; 2])>;
 
-/// Emit distinct pcurve occurrences grouped by native parameter range,
-/// returning each emitted carrier and its forward interval by
-/// `(loop_id, member_index)`.
 pub(super) fn emit_pcurves(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,

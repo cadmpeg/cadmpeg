@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json::from_value;
 
-use super::unstated_outputs;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -117,16 +116,5 @@ fn a_name_a_state_and_a_stored_operation_state_a_result() {
             .iter()
             .map(|(body, feature)| (body, feature))
             .collect::<HashSet<_>>()
-    );
-}
-
-#[test]
-fn the_text_of_unstated_outputs_names_each_body() {
-    assert_eq!(unstated_outputs(&feature("pad"), []), None);
-    assert_eq!(
-        unstated_outputs(&feature("pad"), &[body("1"), body("2")]).as_deref(),
-        Some(
-            "Feature test:design:feature#pad names output bodies test:model:body#1, test:model:body#2 that no design state identifies as its results."
-        )
     );
 }

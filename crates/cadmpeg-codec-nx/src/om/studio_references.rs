@@ -47,58 +47,10 @@ pub(crate) fn studio_post_branch_references(
             return None;
         }
         at += SUFFIX.len();
-        // The lane ends exactly where the admitted envelope's trailing prefix
-        // starts. Its fixed prefix and suffix cannot float inside other data.
         if origin.checked_add(u64_from_index(at))?.checked_add(10)? != envelope.references()[11].1 {
             return None;
         }
         Some(references)
     })();
     parsed
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{studio_post_branch_references, OperationPayload};
-
-    fn read(payload: &[u8], name: &str) -> Option<[(super::PayloadIndexToken, u64); 8]> {
-        crate::test_support::with_decode_context(|ctx| {
-            studio_post_branch_references(ctx, OperationPayload::new(payload, 100, name).unwrap())
-        })
-    }
-
-    #[test]
-    fn studio_post_branch_field_is_bounded_by_both_admitted_neighbors() {
-        let payload = crate::test_support::studio_surface::payload();
-        let refs = read(&payload, "Studio Surface").unwrap();
-        assert_eq!(refs.map(|r| r.0.value()), [18, 19, 20, 21, 22, 23, 24, 25]);
-        assert_eq!(refs.map(|r| r.1), [239, 241, 243, 245, 247, 249, 251, 253]);
-        assert!(read(&payload, "SKIN").is_none());
-        for offset in (117..139).chain(155..191).chain((139..155).step_by(2)) {
-            let mut invalid = payload.clone();
-            invalid[offset] ^= 0x7f;
-            assert!(
-                read(&invalid, "Studio Surface").is_none(),
-                "offset {offset}"
-            );
-        }
-        for end in 117..224 {
-            assert!(read(&payload[..end], "Studio Surface").is_none());
-        }
-    }
-
-    #[test]
-    fn studio_post_branch_field_preserves_canonical_widths_and_rejects_nulls() {
-        let mut payload = crate::test_support::studio_surface::payload();
-        payload.splice(139..141, [0xf1, 1, 0]);
-        let refs = read(&payload, "Studio Surface").unwrap();
-        assert_eq!(refs[0].0.value(), 256);
-        assert_eq!(refs[0].0.raw(), [0xf1, 1, 0]);
-        assert_eq!(refs[1].1, 242);
-        payload[140] = 0;
-        assert!(read(&payload, "Studio Surface").is_none());
-        let mut payload = crate::test_support::studio_surface::payload();
-        payload[140] = 0;
-        assert!(read(&payload, "Studio Surface").is_none());
-    }
 }

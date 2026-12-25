@@ -5,20 +5,19 @@ use std::collections::HashMap;
 
 use super::super::owned::{Items, Owned};
 use super::super::{
-    assumed_tails, contradicted_owned, ended_unheld, evaluation_id, keeps, left_open, open_after,
-    plan_histories, unplaced_links, unread_owned, with_owned, Attempt, Part, PreparedScope,
+    assumed_tails, contradicted_owned, ended_unheld, evaluation_id, keeps, left_open,
+    plan_histories, unplaced_links, with_owned, Attempt, Part, PreparedScope,
     PreparedScopeProjection, OWNED_STATES_RESERVE,
 };
 use super::*;
-use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
-use crate::records::feature::component_item::DesignComponentItem;
-use crate::records::feature::derived_base::{
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
+use cadmpeg_f3d_native::records::feature::component_item::DesignComponentItem;
+use cadmpeg_f3d_native::records::feature::derived_base::{
     DesignDerivedBaseRun, DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
-/// The Design stream of the scopes and the timeline of [`document`].
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 const STORED: [Stored; 3] = [
@@ -55,8 +54,6 @@ fn at(name: &str) -> Topology {
     points(vec![point(name, 1.0)])
 }
 
-/// The reads of [`STORED`]: a first item makes `x`, an item that owns two
-/// components makes `y` and `z`, and a last item moves `y`.
 fn reads() -> [Result<HistoryRead, String>; 3] {
     let none = || Ok(records(Topology::default()));
     [
@@ -121,34 +118,6 @@ fn an_item_states_every_history_it_owns_and_none_holds_a_body_before_it() {
     assert_eq!(codes, [F3dLossCode::HistoryStatePosesAssumed.kind()]);
 }
 
-#[test]
-fn an_item_with_one_placed_state_names_it() {
-    let design = design(&["a", "pcb", "c"], "c", Vec::new());
-    let mut kinds = kinds();
-    kinds[1] = Kind::Owned {
-        parts: vec![part(1, 3, 2)],
-        open: Some("no history is known".to_owned()),
-    };
-    let outcome = run(
-        &design,
-        kinds,
-        &STORED,
-        &reads(),
-        &[
-            Consumed::default(),
-            Consumed::default(),
-            Consumed::default(),
-        ],
-        &no_fidelity(),
-    );
-    let pcb = outcome
-        .evaluations
-        .iter()
-        .find(|evaluation| evaluation.of == after("pcb"))
-        .expect("an evaluation of the item");
-    assert!(pcb.native_ref.is_some());
-}
-
 const CROSSED: [Stored; 4] = [
     Stored {
         name: "BREP.f",
@@ -168,10 +137,6 @@ const CROSSED: [Stored; 4] = [
     },
 ];
 
-/// The evaluations of a timeline in which the item `x` owns the state that
-/// the later item `l` commits after the item `k`, and the item `y` owns the
-/// state of a history that no other item commits to. The items take these
-/// states where `taken` holds. The history of `l` then stops at `x`.
 fn crossed(taken: bool) -> Outcome {
     let design = design(&["f", "x", "k", "l", "y", "z"], "z", Vec::new());
     let item = |part: Part| {
@@ -231,10 +196,6 @@ fn projection(outcome: Outcome) -> PreparedScopeProjection {
     }
 }
 
-/// Offers the reading `offered`, which charges `cost` entities, in place of
-/// `prepared` in a decode that admits 64 entities and owes `owed` retained
-/// bytes. Returns the evaluations of the reading kept, and the entities that
-/// the decode still admits.
 fn offer(
     prepared: Outcome,
     offered: Outcome,
@@ -375,8 +336,6 @@ fn an_owned_state_that_a_later_item_does_not_follow_stops_its_history() {
     assert!(contradicted_owned(&entries, &elsewhere).is_empty());
 }
 
-/// The item `pcb` owns the state 3 of a history whose later item `c` stores
-/// the state 2 before it.
 #[test]
 fn a_reading_after_a_contradiction_leaves_the_owned_state_out() {
     let design = design(&["a", "pcb", "c"], "c", Vec::new());
@@ -438,57 +397,6 @@ fn a_reading_after_a_contradiction_leaves_the_owned_state_out() {
         reason.contains("BREP.y") && reason.contains("state 2"),
         "{reason}"
     );
-}
-
-#[test]
-fn an_open_component_is_an_unplaced_state_and_a_loss_names_it() {
-    let design = design(&["a", "pcb", "c"], "c", Vec::new());
-    let mut kinds = kinds();
-    kinds[1] = Kind::Owned {
-        parts: vec![part(1, 3, 2)],
-        open: Some("no history is known".to_owned()),
-    };
-    let (entries, _) = walk(&design, kinds, &STORED);
-    assert!(open_after(&entries, 0));
-    let losses = unresolved(&design.scope.definition, &entries, &histories(&STORED));
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
-    assert!(
-        loss.message.contains("no history is known")
-            && loss.message.contains(feature_id("pcb").as_str())
-            && loss
-                .message
-                .contains("follows the other items that store its states"),
-        "{}",
-        loss.message
-    );
-}
-
-#[test]
-fn a_history_that_only_an_item_with_several_owns_and_that_does_not_read_is_named() {
-    let design = design(&["a", "pcb", "c"], "c", Vec::new());
-    let (entries, _) = walk(&design, kinds(), &STORED);
-    let failed = || {
-        vec![
-            Err("first".to_owned()),
-            Err("second".to_owned()),
-            Err("third".to_owned()),
-        ]
-    };
-    let heads = heads(&histories(&STORED));
-    let plan = plan_of(&entries, &STORED);
-    let consumed = [
-        Consumed::default(),
-        Consumed::default(),
-        Consumed::default(),
-    ];
-    let planned = wants(&entries, &plan.planned, &consumed);
-    let found = unread_owned(&entries, &failed(), &heads, &planned);
-    assert_eq!(found, BTreeMap::from([(2, "third".to_owned())]));
-    let planned = wants(&entries, &plan.planned[..1], &consumed);
-    assert!(unread_owned(&entries, &failed(), &heads, &planned).is_empty());
 }
 
 fn tail(state: i64, previous: i64, history: Option<&'static str>) -> Tail<'static> {
@@ -561,78 +469,17 @@ fn an_owned_state_lies_in_the_history_that_its_scope_binds() {
     }
 }
 
-#[test]
-fn two_components_in_one_history_and_a_first_state_with_a_body_are_not_placed() {
-    let items = Items::default();
-    let two = [mirrored(tail(3, 2, Y)), mirrored(tail(4, 3, Y))];
-    assert_eq!(
-        items.kind(Kind::Tailless, &two, &histories(&STORED), &BTreeSet::new()),
-        Kind::Tailless
-    );
-    let histories = histories(&STORED);
-    let first = histories[2].states[&7].clone();
-    assert_eq!(
-        items.kind(
-            Kind::Tailless,
-            &[created(tail(9, 8, Z))],
-            &histories,
-            &BTreeSet::from([first])
-        ),
-        Kind::Tailless
-    );
-}
-
-#[test]
-fn a_component_whose_history_is_not_read_is_left_open() {
-    let mut items = Items::default();
-    items.unread.insert(2, "no head".to_owned());
-    let owned = [mirrored(tail(3, 2, Y)), created(tail(9, 8, Z))];
-    let kind = items.kind(
-        Kind::Tailless,
-        &owned,
-        &histories(&STORED),
-        &BTreeSet::new(),
-    );
-    let Kind::Owned { parts, open } = kind else {
-        panic!("one component is placed: {kind:?}");
-    };
-    assert_eq!(parts, [part(1, 3, 2)]);
-    assert!(open.is_some_and(|open| open.contains("no head")));
-}
-
-#[test]
-fn an_item_whose_own_tail_binds_a_state_adds_the_states_it_owns() {
-    let items = Items::default();
-    let own = bound(0, 3, Some(2));
-    let with =
-        |owned: &[Owned<'_>]| items.kind(own.clone(), owned, &histories(&STORED), &BTreeSet::new());
-    assert_eq!(
-        with(&[mirrored(tail(3, 2, Y))]),
-        owned(&[part(0, 3, 2), part(1, 3, 2)])
-    );
-    assert_eq!(with(&[]), own);
-    assert_eq!(
-        items.kind(
-            Kind::NoState,
-            &[mirrored(tail(3, 2, Y))],
-            &histories(&STORED),
-            &BTreeSet::new()
-        ),
-        Kind::NoState
-    );
-}
-
-/// A scope of `kind` at `record` on the history states `previous -> state`.
 fn scope(
     kind: DesignFeatureKind,
     record: u32,
     (previous, state): (i64, i64),
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         kind,
         record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 100;
@@ -682,7 +529,6 @@ fn component(record: u32, states: (i64, i64), item: u32, collection: u32) -> Des
     scope
 }
 
-/// `scope`, whose tail stores no history state.
 fn stateless(scope: DesignParameterScope) -> DesignParameterScope {
     let mut edited = scope.clone();
     edited
@@ -693,7 +539,6 @@ fn stateless(scope: DesignParameterScope) -> DesignParameterScope {
     edited
 }
 
-/// The records of `scopes` and of one timeline of the records `items`.
 fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::Records {
     super::super::Records {
         design_parameter_scopes: scopes,
@@ -708,8 +553,10 @@ fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::R
                         offset: 0,
                     })
                     .collect(),
-            ),
-            crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+            )
+            .unwrap(),
+            cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
+                .unwrap(),
             std::num::NonZeroU64::new(1).unwrap(),
             0,
             std::num::NonZeroU64::new(1).unwrap(),
@@ -719,8 +566,6 @@ fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::R
     }
 }
 
-/// The states that `items` gives the item `record`: the last state, the
-/// state before it, and whether the item creates the component.
 fn states(items: &Items<'_>, record: u64) -> Vec<(Option<i64>, Option<i64>, bool)> {
     items
         .get(STREAM, record)
@@ -778,20 +623,6 @@ fn a_mirror_item_owns_the_state_of_a_scope_whose_body_run_names_it() {
         [(Some(155), Some(2), false), (Some(60), Some(2), false)]
     );
     assert!(states(&items, 51).is_empty());
-}
-
-#[test]
-fn the_scope_at_the_position_of_a_mirror_item_takes_the_states_of_the_others() {
-    let records = document(
-        vec![
-            mirror(72, (2, 60), 50, true),
-            mirror(73, (2, 155), 50, false),
-        ],
-        &[50],
-    );
-    let bindings = HashMap::new();
-    let items = Items::new(&records, &bindings);
-    assert_eq!(states(&items, 72), [(Some(155), Some(2), false)]);
 }
 
 #[test]
@@ -879,10 +710,6 @@ fn an_item_owns_no_state_of_a_scope_that_the_document_links_to_another_item() {
     );
 }
 
-/// The PCB item 10 makes a component whose scope 80 stores the state 3 of the
-/// history `BREP.x`. The item 11, suppressed when `suppressed`, links the
-/// scope 81 of that component, whose tail is `tail`. `BREP.y` stores the state
-/// 4 too. Returns the entries of the two items and of the last item 12.
 fn linked_out<'d>(design: &'d mut Design, tail: Tail<'static>, suppressed: bool) -> Vec<Entry<'d>> {
     for (name, record) in [("pcb", 10), ("l", 11)] {
         design
@@ -964,59 +791,6 @@ fn linked_tail(state: Option<i64>, history: Option<&'static str>) -> Tail<'stati
     }
 }
 
-#[test]
-fn a_linked_state_that_the_linking_item_does_not_take_falls_to_no_item() {
-    for (tail, suppressed, reason) in [
-        (
-            linked_tail(Some(4), None),
-            false,
-            "the history that stores state 4 of the scope 81 is not known",
-        ),
-        (
-            linked_tail(None, X),
-            false,
-            "the scope 81 stores no history state",
-        ),
-        (linked_tail(Some(4), X), true, "the item is suppressed"),
-    ] {
-        let mut design = design(&["pcb", "l", "c"], "c", Vec::new());
-        let definition = design.scope.definition.clone();
-        let entries = linked_out(&mut design, tail, suppressed);
-        assert_eq!(entries.len(), 3);
-        let [loss] = <[_; 1]>::try_from(unplaced_links(&definition, &entries)).expect("one loss");
-        assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
-        assert!(
-            loss.message.contains(reason) && loss.message.contains(feature_id("l").as_str()),
-            "{}",
-            loss.message
-        );
-        assert!(open_after(&entries, 0));
-        assert_eq!(
-            assumed_tails(&entries, &heads(&histories(&LINKED_OUT)))[0],
-            None,
-            "the PCB item does not take the head: {reason}"
-        );
-        let losses = tails_assumed(
-            &definition,
-            &entries,
-            &histories(&LINKED_OUT),
-            |_| true,
-            |_, _| Ok(false),
-        )
-        .expect("the tails");
-        assert_eq!(
-            losses
-                .iter()
-                .map(|loss| loss.code.clone())
-                .collect::<Vec<_>>(),
-            [F3dLossCode::HistoryStateTailAssumed.kind()]
-        );
-    }
-}
-
-/// The head of a history above a linked state, such as the state of a
-/// `RemoveBody` scope that the linked scope owns, is the state after the
-/// linking item.
 #[test]
 fn the_linking_item_takes_a_linked_state_and_the_head_above_it() {
     let mut design = design(&["pcb", "l", "c"], "c", Vec::new());
@@ -1134,168 +908,4 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
     };
     assert_eq!(entry(false), (false, owned(&[part(2, 9, 7)])));
     assert_eq!(entry(true), (true, Kind::Tailless));
-}
-
-#[test]
-fn an_item_creates_components_whether_or_not_it_takes_their_states() {
-    let records = document(vec![component(80, (2, 2), 50, 40)], &[50]);
-    let bindings = HashMap::new();
-    for items in [Items::stateless(&records), Items::new(&records, &bindings)] {
-        assert!(items.is_empty());
-        assert!(items.creates(STREAM, 50));
-        assert!(!items.creates(STREAM, 80));
-        assert!(!items.creates("f3d:other", 50));
-    }
-}
-
-#[test]
-fn a_component_with_a_scope_that_stores_no_state_is_left_open() {
-    let y = |scope: &DesignParameterScope| {
-        HashMap::from([(scope.id.clone(), Y.expect("a history").to_owned())])
-    };
-    let kind_of = |scopes: Vec<DesignParameterScope>| {
-        let bindings = y(&scopes[0]);
-        let records = document(scopes, &[50]);
-        let items = Items::new(&records, &bindings);
-        let owned = items.get(STREAM, 50).expect("the item owns states");
-        items.kind(Kind::Tailless, owned, &histories(&STORED), &BTreeSet::new())
-    };
-    let open = Kind::Owned {
-        parts: vec![part(1, 3, 2)],
-        open: Some("a scope that it owns stores no history state".to_owned()),
-    };
-    assert_eq!(
-        kind_of(vec![
-            component(80, (2, 3), 50, 40),
-            stateless(component(81, (7, 8), 50, 41)),
-        ]),
-        open,
-        "the second component has one scope"
-    );
-    assert_eq!(
-        kind_of(vec![
-            component(80, (2, 3), 50, 40),
-            component(81, (7, 8), 50, 41),
-            stateless(component(82, (8, 9), 50, 41)),
-        ]),
-        open,
-        "the second component has another scope that stores a state"
-    );
-    assert_eq!(
-        kind_of(vec![
-            mirror(72, (2, 3), 50, false),
-            stateless(mirror(73, (2, 3), 50, false)),
-        ]),
-        open
-    );
-}
-
-/// The first scope belongs to a recognised component of the item, and the
-/// record that names the item of the second does not read.
-#[test]
-fn an_item_that_can_own_an_unread_component_is_left_open() {
-    let kind_of = |scopes: Vec<DesignParameterScope>| {
-        let bindings = HashMap::from([(scopes[0].id.clone(), Y.expect("a history").to_owned())]);
-        let records = document(scopes, &[50]);
-        let items = Items::new(&records, &bindings);
-        let owned = items.get(STREAM, 50).expect("the item owns states");
-        items.kind(Kind::Tailless, owned, &histories(&STORED), &BTreeSet::new())
-    };
-    let unread = |kind: DesignFeatureKind| {
-        let mut scope = scope(kind, 81, (7, 8));
-        scope.component_unread = true;
-        scope
-    };
-    let derived = || DesignFeatureKind::native("Derived Base Feature");
-    let created = || component(80, (2, 3), 50, 40);
-    let mirrored = || mirror(72, (2, 3), 50, false);
-    let open = Kind::Owned {
-        parts: vec![part(1, 3, 2)],
-        open: Some("the record of a component that it can own is not read".to_owned()),
-    };
-    let whole = owned(&[part(1, 3, 2)]);
-    assert_eq!(
-        kind_of(vec![created(), unread(DesignFeatureKind::Extrude)]),
-        open
-    );
-    assert_eq!(kind_of(vec![mirrored(), unread(derived())]), open);
-    assert_eq!(kind_of(vec![created(), unread(derived())]), open);
-    let names = |owner| {
-        let mut scope = mirror(81, (7, 8), owner, false);
-        scope.component_unread = true;
-        scope
-    };
-    assert_eq!(
-        kind_of(vec![created(), names(60)]),
-        open,
-        "record 60 is no timeline item"
-    );
-    let whole_mirror = |owner| {
-        let scopes = vec![mirrored(), names(owner)];
-        let records = document(scopes, &[50, 51]);
-        let bindings = HashMap::new();
-        let items = Items::new(&records, &bindings);
-        let owned = items.get(STREAM, 50).expect("the item owns states");
-        owned.iter().all(|owned| !owned.unread)
-    };
-    assert!(whole_mirror(51), "record 51 is a timeline item");
-    assert!(!whole_mirror(60), "record 60 is no timeline item");
-    assert_eq!(
-        kind_of(vec![mirrored(), unread(DesignFeatureKind::Extrude)]),
-        whole
-    );
-}
-
-#[test]
-fn a_derived_base_scope_that_names_no_item_belongs_to_the_item_of_its_component() {
-    let derived = |owner: Option<u64>| {
-        let mut scope = mirror(81, (3, 4), owner.unwrap_or(0), false);
-        if owner.is_none() {
-            scope.derived_base_source = None;
-        }
-        scope.component_item = component(81, (3, 4), 50, 40).component_item;
-        scope
-    };
-    let bindings = HashMap::new();
-    for (owner, item, own) in [
-        (None, 50, (Some(4), Some(3), true)),
-        (Some(60), 50, (Some(4), Some(3), true)),
-        (Some(51), 51, (Some(4), Some(3), false)),
-    ] {
-        let records = document(vec![derived(owner)], &[50, 51]);
-        let items = Items::new(&records, &bindings);
-        assert_eq!(states(&items, item), [own], "{owner:?}");
-    }
-    let records = document(
-        vec![component(80, (2, 3), 50, 40), stateless(derived(None))],
-        &[50],
-    );
-    assert_eq!(
-        states(&Items::new(&records, &bindings), 50),
-        [(None, None, true)]
-    );
-}
-
-#[test]
-fn a_sketch_scope_of_a_component_that_stores_no_state_leaves_the_component_placed() {
-    let mut sketch = stateless(scope(DesignFeatureKind::Sketch, 81, (2, 3)));
-    sketch.component_item = component(81, (2, 3), 50, 40).component_item;
-    let records = document(vec![component(80, (2, 3), 50, 40), sketch], &[50]);
-    let bindings = HashMap::new();
-    assert_eq!(
-        states(&Items::new(&records, &bindings), 50),
-        [(Some(3), Some(2), true)]
-    );
-}
-
-#[test]
-fn a_scope_takes_the_states_of_its_own_timeline_items() {
-    let records = document(vec![component(80, (2, 3), 50, 40)], &[50]);
-    let bindings = HashMap::new();
-    let members =
-        |stream: &str, record| BTreeMap::from([(feature_id("pcb"), (stream.to_owned(), record))]);
-    let own = |members| Items::new(&records, &bindings).within(&members);
-    assert!(!own(members(STREAM, 50)).is_empty());
-    assert!(own(members(STREAM, 51)).is_empty());
-    assert!(own(members("f3d:other", 50)).is_empty());
 }

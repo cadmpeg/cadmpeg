@@ -3,18 +3,17 @@
 
 use crate::design::treatment_sets::{lane_groups, law_of_roles, Law};
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::fillet::{
     DesignFilletMidpoint, DesignFilletRadiusGroup, DesignFilletRadiusLaw,
 };
 use std::collections::{HashMap, HashSet};
 
-/// Pair Fillet construction-operand groups with their radius inputs.
 pub(super) fn push_fillet_radius_group(
     out: &mut Vec<DesignFilletRadiusGroup>,
     stream: &str,
@@ -42,8 +41,6 @@ pub(super) fn push_fillet_radius_group(
     });
 }
 
-/// The edge group and the face group of a Fillet selection set that stores its
-/// face selections in a separate group, in scope-reference order.
 pub(crate) fn fillet_edge_and_face_groups<'a>(
     scope_groups: &[&'a DesignConstructionOperandGroup],
 ) -> Option<[&'a DesignConstructionOperandGroup; 2]> {
@@ -55,8 +52,6 @@ pub(crate) fn fillet_edge_and_face_groups<'a>(
         .then_some([*first, *second])
 }
 
-/// Whether the operand groups of a scope with fixed scalar laws do not state
-/// which law each takes.
 pub(crate) fn fixed_fillet_assignment_is_unresolved(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
@@ -82,7 +77,6 @@ pub(crate) fn fixed_fillet_assignment_is_unresolved(
         .is_none()
 }
 
-/// The stream, scope record and own record of each edge operand.
 pub(crate) type EdgeOperandKeys<'a> = HashSet<(Option<&'a str>, u32, u32)>;
 
 pub(crate) fn edge_operand_keys(operands: &[DesignEdgeOperand]) -> EdgeOperandKeys<'_> {
@@ -98,9 +92,7 @@ pub(crate) fn edge_operand_keys(operands: &[DesignEdgeOperand]) -> EdgeOperandKe
         .collect()
 }
 
-/// Whether a parameter-owned Fillet scope has operand groups, owned
-/// parameters, neither fixed lanes nor an admitted set list, and no radius
-/// assignment for any of its groups.
+/// parameters, neither fixed lanes nor an admitted list of sets, and no radius
 pub(crate) fn fillet_set_list_is_unadmitted(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
@@ -110,6 +102,7 @@ pub(crate) fn fillet_set_list_is_unadmitted(
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet)
         || scope.fixed_fillet_parameters().is_some()
         || scope.fillet_sets().is_some()
+        || scope.full_rounds().is_some()
     {
         return false;
     }
@@ -273,8 +266,6 @@ pub(crate) fn decode_fillet_radius_groups(
             }
             continue;
         }
-        // A reference table that does not order the groups and owners: the
-        // edge groups pair with the radii in scope-reference order.
         let edge_groups = scope_groups
             .iter()
             .copied()
@@ -338,9 +329,6 @@ pub(crate) fn decode_fillet_radius_groups(
         let [group] = scope_groups.as_slice() else {
             continue;
         };
-        // The native record assigns each owned parameter exactly once.
-        // TangencyWeight is optional: older records carry only the scalars of
-        // the law.
         let law = law_of_roles(|roles, _| {
             owned_parameters
                 .iter()
@@ -405,10 +393,6 @@ pub(crate) fn decode_fillet_radius_groups(
     out
 }
 
-/// The radius and tangency weight of each construction-operand group of a
-/// Fillet scope with constant-radius sets, in scope-reference order. Each set
-/// lists an edge group, a face group, or an edge group and then a face group,
-/// then its optional `TangencyWeight` owner, then its `Radius` owner.
 fn reference_order_sets<'a>(
     scope: &DesignParameterScope,
     scope_groups: &[&'a DesignConstructionOperandGroup],
@@ -475,7 +459,6 @@ fn reference_order_sets<'a>(
     (pending.is_empty() && weight.is_none()).then_some(sets)
 }
 
-/// Remove fixed Fillet interpretations of frames that are indexed parameter owners.
 pub(crate) fn disambiguate_fixed_fillet_parameters(
     scopes: &mut [DesignParameterScope],
     owners: &[DesignParameterOwner],
@@ -488,8 +471,9 @@ pub(crate) fn disambiguate_fixed_fillet_parameters(
             .iter()
             .any(|owner| native_stream(owner.id()) == Some(stream) && scope.names_owner(owner))
         {
-            if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) =
-                scope.payload_mut()
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Fillet(
+                slot,
+            ) = scope.payload_mut()
             {
                 slot.fixed = None;
             }

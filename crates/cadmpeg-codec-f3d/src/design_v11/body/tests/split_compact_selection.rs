@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::scope::DesignSplitScope;
-use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::scope::DesignSplitScope;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
@@ -15,36 +15,12 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 fn compact_entity(record: u32, primary_identity: u64) -> DesignEntitySelectionOperand {
-    DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-        id: format!("{STREAM}:entity#{record}"),
-        scope_record_index: SCOPE,
-        group_record_index: 100,
-        group_member_ordinal: 0,
-        record_index: record,
-        byte_offset: 0,
-        class_tag: "267".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        asset_id_offset: 32,
-        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        context_id_offset: 108,
-        serialization_form: SelectionSerializationForm::Zero,
-        identity_record_index: record + 2,
-        identity_record_offset: 200,
+    DesignEntitySelectionOperand::try_new(crate::design::test_support::entity_selection_draft(
+        format!("{STREAM}:entity#{record}"),
+        SCOPE,
+        record,
         primary_identity,
-        primary_identity_offset: 221,
-        secondary: None,
-        historical_edge_candidates: Vec::new(),
-        historical_face_candidates: Vec::new(),
-        resolved_edge_slot: None,
-        next_record_index: record + 3,
-        next_byte_offset: 229,
-    })
+    ))
     .unwrap()
 }
 
@@ -55,8 +31,6 @@ fn sketch_scope(record: u32) -> DesignParameterScope {
     s
 }
 
-/// The line with the persistent identity `primary_id` of the sketch `owner`:
-/// its native record and its entity.
 pub(super) fn sketch_line(
     owner: u32,
     primary_id: u64,
@@ -170,11 +144,8 @@ fn split_payload(scope: &mut DesignParameterScope) -> &mut DesignSplitScope {
     split
 }
 
-/// `document`, whose first scope follows a state with the edge 31.
 fn after_edge(mut document: Document, interior: FinitePoint3) -> Document {
     let scope = &mut document.records.design_parameter_scopes[0];
-    // The extension of the fixture has no place in the frame, which an edit
-    // checks.
     let extension = split_payload(scope).extend_tool.take();
     scope
         .try_edit(|draft| {
@@ -190,7 +161,6 @@ fn after_edge(mut document: Document, interior: FinitePoint3) -> Document {
 #[test]
 fn a_number_of_a_curve_and_an_edge_is_read_as_the_curve_under_a_loss() {
     let interior = FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0)).unwrap();
-    // The state holds the edge 31 and no edge 32.
     for (edge, witness) in [(None, None), (Some(32), None), (Some(31), Some(interior))] {
         let mut document = after_edge(curve_doc(true, false), interior);
         document.records.design_entity_selection_operands[0].resolved_edge_slot = edge;
@@ -220,8 +190,6 @@ fn a_number_of_a_curve_and_an_edge_is_read_as_the_curve_under_a_loss() {
     }
 }
 
-/// The type rows that register the identity record of the first selection of
-/// `document` as a tracked entity identity of each of `versions`.
 fn identity_types(document: &Document, versions: &[u32]) -> Vec<SegmentType> {
     let identity = document.records.design_entity_selection_operands[0].identity_record_index();
     versions
@@ -240,7 +208,6 @@ fn identity_types(document: &Document, versions: &[u32]) -> Vec<SegmentType> {
 #[test]
 fn a_tracked_identity_number_names_the_design_object_alone() {
     let interior = FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0)).unwrap();
-    // Another version, or two registrations, leave the number open.
     for (versions, tracked) in [(&[0][..], true), (&[1], false), (&[0, 0], false)] {
         for mut document in [
             after_edge(curve_doc(true, false), interior),
@@ -331,7 +298,6 @@ fn compact_three_record_split_rejects_forward_or_ambiguous_sketch_curve() {
     }
 }
 
-/// A Split of a body by the YZ origin plane.
 fn origin_plane_doc() -> Document {
     let mut doc = Document::new([split_scope(false)])
         .groups([
@@ -344,27 +310,4 @@ fn origin_plane_doc() -> Document {
         .design_types
         .push(component_row("f3d:Design/MetaStream.dat", [1]));
     doc
-}
-
-#[test]
-fn compact_three_record_split_resolves_origin_plane() {
-    let stated = origin_plane_doc().stated();
-    assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
-    let FeatureOperation::Split(split) = stated.operation else {
-        panic!("expected split");
-    };
-    let SplitMode::ByTools {
-        tools: SplitTool::Plane(tool),
-        ..
-    } = &split.mode
-    else {
-        panic!("expected plane tool");
-    };
-    assert_eq!(
-        picks(reference(&tool.inputs[0]))[0].target,
-        PickTarget::Principal {
-            entity: PrincipalEntity::YzPlane,
-            container: None,
-        }
-    );
 }

@@ -5,41 +5,35 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::collections::insert_consistent;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 
 use super::{parse, valid_alignment, version, TYPE_GUID};
-use crate::bytes::{take_reference, typed_local_reference_target};
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::scopes::as_built_joint_code::{
+    after_parents, connector, filled_slots, flag,
+};
 use crate::design::decode::scopes::assembly_operand_paths::exact_assembly_operand_paths;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly::{
+use cadmpeg_f3d_native::bytes::typed_local_reference_target;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandPath,
     DesignAssemblyOperandQualifier,
 };
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::mesh::DesignOccurrenceKey;
-use crate::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
-/// The version of the joint record whose connector lists are read.
 pub(super) const JOINT_VERSION: u32 = 5;
-const FREEDOM_SLOTS: usize = 6;
-/// The bytes of a freedom lane after its self-reference.
-const LANE_AFTER_SELF_REFERENCE: usize = 40;
-const FRAME_MATRIX_LEN: usize = 128;
 
-/// The joint records of a stream that joint scopes claim, each with its scope,
-/// or `None` where several scopes claim it.
 pub(in crate::design::decode::scopes) type JointClaims = HashMap<u32, Option<u32>>;
 
-/// The claims of a stream. An `Assemble` or `As-built` scope claims each joint
-/// record that it references and the joint record at the index before it.
 pub(in crate::design::decode::scopes) fn joint_claims(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -85,8 +79,6 @@ fn is_joint(types: &StreamTypes<'_>, record: u32) -> bool {
         .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
 }
 
-/// The stream of a scope, with the parameter owners and the local occurrences
-/// of the design.
 pub(in crate::design::decode::scopes) struct Sources<'a> {
     pub(in crate::design::decode::scopes) bytes: &'a [u8],
     pub(in crate::design::decode::scopes) records: &'a IndexedRecordOffsets,
@@ -95,10 +87,6 @@ pub(in crate::design::decode::scopes) struct Sources<'a> {
     pub(in crate::design::decode::scopes) occurrences: &'a [DesignComponentOccurrence],
 }
 
-/// Qualify the connectors of `alignment` with the operand paths of `scope`,
-/// and state the joint record, where that record stands at another index than
-/// the one before the scope, names the occurrences of both paths, and is
-/// claimed by `scope` alone.
 pub(in crate::design::decode::scopes) fn bind<'c>(
     sources: &Sources<'_>,
     scope: &DesignParameterScope,
@@ -163,10 +151,6 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
     Ok(())
 }
 
-/// Read the joint record `joint` as far as its two connectors, and hold when
-/// the occurrence list of each one is that of the operand path in its place:
-/// one occurrence for each key, in order, and none for a root path. At least
-/// one list names an occurrence.
 fn names_paths(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -182,76 +166,38 @@ fn names_paths(
     {
         return None;
     }
-    let &[start] = records.offsets(joint) else {
-        return None;
-    };
-    let record = bytes.get(..records.next_offset(start + 1).unwrap_or(bytes.len()))?;
-    let mut view = View::over_retained(record);
-    view.seek(start)?;
-    view.skip(crate::layout::indexed_design_record_header::LEN)?;
-    if view.take(8)? != [0; 8] {
+    if records.offsets(joint).len() != 1 {
         return None;
     }
-    if flag(&mut view)? {
-        for _ in 0..view.u32_le()? {
-            reference(record, &mut view)?;
-            view.skip(size_of::<u32>())?;
-        }
-    }
+    let (record, mut view) = after_parents(bytes, records, joint)?;
     if flag(&mut view)? && view.u32_le()? != 0 {
         return None;
     }
-    for _ in 0..FREEDOM_SLOTS {
-        match view.u32_le()? {
-            0 => {}
-            1 => {
-                if reference(record, &mut view)? != joint {
-                    return None;
-                }
-                view.skip(LANE_AFTER_SELF_REFERENCE)?;
-            }
-            _ => return None,
-        }
+    if !filled_slots(record, &mut view)?
+        .into_iter()
+        .all(|named| named == Some(u64::from(joint)))
+    {
+        return None;
     }
-    // The kind code and one more u32.
     view.skip(2 * size_of::<u32>())?;
-    if view.u8()? != 0 || usize::try_from(view.u32_le()?).ok()? != paths.len() {
+    if flag(&mut view)? || usize::try_from(view.u32_le()?).ok()? != paths.len() {
         return None;
     }
     for path in paths {
-        if !flag(&mut view)? {
-            view.skip(FRAME_MATRIX_LEN)?;
-        }
         let keys: &[Located<DesignOccurrenceKey>] = if path.is_root() {
             &[]
         } else {
             path.occurrence_guids()
         };
-        if usize::try_from(view.u32_le()?).ok()? != keys.len() {
+        let named = connector(record, &mut view)?;
+        let same = |(record, key): (&Option<u64>, &Located<DesignOccurrenceKey>)| {
+            record
+                .and_then(|record| u32::try_from(record).ok())
+                .is_some_and(|record| names(record, key.value.as_str()))
+        };
+        if named.len() != keys.len() || !named.iter().zip(keys).all(same) {
             return None;
         }
-        for key in keys {
-            if !names(reference(record, &mut view)?, key.value.as_str()) {
-                return None;
-            }
-        }
-        reference(record, &mut view)?;
     }
     Some(())
-}
-
-/// The target of the same-segment reference at the cursor.
-fn reference(record: &[u8], view: &mut View<'_>) -> Option<u32> {
-    let mut at = view.position();
-    let (target, _) = take_reference(record, &mut at)?.local()?;
-    view.seek(at)?;
-    u32::try_from(target).ok()
-}
-
-fn flag(view: &mut View<'_>) -> Option<bool> {
-    match view.u8()? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
 }

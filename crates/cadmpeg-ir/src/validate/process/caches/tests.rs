@@ -14,7 +14,6 @@ use crate::transform::Transform;
 use crate::units::FinitePoint3;
 use crate::validate::process::fixture::{document, process_findings};
 
-/// The tolerance in force in these tests, exact in binary64.
 const LINEAR: f64 = 1.0 / 1024.0;
 
 fn fixture() -> CadIr {
@@ -24,12 +23,7 @@ fn fixture() -> CadIr {
 }
 
 fn translation(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    crate::test_support::translate(x, 0.0, 0.0)
 }
 
 fn content(ir: &mut CadIr) -> (&mut Transform, &mut Vec<Motion>) {
@@ -39,12 +33,10 @@ fn content(ir: &mut CadIr) -> (&mut Transform, &mut Vec<Motion>) {
     }
 }
 
-fn warnings(ir: &CadIr, fragment: &str) -> usize {
+fn warnings(ir: &CadIr, rule: &str) -> usize {
     process_findings(ir)
         .iter()
-        .filter(|finding| {
-            finding.severity == Severity::Warning && finding.message.contains(fragment)
-        })
+        .filter(|finding| finding.severity == Severity::Warning && finding.rule.as_str() == rule)
         .count()
 }
 
@@ -72,8 +64,8 @@ fn drill(kind: CycleKind, stock: f64, bottom: f64, depth: f64) -> Motion {
     }))
 }
 
-const FRAME: &str = "is not its operation's resolved frame";
-const DEPTH: &str = "minus the z of its point";
+const FRAME: &str = "process.toolpath-frame-not-operation-resolved-frame";
+const DEPTH: &str = "process.cycle-depth-not-stock-level-minus";
 
 #[test]
 fn a_toolpath_frame_is_its_operation_resolved_frame() {

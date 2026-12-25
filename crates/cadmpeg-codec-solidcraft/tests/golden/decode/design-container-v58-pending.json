@@ -184,7 +184,6 @@
           "bom_properties": {},
           "id": "solidcraft:design:product#0",
           "instance_bodies": [],
-          "kind": "part",
           "label": "Block",
           "occurrences": [],
           "source_name": "Block",
@@ -330,7 +329,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "1690f8788cdbe5d7bb5f3cf376a59f288f232001c688b0c29a674438f30d04e0",
+    "content_digest": "59d3be3aee30bfd950ae4137154bd0668db34967612a7137de9d9a2b7e6ae88b",
     "decode_digest": "b63e1b109ce9f4ec6574c8183e9775f8085768a45a6a8d4f17709ff453d83225",
     "file_digests": {},
     "retained_records": {
@@ -350,7 +349,10 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": []
+        "untyped": [
+          "model",
+          "design"
+        ]
       },
       "solidcraft:native:section#appearances": {
         "bytes": {
@@ -371,6 +373,9 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model",
+      "design"
+    ]
   }
 }

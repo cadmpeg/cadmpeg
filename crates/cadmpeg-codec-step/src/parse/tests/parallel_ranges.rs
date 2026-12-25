@@ -12,14 +12,10 @@ use crate::test_support::{with_policy_context, with_service_context};
 const HEADER: &str = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;\n";
 const TRAILER: &str = "ENDSEC;END-ISO-10303-21;\n";
 
-/// An exchange of several megabytes whose DATA records hold the text a
-/// range cut looks for inside strings and comments, and complex records
-/// out of order.
 fn long_exchange(defect: impl Fn(u64) -> Option<String>) -> String {
     long_exchange_in(1..=120_000_u64, defect)
 }
 
-/// [`long_exchange`] with its records written in the order of `ids`.
 fn long_exchange_in(
     ids: impl Iterator<Item = u64>,
     defect: impl Fn(u64) -> Option<String>,

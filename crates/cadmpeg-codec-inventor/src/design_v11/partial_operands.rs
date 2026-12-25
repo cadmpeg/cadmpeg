@@ -19,16 +19,12 @@ use crate::feature::{
 };
 use crate::pmdc::PmDcReference;
 
-/// The property records that the references of one feature record name.
 pub(super) struct Operands<'a, P> {
     pub(super) source: &'a PmDcFeature,
-    /// The property record at a record ordinal.
     pub(super) property: P,
 }
 
 impl<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<'a, P> {
-    /// The record that a qualified reference names. It has the segment and the
-    /// segment version of the feature.
     pub(super) fn record(&self, reference: PmDcReference) -> Option<&'a PmDcFeatureProperty> {
         let ordinal = reference
             .record_ordinal()
@@ -59,28 +55,20 @@ impl<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<'a, P> {
     }
 }
 
-/// The names one feature kind states.
 pub(super) struct Kind {
-    /// The kind of the native operation.
     pub(super) native: &'static str,
-    /// The first word of the option keys.
     pub(super) word: &'static str,
-    /// The operation of the entity charge.
     pub(super) charge: &'static str,
 }
 
-/// One native feature whose operands were read in part.
 pub(super) struct Partial<'s, 'a, P> {
     pub(super) source: &'a PmDcFeature,
     pub(super) operands: P,
-    /// The native options, with every filled slot written.
     pub(super) options: NativeOptions,
     pub(super) source_settings: NativeOptions,
-    /// The read parameter that a record ordinal of the source's segment names.
     pub(super) parameter: &'s dyn Fn(u32) -> Option<&'s ReadParameter>,
 }
 
-/// The read records of the document.
 #[derive(Clone, Copy)]
 pub(super) struct Records<'a, 'r> {
     pub(super) inventory: &'a FeatureInventory,
@@ -88,8 +76,6 @@ pub(super) struct Records<'a, 'r> {
     pub(super) reads: &'r [ReadParameter],
 }
 
-/// Gives each native feature of `kind` that `admit` reads in part the
-/// operation that `operation` builds. `None` leaves the feature native.
 pub(super) fn project<'a, P>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,

@@ -27,7 +27,6 @@ use crate::reason::UnavailableReason;
 use crate::region::{ClosedRegion, LoopIntegral, LoopShape, Region};
 use crate::tolerance::{LOOP_DEGENERATE_RELATIVE_AREA, QUADRATURE_ACCEPTANCE_RELATIVE};
 
-/// An area and its quadrature error estimate.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Area {
     pub(crate) value: f64,
@@ -46,8 +45,6 @@ fn antiderivative(chart: &Chart, v: f64) -> Measure<f64> {
     chart.area_antiderivative(v).ok_or_else(elliptic_cone)
 }
 
-/// Whether the chart has no closed form, so its area integrals run the
-/// generic quadrature.
 fn needs_generic_quadrature(chart: &Chart<'_>) -> bool {
     matches!(
         chart,
@@ -84,9 +81,6 @@ pub(crate) fn loop_integral_with_bases(
     cut_loop_integral(eval, chart, resolved, base, None, scale)
 }
 
-/// Loop integral for sign and non-degeneracy classification only. Uses a
-/// certified coarse G3/K7 pass on generic charts and falls back to exact
-/// [`loop_integral`] whenever the result is uncertain. Returns `(integral, exact)`.
 #[cfg(test)]
 pub(crate) fn loop_integral_for_classification(
     eval: &Eval<'_, '_>,
@@ -123,8 +117,6 @@ pub(crate) fn loop_integral_for_classification_with_bases(
     ))
 }
 
-/// A loop's cut: the period its pieces' `v` is taken modulo, from `base`,
-/// and per piece the parameters where the piece crosses the cut.
 #[derive(Clone, Copy)]
 pub(crate) struct LoopCut<'a> {
     pub(crate) period: f64,
@@ -132,12 +124,10 @@ pub(crate) struct LoopCut<'a> {
 }
 
 impl LoopCut<'_> {
-    /// `v` taken in `[base, base + period)`.
     pub(crate) fn wrap(&self, base: f64, v: f64) -> f64 {
         base + (v - base).rem_euclid(self.period)
     }
 
-    /// The piece's own breaks and its cut crossings.
     pub(crate) fn breaks(cut: Option<&Self>, position: usize, own: Vec<f64>) -> Vec<f64> {
         let mut breaks = own;
         if let Some(crossings) = cut.and_then(|cut| cut.breaks.get(position)) {
@@ -147,8 +137,6 @@ impl LoopCut<'_> {
     }
 }
 
-/// `∮ (G(v) − G(base)) du` over one loop on an analytic chart, with each
-/// piece's `v` taken modulo the cut's period when the domain is cut.
 fn cut_loop_integral(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -197,13 +185,6 @@ fn cut_loop_integral(
     })
 }
 
-/// A synthesized segment's ends, taken from the inverted ends of the pieces
-/// it joins, and the remaining inversion steps of those ends. The joined
-/// pieces carry the curve's own parameter velocity, so their integrals end
-/// where the exact ends are, while the segment runs between the inverted
-/// ends: an end off by a step `δ` moves the loop integral by the inner
-/// integral there times `δ` along the integration axis, and moves the
-/// segment itself across the surface.
 struct Bridge {
     ends: Option<[([f64; 2], [f64; 2]); 2]>,
 }
@@ -235,10 +216,6 @@ impl Bridge {
         Ok(Self { ends: Some(ends) })
     }
 
-    /// The area per unit of the piece parameter that the piece sweeps at
-    /// `t`: on a bridged segment, `|N|` times a bound on the parameter-plane
-    /// area the step interpolated between its ends spans with the segment;
-    /// elsewhere the sample's own `swept`.
     fn swept(
         &self,
         eval: &Eval<'_, '_>,
@@ -257,8 +234,6 @@ impl Bridge {
             + partials.du.cross(partials.dv).norm() * ((1.0 - t) * across(start) + t * across(end)))
     }
 
-    /// `|inner(from)|·δ_from + |inner(to)|·δ_to` along `axis`, the
-    /// integration axis of the loop integral.
     fn ends(&self, axis: usize, inner: impl Fn([f64; 2]) -> Measure<f64>) -> Measure<f64> {
         let Some(ends) = self.ends else {
             return Ok(0.0);
@@ -337,8 +312,6 @@ fn crease_shift(
     Ok(shift)
 }
 
-/// The area error the boundary's remaining inversion steps leave, where
-/// every boundary point's step is determined.
 fn settled(swept: f64) -> Measure<f64> {
     if swept.is_finite() {
         Ok(swept)
@@ -362,8 +335,6 @@ fn accept(error: f64, scale: f64) -> Measure<()> {
     Ok(())
 }
 
-/// `|N|` at the `K` nodes `xs` of one panel, in one batch where the column
-/// admits it, else node by node in `order`.
 fn eval_normals<const K: usize>(
     eval: &Eval<'_, '_>,
     column: &Column<'_, '_>,
@@ -400,8 +371,6 @@ fn eval_gk7_normals(
     eval_normals(eval, column, nodes_gk7(a, b), FALLBACK_ORDER)
 }
 
-/// `∫ |N| ds` over `[from, to]` of one isoline and its error estimate.
-/// `breaks` and `width` are [`Chart::isoline_breaks`] of the isoline.
 fn isoline_area(
     eval: &Eval<'_, '_>,
     column: &Column<'_, '_>,
@@ -432,7 +401,6 @@ fn isoline_area(
     Ok((integral.value[0], integral.error[0]))
 }
 
-/// `∫_from^to |N(u, s)| ds` along a `v`-isoline and its error estimate.
 fn inner(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -445,8 +413,6 @@ fn inner(
     isoline_area(eval, &column, [from, to], chart.isoline_breaks(0), scale)
 }
 
-/// `∫_from^to |N(s, v)| ds` along a `u`-isoline of a NURBS chart and its
-/// error estimate.
 fn inner_across(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -554,8 +520,6 @@ const COARSE_INNER_PANELS: usize = 32;
 const COARSE_OUTER_RELATIVE: f64 = 1.0e-2;
 const COARSE_INNER_RELATIVE: f64 = 1.0e-3;
 
-/// [`isoline_area`] by the 7-point rule at the coarse tolerance, `None` where
-/// it does not converge.
 fn isoline_area_coarse(
     eval: &Eval<'_, '_>,
     column: &Column<'_, '_>,
@@ -791,10 +755,6 @@ pub(crate) fn domain_area_with_bases(
     })
 }
 
-/// The area of a region: each loop oriented by its role and moved to the
-/// region's common base, plus the whole domain when the region reaches the
-/// domain's natural edges. A contractible loop's integral does not depend
-/// on its base, so only loops with a net shift are moved.
 pub(crate) fn region_area_with_bases(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -859,10 +819,6 @@ pub(crate) fn region_area_with_bases(
     })
 }
 
-/// The area of a region on a closed domain: each loop by its factor from
-/// the region's base, plus `W·|I|` for each interval `I` of the upper edge
-/// in the region, where `W = G(base) − G(base + span)` is the area of one
-/// unit of `u`.
 fn closed_region_area(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -1037,7 +993,6 @@ mod tests {
         let degenerate =
             |val: f64, diag: f64| val.abs() <= LOOP_DEGENERATE_RELATIVE_AREA * diag * diag;
 
-        // 1. CCW and CW smooth loops: coarse certifies without exact fallback.
         let ccw = make_loop(&[[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]);
         let cw = make_loop(&[[0.1, 0.1], [0.1, 0.9], [0.9, 0.9], [0.9, 0.1]]);
         for (lp, expect_pos) in [(&ccw, true), (&cw, false)] {
@@ -1054,8 +1009,6 @@ mod tests {
             assert_eq!(degenerate(cls.value, scale), degenerate(exact.value, scale));
         }
 
-        // 2. Near-degenerate sliver loops (~1e-13 * diag^2 and ~1e-11 * diag^2):
-        //    below threshold must fall back to exact; above threshold matches sign and non-degeneracy.
         let sliver_below = make_loop(&[
             [0.2, 0.2],
             [0.8, 0.2],
@@ -1090,8 +1043,6 @@ mod tests {
             assert_eq!(cls_above.value.to_bits(), exact_above.value.to_bits());
         }
 
-        // 3. Symmetric self-intersecting bowtie on a flat NURBS surface: exact cancellation
-        //    must fail the coarse certificate and fall back to exact.
         let mut flat_builder = Builder::new();
         let flat_rows: Vec<Vec<([f64; 3], f64)>> = (0..2)
             .map(|i| {

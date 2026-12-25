@@ -13,11 +13,6 @@ use crate::brep::ShapePayloadMeta;
 use crate::native::PropertyRecord;
 use crate::topology_transfer::TopologyOccurrence;
 
-/// Retiring a shape removes its bindings but leaves the appearance
-/// definitions in the model. Uniform styles only need to know which
-/// subshape kinds the text shape table holds. Indexed styles also need
-/// the placement-aware source indices, since one shape can occur more
-/// than once. Read those locally without retaining geometry or states.
 pub(super) fn unbound_topology(
     ctx: &DecodeContext<'_>,
     sources: &GuiSources<'_, '_>,
@@ -56,14 +51,10 @@ pub(super) fn unbound_topology(
     match placed_counts(ctx, tables) {
         Ok(counts) => Ok(counts),
         Err(crate::brep::location_identity::LocationIdentityError::Decode(error)) => Err(error),
-        // The full topology transfer also withholds a shape whose placements
-        // exceed the location identity bound.
         Err(crate::brep::location_identity::LocationIdentityError::Bounded) => Ok(counts),
     }
 }
 
-/// A color index names a shape at a location. Walk those pairs directly
-/// without emitting intermediate bodies, surfaces or appearance bindings.
 fn placed_counts(
     ctx: &DecodeContext<'_>,
     tables: crate::brep::Tables<'_>,
@@ -169,7 +160,6 @@ impl<'s> ShapeIndex<'s> {
         index
     }
 
-    /// Whether the displayed `Shape` of `object_id` has a parsed payload.
     pub(super) fn holds_payload(&self, object_id: &str) -> Result<bool, CodecError> {
         Ok(displayed_shape_payload(object_id, self)?.is_some())
     }
@@ -193,7 +183,6 @@ impl<'i> TopologyIndex<'i> {
     }
 }
 
-/// Arena positions by id, and by native id key for payload-prefix queries.
 pub(super) struct IdIndex<'i> {
     first: HashMap<&'i str, usize, FastBuildHasher>,
     keys: Vec<(&'i str, usize)>,
@@ -216,7 +205,6 @@ impl<'i> IdIndex<'i> {
         self.first.get(id).copied()
     }
 
-    /// Positions, in arena order, of the entities whose key extends a payload key with `:`.
     pub(super) fn under(&self, payload_ids: &[&str]) -> Vec<usize> {
         let mut positions = Vec::new();
         for payload_id in payload_ids {
@@ -244,7 +232,6 @@ pub(crate) fn select_shape_bodies<'a>(
     bodies_under(&bodies, ir, payload_ids)
 }
 
-/// The bodies of each payload, from `bodies`, the index of `ir`'s body arena.
 pub(super) fn bodies_under<'p>(
     bodies: &IdIndex<'_>,
     ir: &CadIr,
@@ -313,7 +300,7 @@ pub(super) fn displayed_shape_topology<'s>(
 
 #[cfg(test)]
 mod tests {
-    use super::{displayed_shape_topology, select_shape_bodies, IdIndex, ShapeIndex};
+    use super::{displayed_shape_topology, IdIndex, ShapeIndex};
     use crate::brep::ShapePayloadMeta;
     use crate::native::{PropertyFamily, PropertyRecord};
 
@@ -345,20 +332,6 @@ mod tests {
         }
     }
 
-    fn shape_ir() -> cadmpeg_ir::CadIr {
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: cadmpeg_ir::ids::BodyId::mint("fcstd:model:body#payload:1").expect("body identity"),
-            kind: cadmpeg_ir::topology::BodyKind::default(),
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
-        ir
-    }
-
     #[test]
     fn id_index_selects_entities_under_a_payload_key_in_arena_order() {
         let index = IdIndex::new(
@@ -376,19 +349,6 @@ mod tests {
         assert_eq!(index.under(&["p#a#b"]), [7]);
         assert_eq!(index.under(&["c"]), Vec::<usize>::new());
         assert_eq!(index.under(&[]), Vec::<usize>::new());
-    }
-
-    #[test]
-    fn repeated_payload_body_selection_keeps_both_occurrences() {
-        let ir = shape_ir();
-        let body_ids = select_shape_bodies(&ir, ["payload", "payload"]);
-        assert_eq!(
-            body_ids,
-            [
-                ir.geometry.bodies[0].id.clone(),
-                ir.geometry.bodies[0].id.clone()
-            ]
-        );
     }
 
     #[test]

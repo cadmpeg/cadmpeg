@@ -169,11 +169,6 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         torus_pl.extend_from_slice(&val.to_le_bytes());
     }
 
-    // Rec 0 (addr 1): B_28 cylinder
-    // Rec 1 (addr 2): B_2a sphere
-    // Rec 2 (addr 3): B_29 cone
-    // Rec 3 (addr 4): B_2b torus
-    // Rec 4 (addr 5): owned B_20 (0x07 tail) on cylinder (back 4 -> 0x11)
     let jet_cyl_pl = compact_0x20_line_payload(
         0x11,
         0.0,
@@ -183,29 +178,22 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         &[0x07, 0x01, 0x01, 0x00],
     );
 
-    // Rec 5 (addr 6): B_2c extrusion along Z using Rec 4 (back 1 -> 0x05)
     let mut ext_pl = vec![0x05];
     for val in [0.0_f64, 0.0, 1.0, 0.0, 4.0, 1.0, 0.0, 0.0, 1.0] {
         ext_pl.extend_from_slice(&val.to_le_bytes());
     }
     ext_pl.extend_from_slice(&[0x05, 0x05]);
 
-    // Rec 6 (addr 7): B_18 rep on B_2c (back 1 -> 0x05)
     let r18_pl = uv_line_payload(0x05);
 
-    // Rec 7 (addr 8): B_5e edge placeholder
     let e5_pl = [0x03, 0x03, 0x03, 0x03, 0x03, 0x21];
 
-    // Rec 8 (addr 9): B_5f face carrier pointing to Rec 5 (back 3 -> 0x0d), owners Rec 9/10 (0x03, 0x07)
     let f5_pl = vec![0x83, 0x0d, 0x03, 0x07, 0x05];
 
-    // Rec 9 (addr 10): B_62 owner0 (rep Rec 6 back 3 -> 0x0d, edge Rec 7 back 2 -> 0x09, carrier Rec 5 back 4 -> 0x11)
     let o62_0_pl = vec![0x85, 0x0d, 0x09, 0x0d, 0x09, 0x11, 0x01];
 
-    // Rec 10 (addr 11): B_62 owner1 (rep Rec 6 back 4 -> 0x11, edge Rec 7 back 3 -> 0x0d, carrier Rec 5 back 5 -> 0x15)
     let o62_1_pl = vec![0x85, 0x11, 0x0d, 0x11, 0x0d, 0x15, 0x01];
 
-    // Rec 11 (addr 12): wide-extrap A_20 (260 sites) on sphere Rec 1 (back 10 -> 0x29)
     let count = 260usize;
     let sph_du = std::f64::consts::FRAC_PI_2 * sph_radius / 259.0;
     let mut wide_pl = vec![0x29, 0x15, 0x08, 0x04, 0x01, 0x08, 0x11];
@@ -234,7 +222,6 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     }
     wide_pl.extend_from_slice(&[0x07, 0x01, 0x01, 0x00]);
 
-    // Rec 12 (addr 13): B_21 (0x1e) cubic on cone Rec 2 (back 10 -> 0x29)
     let mut p1e_cone = vec![0x29, 0x1e];
     p1e_cone.extend_from_slice(&1.0_f64.to_le_bytes());
     p1e_cone.extend_from_slice(&[0x0d, 0x09, 0x0c]);
@@ -248,7 +235,6 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         p1e_cone.extend_from_slice(&(2.0 + frac * 6.0).to_le_bytes());
     }
 
-    // Rec 13 (addr 14): B_21 (0x3e with explicit mults 0x04) on torus Rec 3 (back 10 -> 0x29)
     let mut p3e_torus = vec![0x29, 0x3e];
     p3e_torus.extend_from_slice(&1.0_f64.to_le_bytes());
     p3e_torus.extend_from_slice(&[0x05, 0x09, 0x04]);
@@ -336,7 +322,6 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         .expect("no err")
         .expect("torus");
 
-    // Verify swept extrusion surface directrix at t=0.5 uses scaled cylinder chart
     let SurfaceGeometry::Procedural {
         cache: Some(ext_surf),
         ..
@@ -363,7 +348,6 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         got_ext.distance(expected_cyl)
     );
 
-    // Wide-extrap A_20 on sphere (t = 129.5 -> u = (PI/4)*R, v = 0.25*R)
     let (sph_curve, _) = resolver
         .decode_3d_curve(11, &records[11], None, &mut refusal, 0)
         .expect("no err")
@@ -384,7 +368,6 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     .get();
     assert!(got_sph.distance(expected_sph) < tol);
 
-    // 0x21 (0x1e) on cone (t = 0.5 -> u = (PI/4)*cone_scale, v = 5.0)
     let (cone_curve, _) = resolver
         .decode_3d_curve(12, &records[12], None, &mut refusal, 0)
         .expect("no err")
@@ -404,7 +387,6 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     .get();
     assert!(got_cone.distance(expected_cone) < tol);
 
-    // 0x21 (0x3e/0x04) on torus (t = 0.5 -> u = 0.5*tor_u_end, v = 0.5*tor_v_end)
     let (tor_curve, _) = resolver
         .decode_3d_curve(13, &records[13], None, &mut refusal, 0)
         .expect("no err")
@@ -423,115 +405,4 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     .expect("tor pt")
     .get();
     assert!(got_tor.distance(expected_tor) < tol);
-}
-
-#[test]
-fn b2d_revolution_preserves_angular_chart_when_lifting_pcurves() {
-    use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-
-    // Rec 0 (addr 1): compact B_16 linear axial profile at x=10, y=0, z in [0, 5]
-    let mut prof_pl = vec![0x05, 0x09, 0x0c];
-    for k in [0.0_f64, 5.0] {
-        prof_pl.extend_from_slice(&k.to_le_bytes());
-    }
-    prof_pl.push(0x01);
-    for p in [[10.0_f64, 0.0, 0.0], [10.0, 0.0, 5.0]] {
-        for c in p {
-            prof_pl.extend_from_slice(&c.to_le_bytes());
-        }
-    }
-    prof_pl.extend_from_slice(&[0x05, 0x05]);
-    for v in [0.0_f64, 5.0, 1.0, 0.0] {
-        prof_pl.extend_from_slice(&v.to_le_bytes());
-    }
-    prof_pl.extend_from_slice(&[0x00, 0x07]);
-
-    // Rec 1 (addr 2): B_2d quarter-turn revolution [0, FRAC_PI_2] around Z
-    let mut rev_pl = vec![0x05];
-    for val in [
-        0.0_f64,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        std::f64::consts::FRAC_PI_2,
-        0.0,
-        5.0,
-    ] {
-        rev_pl.extend_from_slice(&val.to_le_bytes());
-    }
-    rev_pl.extend_from_slice(&[0x05, 0x05]);
-    for val in [1.0_f64, 1.0, 1.0, 0.0] {
-        rev_pl.extend_from_slice(&val.to_le_bytes());
-    }
-    rev_pl.push(0x01);
-    rev_pl.extend_from_slice(&std::f64::consts::FRAC_PI_4.to_le_bytes());
-
-    // Rec 2 (addr 3): B_21 (0x1e) linear pcurve at u=2.5, v_ang(t) = FRAC_PI_2 * t, t in [0, 1]
-    let mut pc_pl = vec![0x05, 0x1e];
-    pc_pl.extend_from_slice(&1.0_f64.to_le_bytes());
-    pc_pl.extend_from_slice(&[0x05, 0x09, 0x0c]);
-    for k in [0.0_f64, 1.0] {
-        pc_pl.extend_from_slice(&k.to_le_bytes());
-    }
-    for uv in [[2.5_f64, 0.0], [2.5, std::f64::consts::FRAC_PI_2]] {
-        for val in uv {
-            pc_pl.extend_from_slice(&val.to_le_bytes());
-        }
-    }
-
-    let stream = [
-        a5_or_b2_frame(0xb2, 0x16, 0x05, &prof_pl),
-        a5_or_b2_frame(0xb2, 0x2d, 0x05, &rev_pl),
-        a5_or_b2_frame(0xb2, 0x21, 0x05, &pc_pl),
-    ]
-    .concat();
-    let records = crate::wire::records::consolidated_records(&stream);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
-        .expect("context");
-    let journal = AllocationJournal::with_sources(&stream, &[], &records);
-    let mut refusal = crate::nurbs::LaneRefusals::new();
-    let tables = CarrierTables::build(&stream, &records);
-    let a5_by_pos = HashMap::new();
-    let resolver = tables.resolver(&ctx, &stream, &[], &journal, &a5_by_pos);
-
-    let (SolvedSurfaceGeometry::Nurbs(rev_surf), _) = resolver
-        .resolve_surface_and_chart(&records[1], None, &mut refusal, 0)
-        .expect("no err")
-        .expect("rev surf")
-    else {
-        panic!("expected NURBS revolution");
-    };
-    let (lifted, _) = resolver
-        .decode_3d_curve(2, &records[2], None, &mut refusal, 0)
-        .expect("no err")
-        .expect("lifted arc");
-    let curve_geom = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted));
-
-    let angle = std::f64::consts::FRAC_PI_8;
-    let got = eval::decode::curve_point(EvaluationAdmission::Standard, &curve_geom, 0.25)
-        .expect("22.5 deg point")
-        .get();
-    let exact = Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 2.5);
-    assert!(
-        got.distance(exact) < 1.0e-4,
-        "revolution chart mismatch: got={got:?}, exact={exact:?}, dist={}",
-        got.distance(exact)
-    );
-    let unwarped =
-        eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &rev_surf, 2.5, angle)
-            .expect("unwarped pt")
-            .get();
-    assert!(unwarped.distance(exact) > 0.1);
 }

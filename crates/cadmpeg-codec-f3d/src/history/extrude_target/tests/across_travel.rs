@@ -2,18 +2,18 @@
 use super::*;
 use crate::design::test_support::component_naming_space;
 use crate::history::extrude_target::across_travel::ProfileSources;
-use crate::records::feature::extrude::{
+use crate::test_support::extrusion::{distance, profile_group, prologue};
+use crate::test_support::region_selection::sketch_placement;
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandFlag, DesignConstructionOperandTransform,
     DesignConstructionOperandTransformDraft,
 };
-use crate::test_support::extrusion::{distance, profile_group, prologue};
-use crate::test_support::region_selection::sketch_placement;
 
 const SELECTED: i64 = 3465;
 const X: Vector3 = Vector3 {
@@ -27,7 +27,6 @@ const Z: Vector3 = Vector3 {
     z: 1.0,
 };
 
-/// Select [`SELECTED`] without a name in the history, on a plane with `normal`.
 fn select(operand: &mut DesignFaceOperand, before: &mut AsmHistoricalTopology, normal: Vector3) {
     operand.recipe_references.clear();
     operand.resolved_active_face = None;
@@ -45,7 +44,6 @@ fn assert_refused(slots: &[i64], losses: &[LossNote]) {
     assert!(loss.message.contains("parallel to the travel"));
 }
 
-/// The travel runs along z, so it never crosses a plane with a normal along x.
 #[test]
 fn a_face_in_a_plane_along_the_travel_ends_no_side() {
     for (offset, reversed, active) in [
@@ -61,7 +59,8 @@ fn a_face_in_a_plane_along_the_travel_ends_no_side() {
                 select(operand, before, X);
                 if active {
                     operand.resolved_face_slots.clear();
-                    operand.resolved_active_face = Some(crate::ids::brep_face_id(SELECTED));
+                    operand.resolved_active_face =
+                        Some(cadmpeg_f3d_native::ids::brep_face_id(SELECTED));
                 }
             });
         assert_eq!(
@@ -96,8 +95,6 @@ fn a_face_in_a_plane_along_the_travel_ends_neither_of_two_sides() {
     }
 }
 
-/// A plane that the travel crosses, also at a small angle, and a curved face
-/// can end it.
 #[test]
 fn a_face_that_the_travel_can_meet_stays() {
     for normal in [
@@ -122,8 +119,6 @@ fn a_face_that_the_travel_can_meet_stays() {
     }
 }
 
-/// With face-extend option 2 a face that adjoins the selected one can end the
-/// travel.
 #[test]
 fn the_faces_that_adjoin_a_face_along_the_travel_can_end_it() {
     for (option, stays) in [(0, false), (1, false), (2, true)] {
@@ -152,30 +147,24 @@ fn the_faces_that_adjoin_a_face_along_the_travel_can_end_it() {
     }
 }
 
-/// What a design states of the component of the profile sketch.
 #[derive(Clone, Copy)]
 enum Placed {
-    /// The profile group turns the sketch: z becomes x.
     Turned,
-    /// The profile group states the identity.
     Identity,
-    /// The profile group states no placement. The components of the extrusion
-    /// and of the sketch follow.
     Unstated([Option<u32>; 2]),
 }
 
-/// The normal in the frame of the bodies of a profile in a sketch along z, in a
-/// Design stream of components at the records `spaces`.
 fn normal(placed: Placed, spaces: &[u64]) -> Option<Vector3> {
     let placement = sketch_placement();
     let mut sketch = fixture().1;
     sketch.id = crate::record_ids::neutral_sketch_id(&placement);
     let scope = |record| {
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:scope#{record}"),
             DesignFeatureKind::Extrude,
             record,
         )
+        .unwrap()
     };
     let holder = placement.scope_record_index.unwrap();
     let scopes = [scope(1424), scope(holder)];
@@ -245,8 +234,6 @@ fn turned() -> DesignConstructionOperandTransform {
     .unwrap()
 }
 
-/// The plane of a target face has the frame of the bodies, so a profile sketch
-/// of another component gives a normal only through its stated placement.
 #[test]
 fn a_profile_normal_needs_the_frame_of_the_bodies() {
     for (placed, spaces, expected) in [

@@ -17,9 +17,6 @@ pub struct Node<'r> {
 }
 
 impl<'a> PrimaryRecords<'a> {
-    /// Rebase previously checked fields in a replay. Read declarations afresh
-    /// and check the plan before using any saved widths of that kind. Repeated
-    /// markers and nonstandard headers use the ordinary reader.
     pub(crate) fn replay(
         stream: &'a [u8],
         expected: &[crate::deltas::replay::WrittenNode],
@@ -122,8 +119,6 @@ impl<'a> PrimaryRecords<'a> {
         })
     }
 
-    /// Keep every descriptor, array and wrapper used by the NURBS joins.
-    /// A duplicate or an absent field must still reach the lane reader.
     pub(crate) fn nurbs_records(&self) -> Self {
         use crate::records::node_type::{
             BSPLINE_VERTICES, B_CURVE, B_SURFACE, KNOT_MULT, KNOT_SET, NURBS_CURVE, NURBS_SURF,
@@ -166,8 +161,6 @@ impl<'a> PrimaryRecords<'a> {
         })
     }
 
-    /// `record`, read by [`PrimaryRecords::read_at`], as a node of this
-    /// sequence.
     #[must_use]
     pub(crate) fn node<'r>(&'r self, record: &'r PrimaryRecord) -> Node<'r> {
         Node {
@@ -189,8 +182,6 @@ impl<'a> PrimaryRecords<'a> {
         matches!(self.end, PrimaryEnd::Terminated { .. })
     }
 
-    /// The bytes before the first node and the bytes from the terminator to
-    /// the end of the stream, when the node sequence reaches its terminator.
     pub(crate) fn frame(&self) -> Option<(&'a [u8], &'a [u8])> {
         let PrimaryEnd::Terminated { terminator, .. } = &self.end else {
             return None;
@@ -207,8 +198,6 @@ impl<'a> PrimaryRecords<'a> {
 }
 
 impl<'r> Node<'r> {
-    /// The encoded index of every transmitted pointer element, in field
-    /// order; the null index is `1`.
     #[must_use]
     pub(crate) fn pointer_targets(&self) -> Option<Vec<u32>> {
         let mut out = Vec::new();
@@ -248,7 +237,6 @@ impl<'r> Node<'r> {
         self.record.range.clone()
     }
 
-    /// The framed field layout of this node, for fast replay without re-framing.
     pub(crate) fn field_layout(&self) -> crate::deltas::replay::FieldLayout {
         crate::deltas::replay::FieldLayout {
             count: self.record.variable_length,
@@ -267,20 +255,15 @@ impl<'r> Node<'r> {
         }
     }
 
-    /// The node's effective field list.
     pub(crate) fn plan(&self) -> &'r SchemaPlan {
         &self.record.definition
     }
 
-    /// The bytes between the node's type and its variable count or identity:
-    /// its type's declaration when the node is the first of its type in the
-    /// stream, else empty.
     pub(crate) fn declaration(&self) -> Option<&'r [u8]> {
         self.source
             .get(self.record.range.start.checked_add(2)?..self.encoding_start()?)
     }
 
-    /// The node's variable count, identity, and fields.
     pub(crate) fn encoding(&self) -> Option<&'r [u8]> {
         self.source
             .get(self.encoding_start()?..self.record.range.end)
@@ -295,8 +278,6 @@ impl<'r> Node<'r> {
         self.record.identity_at.checked_sub(count)
     }
 
-    /// Whether each base field of the node's type has its base name,
-    /// encoding, and position at the start of the node's fields.
     #[must_use]
     pub(crate) fn has_base_layout(&self) -> bool {
         has_base_layout(self.version, self.record)
@@ -309,7 +290,6 @@ impl<'r> Node<'r> {
         has_mesh_body_layout(self.version, self.record)
     }
 
-    /// Where the node's first field starts, after its header.
     #[must_use]
     pub(crate) fn fields_start(&self) -> Option<usize> {
         self.record.fields.first().map(|field| field.start)
@@ -321,8 +301,6 @@ impl<'r> Node<'r> {
         self.declared_range(name, |_| true)
     }
 
-    /// A view over the named field when it is a transmitted scalar of
-    /// `data_type`; an array, a variable field, or another type gives `None`.
     fn scalar(&self, name: &str, data_type: DataType) -> Option<View<'r>> {
         let range = self.declared_range(name, |field| {
             field.data_type == data_type && field.n_elements == 0
@@ -330,7 +308,6 @@ impl<'r> Node<'r> {
         Some(View::over_retained(self.source.get(range)?))
     }
 
-    /// The byte range of the named field when `admits` its declaration.
     fn declared_range(
         &self,
         name: &str,
@@ -344,10 +321,6 @@ impl<'r> Node<'r> {
         self.record.fields.get(index).cloned()
     }
 
-    /// One encoded pointer value from `view`.
-    ///
-    /// Base 11000 reads a wire-zero cell as the null index `1`; the older bases
-    /// do not frame a zero cell at all.
     fn encoded_pointer(&self, view: &mut View<'_>) -> Option<u32> {
         match (crate::pointer::read(view)?, self.version) {
             (0, BaseVersion::V11000) => Some(1),
@@ -362,7 +335,6 @@ impl<'r> Node<'r> {
         self.encoded_pointer(&mut self.scalar(name, DataType::Pointer)?)
     }
 
-    /// The encoded indices of the named scalar pointer fields, in order.
     #[must_use]
     pub(crate) fn pointers<const N: usize>(&self, names: [&str; N]) -> Option<[u32; N]> {
         let mut out = [0; N];
@@ -388,7 +360,6 @@ impl<'r> Node<'r> {
         }
     }
 
-    /// A schema-checked numeric lane with the declared byte length.
     pub(crate) fn numeric_lane_range(
         &self,
         name: &str,
@@ -404,15 +375,12 @@ impl<'r> Node<'r> {
         (self.source.get(range.clone())?.len() == count.checked_mul(width)?).then_some(range)
     }
 
-    /// A view over a typed variable field and its element count.
     fn variable(&self, name: &str, data_type: DataType) -> Option<(View<'r>, usize)> {
         let count = usize::try_from(self.record.variable_length?).ok()?;
         let range = self.variable_range(name, data_type)?;
         Some((View::over_retained(self.source.get(range)?), count))
     }
 
-    /// The byte range of the named field when it is a transmitted variable
-    /// field of `data_type`.
     #[must_use]
     pub(crate) fn variable_range(&self, name: &str, data_type: DataType) -> Option<Range<usize>> {
         self.declared_range(name, |field| {
@@ -420,8 +388,6 @@ impl<'r> Node<'r> {
         })
     }
 
-    /// A view over the named field when it is a fixed array of `N` elements
-    /// of `data_type`.
     fn fixed<const N: usize>(&self, name: &str, data_type: DataType) -> Option<View<'r>> {
         let range = self.declared_range(name, |field| {
             field.data_type == data_type
@@ -442,15 +408,12 @@ impl<'r> Node<'r> {
         Some(out)
     }
 
-    /// The values of a fixed byte array of `N` elements.
     #[must_use]
     pub(crate) fn byte_array<const N: usize>(&self, name: &str) -> Option<[u8; N]> {
         let mut view = self.fixed::<N>(name, DataType::Byte)?;
         view.take(N)?.try_into().ok()
     }
 
-    /// The values of a fixed logical array of the extent its schema
-    /// declares; `None` when an element is outside `0` and `1`.
     #[must_use]
     pub(crate) fn logicals(&self, name: &str) -> Option<Vec<bool>> {
         let range = self.declared_range(name, |field| {
@@ -489,7 +452,6 @@ impl<'r> Node<'r> {
         (0..count).map(|_| read_reals(&mut view)).collect()
     }
 
-    /// The values of a variable vector field, each three reals.
     #[must_use]
     pub(crate) fn vectors(&self, name: &str) -> Option<Vec<[f64; 3]>> {
         let (mut view, count) = self.variable(name, DataType::Vector)?;
@@ -503,7 +465,6 @@ impl<'r> Node<'r> {
         view.take(count).map(<[u8]>::to_vec)
     }
 
-    /// The values of a variable byte field.
     #[must_use]
     pub(crate) fn bytes(&self, name: &str) -> Option<Vec<u8>> {
         let (mut view, count) = self.variable(name, DataType::Byte)?;
@@ -564,7 +525,6 @@ impl<'r> Node<'r> {
         Some(view.take(NULL_REAL.len())? == NULL_REAL)
     }
 
-    /// Whether every component of a scalar vector field holds the null real.
     #[must_use]
     pub(crate) fn is_null_vector(&self, name: &str) -> Option<bool> {
         let mut view = self.scalar(name, DataType::Vector)?;
@@ -583,7 +543,6 @@ impl<'r> Node<'r> {
     }
 }
 
-/// `N` consecutive reals from `view`.
 fn read_reals<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
     let mut out = [0.0; N];
     for value in &mut out {

@@ -30,6 +30,7 @@ use crate::report::check::Finding;
 use crate::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
+use super::super::names::layout_coordinates;
 use super::super::records::{DesignRecords, MemberKey};
 use crate::design::dimension::Bound;
 use crate::validate::products::definitions::last_prototype;
@@ -39,8 +40,6 @@ fn owner<'a>(index: &DesignRecords<'a>, occurrence: &str) -> Option<&'a str> {
     index.occurrence_owner(occurrence)
 }
 
-/// An occurrence a feature names exists and is owned by a definition the
-/// feature's scope spans.
 fn check_owned(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
@@ -189,7 +188,6 @@ fn check_bounds<Q: Bound + Clone>(
     }
 }
 
-/// A joint's connectors fit its kind; its motion's limits name free axes.
 pub(super) fn check_joint(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
@@ -321,9 +319,6 @@ pub(super) fn check_joint(
     }
 }
 
-/// The connector variants a joint kind admits, and a world connector's
-/// resolved value. A connector with no inputs and a step is placed by its
-/// steps and is not taken for a world connector.
 pub(super) fn check_connectors(
     site: Site<'_, '_>,
     connectors: &[JointConnector; 2],
@@ -475,12 +470,12 @@ pub(super) fn check_component_pattern(
     if let crate::design::ops::shared::PatternLayout::Chain(chain) = &pattern.layout {
         check_chain_seeds(site, &pattern.seeds, &chain.links, findings);
     }
-    let indices: Vec<_> = pattern
-        .instances
-        .iter()
-        .map(|instance| &instance.index)
-        .collect();
-    body::check_indices(index, site, &pattern.layout, &indices, findings);
+    body::check_indices(
+        site,
+        layout_coordinates(index, &pattern.layout).as_ref(),
+        pattern.instances.iter().map(|instance| &instance.index),
+        findings,
+    );
     let mut seen = BTreeSet::new();
     for instance in &pattern.instances {
         if seeds.is_some_and(|seeds| instance.occurrences.len() != seeds) {
@@ -518,7 +513,6 @@ pub(super) fn check_component_pattern(
     }
 }
 
-/// The occurrences a path steps through, where every step names one.
 fn path_occurrences(path: &OccurrencePath) -> Option<Vec<&str>> {
     path.0
         .iter()
@@ -551,8 +545,6 @@ struct Rooted<'a> {
 }
 
 impl<'a> Rooted<'a> {
-    /// `None` where the pick has no occurrence path from a definition, or a
-    /// step is `Native`.
     fn of(pick: &'a Picked, owner: Option<&'a str>) -> Option<Self> {
         match pick.context.as_ref()? {
             PickContext::Occurrence(path) => Some(Self {
@@ -576,8 +568,6 @@ impl<'a> Rooted<'a> {
         }
     }
 
-    /// The steps of `self` from the root of `frame`, where `self` starts at
-    /// that root or at the owner's definition that `frame` places by `own`.
     fn steps_from_root_of(&self, frame: &Self, owner: Option<&str>) -> Option<Vec<&'a str>> {
         if self.root == frame.root {
             return Some(self.steps.clone());
@@ -590,8 +580,6 @@ impl<'a> Rooted<'a> {
         Some(steps)
     }
 
-    /// Whether `self` lies under `seed`; `None` where their paths start at
-    /// definitions neither places in the other.
     fn under(&self, seed: &Self, owner: Option<&str>) -> Option<bool> {
         if let Some(seed_steps) = seed.steps_from_root_of(self, owner) {
             return Some(self.steps.starts_with(&seed_steps));
@@ -843,9 +831,6 @@ fn check_participants(site: Site<'_, '_>, context: &AssemblyContext, findings: &
     }
 }
 
-/// The picks a participant selection lists: its `Named` members, or its
-/// terms' seeds and its cached result, with its excluded terms' seeds where
-/// `excluded` is set.
 fn participant_picks(selection: &SetSelection, excluded: bool) -> Vec<&Picked> {
     match &selection.picks {
         Picks::Unread => Vec::new(),
@@ -977,8 +962,6 @@ fn stated_body_operand(operation: &FeatureOperation) -> Option<&'static str> {
     }
 }
 
-/// `Feature.component` names a definition the feature's scope spans, and
-/// only in a scope that spans several.
 pub(super) fn check_component(
     index: &DesignRecords<'_>,
     feature: &Feature,
@@ -1005,8 +988,6 @@ pub(super) fn check_component(
     }
 }
 
-/// A driving feature is a feature of the design, in a scope other than the
-/// driven one's.
 pub(super) fn check_driven_by(
     index: &DesignRecords<'_>,
     feature: &Feature,
@@ -1250,9 +1231,6 @@ fn check_own_occurrence(
     }
 }
 
-/// The containers above a feature, innermost first, each with the index of
-/// the member on the way down. `None` where the feature is in no container
-/// or the parents do not end.
 fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(&'a str, usize)>> {
     let mut chain = Vec::new();
     let mut member = MemberKey::Feature(feature);
@@ -1275,15 +1253,11 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
 /// order (§5.3).
 #[derive(PartialEq, Eq)]
 enum CommonOrder {
-    /// It is ordered.
     Ordered(Ordering),
-    /// It is unordered, or the features have none.
     Unordered,
-    /// It states no order, or the containers above a feature are not known.
     Unknown,
 }
 
-/// The order of `first` and `second`.
 fn order_between(index: &DesignRecords<'_>, first: &str, second: &str) -> CommonOrder {
     let chains = container_chain(index, first).zip(container_chain(index, second));
     let Some((first, second)) = chains else {
@@ -1331,7 +1305,6 @@ fn check_coupling_connectors(site: Site<'_, '_>, joint: &Joint, findings: &mut V
     }
 }
 
-/// The occurrence path a participant pick names.
 fn pick_path(pick: &Picked) -> Option<&OccurrencePath> {
     match &pick.context {
         Some(
@@ -1355,8 +1328,6 @@ fn listed_participants(selection: &SetSelection) -> Option<&[Picked]> {
     }
 }
 
-/// The paths of the participants the selections under `effect` list, where
-/// every selection of the context lists them; `None` otherwise.
 fn participant_paths(
     context: &AssemblyContext,
     effect: impl Fn(Option<&ContextEffect>) -> bool,

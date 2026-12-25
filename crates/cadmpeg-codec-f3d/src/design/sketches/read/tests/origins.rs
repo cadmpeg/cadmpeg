@@ -5,12 +5,10 @@ use cadmpeg_ir::design::ops::sketch::SketchOrigin;
 
 use super::{line, placement, read_curves};
 use crate::loss::F3dLossCode;
-use crate::records::sketch_placement::{
+use cadmpeg_f3d_native::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
 
-/// A sketch on the plane `z = 2`, with its stored translation at `u` along the
-/// plane.
 fn translated(scope: &str, record_index: u32, u: f64) -> DesignSketchPlacement {
     let matrix = [
         [1.0, 0.0, 0.0, u],
@@ -33,7 +31,8 @@ fn translated(scope: &str, record_index: u32, u: f64) -> DesignSketchPlacement {
 
 #[test]
 fn a_translation_beside_the_origin_foot_is_charged_and_its_sketch_is_read() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let placements = [translated(&scope, 42, 5.0), translated(&scope, 43, 0.0)];
     let curves = [line(&scope, 10, 42, false), line(&scope, 11, 43, false)];
     let (sketches, losses) = read_curves(&placements, &curves);

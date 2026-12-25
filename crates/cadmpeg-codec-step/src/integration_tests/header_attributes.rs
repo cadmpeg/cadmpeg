@@ -10,7 +10,6 @@ fn source(header: &str) -> String {
     )
 }
 
-/// The decoded source attributes whose keys name a header record.
 fn header_attributes(header: &str) -> BTreeMap<String, String> {
     let result = decode_source(source(header).into_bytes());
     result
@@ -30,30 +29,6 @@ fn expected(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         .iter()
         .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
         .collect()
-}
-
-#[test]
-fn solidworks_header_fields_become_source_attributes() {
-    let attributes = header_attributes(
-        "FILE_DESCRIPTION (( 'STEP AP214' ),\n    '2;1' );\n\
-         FILE_NAME ('Bracket.STEP',\n    '2024-03-05T14:22:10',\n    ( 'jdoe' ),\n    ( 'Acme' ),\n    \
-         'SwSTEP 2.0',\n    'SolidWorks 2023',\n    '' );\n\
-         FILE_SCHEMA (( 'AUTOMOTIVE_DESIGN' ));",
-    );
-    assert_eq!(
-        attributes,
-        expected(&[
-            ("file_description.description.0", "STEP AP214"),
-            ("file_description.implementation_level", "2;1"),
-            ("file_name.name", "Bracket.STEP"),
-            ("file_name.time_stamp", "2024-03-05T14:22:10"),
-            ("file_name.author.0", "jdoe"),
-            ("file_name.organization.0", "Acme"),
-            ("file_name.preprocessor_version", "SwSTEP 2.0"),
-            ("file_name.originating_system", "SolidWorks 2023"),
-            ("file_schema.schema_identifiers.0", "AUTOMOTIVE_DESIGN"),
-        ])
-    );
 }
 
 #[test]

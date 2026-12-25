@@ -49,13 +49,9 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The class of a feature stored as a part function.
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
-/// The class of a stored number.
 pub(crate) const DOUBLE_CLASS: &str = "Double Value Object";
-/// The class of a stored dimension.
 pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
-/// The class of a stored revolve axis.
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
 
 /// Bytes from the end of a function name to each parameter slot (§6.1).
@@ -72,7 +68,6 @@ const ANGLE_AFTER_NAME: usize = revolve_slots::ANGLE;
 pub(crate) const KIND_FINITE: f64 = 13.0;
 pub(crate) const KIND_THROUGH_NEXT: f64 = 14.0;
 const KIND_FROM_TO: f64 = 15.0;
-/// A full turn of a revolved feature.
 const KIND_FULL_TURN: f64 = 17.0;
 const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
@@ -80,26 +75,15 @@ pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 pub(crate) const SIDE_AGAINST: f64 = 1.0;
 pub(crate) const SIDE_ALONG: f64 = 2.0;
 pub(crate) const SIDE_BOTH: f64 = 3.0;
-/// Both sides of an extent that ends at faces or runs through all material.
 const SIDE_BOTH_THROUGH: f64 = 6.0;
 
-/// A stored enumeration value equals its code within this distance.
 pub(crate) const EPS_CODE: f64 = 1e-9;
-/// Minimum absolute cosine between a limiting plane normal and the profile normal.
 const EPS_LIMIT_PARALLEL: f64 = 1e-9;
-/// Two limiting planes are at least this far apart, in millimetres.
 const EPS_LIMIT_DISTANCE: f64 = 1e-6;
-/// A stored axis direction has unit length within this distance.
 const EPS_AXIS_UNIT: f64 = 1e-6;
-/// A profile point lies on the axis when its distance from it is within this
-/// bound, in millimetres.
 const EPS_ON_AXIS: f64 = 1e-9;
-/// A sweep angle exceeds a full turn by no more than this, in radians.
 const EPS_FULL_TURN: f64 = 1e-9;
-/// Millimetres per metre.
 pub(crate) const MM_PER_M: f64 = 1000.0;
-/// Stored draft-treatment header and slot offsets past the function name
-/// (shifted by [`extrude_profile_shift`] for multi-profile extrudes).
 const DRAFT_HEADER_TAG: u32 = 0x3;
 const DRAFT_TREATMENT_CODE: f64 = 173.0;
 const DRAFT_CODE_HEADER_AFTER_NAME: usize = 448;
@@ -107,12 +91,9 @@ const DRAFT_CODE_MARK_AFTER_NAME: usize = 452;
 const DRAFT_CODE_AFTER_NAME: usize = 456;
 const DRAFT_ANGLE_AFTER_NAME: usize = 476;
 
-/// What a feature function extends.
 #[derive(Clone, Copy)]
 enum Shape {
-    /// An extruded protrusion (`cut` false) or cutout (`cut` true).
     Extrude { cut: bool },
-    /// A revolved protrusion.
     Revolve { cut: bool },
 }
 
@@ -134,8 +115,6 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
-    /// Sample points of the profile curves: the ends of each open curve and the
-    /// four quadrant points of each circle and ellipse.
     pub(crate) fn samples(&self) -> Vec<Vector3> {
         let mut samples = Vec::new();
         for curve in &self.curves {
@@ -160,13 +139,11 @@ pub(crate) fn is(value: f64, code: f64) -> bool {
     (value - code).abs() <= EPS_CODE
 }
 
-/// Slot tag and mark words for single and list object references.
 pub(crate) const TAG_ONE: u32 = 0x10;
 pub(crate) const TAG_LIST: u32 = 0x8000_0010;
 pub(crate) const MARK_REF: u32 = 0x8000_0000;
 pub(crate) const MARK_ALT: u32 = 0x4000_0000;
 
-/// Whether `bytes` holds the `(TAG_ONE, MARK_REF)` slot header at `at`.
 pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
     View::u32_le_at(bytes, at) == Some(TAG_ONE)
         && at
@@ -175,7 +152,6 @@ pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
             == Some(MARK_REF)
 }
 
-/// Target identifier of a typed single-object slot whose header starts at `at`.
 pub(crate) fn typed_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
     if View::u32_le_at(bytes, at)? != TAG_ONE {
         return None;
@@ -187,7 +163,6 @@ pub(crate) fn typed_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
     View::u32_le_at(bytes, at.checked_add(8)?)
 }
 
-/// Target identifier of a typed one-item list slot whose header starts at `at`.
 pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
     if View::u32_le_at(bytes, at)? != TAG_LIST
         || View::u32_le_at(bytes, at.checked_add(4)?)? != 1
@@ -198,7 +173,6 @@ pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
     View::u32_le_at(bytes, at.checked_add(12)?)
 }
 
-/// Finite scalar value of a `Double Value Object` or `CLSID_JDim` target.
 pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
     if id == 0 {
         return None;
@@ -211,7 +185,6 @@ pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -
     }
 }
 
-/// Finite scalar value of a `Double Value Object`.
 pub(crate) fn double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
     cluster
         .object(id)
@@ -220,7 +193,6 @@ pub(crate) fn double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -
         .filter(|value| value.is_finite())
 }
 
-/// Three consecutive finite `f64` values starting at `at`.
 pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {
     let x = View::f64_le_at(bytes, at)?;
     let y = View::f64_le_at(bytes, at.checked_add(8)?)?;
@@ -228,8 +200,6 @@ pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {
     (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
 }
 
-/// The `u32` identifier stored `after` bytes past the function name ending at
-/// `end`.
 pub(crate) fn slot(object: &Object<'_>, end: usize, after: usize) -> Result<u32, String> {
     end.checked_add(after)
         .and_then(|at| View::u32_le_at(object.bytes, at))
@@ -256,7 +226,6 @@ pub(crate) fn optional_slot(
         .ok_or_else(|| format!("the slot {after} bytes after the feature name is truncated"))
 }
 
-/// The object `id` names and its class.
 pub(crate) fn named<'a>(
     cluster: &Cluster<'a>,
     types: &'a TypeTable,
@@ -275,7 +244,6 @@ pub(crate) fn named<'a>(
     Ok((object, class))
 }
 
-/// The object `id` names, which is of class `class`.
 pub(crate) fn named_of_class<'a>(
     cluster: &Cluster<'a>,
     types: &'a TypeTable,
@@ -302,7 +270,6 @@ pub(crate) fn dimension_value(object: &Object<'_>, what: &str) -> Result<f64, St
         .ok_or_else(|| format!("the {what} object is not a readable dimension"))
 }
 
-/// The value of a `Double Value Object`.
 pub(crate) fn double_slot(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -316,10 +283,6 @@ pub(crate) fn double_slot(
     real_at(&found, double_value::VALUE, what)
 }
 
-/// The value of a `Double Value Object` slot that may be absent or empty.
-/// `Ok(None)` where the record ends cleanly at or before the slot or the slot
-/// names no object; `Err` where the slot starts and is cut off or names an
-/// object that does not read.
 pub(crate) fn optional_double_slot(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -335,7 +298,6 @@ pub(crate) fn optional_double_slot(
     real_at(&found, double_value::VALUE, what).map(Some)
 }
 
-/// The value of the `CLSID_JDim` that the slot `after` names.
 pub(crate) fn dimension_slot(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -349,7 +311,6 @@ pub(crate) fn dimension_slot(
     dimension_value(&found, what)
 }
 
-/// The value of a `CLSID_JDim` or a `Double Value Object`.
 pub(crate) fn measure_slot(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -367,8 +328,6 @@ pub(crate) fn measure_slot(
     }
 }
 
-/// A sweep boolean: a protrusion joins, a cutout cuts. The document does
-/// not name the bodies the boolean applies to, so its targets are unread.
 pub(crate) fn output(cut: bool) -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Solid),
@@ -390,8 +349,6 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
     )
 }
 
-/// A selection of the inputs `targets`, each picked by its identity alone.
-/// `invalid` is the error where the targets are not a member set.
 pub(crate) fn input_selection(
     targets: impl Iterator<Item = PickTarget>,
     invalid: &str,
@@ -476,19 +433,13 @@ fn key_point_limit(
     }))
 }
 
-/// The order of two limiting planes along the profile normal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlaneOrder {
-    /// The start plane is the lower one.
     Stored,
-    /// The end plane is the lower one.
     Reversed,
-    /// The planes cross in the profile, or no curve of the profile reads.
     Unproved,
 }
 
-/// The order of two planes whose height difference over the profile runs from
-/// `low` to `high`, in millimetres. `None` where the planes coincide.
 fn plane_order(low: f64, high: f64) -> Option<PlaneOrder> {
     let above = high > EPS_LIMIT_DISTANCE;
     let below = low < -EPS_LIMIT_DISTANCE;
@@ -673,9 +624,6 @@ fn between_planes(
     Ok((Span::between(start, stop), note))
 }
 
-/// The profiles of a protrusion or cutout: the geometry of the profiles that
-/// read, and the count of the stored run. `keys` maps body identifiers to
-/// stored bodies.
 #[derive(Clone, Copy)]
 struct ProfileRun<'a> {
     geometry: &'a [Profile],
@@ -686,8 +634,6 @@ struct ProfileRun<'a> {
     keys: &'a BTreeMap<u32, BodyId>,
 }
 
-/// The operation of a protrusion or cutout, whether its profile side is
-/// unread, the loss of its limits, and any stored draft angle not transferred.
 struct ReadExtrude {
     operation: FeatureOperation,
     profile_side_unread: bool,
@@ -695,8 +641,6 @@ struct ReadExtrude {
     draft_note: Option<LossNote>,
 }
 
-/// Return a loss note when an extrude carries a stored draft treatment whose
-/// angle cannot yet be transferred with a verified sign rule.
 fn unread_extrude_draft(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -824,7 +768,6 @@ fn extrude(
     } else if is(kind, KIND_KEY_POINT) {
         let limit = key_point_limit(cluster, types, object, end)?;
         if both {
-            // One stored point, and its mirror image on the other side.
             Span::Symmetric {
                 amount: None,
                 measure: None,
@@ -868,14 +811,12 @@ pub(crate) fn finite_span(
     }
     let amount = length(depth)?;
     Ok(if both {
-        // The stored depth is the total extent of both sides.
         Span::symmetric(amount, SymmetricMeasure::Total)
     } else {
         Span::one_side(Limit::Amount(amount))
     })
 }
 
-/// The extrusion of `profile` along its normal or `against` it.
 pub(crate) fn extrusion(
     profile: OrderedSelection,
     span: Span<Length>,
@@ -960,9 +901,6 @@ pub(crate) fn axis_length_at(
     View::f64_le_at(found.bytes, ref_axis::LENGTH).filter(|&value| value.is_finite() && value > 0.0)
 }
 
-/// The sign of the rotation about `axis` that moves the profile towards its
-/// normal. `Err` where the profile has no point off the axis or points on
-/// both sides of it for a partial turn.
 fn towards_normal(axis: &AxisValue, profile: &Profile, full_turn: bool) -> Result<f64, String> {
     let sense = LinearForm::toward_normal(
         &profile.frame,
@@ -1008,7 +946,6 @@ fn revolve(
         return Err(format!("the sweep angle {angle} is not in (0, 2*pi]"));
     }
     let (span, sense_assumed) = if is(side, SIDE_BOTH) {
-        // The stored angle is the total sweep of both sides.
         let total = Dimension::Literal(
             Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
         );
@@ -1060,7 +997,6 @@ fn revolve(
     Ok(operation)
 }
 
-/// The model-space point of profile coordinates (`u`, `v`), in millimetres.
 pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
     let point = frame.model_point(Point2 { u, v });
     Vector3::new(point.x, point.y, point.z)
@@ -1098,8 +1034,6 @@ fn entity_pick_filter_in<'a>(
     (!entities.is_empty()).then_some(entities)
 }
 
-/// Entity identifiers in `selection` belonging to `sketch`, or `None` when
-/// `selection` picks the whole `sketch` (or selects no entity of `sketch`).
 pub(crate) fn entity_pick_filter(
     ir: &CadIr,
     sketch: &SketchId,
@@ -1162,9 +1096,6 @@ fn profile_of_selection_indexed(
     profile_from_iter(sketch, selection, rows)
 }
 
-/// The objects of the listed features whose input state holds no body: the
-/// functions and pattern groups up to the first that is not suppressed.
-/// Sketches, planes and folders make no body.
 fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
     let mut empty = true;
     listed
@@ -1174,7 +1105,6 @@ fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
         .map(|entry| entry.object)
 }
 
-/// A protrusion whose input state holds no body creates the part's body.
 fn create_body(operation: &mut FeatureOperation) {
     let Some(output) = operation.solid_output_mut() else {
         return;
@@ -1200,9 +1130,6 @@ pub(crate) fn create_first_body(listed: &[Listed], ir: &mut CadIr) {
     }
 }
 
-/// State the extent of each extrude and revolve feature whose profile is a
-/// stated sketch. A feature that does not read keeps its unresolved operation
-/// and adds `feature.extent-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1449,7 +1376,6 @@ pub(crate) fn project(
                             let side =
                                 open_side::read(ir, cluster, types, &object, end, profiles, &run);
                             let target = &mut definition.native_options;
-                            // Several chains are settled for extruded cutouts only.
                             open_side::state(side, object.id, true, target, losses);
                         }
                         operation

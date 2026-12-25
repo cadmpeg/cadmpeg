@@ -40,9 +40,6 @@ fn combine_mentions(first: HolderMention, second: HolderMention) -> HolderMentio
     }
 }
 
-/// Checks every field of the three wire crates whose type names any of
-/// `holders`: each must be a direct named field with `default` (when read)
-/// and `skip_serializing_if` (when written); any other mention is an offender.
 pub(crate) fn check_newtype_holders(
     root: &Path,
     declarations: &Declarations,
@@ -729,8 +726,6 @@ impl Declarations {
         else {
             return Ok(HolderMention::None);
         };
-        // A walk that is already inside a parameter leaves that parameter out,
-        // so only a walk that starts here has the whole answer.
         let memo = (seen_params.is_empty() && site.impl_parameters.is_none())
             .then(|| (owner.clone(), position, holder.clone()));
         if let Some(mention) = memo
@@ -862,7 +857,6 @@ impl Declarations {
         let [trait_declaration] = declaring.as_slice() else {
             return Ok(HolderMention::None);
         };
-        // As for a parameter, a walk inside one does not have the whole answer.
         let memo = seen_params
             .is_empty()
             .then(|| (trait_declaration.clone(), name.to_owned(), holder.clone()));

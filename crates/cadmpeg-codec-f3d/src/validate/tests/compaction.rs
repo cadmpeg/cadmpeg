@@ -10,7 +10,6 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use crate::test_support::native_fixture::f3d_native_mut;
 use crate::F3dCodec;
 
-/// The sketch-constraint fixture, decoded.
 fn sketch_constraint_fixture() -> (CadIr, SourceFidelity) {
     let source = include_bytes!("../../../tests/golden/fixtures/design_sketch_constraints.f3d");
     let (ir, _, fidelity) = F3dCodec
@@ -23,18 +22,19 @@ fn sketch_constraint_fixture() -> (CadIr, SourceFidelity) {
     (ir, fidelity)
 }
 
-/// `fidelity` with its source image retained as a digest only.
 fn digest_only_source(fidelity: &SourceFidelity) -> SourceFidelity {
     let mut digest_only = fidelity.clone();
     let source = digest_only
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .expect("source_image");
     let (sha, len) = (source.sha256(), source.byte_len());
-    digest_only.remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID);
+    digest_only.remove_retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID);
     digest_only
         .insert_retained_record(
-            cadmpeg_ir::ids::UnknownId::try_from(crate::ids::FILE_SOURCE_IMAGE_ID.to_owned())
-                .expect("source image id"),
+            cadmpeg_ir::ids::UnknownId::try_from(
+                cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID.to_owned(),
+            )
+            .expect("source image id"),
             cadmpeg_ir::source_fidelity::RetainedSourceRecord::from_bytes(
                 "file:source-image",
                 0,
@@ -50,7 +50,6 @@ fn digest_only_source(fidelity: &SourceFidelity) -> SourceFidelity {
     digest_only
 }
 
-/// The findings of validating `ir` beside the retained source `fidelity`.
 #[track_caller]
 fn source_findings(ir: &CadIr, fidelity: Option<&SourceFidelity>, context: &str) -> Vec<Finding> {
     crate::test_support::with_decode_context(|ctx| {
@@ -64,7 +63,7 @@ fn compacted_validation_with_source_image_still_rejects_surviving_errors() {
     let (mut ir, fidelity) = sketch_constraint_fixture();
     assert!(
         fidelity
-            .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+            .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
             .and_then(|record| record.data())
             .is_some(),
         "default decode retains inline source_image"
@@ -74,7 +73,7 @@ fn compacted_validation_with_source_image_still_rejects_surviving_errors() {
         .namespace_any("f3d")
         .expect("f3d native namespace");
     assert!(
-        crate::native::F3dNative::is_namespace_compacted(namespace),
+        cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(namespace),
         "default decode produces a compacted namespace"
     );
 
@@ -86,7 +85,7 @@ fn compacted_validation_with_source_image_still_rejects_surviving_errors() {
             .expect("retained Design entity header")
             .clone();
         duplicate.id.push_str("-duplicate");
-        duplicate.entity_id = crate::records::identity::DesignEntityId::from_parts(
+        duplicate.entity_id = cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(
             "duplicate",
             duplicate.entity_id.suffix(),
         );
@@ -118,9 +117,8 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
         .native
         .namespace_any("f3d")
         .expect("f3d native namespace");
-    assert!(crate::native::F3dNative::is_namespace_compacted(namespace));
+    assert!(cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(namespace));
 
-    // None and Digest-only stubs do not grant compaction skips.
     assert!(!crate::validate::has_retained_source_image(None));
     assert!(crate::validate::has_retained_source_image(Some(&fidelity)));
     let digest_only = digest_only_source(&fidelity);
@@ -128,22 +126,19 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
         &digest_only
     )));
 
-    // Mutate a compacted namespace that omits never-linked source-backed arenas:
-    // with inline source_image, validate_native_with_source skips omitted-arena
-    // checks; without source_image (or with a digest-only stub), it runs all checks.
     let mut without_source = ir;
     without_source
         .native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut()
-        .retain(|name, _| !crate::native::F3dNative::is_never_linked_source_backed(name.as_str()));
+        .retain(|name, _| {
+            !cadmpeg_f3d_native::native::F3dNative::is_never_linked_source_backed(name.as_str())
+        });
     let ns_no_source = without_source
         .native
         .namespace_any("f3d")
         .expect("f3d native namespace");
-    assert!(crate::native::F3dNative::is_namespace_compacted(
-        ns_no_source
-    ));
+    assert!(cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(ns_no_source));
     let findings_no_source =
         source_findings(&without_source, None, "validate without source image");
     let findings_digest_only = source_findings(
@@ -174,11 +169,13 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
 #[test]
 fn compacted_validation_with_source_image_still_rejects_invalid_sketch_relations() {
     let (mut ir, fidelity) = sketch_constraint_fixture();
-    assert!(crate::native::F3dNative::is_namespace_compacted(
-        ir.native
-            .namespace_any("f3d")
-            .expect("f3d native namespace")
-    ));
+    assert!(
+        cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(
+            ir.native
+                .namespace_any("f3d")
+                .expect("f3d native namespace")
+        )
+    );
 
     let mutated_id = {
         let mut native = f3d_native_mut(&mut ir);
@@ -224,7 +221,7 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
         .namespace_any("f3d")
         .expect("f3d native namespace");
     assert!(
-        crate::native::F3dNative::is_namespace_compacted(namespace),
+        cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(namespace),
         "default Pipe decode produces a compacted namespace"
     );
 
@@ -239,9 +236,6 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
         "expected Pipe validation with inline source_image to load compacted namespace, got {findings_with_source:#?}"
     );
 
-    // Drop the record header referenced by a surviving parameter owner so we
-    // verify surviving-arena checks still run when validating a compacted Pipe
-    // document without a sidecar.
     let mutated_owner_id = {
         let mut native = f3d_native_mut(&mut ir);
         let owner = native
@@ -288,9 +282,7 @@ fn f3z_member_retaining_standalone_only_arena_stays_compacted() {
                 })],
             )
             .expect("insert member standalone-only record");
-        assert!(crate::native::F3dNative::is_namespace_compacted(
-            &member_only
-        ));
+        assert!(cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(&member_only));
         assert!(crate::validate::has_compacted_member(&member_only));
 
         let mut with_root = member_only.clone();
@@ -308,9 +300,7 @@ fn f3z_member_retaining_standalone_only_arena_stays_compacted() {
                 ],
             )
             .expect("insert root standalone-only record");
-        assert!(!crate::native::F3dNative::is_namespace_compacted(
-            &with_root
-        ));
+        assert!(!cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(&with_root));
         assert!(crate::validate::has_compacted_member(&with_root));
 
         let mut mixed_members = member_only;
@@ -323,9 +313,7 @@ fn f3z_member_retaining_standalone_only_arena_stays_compacted() {
                 })],
             )
             .expect("insert non-standalone never-linked member record");
-        assert!(!crate::native::F3dNative::is_namespace_compacted(
-            &mixed_members
-        ));
+        assert!(!cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(&mixed_members));
         assert!(crate::validate::has_compacted_member(&mixed_members));
     });
 }
@@ -344,10 +332,13 @@ fn compacted_validation_selective_load_matches_full_load_findings() {
     let check_equal = |ir: &cadmpeg_ir::CadIr| {
         crate::test_support::with_decode_context(|ctx| {
             let namespace = ir.native.own(token).expect("f3d native namespace");
-            let full = crate::native::F3dNative::load_with_options(ctx, namespace, true)
-                .expect("full load");
-            let selective = crate::native::F3dNative::load_for_compacted_validation(ctx, namespace)
-                .expect("selective load");
+            let full =
+                cadmpeg_f3d_native::native::F3dNative::load_with_options(ctx, namespace, true)
+                    .expect("full load");
+            let selective = cadmpeg_f3d_native::native::F3dNative::load_for_compacted_validation(
+                ctx, namespace,
+            )
+            .expect("selective load");
             let from_full = crate::validate::validate_loaded(ctx, token, ir, &full, true)
                 .expect("validate full");
             let from_selective = crate::validate::validate_loaded(ctx, token, ir, &selective, true)
@@ -369,7 +360,7 @@ fn compacted_validation_selective_load_matches_full_load_findings() {
             .expect("retained entity header")
             .clone();
         duplicate.id.push_str("-selective-dup");
-        duplicate.entity_id = crate::records::identity::DesignEntityId::from_parts(
+        duplicate.entity_id = cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(
             "selective-dup",
             duplicate.entity_id.suffix(),
         );

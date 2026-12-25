@@ -18,32 +18,19 @@ use super::joint::{codec_name, native_name, Places};
 use super::records::Records;
 use super::timeline::{container_id, item_feature_id};
 use crate::design::components::paths::LocalOccurrencePaths;
-use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::PIN_TYPE_GUID;
 use crate::tree::operand_keys::OperandKeys;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::PIN_TYPE_GUID;
 
-/// The native option of a pin that selects the occurrence it fixes.
 const PINNED_OCCURRENCE: &str = "occurrence";
 
-/// The pins of every merged document.
 #[derive(Default)]
 struct Pins {
-    /// The occurrences of the pins' own documents that a pin fixes. An
-    /// occurrence that the root component does not hold has the features of
-    /// its pins.
     fixed: BTreeMap<OccurrenceId, Vec<FeatureId>>,
-    /// The number of pins in each document whose occurrence is not known, by
-    /// document prefix.
     unread: BTreeMap<String, usize>,
 }
 
-/// State in each design scope whether its occurrences are grounded, and in
-/// each pin feature the occurrence it fixes. An occurrence is grounded by its
-/// own record, the placement record of a linked design included, or by a pin
-/// that is in force. In a document with a pin whose occurrence is not known, an
-/// occurrence that neither grounds has no stated grounding. The arenas hold the
-/// records of every merged document.
 pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) {
     let pins = pins(ir, records, losses);
     let fixed = ir
@@ -144,8 +131,6 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
     }
 }
 
-/// Read the pins, and state in the feature of each the occurrence it names. A
-/// suppressed or rolled-back pin fixes nothing.
 fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     let mut pins = Pins::default();
     for registered in &records.design_types {
@@ -274,21 +259,14 @@ fn list(features: &[FeatureId]) -> String {
         .join(", ")
 }
 
-/// What the occurrence keys of a pin name.
 struct Target<'k> {
-    /// The last occurrence of the model that a key names.
     occurrence: OccurrenceId,
-    /// The path to `occurrence` from the root component of the design. `None`
-    /// where the keys start inside a component that is placed more than once.
     path: Option<OccurrencePath>,
-    /// The keys below `occurrence`, which a linked design holds.
     below: &'k [String],
-    /// Whether the keys name an occurrence inside a linked design.
     linked: bool,
 }
 
 impl<'k> Target<'k> {
-    /// `None` where a key names no occurrence of the design of `stream`.
     fn of(
         paths: &LocalOccurrencePaths,
         places: &Places<'_>,
@@ -333,9 +311,6 @@ impl<'k> Target<'k> {
     }
 }
 
-/// The pick of the occurrence at the end of `path`, or below it in the
-/// occurrences that the native keys `below` name and the document does not
-/// hold.
 fn selection(mut path: OccurrencePath, below: &[String]) -> Option<NativeOption> {
     for key in below {
         path.0.push(PathStep {

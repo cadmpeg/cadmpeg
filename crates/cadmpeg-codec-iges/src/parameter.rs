@@ -76,7 +76,6 @@ impl TokenValue {
     }
 }
 
-/// Typed value and its half-open offset in the assembled 64-column stream.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Token {
     pub(crate) value: TokenValue,
@@ -85,7 +84,6 @@ pub(crate) struct Token {
 
 impl Serialize for Token {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
             end: usize,
@@ -101,18 +99,12 @@ impl Serialize for Token {
     }
 }
 
-/// One entity's assembled Parameter Data.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ParameterRecord {
     pub(crate) directory_sequence: u32,
     pub(crate) line_range: Range<u32>,
     pub(crate) bytes: Vec<u8>,
     tokens: Vec<Token>,
-    /// Exclusive end of the entity-specific Parameter Data sequence.
-    ///
-    /// `tokens` retains the complete record so native preservation and
-    /// relationship analysis can inspect trailing pointer groups. Entity
-    /// accessors stop at this boundary.
     parameter_end: usize,
     pub(crate) comment: Vec<u8>,
 }
@@ -156,7 +148,6 @@ impl TrailingPointerGroups {
     }
 }
 
-/// Fully resolved trailing pointer groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedGroups {
     pub(crate) token_start: usize,
@@ -182,13 +173,9 @@ pub(crate) enum TrailingPointerAnalysis {
     Ambiguous { candidates: usize, valid: usize },
 }
 
-/// Each Parameter Data record's trailing pointer analysis, keyed by Directory
-/// sequence, and the property attachments that analysis states.
 #[derive(Debug, Default)]
 pub(crate) struct TrailingPointers {
     pub(crate) analysis: BTreeMap<u32, TrailingPointerAnalysis>,
-    /// For each property, the records whose unambiguous trailing property
-    /// group names it, in ascending record sequence.
     pub(crate) property_owners: BTreeMap<u32, Vec<u32>>,
 }
 
@@ -327,8 +314,6 @@ impl ParameterRecord {
         self.raw_value(index)?.as_integer()
     }
 
-    /// The value at `index`, or `default` for an omitted or absent field.
-    /// Tokens at or after the parameter end give `None`.
     fn defaulted<'a, T>(
         &'a self,
         index: usize,
@@ -362,9 +347,6 @@ impl ParameterRecord {
         self.defaulted(index, default, TokenValue::as_number)
     }
 
-    /// Return the sending-system significance for a real token. A `D`
-    /// exponent selects double precision; every other real syntax selects
-    /// single precision. Integer tokens are exact and have no such bound.
     pub(crate) fn number_uncertainty(
         &self,
         index: usize,
@@ -379,6 +361,19 @@ impl ParameterRecord {
                     0.5 * 10.0_f64.powf(value.abs().log10().floor() - f64::from(digits) + 1.0)
                 }
             })
+    }
+
+    pub(crate) fn unit_component_uncertainty(
+        &self,
+        index: usize,
+        value: f64,
+        precision: RealPrecision,
+    ) -> f64 {
+        let base = self.number_uncertainty(index, value, precision);
+        let floor = self
+            .number_significance_with(index, precision)
+            .map_or(0.0, |digits| 0.5 * 10.0_f64.powf(-f64::from(digits)));
+        base.max(floor)
     }
 
     fn number_significance_with(&self, index: usize, precision: RealPrecision) -> Option<u32> {
@@ -402,21 +397,14 @@ impl ParameterRecord {
         self.defaulted(index, &[], TokenValue::as_string)
     }
 
-    /// Return a nonnegative declared list count only when at least that many
-    /// tokens remain in this record. Each list item consumes one or more
-    /// tokens, so this is a format-derived upper bound for every count-driven
-    /// loop before its entity-specific stride is validated.
     pub(crate) fn count(&self, index: usize) -> Option<usize> {
         self.count_with_stride(index, 1)
     }
 
-    /// Return a nonnegative declared count only when all fixed-width items fit.
     fn count_with_stride(&self, index: usize, stride: usize) -> Option<usize> {
         self.count_with_stride_before(index, stride, self.parameter_end())
     }
 
-    /// Return a nonnegative declared count only when all fixed-width items fit
-    /// before the entity-specific end of the parameter sequence.
     pub(crate) fn count_with_stride_before(
         &self,
         index: usize,
@@ -427,8 +415,6 @@ impl ParameterRecord {
         self.count_with_stride_at(index, item_start, stride, end)
     }
 
-    /// Return a nonnegative declared count only when all fixed-width items fit
-    /// from an explicit item start before the entity-specific end.
     pub(crate) fn count_with_stride_at(
         &self,
         index: usize,
@@ -446,8 +432,6 @@ impl ParameterRecord {
             .map(|_| count)
     }
 
-    /// Report the declared count before the entity-specific end when the final
-    /// item may omit trailing defaulted fields at the record delimiter.
     pub(crate) fn count_with_stride_before_default_tail(
         &self,
         index: usize,
@@ -462,8 +446,6 @@ impl ParameterRecord {
         }
     }
 
-    /// Report the declared count when the record delimiter defaults no field
-    /// of the list, so every declared item must be present whole.
     pub(crate) fn count_with_stride_at_complete(
         &self,
         index: usize,
@@ -501,8 +483,6 @@ impl ParameterRecord {
         }
     }
 
-    /// Report the declared count before the entity-specific end from an
-    /// explicit item start.
     pub(crate) fn count_with_stride_before_default_tail_at(
         &self,
         index: usize,
@@ -553,8 +533,6 @@ impl ParameterRecord {
     }
 }
 
-/// Whether any successfully tokenized ordinary Parameter Data real uses the
-/// IGES double-precision exponent spelling.
 pub(crate) fn uses_double_precision(records: &[ParameterRecord]) -> bool {
     records.iter().any(|record| {
         record.tokens.iter().any(|token| {
@@ -649,10 +627,6 @@ fn analyze_trailing_pointer_groups_from_end(
     directory: &impl DirectoryMap,
     primary_end: Option<usize>,
 ) -> TrailingPointerAnalysis {
-    // IGES defines the group order and pointer classes, but the entity table
-    // supplies NV when it defines the primary layout. Use that table boundary
-    // before applying the generic CADIR recovery for an entity without a
-    // registered layout.
     let mut candidates = match primary_end {
         Some(start) => {
             let prefix = non_integer_prefix(record);
@@ -1010,27 +984,22 @@ pub(crate) struct SignalStringLayout {
 }
 
 impl SignalStringLayout {
-    /// Signal name token indices.
     pub(crate) fn signal_names(&self) -> Range<usize> {
         self.signal_names.clone()
     }
 
-    /// Connection token indices.
     pub(crate) fn connections(&self) -> Range<usize> {
         self.connections.clone()
     }
 
-    /// Schematic geometry token indices.
     pub(crate) fn schematic(&self) -> Range<usize> {
         self.schematic.clone()
     }
 
-    /// Physical geometry token indices.
     pub(crate) fn physical(&self) -> Range<usize> {
         self.physical.clone()
     }
 
-    /// First token after the primary fields.
     pub(crate) fn primary_end(&self) -> usize {
         self.physical.end
     }
@@ -1042,17 +1011,14 @@ pub(crate) struct TextNodeLayout {
 }
 
 impl TextNodeLayout {
-    /// Geometry token indices.
     pub(crate) fn geometry(&self) -> Range<usize> {
         self.geometry.clone()
     }
 
-    /// First text description token.
     pub(crate) fn description_start(&self) -> usize {
         self.geometry.end
     }
 
-    /// First token after the primary fields.
     pub(crate) fn primary_end(&self) -> usize {
         self.geometry.end + 7
     }
@@ -1065,51 +1031,39 @@ pub(crate) struct ConnectNodeLayout {
 }
 
 impl ConnectNodeLayout {
-    /// Point pointer token indices.
     pub(crate) fn points(&self) -> Range<usize> {
         self.points.clone()
     }
 
-    /// Connection data token indices.
     pub(crate) fn data(&self) -> Range<usize> {
         self.data.clone()
     }
 
-    /// First token after the primary fields.
     pub(crate) fn primary_end(&self) -> usize {
         self.data.end
     }
 }
 
-/// The nonnegative integer at `index`.
 fn declared_count(record: &ParameterRecord, index: usize) -> Option<usize> {
     record
         .integer(index)
         .and_then(|value| usize::try_from(value).ok())
 }
 
-/// The positive integer at `index`.
 fn positive_count(record: &ParameterRecord, index: usize) -> Option<usize> {
     declared_count(record, index).filter(|count| *count > 0)
 }
 
-/// The token index `end` computes when the record holds that many tokens, else
-/// the record end.
 fn bounded_end(record: &ParameterRecord, end: impl FnOnce() -> Option<usize>) -> usize {
     end()
         .filter(|end| *end <= record.tokens.len())
         .unwrap_or(record.tokens.len())
 }
 
-/// The token index after `count` items of `stride` tokens from `start`, bounded
-/// by the record end.
 fn list_end(record: &ParameterRecord, count: Option<usize>, start: usize, stride: usize) -> usize {
     bounded_end(record, || count?.checked_mul(stride)?.checked_add(start))
 }
 
-/// The token index after `count` variable-width items from `start`. `next`
-/// returns the index after the item at its argument. An item that does not fit
-/// gives the record end.
 fn walked_end(
     record: &ParameterRecord,
     start: usize,
@@ -1123,8 +1077,6 @@ fn walked_end(
         .unwrap_or(record.tokens.len())
 }
 
-/// `end` when Parameter 1 holds the property count it implies, else the record
-/// end.
 fn property_list_end(record: &ParameterRecord, end: usize) -> usize {
     match end
         .checked_sub(2)
@@ -1362,8 +1314,6 @@ fn entity_primary_end_for_global_table_in(
 }
 
 #[cfg(test)]
-// Keep the legacy test fixture adapter global_table-explicit so it cannot be used
-// by production assembly when a file's resolved global_table is available.
 fn entity_primary_end(
     record: &ParameterRecord,
     directory: &BTreeMap<u32, &DirectoryEntry>,
@@ -1416,9 +1366,6 @@ fn counted_primary_end(record: &ParameterRecord) -> usize {
         .unwrap_or(record.tokens.len())
 }
 
-/// Primary parameter end of an Entity 406 property whose property count is
-/// fixed by its form. `property_count` is the documented Parameter 1 value and
-/// `primary_end` the token index the primary parameters end at.
 fn property_primary_end(
     record: &ParameterRecord,
     property_count: i64,
@@ -1894,10 +1841,6 @@ fn pointer_group_candidate_with_prefix(
     let property_count = record
         .raw_integer(property_count_index)
         .and_then(|value| usize::try_from(value).ok())?;
-    // A table-defined primary boundary is exact, so an explicitly encoded
-    // `0,0` suffix is a valid empty pair of groups. Generic recovery has no
-    // evidence for such a boundary and must not infer one from arbitrary
-    // zeros inside an entity's primary data.
     if !allow_empty && association_count == 0 && property_count == 0 {
         return None;
     }
@@ -1982,7 +1925,6 @@ fn groups_for_candidate(
     })
 }
 
-/// Why one entity's Parameter Data has no typed tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParameterDefect {
     HollerithCountUnreadable,
@@ -2082,7 +2024,6 @@ impl ParameterDefect {
     }
 }
 
-/// One entity's Parameter Data whose tokens were not recovered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct QuarantinedParameterRecord {
     pub(crate) sequence: u32,
@@ -2112,8 +2053,6 @@ impl QuarantinedParameterRecord {
         }
     }
 
-    /// The byte length of the owned cards from [`Self::source_offset`], where
-    /// the record owns a card.
     pub(crate) fn source_length(&self) -> Option<u64> {
         match &self.ownership {
             QuarantinedCards::Owned { length, .. } => Some(*length),
@@ -2159,13 +2098,11 @@ impl QuarantinedParameterRecord {
     }
 }
 
-/// A tokenizer stop: a source defect at an offset, or a codec error.
 enum TokenizeFailure {
     Defect(ParameterDefect, usize),
     Error(CodecError),
 }
 
-/// Both parse results of the Parameter Data section.
 pub(crate) struct ParameterAssembly {
     pub(crate) records: Vec<ParameterRecord>,
     pub(crate) trailing: TrailingPointers,
@@ -2181,8 +2118,6 @@ fn back_pointer(line: &PhysicalLine<'_>) -> Option<u32> {
     right_justified_number(&field[1..])
 }
 
-/// Whether a card of the non-decreasing `card_boundaries` ends after `start`
-/// and no later than `end`.
 fn card_boundary_within(card_boundaries: &[usize], start: usize, end: usize) -> bool {
     let next = card_boundaries.partition_point(|boundary| *boundary <= start);
     card_boundaries
@@ -2190,7 +2125,6 @@ fn card_boundary_within(card_boundaries: &[usize], start: usize, end: usize) -> 
         .is_some_and(|boundary| *boundary <= end)
 }
 
-/// The payload of a Parameter Data string, which has at least one byte.
 fn string_payload(string: CountedString) -> Result<Range<usize>, ParameterDefect> {
     match string.payload {
         Err(CountedStringFault::Count) => Err(ParameterDefect::HollerithCountUnreadable),
@@ -2757,10 +2691,6 @@ fn tokenize_with_limits(
     }
 }
 
-/// The tokens of an entity's assembled Parameter Data `bytes`, read as the
-/// decoder read them under `global`. Every Parameter Data card contributes
-/// its 64 data columns, so a card boundary falls at each multiple of 64.
-/// `None` when the bytes do not tokenize, as for a quarantined record.
 pub(crate) fn reread(bytes: &[u8], global: &ResolvedGlobal) -> Option<Vec<Token>> {
     let card_boundaries = (64..bytes.len())
         .step_by(64)
@@ -2796,15 +2726,12 @@ fn tokenize(
     )
 }
 
-/// The Directory-declared Parameter Data range, when the declaration is usable.
 enum DeclaredRange {
     Usable(Range<u32>),
     CardMissing,
     Unusable,
 }
 
-/// Positional sequences make the Parameter Data census contiguous, so a
-/// declared range names existing cards exactly when it lies inside `census`.
 fn declared_range(entry: &DirectoryEntry, census: &Range<u32>) -> DeclaredRange {
     let start = u32::try_from(entry.parameter_start)
         .ok()
@@ -2815,8 +2742,6 @@ fn declared_range(entry: &DirectoryEntry, census: &Range<u32>) -> DeclaredRange 
     let (Some(start), Some(count)) = (start, count) else {
         return DeclaredRange::Unusable;
     };
-    // `Range<u32>` states its own length as an index; an empty or inverted
-    // census states zero cards.
     let cards = census.len();
     if bounded_len(u64::from(count), 1, cards).is_none() {
         return DeclaredRange::CardMissing;
@@ -2830,7 +2755,6 @@ fn declared_range(entry: &DirectoryEntry, census: &Range<u32>) -> DeclaredRange 
     DeclaredRange::Usable(start..end)
 }
 
-/// The contiguous head of the run of cards whose back-pointer names one entry.
 fn contiguous_run(cards: &[u32]) -> Vec<u32> {
     let mut run = Vec::<u32>::new();
     for sequence in cards {
@@ -2846,10 +2770,6 @@ fn contiguous_run(cards: &[u32]) -> Vec<u32> {
     run
 }
 
-/// The Directory Entries whose declared ranges claim a card in common.
-///
-/// A start-ordered sweep over the ranges marks every participant: an overlap
-/// marks the later range and the range holding the highest end so far.
 fn overlapping_ranges(declared: &BTreeMap<u32, Range<u32>>) -> BTreeSet<u32> {
     let mut ordered = Vec::new();
     ordered.extend(
@@ -2876,9 +2796,6 @@ fn overlapping_ranges(declared: &BTreeMap<u32, Range<u32>>) -> BTreeSet<u32> {
     overlapping
 }
 
-/// The Parameter Data cards of one scan with their back-pointers, indexed by
-/// sequence. Framing makes each card's sequence its position in the section,
-/// counted from 1, so the cards are those numbered `1..=len`.
 struct ParameterCards<'s, 'a> {
     lines: Vec<&'s PhysicalLine<'a>>,
     back_pointers: Vec<Option<u32>>,
@@ -2919,7 +2836,6 @@ impl<'s, 'a> ParameterCards<'s, 'a> {
             .flatten()
     }
 
-    /// The sequences of the cards, `1..len + 1`, or `0..0` without cards.
     fn census(&self) -> Result<Range<u32>, CodecError> {
         if self.lines.is_empty() {
             return Ok(0..0);
@@ -2931,7 +2847,6 @@ impl<'s, 'a> ParameterCards<'s, 'a> {
         Ok(1..end)
     }
 
-    /// Each card with its sequence and back-pointer, in sequence order.
     fn iter(&self) -> impl Iterator<Item = (u32, &'s PhysicalLine<'a>, Option<u32>)> + '_ {
         (1_u32..)
             .zip(&self.lines)
@@ -2961,7 +2876,6 @@ fn owned_bytes(cards: &[u32], lines: &ParameterCards<'_, '_>) -> OwnedParameterB
     }
 }
 
-/// The source offset of `offset` inside the assembled 64-column card stream.
 fn stream_offset(offset: usize, cards: &[u32], lines: &ParameterCards<'_, '_>) -> Option<u64> {
     let line = lines.get(*cards.get(offset / 64)?)?;
     line.offset
@@ -3015,17 +2929,12 @@ fn quarantine(
     })
 }
 
-/// One entity's resolved Parameter Data ownership.
 struct Ownership<'a> {
     entry: &'a DirectoryEntry,
     cards: Vec<u32>,
     quarantine: Option<ParameterDefect>,
 }
 
-/// Resolve which Parameter Data cards each Directory Entry owns.
-///
-/// The declared range applies first, then the back-pointer census, and a
-/// conflict between the two statements quarantines both entities.
 fn resolve_ownership<'a>(
     directory: &'a [DirectoryEntry],
     lines: &ParameterCards<'_, '_>,
@@ -3040,8 +2949,6 @@ fn resolve_ownership<'a>(
         }
     }
     let census = lines.census()?;
-    // The back-pointer runs serve only entries without a usable declared
-    // range, so the census is grouped by owner on first use.
     let named_by = std::cell::OnceCell::<BTreeMap<u32, Vec<u32>>>::new();
     let named_by = || {
         named_by.get_or_init(|| {
@@ -3068,8 +2975,6 @@ fn resolve_ownership<'a>(
         }
     }
     let mut conflicted = overlapping_ranges(&declared);
-    // Every usable declared range lies inside the census, so each claimed
-    // card has a slot.
     let mut claimed = vec![None::<u32>; lines.lines.len()];
     for (sequence, range) in &declared {
         if conflicted.contains(sequence) {
@@ -3191,16 +3096,13 @@ fn range_to_cards(range: Range<u32>) -> Vec<u32> {
     cards
 }
 
-/// One entity's Parameter Data, read or quarantined.
 enum Assembled {
     Record(ParameterRecord),
     Quarantined(QuarantinedParameterRecord),
 }
 
-/// Most entities one worker of [`assemble`] tokenizes at a time.
 const TOKENIZE_CHUNK: usize = 256;
 
-/// Reads the cards `owned` names as one entity's Parameter Data.
 fn assemble_owned(
     owned: &Ownership<'_>,
     lines: &ParameterCards<'_, '_>,
@@ -3278,9 +3180,6 @@ pub(crate) fn assemble(
     );
     let mut recoveries = FramingRecoveries::default();
     let ownership = resolve_ownership(directory, &lines, &mut recoveries)?;
-    // Each entity reads only its own cards, so chunks of entities tokenize
-    // on worker threads; the results join in entity order, and the first
-    // error in that order is the one a serial pass returns.
     let assembled = Schedule::default().map_chunks(&ownership, TOKENIZE_CHUNK, |owned| {
         assemble_owned(owned, &lines, global)
     });
@@ -3376,9 +3275,6 @@ pub(crate) fn assemble(
     })
 }
 
-/// `records` keyed by their Directory Entry sequence; a later record of a
-/// repeated sequence replaces an earlier one. The map is built in bulk from
-/// the sorted keys.
 pub(crate) fn by_directory(records: &[ParameterRecord]) -> BTreeMap<u32, &ParameterRecord> {
     records
         .iter()
@@ -3412,7 +3308,3 @@ mod counted_list_tests;
 mod quarantine_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod type228_tests;
-#[cfg(test)]
-mod type230_tests;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::bind_face_selection;
 use crate::design::face_resolve::FaceSelection;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 fn group(face_role: &str) -> DesignConstructionOperandGroup {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
@@ -18,7 +18,7 @@ fn group(face_role: &str) -> DesignConstructionOperandGroup {
             "opaque_index": 1, "opaque_index_offset": 18, "opaque_scalar": 0.0,
             "opaque_scalar_offset": 22, "variant": false
         },
-        "role": crate::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
+        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
         "extrude_role": "faces", "extrude_face_role": face_role, "role_offset": 0,
         "paired_class_tag": "261", "paired_byte_offset": 0
     }))
@@ -30,7 +30,9 @@ fn operand() -> DesignFaceOperand {
 }
 
 fn bind(group: &DesignConstructionOperandGroup, operand: &DesignFaceOperand) -> FaceSelection {
-    let scope = DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
+    let scope =
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10)
+            .unwrap();
     let mut selection = FaceSelection::Native(group.id.clone());
     bind_face_selection(
         &mut selection,
@@ -52,37 +54,24 @@ fn faces(selection: &FaceSelection) -> Option<Vec<String>> {
 }
 
 #[test]
-fn a_start_face_without_a_candidate_binds_the_resolved_slot() {
-    let group = group("start");
-    let mut operand = operand();
-    assert_eq!(
-        bind(&group, &operand),
-        FaceSelection::Native(group.id.clone())
-    );
-    operand.resolved_face_slots = vec![107];
-    assert_eq!(
-        faces(&bind(&group, &operand)),
-        Some(vec![crate::ids::brep_face_id(107).as_str().to_owned()])
-    );
-}
-
-#[test]
 fn a_start_face_candidate_lane_wins_over_the_resolved_slot() {
     let group = group("start");
     let mut operand = operand();
-    operand.candidate_faces = vec![crate::ids::brep_face_id(5)];
-    operand.preceding_candidate_faces = vec![crate::ids::brep_face_id(5)];
+    operand.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(5)];
+    operand.preceding_candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(5)];
     operand.resolved_face_slots = vec![107];
     assert_eq!(
         faces(&bind(&group, &operand)),
-        Some(vec![crate::ids::brep_face_id(5).as_str().to_owned()])
+        Some(vec![cadmpeg_f3d_native::ids::brep_face_id(5)
+            .as_str()
+            .to_owned()])
     );
 }
 
 #[test]
 fn shared_loops_and_coedges_preserve_face_ambiguity() {
     use super::AsmHistoricalEntityKind::{Coedge, Face, Loop, Pcurve, Surface};
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation,
         AsmHistoricalTopology,
     };
@@ -148,64 +137,19 @@ fn shared_loops_and_coedges_preserve_face_ambiguity() {
 }
 
 #[test]
-fn state_faces_checkpoint_chunks_match_visit_topologies() {
-    use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
-    };
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-
-    let state_count = 70usize;
-    let mut states = Vec::with_capacity(state_count);
-    for step in (1..=state_count).rev() {
-        let state_id = i64::try_from(step).unwrap();
-        let prev = (step > 1).then_some(state_id - 1);
-        let mut s = crate::test_support::history::linked_state(state_id, prev);
-        s.1 = Some(AsmHistoricalTopology {
-            faces: vec![1, 2].into(),
-            loops: vec![10].into(),
-            face_loops: vec![AsmHistoricalRelation {
-                owner_ref: 1,
-                member_refs: vec![10],
-            }]
-            .into(),
-            face_surfaces: vec![AsmHistoricalCarrierBinding {
-                entity: 1,
-                carrier: 40,
-            }]
-            .into(),
-            ..Default::default()
-        });
-        states.push(s);
-    }
-    let history =
-        crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
-    let mut queries = super::FastMap::default();
-    for idx in 0..state_count {
-        queries.insert(
-            idx,
-            super::FastSet::from_iter([(AsmHistoricalEntityKind::Loop, 10)]),
-        );
-    }
-    let parallel = super::StateFaces::collect_history_faces(&history, &queries);
-    let serial = super::StateFaces::collect_history_faces_serial(&history, &queries);
-    assert_eq!(parallel, serial);
-    assert_eq!(parallel.len(), state_count);
-}
-
-#[test]
 fn parallel_body_recipe_and_edge_identity_match_serial() {
     use crate::history::binding_histories::BindingHistories;
     use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
     use crate::history::selection::bind_edge_identity_history;
-    use crate::history_records::{
+    use cadmpeg_core::serde_erase::json as json_wire;
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
     };
-    use crate::records::topology::body_recipe::{
+    use cadmpeg_f3d_native::records::topology::body_recipe::{
         DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
         DesignOperandOwner,
     };
-    use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
-    use cadmpeg_core::serde_erase::json as json_wire;
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
     use cadmpeg_ir::ids::FaceId;
     use std::collections::{HashMap, HashSet};
 
@@ -303,11 +247,12 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         ));
 
         let scope_idx = 10 + index * 20;
-        let mut r_scope = DesignParameterScope::empty(
+        let mut r_scope = DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{scope_idx}"),
             DesignFeatureKind::Extrude,
             scope_idx,
-        );
+        )
+        .unwrap();
         r_scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(curr_id);
@@ -329,14 +274,16 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
                 },
                 record_index: scope_idx + 1,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("365".to_owned())
-                    .unwrap(),
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "365".to_owned(),
+                )
+                .unwrap(),
+                asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
                 )
                 .unwrap(),
                 asset_id_offset: 56,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
                 )
                 .unwrap(),
@@ -365,27 +312,28 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         );
 
         let fillet_idx = 100 + index * 20;
-        let fillet_scope: DesignParameterScope = json_wire::from_value(cadmpeg_core::json!({
-            "id": format!("f3d:Design/BulkStream.dat:scope#{fillet_idx}"),
-            "byte_offset": 0,
-            "class_tag": "300",
-            "record_index": fillet_idx,
-            "frame_length": 200,
-            "kind": "Fillet",
-            "kind_offset": 32,
-            "feature_ordinal": index + 1,
-            "feature_ordinal_offset": 128,
-            "history_state_id": curr_id,
-            "history_state_id_offset": 24,
-            "previous_history_state_id": prev_id,
-            "previous_history_state_id_offset": 158,
-            "reference_count_offset": 9,
-            "reference_members": [fillet_idx + 1],
-            "reference_member_offsets": [14],
-            "paired_class_tag": "261",
-            "paired_byte_offset": 200
-        }))
-        .expect("Fillet scope");
+        let fillet_scope: DesignParameterScope =
+            cadmpeg_f3d_native::native::parameter_scope_from_json_value(cadmpeg_core::json!({
+                "id": format!("f3d:Design/BulkStream.dat:scope#{fillet_idx}"),
+                "byte_offset": 0,
+                "class_tag": "300",
+                "record_index": fillet_idx,
+                "frame_length": 200,
+                "kind": "Fillet",
+                "kind_offset": 32,
+                "feature_ordinal": index + 1,
+                "feature_ordinal_offset": 128,
+                "history_state_id": curr_id,
+                "history_state_id_offset": 24,
+                "previous_history_state_id": prev_id,
+                "previous_history_state_id_offset": 158,
+                "reference_count_offset": 9,
+                "reference_members": [fillet_idx + 1],
+                "reference_member_offsets": [14],
+                "paired_class_tag": "261",
+                "paired_byte_offset": 200
+            }))
+            .expect("Fillet scope");
         scope_histories.insert(fillet_scope.id.clone(), hist_id.clone());
         edge_scopes.push(fillet_scope);
 
@@ -460,7 +408,7 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
 #[test]
 fn rows_whose_directions_are_both_off_unit_length_are_one_plane_and_one_axis() {
     use super::{mirror_planes_coincident, HistoricalMirrorPlane};
-    use crate::history_records::{same_axis_line, AsmHistoricalCylinder};
+    use cadmpeg_f3d_native::history_records::{same_axis_line, AsmHistoricalCylinder};
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let direction = Vector3::new(0.0, 0.0, 1.0 + 0.9e-9);

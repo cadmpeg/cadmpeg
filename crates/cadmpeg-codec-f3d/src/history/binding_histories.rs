@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Binding histories and oldest-first state visits.
 
-use crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
-use crate::history_records::chain::checkpoint_spacing;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
+use cadmpeg_f3d_native::history_records::chain::checkpoint_spacing;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 
-/// History access for a pass that visits states oldest first.
 pub(crate) enum BindingHistories<'a> {
-    /// Keep only the visited state materialized between visits, advancing the
-    /// previous visit's materialization to it. A visit reads the visited
-    /// state or newer ones.
     Release(&'a mut [AsmHistory]),
-    /// Leave materializations in place for a caller that holds the histories
-    /// shared.
     Shared(&'a [AsmHistory]),
 }
 
@@ -50,8 +44,8 @@ impl BindingHistories<'_> {
     }
 }
 
-use crate::history_records::fast_map::FastMap;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(super) fn scope_index(
     scopes: &[DesignParameterScope],
@@ -59,30 +53,25 @@ pub(super) fn scope_index(
     let mut index = FastMap::default();
     for scope in scopes {
         index
-            .entry((crate::ids::native_stream(&scope.id), scope.record_index))
+            .entry((
+                cadmpeg_f3d_native::ids::native_stream(&scope.id),
+                scope.record_index,
+            ))
             .and_modify(|value| *value = None)
             .or_insert(Some(scope));
     }
     index
 }
 
-/// The jobs of near states of one history, oldest state first.
 struct TopologyChunk<J> {
     history: usize,
-    /// The checkpoint of the history that the states of the chunk follow.
     checkpoint: usize,
-    /// State index and job.
     jobs: Vec<(usize, J)>,
 }
 
-/// The threads that visit chunks, and the checkpoints they need first.
 struct ChunkPlan {
     workers: usize,
-    /// History index and newest state rank of each history that has not all
-    /// the checkpoints that its chunks start from.
     missing: Vec<(usize, usize)>,
-    /// The first chunks of the one history in `missing` run while a thread
-    /// stores the checkpoints of the others.
     streamed: bool,
 }
 
@@ -167,13 +156,10 @@ fn plan_topology_chunks<J>(
 }
 
 impl ChunkPlan {
-    /// The threads that visit chunks beside the one that stores checkpoints.
     fn visitors(&self) -> usize {
         self.workers - usize::from(self.streamed)
     }
 
-    /// Run `visit_chunks` with a function that blocks until a chunk of a
-    /// history can start from a checkpoint.
     fn run<T>(
         &self,
         all: &[AsmHistory],
@@ -200,7 +186,6 @@ impl ChunkPlan {
     }
 }
 
-/// Visit the states of a chunk, each with its topology and its jobs.
 fn visit_chunk<J>(
     history: Option<&AsmHistory>,
     jobs: impl IntoIterator<Item = (usize, J)>,
@@ -225,8 +210,6 @@ fn visit_chunk<J>(
     });
 }
 
-/// Visit `(history_index, state_index, job)` groups oldest-first within each
-/// chunk, advancing one cloned topology in place per shared chunk.
 pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
     histories: BindingHistories<'_>,
     jobs: Vec<(usize, usize, J)>,
@@ -285,10 +268,6 @@ fn unplanned<J>(chunks: Vec<TopologyChunk<J>>) -> Vec<(usize, usize, J)> {
         .collect()
 }
 
-/// Visit `(history_index, state_index, job)` groups oldest-first within each
-/// chunk with a forked [`DecodeContext`] per chunk. Forks commit in
-/// deterministic chunk order, falling back serially for any chunk whose fork is
-/// refused.
 pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
     ctx: &DecodeContext<'_>,
     histories: &[AsmHistory],
@@ -337,7 +316,6 @@ fn visit_histories_with_topology_ctx_workers<J: Sync, R: Send + Default>(
                 result
             };
             let forks = plan.run(histories, |wait| {
-                // Fewer than two threads make no fork.
                 ctx.fork_each(plan.workers, &chunks, |local_ctx, chunk| {
                     wait(chunk.history, chunk.checkpoint);
                     let result = run_chunk(local_ctx, chunk);
@@ -375,8 +353,6 @@ fn visit_histories_with_topology_ctx_workers<J: Sync, R: Send + Default>(
     vec![result]
 }
 
-/// [`visit_state_groups_oldest_first`] with the topology of each state that has
-/// one.
 fn visit_state_topologies<J>(
     histories: BindingHistories<'_>,
     jobs: Vec<(usize, usize, J)>,
@@ -393,8 +369,6 @@ fn visit_state_topologies<J>(
     });
 }
 
-/// Visit the jobs of each `(history index, state index)` group, oldest state
-/// first within each history. Jobs keep their relative order within a group.
 pub(super) fn visit_state_groups_oldest_first<J>(
     mut histories: BindingHistories<'_>,
     mut jobs: Vec<(usize, usize, J)>,
@@ -447,16 +421,16 @@ pub(super) fn history_state_indexes(
 
 pub(crate) struct RelatedHistoryInputs<'a> {
     pub(crate) edge_identities:
-        &'a mut [crate::records::topology::edge_identity::DesignEdgeIdentityOperand],
+        &'a mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand],
     pub(crate) edge_operands:
-        &'a mut [crate::records::topology::edge_identity::DesignEdgeOperand],
+        &'a mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
     pub(crate) vertex_operands:
-        &'a mut [crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
-    pub(crate) face_operands: &'a mut [crate::records::topology::face::DesignFaceOperand],
-    pub(crate) scopes: &'a [crate::records::feature::scope::DesignParameterScope],
+        &'a mut [cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
+    pub(crate) face_operands: &'a mut [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
+    pub(crate) scopes: &'a [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     pub(crate) operand_groups:
-        &'a [crate::records::topology::construction::DesignConstructionOperandGroup],
-    pub(crate) recipes: &'a [crate::records::recipes::ConstructionRecipe],
+        &'a [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+    pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
     pub(crate) lineage_scopes: &'a std::collections::HashSet<String>,
@@ -465,7 +439,7 @@ pub(crate) struct RelatedHistoryInputs<'a> {
 pub(crate) struct RelatedHistoryOutputs {
     pub(crate) edge_operands: Result<
         (
-            Vec<crate::records::topology::historical_context::AsmFaceBoundary>,
+            Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary>,
             Vec<cadmpeg_ir::report::loss::LossNote>,
         ),
         cadmpeg_core::CodecError,
@@ -475,10 +449,6 @@ pub(crate) struct RelatedHistoryOutputs {
         Result<super::face_operand_history::FaceOperandLosses, cadmpeg_core::CodecError>,
 }
 
-/// Run edge-identity, edge-operand, treatment-vertex, and face-operand
-/// history binding over a single shared [`visit_histories_with_topology`]
-/// sweep, sharing materialized previous topologies and stepped direct
-/// transitions across all four job kinds.
 pub(crate) fn bind_related_history_sweep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     inputs: RelatedHistoryInputs<'_>,
@@ -590,7 +560,7 @@ pub(crate) fn bind_related_history_sweep(
                     FusedJob::FaceOp(job) => face_op_group.push(job),
                 }
             }
-            let held = crate::history_records::HeldTopologies::new(all);
+            let held = cadmpeg_f3d_native::history_records::HeldTopologies::new(all);
             let mut stepped_by_state = FastMap::default();
             if let Some(history) = all.get(history_index) {
                 if let Some(previous_state) = history.states().get(previous_index) {
@@ -614,7 +584,7 @@ pub(crate) fn bind_related_history_sweep(
                             .apply_topology_without_envelopes(&mut next)
                             .is_ok()
                             && (history.topology_scope
-                                != crate::history_records::AsmTopologyScope::Retained
+                                != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
                                 || next.has_retained_rows());
                         stepped_by_state.insert(state_index, ok.then(|| Box::new(next)));
                     };
@@ -742,25 +712,25 @@ pub(crate) fn bind_related_history_sweep(
 
 pub(crate) struct PostRelatedHistoryInputs<'a> {
     pub(crate) scan: &'a crate::container::ContainerScan<'a>,
-    pub(crate) scopes: &'a mut [crate::records::feature::scope::DesignParameterScope],
+    pub(crate) scopes: &'a mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     pub(crate) groups:
-        &'a mut [crate::records::topology::construction::DesignConstructionOperandGroup],
+        &'a mut [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     pub(crate) entity_operands:
-        &'a [crate::records::topology::entity_selection::DesignEntitySelectionOperand],
-    pub(crate) face_operands: &'a [crate::records::topology::face::DesignFaceOperand],
+        &'a [cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand],
+    pub(crate) face_operands: &'a [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
     pub(crate) identities:
-        &'a [crate::records::topology::construction::DesignConstructionOperandIdentity],
+        &'a [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity],
     pub(crate) datum_picks: Vec<crate::design::decode::operands::datum_inputs::DatumInputPick>,
-    pub(crate) sketch_derivations: &'a mut [crate::records::sketch_geometry::SketchDerivation],
-    pub(crate) sketch_points: &'a [crate::records::sketch_geometry::SketchPoint],
-    pub(crate) sketch_curves: &'a [crate::records::sketch_geometry::SketchCurveIdentity],
-    pub(crate) sketch_placements: &'a [crate::records::sketch_placement::DesignSketchPlacement],
+    pub(crate) sketch_derivations: &'a mut [cadmpeg_f3d_native::records::sketch_geometry::SketchDerivation],
+    pub(crate) sketch_points: &'a [cadmpeg_f3d_native::records::sketch_geometry::SketchPoint],
+    pub(crate) sketch_curves: &'a [cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity],
+    pub(crate) sketch_placements: &'a [cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement],
     pub(crate) foot_origins: &'a std::collections::BTreeSet<String>,
     pub(crate) linear_tolerance: f64,
-    pub(crate) timelines: &'a [crate::records::entity_header::DesignFeatureTimeline],
-    pub(crate) headers: &'a [crate::records::decal::DesignRecordHeader],
-    pub(crate) recipes: &'a [crate::records::recipes::ConstructionRecipe],
-    pub(crate) design_types: &'a [crate::records::entity_header::SegmentType],
+    pub(crate) timelines: &'a [cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
+    pub(crate) headers: &'a [cadmpeg_f3d_native::records::decal::DesignRecordHeader],
+    pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
+    pub(crate) design_types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
 }
@@ -773,10 +743,6 @@ pub(crate) struct PostRelatedHistoryOutputs {
     pub(crate) sketch_derivations: Result<(), cadmpeg_core::CodecError>,
 }
 
-/// Run shell-wall selections, vertex-recipe history (`WorkPoint` + `WorkPlane`),
-/// datum-input selection, mirror face-operand planes, and sketch derivation
-/// primary resolution in one shared [`visit_histories_with_topology_ctx`] sweep,
-/// reusing materialized topologies and stepped transitions across consumers.
 pub(crate) fn bind_post_related_history_sweep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     inputs: PostRelatedHistoryInputs<'_>,
@@ -946,7 +912,7 @@ fn bind_post_related_history_sweep_workers(
                                                 .apply_topology_without_envelopes(&mut next)
                                                 .ok()?;
                                             (history.topology_scope
-                                                != crate::history_records::AsmTopologyScope::Retained
+                                                != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
                                                 || next.has_retained_rows())
                                             .then(|| Box::new(next))
                                         })
@@ -1054,23 +1020,20 @@ fn bind_post_related_history_sweep_workers(
 
 pub(crate) struct TailHistoryInputs<'a> {
     pub(crate) trim_operations:
-        &'a mut [crate::records::feature::surface_ops::DesignSurfaceTrimOperation],
-    pub(crate) scopes: &'a mut [crate::records::feature::scope::DesignParameterScope],
-    pub(crate) face_operands: &'a mut [crate::records::topology::face::DesignFaceOperand],
+        &'a mut [cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceTrimOperation],
+    pub(crate) scopes: &'a mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    pub(crate) face_operands: &'a mut [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
     pub(crate) groups:
-        &'a [crate::records::topology::construction::DesignConstructionOperandGroup],
-    pub(crate) edge_operands: &'a [crate::records::topology::edge_identity::DesignEdgeOperand],
+        &'a [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+    pub(crate) edge_operands: &'a [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
     pub(crate) edge_identities:
-        &'a [crate::records::topology::edge_identity::DesignEdgeIdentityOperand],
+        &'a [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand],
     pub(crate) entity_operands:
-        &'a [crate::records::topology::entity_selection::DesignEntitySelectionOperand],
+        &'a [cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand],
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
 }
 
-/// Run surface-trim partitions, direct hole start faces, silhouette cuts,
-/// hole placement faces, and input-state entity sampling in one shared
-/// [`visit_histories_with_topology`] sweep.
 pub(crate) fn bind_tail_history_sweep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     inputs: TailHistoryInputs<'_>,
@@ -1095,8 +1058,14 @@ fn bind_tail_history_sweep_workers(
     struct TailBatch {
         trims: Vec<super::trim_pieces::TrimPieceOutcome>,
         silhouettes: Vec<(usize, bool)>,
-        direct_holes: Vec<(usize, crate::records::feature::hole::DesignPlacementFace)>,
-        placement_faces: Vec<(usize, crate::records::feature::hole::DesignPlacementFace)>,
+        direct_holes: Vec<(
+            usize,
+            cadmpeg_f3d_native::records::feature::hole::DesignPlacementFace,
+        )>,
+        placement_faces: Vec<(
+            usize,
+            cadmpeg_f3d_native::records::feature::hole::DesignPlacementFace,
+        )>,
         input_states: Vec<super::input_states::StagedInputState>,
     }
 
@@ -1195,13 +1164,14 @@ fn bind_tail_history_sweep_workers(
                 fn ensure_stepped<'a>(
                     map: &'a mut FastMap<
                         usize,
-                        Option<Box<crate::history_records::AsmHistoricalTopology>>,
+                        Option<Box<cadmpeg_f3d_native::history_records::AsmHistoricalTopology>>,
                     >,
                     history: &AsmHistory,
                     previous_state_id: Option<i64>,
-                    topology: &crate::history_records::AsmHistoricalTopology,
+                    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
                     state_index: usize,
-                ) -> Option<&'a crate::history_records::AsmHistoricalTopology> {
+                ) -> Option<&'a cadmpeg_f3d_native::history_records::AsmHistoricalTopology>
+                {
                     let prev_id = previous_state_id?;
                     map.entry(state_index)
                         .or_insert_with(|| {
@@ -1216,7 +1186,7 @@ fn bind_tail_history_sweep_workers(
                                         .apply_topology_without_envelopes(&mut next)
                                         .ok()?;
                                     (history.topology_scope
-                                        != crate::history_records::AsmTopologyScope::Retained
+                                        != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
                                         || next.has_retained_rows())
                                     .then(|| Box::new(next))
                                 })
@@ -1420,8 +1390,10 @@ mod tests {
 
     #[test]
     fn post_related_and_tail_sweeps_match_serial_across_worker_counts() {
-        use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
         use crate::test_support::with_decode_context;
+        use cadmpeg_f3d_native::records::feature::scope::{
+            DesignFeatureKind, DesignParameterScope,
+        };
         use std::collections::{BTreeSet, HashMap};
 
         let state_count = 72usize;
@@ -1445,11 +1417,12 @@ mod tests {
             let empty_roots = BTreeSet::new();
             let run_post = |workers| {
                 with_decode_context(|ctx| {
-                    let mut scopes = vec![DesignParameterScope::empty(
+                    let mut scopes = vec![DesignParameterScope::try_empty(
                         "f3d:scope#1",
                         DesignFeatureKind::WorkPlane,
                         1,
-                    )];
+                    )
+                    .unwrap()];
                     let mut groups = Vec::new();
                     let mut derivations = Vec::new();
                     let out = bind_post_related_history_sweep_workers(
@@ -1498,11 +1471,12 @@ mod tests {
                     let mut trim_ops = Vec::new();
                     let mut scopes = Vec::new();
                     for step in 2..=state_count {
-                        let mut scope = DesignParameterScope::empty(
+                        let mut scope = DesignParameterScope::try_empty(
                             &format!("f3d:scope#{step}"),
                             DesignFeatureKind::Extrude,
                             u32::try_from(step).unwrap(),
-                        );
+                        )
+                        .unwrap();
                         scope
                             .try_edit(|draft| {
                                 draft.history_state_id = Some(i64::try_from(step).unwrap());

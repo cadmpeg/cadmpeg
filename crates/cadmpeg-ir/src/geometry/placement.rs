@@ -20,8 +20,6 @@ use crate::transform::{Transform, Transform2};
 use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
 
-/// Tolerance of the two-dimensional proper rigid test, the one
-/// [`Transform::is_proper_rigid`] uses in three dimensions.
 const EPS_PROPER_RIGID_2D: f64 = 1.0e-9;
 
 /// The composition of `placements`, outermost first.
@@ -106,8 +104,6 @@ fn placed_point(transform: Transform, point: FinitePoint3) -> Option<FinitePoint
     transform.apply_point(point.get())
 }
 
-/// The image of `direction`, made unit again where the drift of a motion that
-/// is rigid within its tolerance takes it past the unit tolerance.
 fn placed_direction(transform: Transform, direction: UnitVector3) -> Option<UnitVector3> {
     let image = transform.apply_vector(*direction.as_raw())?.get();
     UnitVector3::new(image).or_else(|| UnitVector3::normalized(image))
@@ -297,7 +293,6 @@ pub fn placed_surface(
     })
 }
 
-/// Whether `transform` is a finite, right-handed rigid motion of the plane.
 fn is_proper_rigid_2d(transform: Transform2) -> bool {
     let [[a, b, _], [c, d, _]] = transform.affine_rows();
     (a * a + c * c - 1.0).abs() <= EPS_PROPER_RIGID_2D
@@ -306,8 +301,6 @@ fn is_proper_rigid_2d(transform: Transform2) -> bool {
         && (a * d - b * c - 1.0).abs() <= EPS_PROPER_RIGID_2D
 }
 
-/// `outer * inner` for column-vector application, or `None` where the
-/// product is not an affine transform.
 #[must_use]
 fn compose_2d(outer: Transform2, inner: Transform2) -> Option<Transform2> {
     let left = outer.rows();

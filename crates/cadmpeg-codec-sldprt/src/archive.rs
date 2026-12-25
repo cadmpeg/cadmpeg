@@ -53,80 +53,50 @@ use crate::carchive::word::{word_at, Word, CLASS_TAG_BIT};
 use crate::container::ContainerScan;
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 
-/// Configuration object streams read with a `ResolvedFeatures` stream.
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_configuration_count");
-/// Configuration object streams whose map count equals the `ResolvedFeatures` count.
 const RECONCILED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_reconciled_configuration_count");
-/// Class declarations read in the configuration object streams.
 const CLASS_DECLARATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_declaration_count");
 
 /// The tag that opens a class declaration (§2.2).
 const NEW_CLASS_TAG: [u8; 2] = [0xff, 0xff];
-/// The u16 a compound-file part's `ResolvedFeatures` stream opens with.
 pub(crate) const COMPOUND_OPENING_LEN: usize = 2;
-/// The first schema that no class of an object stream declares.
 const SCHEMA_LIMIT: u16 = 0x0200;
-/// Body bytes that identify a class's objects.
 const OPENING_LEN: usize = 6;
-/// Highest index read for the name class from name tags (`k 80 ff fe ff`).
 const HIGHEST_NAME_TAG_INDEX: u8 = 0x10;
-/// The name class's index is this far above the map's first index.
 const NAME_CLASS_ABOVE_FIRST_INDEX: i64 = 2;
-/// First map index when no name tag is present.
 const FALLBACK_FIRST_INDEX: i64 = 2;
-/// The class whose declaration opens the first object name.
 const NAME_CLASS: &str = "moNodeName_c";
-/// Indices a declaration and the object it opens take.
 pub(crate) const DECLARATION_INDICES: i64 = 2;
-/// Highest first map index read from the name class's declaration; a higher
-/// reading is not a name tag.
 const HIGHEST_DECLARED_FIRST_INDEX: i64 = 0x7e;
-/// Largest downward move of the counter at a declaration.
 const LARGEST_MOVE_DOWN: i64 = 50;
-/// Largest upward move of the counter at a declaration.
 const LARGEST_MOVE_UP: i64 = 1500;
-/// Recurrences the winning index needs before the counter moves.
 const MIN_MOVE_SUPPORT: usize = 3;
-/// The winning index's recurrences outnumber the runner-up's by this factor.
 const MOVE_DOMINANCE: usize = 2;
-/// Occurrences of a body opening read for one declaration.
 // resource-cap: MAX_OPENING_OCCURRENCES = 4
 const MAX_OPENING_OCCURRENCES: usize = 20_000;
-/// First body offset an anchor can lie at.
 const FIRST_ANCHOR_OFFSET: usize = 4;
-/// Last body offset an anchor can lie at.
 const LAST_ANCHOR_OFFSET: usize = 24;
-/// Accepted objects of a class that refine its anchor.
 const ANCHOR_SAMPLES: u8 = 5;
-/// Occurrences of a tag with a class's opening that name the class's index.
 const MIN_REFERENCE_SITE_OCCURRENCES: usize = 2;
 /// Bytes after a handle class's tag in the cell form whose first word is `0x777f`.
 const EXTENDED_HANDLE_CELL: [u8; 4] = [0x7f, 0x77, 0xfe, 0xff];
-/// Classes whose body openings recur after tags of other indices; a
-/// reference site does not move them.
 const AMBIGUOUS_OPENING_CLASSES: [&str; 4] = [
     "moAtom_c",
     "moDirectionLight_c",
     "moFaceRef_c",
     "moSketchRegion_c",
 ];
-/// Distinct 15-bit tag indices.
 const TAG_INDICES: usize = 1 << 15;
-/// Bytes of class-map tag index charged as one work unit.
 const CLASS_MAP_INDEX_BYTES_PER_CHARGE: usize = 1024;
 
-/// The class map one configuration object stream reaches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClassMap {
     /// The map count after the stream's last object.
     end: i64,
-    /// Class declarations read.
     declarations: usize,
-    /// Whether each class lies at least two indices above the class declared
-    /// before it.
     consistent: bool,
 }
 
@@ -137,8 +107,6 @@ pub(crate) struct ClassIndexMap {
 }
 
 impl ClassIndexMap {
-    /// A map from a reading that assumed nothing: the configuration grammar's
-    /// exact map, or a map that only matches the stream's count.
     pub(crate) fn stated(classes: std::collections::BTreeMap<u32, String>) -> Self {
         Self {
             classes,
@@ -148,15 +116,11 @@ impl ClassIndexMap {
 }
 
 impl ClassMap {
-    /// Whether the map count equals `resolved_count`, the leading u32 of the
-    /// configuration's `ResolvedFeatures` stream, and the map is consistent.
     fn reconciles(&self, resolved_count: u32) -> bool {
         self.consistent && self.end == i64::from(resolved_count)
     }
 }
 
-/// Class-map coverage of every configuration object stream with a
-/// `ResolvedFeatures` stream.
 pub(crate) fn coverage(
     scan: &ContainerScan<'_>,
     ctx: &DecodeContext<'_>,
@@ -201,9 +165,6 @@ pub(crate) fn coverage(
     Ok(coverage)
 }
 
-/// The map count a `ResolvedFeatures` stream opens with. A stream that opens
-/// with a class declaration, or with a u16 and then a class declaration as in
-/// a compound-file part, carries none.
 pub(crate) fn resolved_count(resolved: &[u8]) -> Option<u32> {
     if declaration_at(resolved, 0) || declaration_at(resolved, COMPOUND_OPENING_LEN) {
         return None;
@@ -211,9 +172,6 @@ pub(crate) fn resolved_count(resolved: &[u8]) -> Option<u32> {
     View::u32_le_at(resolved, 0)
 }
 
-/// Whether a `ResolvedFeatures` stream opens as in a compound-file part:
-/// a u16 and then a class declaration. Such a stream continues the
-/// `Config-N` map without stating the count at which `Config-N` ended.
 pub(crate) fn compound_opening(resolved: &[u8]) -> bool {
     !declaration_at(resolved, 0) && declaration_at(resolved, COMPOUND_OPENING_LEN)
 }
@@ -222,7 +180,6 @@ fn declaration_at(stream: &[u8], at: usize) -> bool {
     stream.get(at..at + NEW_CLASS_TAG.len()) == Some(&NEW_CLASS_TAG[..])
 }
 
-/// `contents/config-N` with a decimal `N`, in normalised lower case.
 fn is_configuration_object_stream(name: &str) -> bool {
     name.strip_prefix("contents/config-")
         .is_some_and(|slot| !slot.is_empty() && slot.bytes().all(|byte| byte.is_ascii_digit()))
@@ -232,12 +189,6 @@ fn count_overflow() -> CodecError {
     CodecError::malformed("SLDPRT object-stream class map count overflows")
 }
 
-/// Walks the class map of one configuration object stream.
-///
-/// `resolved_count`, when known, bounds the indices a reference site can name.
-/// `features` is the configuration's `ResolvedFeatures` stream: it writes
-/// objects of the classes `payload` declares by their map indices, and so
-/// states which index a declared class holds.
 pub(crate) fn walk(
     payload: &[u8],
     resolved_count: Option<u32>,
@@ -253,13 +204,6 @@ pub(crate) fn walk(
     })
 }
 
-/// The class-index map one configuration object stream ends with, when its
-/// walk reconciles with `resolved_count` (the leading u32 of the stream's
-/// `ResolvedFeatures`). That stream continues the map from this one, so its
-/// class tags name these indices. `None` when the walk does not reconcile:
-/// a map wrong from its first wrong decision on names wrong classes. The
-/// decode reads [`scan_class_index`], which also keeps the classes that a scan
-/// that ended early declared; this reader assembles test streams.
 #[cfg(test)]
 pub(crate) fn class_index_map(
     payload: &[u8],
@@ -272,9 +216,6 @@ pub(crate) fn class_index_map(
         .map(|map| map.classes))
 }
 
-/// [`class_index_map`], with the map counter the scan ended at when it does
-/// not reconcile. A scan that reached the count with an inconsistent map
-/// reports the count it reached.
 pub(crate) fn class_index_scan(
     payload: &[u8],
     resolved_count: u32,
@@ -289,22 +230,14 @@ pub(crate) fn class_index_scan(
     )
 }
 
-/// A class-index scan of a configuration object stream, with the classes it
-/// declared where it does not reconcile with the count its `ResolvedFeatures`
-/// stream states.
 pub(crate) enum ClassIndexScan {
-    /// The scan ends at that count.
     Reconciled(ClassIndexMap),
-    /// The scan ends at `reached`, and `classes` holds the classes it declared
-    /// before that counter. A class declared before the stop takes the index
-    /// the scan gave it: the map assigns its entries in declaration order.
     Ended {
         reached: i64,
         classes: std::collections::BTreeMap<u32, String>,
     },
 }
 
-/// [`class_index_scan`], with the classes a scan that ended early declared.
 pub(crate) fn scan_class_index(
     payload: &[u8],
     resolved_count: u32,
@@ -314,7 +247,6 @@ pub(crate) fn scan_class_index(
     scan_object_stream(&ObjectStream::new(payload, features, ctx), resolved_count)
 }
 
-/// [`scan_class_index`] of an indexed stream.
 pub(crate) fn scan_object_stream(
     stream: &ObjectStream<'_, '_, '_>,
     resolved_count: u32,
@@ -333,9 +265,6 @@ pub(crate) fn scan_object_stream(
     }))
 }
 
-/// Walks `stream` from its first map index. When the name tags do not give
-/// that index, the walk starts from the name class's declaration, and from
-/// [`FALLBACK_FIRST_INDEX`] when that walk does not reach `bound`.
 fn walked<'p, 'a, 'c>(
     stream: &'c ObjectStream<'p, 'a, '_>,
     bound: Option<i64>,
@@ -398,8 +327,6 @@ fn walked_reading<'p, 'a, 'c>(
     Ok(walker)
 }
 
-/// The class-index map of a configuration object stream whose walk takes
-/// `seed`'s exact state at `seed.at` and then reconciles with `resolved_count`.
 pub(crate) fn seeded_class_index_map(
     stream: &ObjectStream<'_, '_, '_>,
     resolved_count: u32,
@@ -443,12 +370,10 @@ pub(crate) fn unbounded_class_index_map(
     )))
 }
 
-/// The map count a `ResolvedFeatures` stream opens with (see [`resolved_count`]).
 pub(crate) fn resolved_features_count(resolved: &[u8]) -> Option<u32> {
     resolved_count(resolved)
 }
 
-/// The walker's record of one class name.
 #[derive(Debug, Clone)]
 struct Class {
     index: i64,
@@ -456,7 +381,6 @@ struct Class {
     opening: Word,
     /// Bit `s` set: an archive event lies at body offset `s`.
     anchors: u32,
-    /// Whether the anchors were read at the class's first declaration.
     anchored: bool,
     samples: u8,
 }
@@ -468,8 +392,6 @@ enum NestedTagReading {
     Held,
 }
 
-/// A configuration object stream, its `ResolvedFeatures` stream, and the
-/// index that every class-map walk of the pair reads.
 pub(crate) struct ObjectStream<'p, 'a, 'c> {
     payload: &'p [u8],
     features: &'p [u8],
@@ -487,7 +409,6 @@ impl<'p, 'a, 'c> ObjectStream<'p, 'a, 'c> {
         }
     }
 
-    /// The index of the pair, built and charged at its first use.
     fn index(&self) -> Result<&StreamIndex<'p>, CodecError> {
         if let Some(index) = self.index.get() {
             return Ok(index);
@@ -509,19 +430,13 @@ impl<'p, 'a, 'c> ObjectStream<'p, 'a, 'c> {
     }
 }
 
-/// The positions in an object stream and its feature stream that a class-map
-/// walk looks up.
 struct StreamIndex<'p> {
     declarations: Vec<Declaration<'p>>,
     /// Occurrences of each class tag word, by 15-bit index, in stream order.
     tags: Vec<Vec<usize>>,
-    /// Occurrences of each unique body opening, in stream order.
     openings: FastMap<&'p [u8], Vec<usize>>,
-    /// Occurrences of each unique body opening in the feature stream, in stream order.
     feature_openings: FastMap<&'p [u8], Vec<usize>>,
-    /// How many declarations open with each body opening.
     opening_counts: FastMap<&'p [u8], usize>,
-    /// Unique body openings that a reference site reads, by class.
     site_openings: FastMap<&'p [u8], &'p str>,
 }
 
@@ -546,7 +461,6 @@ impl<'p> StreamIndex<'p> {
                 }
             }
         }
-        // A window is hashed only where its first two bytes start an opening.
         let mut starts = [0u64; 1024];
         for bytes in openings.keys() {
             if let (Some(&b0), Some(&b1)) = (bytes.first(), bytes.get(1)) {
@@ -600,35 +514,23 @@ struct Walker<'p, 'a, 'c> {
     fit_order: bool,
     assumptions: Vec<String>,
     payload: &'p [u8],
-    /// The configuration's `ResolvedFeatures` stream.
     features: &'p [u8],
-    /// Charges the class-map work and its retained index.
     ctx: &'c DecodeContext<'a>,
     index: &'c StreamIndex<'p>,
     bound: Option<i64>,
     next: i64,
-    /// Map index to class name.
     known: FastMap<i64, &'p str>,
     classes: FastMap<&'p str, Class>,
-    /// Class names in declaration order.
     order: Vec<&'p str>,
-    /// Classes declared since the last confirmed declaration.
     since: Vec<&'p str>,
-    /// For each index a class left, the offset at which it left.
     released: FastMap<i64, usize>,
-    /// The exact map and counter at an offset, applied when the walk reaches it.
     seed: Option<Seed>,
 }
 
-/// The exact class map and map counter at an offset of a configuration
-/// object stream.
 #[derive(Debug, Clone)]
 pub(crate) struct Seed {
-    /// The offset the map and counter hold at.
     pub(crate) at: usize,
-    /// Map index to class name.
     pub(crate) known: std::collections::BTreeMap<u32, String>,
-    /// The map counter.
     pub(crate) next: u32,
 }
 
@@ -657,7 +559,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         })
     }
 
-    /// Charges class-map work against the decode context.
     fn charge(&self, work: u64) -> Result<(), CodecError> {
         self.ctx
             .charge_entities(work, "walk SLDPRT object-stream class map")
@@ -673,7 +574,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                     self.apply(&seed);
                 }
             }
-            // A declaration a tag stepped over is data inside that tag's body.
             while self
                 .index
                 .declarations
@@ -721,7 +621,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         Ok(())
     }
 
-    /// Replaces the map and counter with `seed`'s exact state.
     fn apply(&mut self, seed: &Seed) {
         let mut known = FastMap::default();
         for (&index, name) in &seed.known {
@@ -740,8 +639,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         self.released.clear();
     }
 
-    /// Records a declaration, moving the counter when the declaration's
-    /// recurrences name another index.
     fn declare(&mut self, found: Declaration<'p>) -> Result<(), CodecError> {
         let bytes = opening(self.payload, found.body());
         let mut index = self.next;
@@ -792,7 +689,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         Ok(())
     }
 
-    /// Whether the tag of held class `name` at `at` opens an object.
     fn opens_object(&mut self, at: usize, name: &'p str) -> bool {
         let Some(class) = self.classes.get(name) else {
             return false;
@@ -828,9 +724,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         opens
     }
 
-    /// Whether the tag at `at`, naming `index`, which the map does not hold,
-    /// is followed by a declared class's unique opening and so names that
-    /// class's index. Moves the map when it is.
     fn reference_site(&mut self, at: usize, index: i64) -> Result<bool, CodecError> {
         self.charge(1)?;
         let payload = self.payload;
@@ -876,10 +769,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         Ok(true)
     }
 
-    /// Counts the objects of `name` that the walk passed before `at` while
-    /// the map did not hold `index` for it: tags of `index` after the class's
-    /// declaration and after `index` left another class, outside declarations,
-    /// that open an object.
     fn count_passed(&mut self, name: &'p str, index: i64, at: usize) -> Result<(), CodecError> {
         let body = self.classes.get(name).map_or(at, |class| class.body);
         let start = self
@@ -910,7 +799,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         Ok(())
     }
 
-    /// Whether `at` lies in a class declaration's header or name.
     fn in_declaration(&self, at: usize) -> bool {
         let after = self
             .index
@@ -922,7 +810,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             .is_some_and(|found| at < found.body())
     }
 
-    /// The classes of the map, by index.
     fn classes(&self) -> std::collections::BTreeMap<u32, String> {
         self.known
             .iter()
@@ -930,13 +817,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             .collect()
     }
 
-    /// Whether the walk reached `bound` with a consistent map.
     fn reaches(&self, bound: i64) -> Result<bool, CodecError> {
         Ok(self.next == bound && self.consistent()?)
     }
 
-    /// Whether each class, in declaration order, lies at least
-    /// [`DECLARATION_INDICES`] above the class declared before it.
     fn consistent(&self) -> Result<bool, CodecError> {
         let mut seen = HashSet::new();
         let mut floor: Option<i64> = None;
@@ -955,7 +839,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         Ok(true)
     }
 
-    /// Moves each of `names` by `shift` when its own recurrences favour the move.
     fn move_classes(&mut self, names: &[&'p str], shift: i64, at: usize) -> Result<(), CodecError> {
         for name in names {
             self.charge(1)?;
@@ -1050,8 +933,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         Ok(())
     }
 
-    /// For each shift, the tags `0x8000 | (index + shift)` after `body` that
-    /// are followed by the opening at `body`.
     fn readings(&self, body: usize, index: i64) -> Result<HashMap<i64, usize>, CodecError> {
         let payload = self.payload;
         let bytes = opening(payload, body);
@@ -1133,7 +1014,6 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             .count())
     }
 
-    /// Non-overlapping occurrences, from `at` on, of the tag and opening at `at`.
     fn site_occurrences(&self, at: usize) -> Result<usize, CodecError> {
         let payload = self.payload;
         let pattern = clipped(payload, at, 2 + OPENING_LEN);
@@ -1158,14 +1038,12 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         Ok(count)
     }
 
-    /// Body offsets 4..=24 after `body` at which an archive event lies.
     fn anchors(&self, body: usize) -> u32 {
         (FIRST_ANCHOR_OFFSET..=LAST_ANCHOR_OFFSET)
             .filter(|&offset| self.event(body + offset))
             .fold(0, |mask, offset| mask | 1 << offset)
     }
 
-    /// Whether a `CString`, a declaration or a held class's tag lies at `at`.
     fn event(&self, at: usize) -> bool {
         let payload = self.payload;
         if at + 3 > payload.len() {
@@ -1188,13 +1066,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     }
 }
 
-/// The smallest body offset in an anchor mask.
 fn first_anchor(anchors: u32) -> usize {
-    // A mask of 32 bits has at most 32 trailing zeros, which `usize` holds.
     usize::try_from(anchors.trailing_zeros()).unwrap_or(LAST_ANCHOR_OFFSET + 1)
 }
 
-/// The shift that names the counter's index when it wins clearly.
 fn dominant_shift(readings: &HashMap<i64, usize>) -> Option<i64> {
     let mut counts = readings
         .iter()
@@ -1206,9 +1081,6 @@ fn dominant_shift(readings: &HashMap<i64, usize>) -> Option<i64> {
     (best >= MIN_MOVE_SUPPORT && best >= runner_up.checked_mul(MOVE_DOMINANCE)?).then_some(shift)
 }
 
-/// The map's first index from the name class's declaration: the index of
-/// the first name tag after the declaration's own name, less two for each
-/// declaration before it.
 fn declared_first_index(payload: &[u8]) -> Option<i64> {
     let declarations = class_declarations(payload).collect::<Vec<_>>();
     let position = declarations
@@ -1235,8 +1107,6 @@ fn declared_first_index(payload: &[u8]) -> Option<i64> {
     None
 }
 
-/// The map's first index read from name tags with an index of at most
-/// [`HIGHEST_NAME_TAG_INDEX`], or `None` when there are none.
 fn name_tag_first_index(payload: &[u8]) -> Option<i64> {
     let mut counts = Vec::<(u8, usize)>::new();
     let mut at = 0;
@@ -1255,7 +1125,6 @@ fn name_tag_first_index(payload: &[u8]) -> Option<i64> {
             at += 1;
         }
     }
-    // The index with the largest count; between equal counts, the first to occur.
     let mut best: Option<(u8, usize)> = None;
     for &(index, count) in &counts {
         if best.is_none_or(|(_, most)| count > most) {
@@ -1265,9 +1134,6 @@ fn name_tag_first_index(payload: &[u8]) -> Option<i64> {
     best.map(|(index, _)| i64::from(index) - NAME_CLASS_ABOVE_FIRST_INDEX)
 }
 
-/// The first map index of a configuration object stream: the index its name
-/// tags give, the one its name class's declaration gives, or
-/// [`FALLBACK_FIRST_INDEX`].
 pub(crate) fn first_map_index(payload: &[u8]) -> u32 {
     name_tag_first_index(payload)
         .or_else(|| declared_first_index(payload))
@@ -1276,18 +1142,15 @@ pub(crate) fn first_map_index(payload: &[u8]) -> u32 {
         .unwrap_or_default()
 }
 
-/// The class declarations of an object stream, in stream order.
 fn class_declarations(payload: &[u8]) -> impl Iterator<Item = Declaration<'_>> {
     declarations(payload)
         .filter(|declaration| declaration.schema < SCHEMA_LIMIT && declaration.is_distinct())
 }
 
-/// The body opening at `body`, shorter at the end of the payload.
 fn opening(payload: &[u8], body: usize) -> &[u8] {
     clipped(payload, body, OPENING_LEN)
 }
 
-/// Up to `len` bytes from `at`.
 pub(crate) fn clipped(payload: &[u8], at: usize, len: usize) -> &[u8] {
     let start = at.min(payload.len());
     let end = at
@@ -1296,14 +1159,12 @@ pub(crate) fn clipped(payload: &[u8], at: usize, len: usize) -> &[u8] {
     &payload[start..end]
 }
 
-/// Whether an opening has at least two distinct bytes.
 fn distinct_bytes(bytes: &[u8]) -> bool {
     bytes
         .first()
         .is_some_and(|first| bytes.iter().any(|byte| byte != first))
 }
 
-/// The 15-bit index of the tag word `low, high`.
 fn tag_key(low: u8, high: u8) -> usize {
     usize::from(high & 0x7f) << 8 | usize::from(low)
 }

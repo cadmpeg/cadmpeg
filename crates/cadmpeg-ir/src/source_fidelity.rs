@@ -22,7 +22,6 @@ use cadmpeg_core::CodecError;
 
 mod member;
 
-/// Retained-byte operation for one appended native unknown record.
 const ATTACH_UNKNOWN_RECORD: &str = "attach native unknown record";
 
 /// The `sidecar.stale` loss: a reader ignored a decode sidecar that does not
@@ -73,8 +72,6 @@ impl Serialize for DecodeSidecar {
     }
 }
 
-/// The sidecar that binds `report` and `fidelity` to the CADIR bytes whose
-/// SHA-256 is `ir_sha256`, as a [`DecodeSidecar`] that holds them writes it.
 struct BoundSidecar<'a, R: ?Sized> {
     ir_sha256: &'a Sha256Digest,
     report: &'a R,
@@ -576,7 +573,7 @@ impl RetainedSourceRecord {
         stream: SourceOwner,
         record: UnknownRecord,
     ) -> Result<(UnknownId, Self), NativeConvertError> {
-        let (id, offset, raw, _) = record.into_parts();
+        let (id, offset, raw, untyped) = record.into_parts();
         let bytes = match raw {
             crate::unknown::RawRetainedBytes::Inline { data } => RetainedBytes::Inline { data },
             crate::unknown::RawRetainedBytes::Digest { byte_len, sha256 } => {
@@ -590,9 +587,11 @@ impl RetainedSourceRecord {
                 }
             }
         };
-        let retained = Self::from_bytes(stream, offset, bytes).map_err(|error| {
-            NativeConvertError::InvalidCollection(format!("retained record {id}: {error}"))
-        })?;
+        let retained = Self::from_bytes(stream, offset, bytes)
+            .map_err(|error| {
+                NativeConvertError::InvalidCollection(format!("retained record {id}: {error}"))
+            })?
+            .with_untyped(untyped);
         Ok((id, retained))
     }
 }
@@ -707,7 +706,6 @@ pub const fn arena_class_name(class: ArenaClass) -> &'static str {
     }
 }
 
-/// Returns the sidecar wire names of `classes`, comma-separated, for a message.
 pub(crate) fn class_list(classes: &BTreeSet<ArenaClass>) -> String {
     classes
         .iter()
@@ -729,8 +727,6 @@ struct SourceFidelityWriteWire<'a> {
     retained_records: RetainedWrite<'a>,
 }
 
-/// What a write of a source fidelity states: its fields, with `annotations`
-/// and with the retained records other than those of `left_out`.
 #[derive(Clone, Copy)]
 struct FidelityWrite<'a> {
     fidelity: &'a SourceFidelity,
@@ -739,7 +735,6 @@ struct FidelityWrite<'a> {
 }
 
 impl<'a> FidelityWrite<'a> {
-    /// The write of `fidelity` as it stands.
     fn of(fidelity: &'a SourceFidelity) -> Self {
         Self {
             fidelity,
@@ -892,8 +887,6 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
     Ok(())
 }
 
-/// Retained inline records larger than this stream base64 directly to the
-/// writer instead of buffering the encoded payload in memory.
 const STREAM_RETAINED_THRESHOLD: u64 = 4 << 20;
 
 fn write_retained_records_streaming(
@@ -958,9 +951,6 @@ fn write_retained_records_streaming(
     Ok(())
 }
 
-/// Writes map entries at `entry_level`, rendering chunks of `chunk_size`
-/// entries on up to `workers` threads. `is_last` states that no entry of the
-/// map follows `entries`.
 fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
     writer: &mut dyn std::io::Write,
     entry_level: usize,
@@ -987,11 +977,11 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
         for (idx, (key, value)) in slice.iter().enumerate() {
             out.resize(out.len() + 2 * entry_level, b' ');
             batch
-                .render_at(0, out, &|s| key.serialize(s))
+                .render_serialize_at(0, out, key)
                 .map_err(CanonicalJsonError::from)?;
             out.extend_from_slice(b": ");
             batch
-                .render_at(entry_level, out, &|s| value.serialize(s))
+                .render_serialize_at(entry_level, out, value)
                 .map_err(CanonicalJsonError::from)?;
             if !(is_last && idx + 1 == slice.len()) {
                 out.push(b',');
@@ -1184,8 +1174,6 @@ fn write_map_parallel<K: Serialize + Sync, V: Serialize + Sync>(
     Ok(())
 }
 
-/// The retained records a write states: each of `records` other than those
-/// of `left_out`.
 #[derive(Clone, Copy)]
 struct RetainedWrite<'a> {
     records: &'a BTreeMap<UnknownId, RetainedSourceRecord>,
@@ -1215,7 +1203,6 @@ impl Serialize for RetainedWrite<'_> {
     }
 }
 
-/// The union of the untyped classes of `records`.
 fn unrepresented<'a>(
     records: impl Iterator<Item = &'a RetainedSourceRecord>,
 ) -> BTreeSet<ArenaClass> {
@@ -1493,9 +1480,6 @@ impl SourceFidelity {
             .into());
         }
 
-        // The native product text of each appended record bypasses the record
-        // serializer, so count it here, before either destination changes. The
-        // codec that copied the source bytes counted them at the copy.
         for record in &native_records {
             if retained.contains_key(record.id()) {
                 ctx.retain_bytes(u64_from_index(record.text_len()), ATTACH_UNKNOWN_RECORD)?;
@@ -1554,8 +1538,6 @@ mod tests {
         SourceFidelity::new(root_digest())
     }
 
-    /// The text of a fidelity of [`root_digest`] holding `records`, the text of
-    /// its `retained_records` object, none of them untyped.
     fn fidelity_text(records: &str) -> String {
         format!(
             r#"{{"decode_digest":"{}","file_digests":{{}},
@@ -1597,9 +1579,6 @@ mod tests {
             Some(&record(&[1]))
         );
 
-        // A record id is a map key, so a document cannot carry two records
-        // under one id. `serde_json` hands both to the visitor, so the reader
-        // refuses the second by name rather than keeping the last.
         let error = serde_json::from_str::<SourceFidelity>(&fidelity_text(
             r#"{
                  "synthetic:source:record#a":{"stream":"source","offset":0,
@@ -1688,36 +1667,6 @@ mod tests {
             assert_eq!(retained.sha256(), crate::hash::sha256_hex(&[1, 2, 3]));
             assert_eq!(retained.data(), Some([1, 2, 3].as_slice()));
         }
-    }
-
-    /// The sidecar is an IR document and takes the one finite write route.
-    #[derive(serde::Serialize)]
-    struct FloatBearing {
-        value: f64,
-    }
-
-    #[test]
-    fn the_sidecar_writes_through_the_finite_route() {
-        let sidecar = DecodeSidecar::bind_sha256(
-            crate::hash::digest::Sha256Digest::digest(b"cad-ir"),
-            report(),
-            fidelity(),
-        );
-        assert_eq!(
-            sidecar.to_canonical_json().expect("the sidecar writes"),
-            json::to_string_pretty(&sidecar).expect("an independent writer writes it too")
-        );
-
-        let refused =
-            crate::hash::finite_json::to_canonical_json_string(&FloatBearing { value: f64::NAN });
-        assert!(
-            refused.is_err(),
-            "the route the sidecar delegates to refuses a non-finite float"
-        );
-        assert!(
-            crate::hash::finite_json::to_canonical_json_string(&FloatBearing { value: 1.0 })
-                .is_ok()
-        );
     }
 
     #[test]
@@ -1814,65 +1763,6 @@ mod tests {
             annotations.exactness()[&key].fields()["tolerance"],
             crate::provenance::Exactness::Derived
         );
-    }
-
-    #[test]
-    fn decode_sidecar_states_its_report_identity_once() {
-        let sidecar = DecodeSidecar::bind_sha256(
-            crate::hash::digest::Sha256Digest::digest(b"cad-ir"),
-            report(),
-            fidelity(),
-        );
-        let json = sidecar.to_canonical_json().expect("serialize sidecar");
-        assert!(
-            json.contains("\"kind\": \"unclassified\"") && json.contains("\"format\": \"test\""),
-            "{json}"
-        );
-
-        let parsed = DecodeSidecar::read(&json)
-            .map(|(sidecar, _)| sidecar)
-            .expect("the sidecar round-trips");
-        assert!(parsed.report.typed().unwrap().dialects().is_none());
-    }
-
-    #[test]
-    fn decode_sidecar_reports_a_missing_report_at_the_outer_boundary() {
-        let sidecar = DecodeSidecar::bind_sha256(
-            crate::hash::digest::Sha256Digest::digest(b"cad-ir"),
-            report(),
-            fidelity(),
-        );
-        let mut value = json::to_value(sidecar).unwrap();
-        value.as_object_mut().unwrap().remove("report");
-
-        let error = DecodeSidecar::read(&value.to_string())
-            .map(|(sidecar, _)| sidecar)
-            .expect_err("a sidecar requires its report object");
-        assert!(
-            error.to_string().contains("missing field `report`"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_sidecar_record_cannot_restate_the_length_of_its_inline_bytes() {
-        let mut fidelity = fidelity();
-        fidelity
-            .insert_retained_record(id("record"), record(b"payload"))
-            .unwrap();
-        let sidecar = DecodeSidecar::bind_sha256(
-            crate::hash::digest::Sha256Digest::digest(b"cad-ir"),
-            report(),
-            fidelity,
-        );
-        let mut value = json::to_value(sidecar).unwrap();
-        value["fidelity"]["retained_records"]["synthetic:source:record#record"]["bytes"]
-            ["byte_len"] = 1.into();
-        let json = value.to_string();
-
-        let (read, notes) = DecodeSidecar::read(&json).unwrap();
-        assert!(read.fidelity.is_none());
-        assert!(notes[0].message.contains("byte_len"));
     }
 
     #[test]

@@ -13,17 +13,13 @@ pub(crate) mod object_records;
 
 use object_records::{framed, DisplayProperty, ObjectRecord, StoredTypes};
 
-/// Entries that one table byte selects.
 const BYTE_ENTRIES: u32 = 0xfd - 0x34 + 1;
 
 const REAL: u8 = 0x07;
 const OCTETS: u8 = 0x0a;
 const TEXT: u8 = 0x12;
-/// A text that holds a serialized value.
 const PACKED_TEXT: u8 = 0x1d;
-/// The stored identity of an entity.
 const IDENTITY: u8 = 0x18;
-/// Value kinds of a schema field.
 const KINDS: [u8; 10] = [
     REAL,
     0x08,
@@ -38,15 +34,11 @@ const KINDS: [u8; 10] = [
 ];
 const INTEGER: u8 = 0x1c;
 const BOOLEAN: u8 = 0x08;
-/// The type of a dimensionless real.
 pub(crate) const PLAIN_REAL: u8 = 0x88;
-/// The type of a value of a named enumeration, or a Boolean.
 pub(crate) const ENUMERATION: u8 = 0x92;
 pub(crate) const STRING: u8 = 0x93;
-/// The type of a real of a named quantity.
 pub(crate) const QUANTITY: u8 = 0x96;
 pub(crate) const PLAIN_INTEGER: u8 = 0x9d;
-/// Types of a descriptor that stores no byte after its type.
 const BARE_DESCRIPTORS: [u8; 8] = [
     PLAIN_REAL,
     ENUMERATION,
@@ -57,33 +49,24 @@ const BARE_DESCRIPTORS: [u8; 8] = [
     0x99,
     PLAIN_INTEGER,
 ];
-/// The type of a descriptor that stores no type name.
 const UNNAMED_TYPE: u8 = 0x81;
 const LIST_FLAG: u8 = 0x20;
-/// The bytes of a location node before its two names.
 const NODE_LEAD: [u8; 3] = [0x82, 0x81, 0x82];
-/// The most bytes in the key of a location node.
 const KEY_LENGTH: u32 = 64;
 
-/// The field of a part's root record that selects its main body.
 const MAIN_BODY_ROLE: &str = "MainTool";
 
-/// The class a record head stores.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecordClass {
     pub(crate) name: String,
-    /// Whether the head stores the text, not a table entry.
     pub(crate) literal: bool,
 }
 
-/// A text, or a reference to an entry of the string table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Name<'a> {
     Text(&'a [u8]),
     Entry {
-        /// The place of the entry in the table, from zero.
         ordinal: u32,
-        /// The entry, when the table of a resolved run holds one there.
         text: Option<&'a [u8]>,
     },
 }
@@ -107,29 +90,21 @@ impl<'a> Name<'a> {
     }
 }
 
-/// The value of a schema field that names no record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FieldValue<'a> {
-    /// No value, or the value of a kind that the reader keeps no value of.
     Other,
     Integer(i32),
     Integers(Vec<i32>),
     Reals(Vec<f64>),
     Octets(&'a [u8]),
     Texts(Vec<Name<'a>>),
-    /// The stored identity of an entity.
     Identity(&'a [u8]),
-    /// A list of stored identities of entities. `None` holds the place of a
-    /// local or null identity.
     Identities(Vec<Option<&'a [u8]>>),
 }
 
-/// One schema field of a record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Field<'a> {
-    /// Offset of the role name.
     pub(crate) offset: usize,
-    /// Offset of the first item of the value.
     pub(crate) value_offset: usize,
     pub(crate) role: Name<'a>,
     pub(crate) selector: u32,
@@ -137,7 +112,6 @@ pub(crate) struct Field<'a> {
     pub(crate) flags: u8,
     pub(crate) kind: u8,
     pub(crate) value: FieldValue<'a>,
-    /// The bytes from the opener to the next field, descriptor, or record head.
     pub(crate) payload: &'a [u8],
 }
 
@@ -146,7 +120,6 @@ impl<'a> Field<'a> {
         self.flags & LIST_FLAG != 0
     }
 
-    /// The one value of a field that stores no list.
     pub(crate) fn scalar(&self) -> Option<Scalar<'a>> {
         if self.is_list() {
             return None;
@@ -177,15 +150,11 @@ pub(crate) enum Scalar<'a> {
     Text(Name<'a>),
 }
 
-/// A typed value of a record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Typed<'a> {
-    /// Offset of the descriptor.
     pub(crate) offset: usize,
-    /// The type byte of the descriptor.
     pub(crate) kind: u8,
     pub(crate) type_name: Option<Name<'a>>,
-    /// The value. A string can store none.
     pub(crate) value: Option<Scalar<'a>>,
 }
 
@@ -195,12 +164,10 @@ impl<'a> Typed<'a> {
     }
 }
 
-/// The key of a node of a location.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NodeKey {
     None,
     Text(String),
-    /// One integer or several.
     Numbers,
 }
 
@@ -218,24 +185,16 @@ impl NodeKey {
     }
 }
 
-/// One record of the run.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignRecord<'a> {
     pub(crate) entity_id: u32,
-    /// Offset of the record's identity delimiter.
     pub(crate) offset: usize,
     pub(crate) class: Option<RecordClass>,
-    /// The name in the head of a value record.
     pub(crate) value_name: Option<&'a str>,
-    /// The key of the location node that a record without a name is.
     pub(crate) key: Option<NodeKey>,
     pub(crate) fields: Vec<Field<'a>>,
     pub(crate) typed: Vec<Typed<'a>>,
-    /// The object record of the entity, in a resolved run whose object records
-    /// close.
     pub(crate) object: Option<ObjectRecord<'a>>,
-    /// The display properties of the entity, in a run whose object records all
-    /// close.
     pub(crate) display: Vec<DisplayProperty<'a>>,
 }
 
@@ -254,7 +213,6 @@ impl<'a> DesignRecord<'a> {
         }
     }
 
-    /// The one text of field `role`.
     pub(crate) fn text(&self, role: &str) -> Option<&'a str> {
         match self.field(role)?.scalar()? {
             Scalar::Text(text) => text.utf8(),
@@ -262,7 +220,6 @@ impl<'a> DesignRecord<'a> {
         }
     }
 
-    /// The typed value of a record that stores exactly one.
     pub(crate) fn typed(&self) -> Option<Typed<'a>> {
         match self.typed.as_slice() {
             [one] => Some(*one),
@@ -271,17 +228,13 @@ impl<'a> DesignRecord<'a> {
     }
 }
 
-/// The records of one run, in source order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignRecords<'a> {
     pub(crate) records: Vec<DesignRecord<'a>>,
-    /// Whether every table reference selects an entry and no text repeats.
     pub(crate) resolved: bool,
 }
 
 impl DesignRecords<'_> {
-    /// Leave the references of the heads, the fields, and the typed values
-    /// without a text.
     fn forget_entries(&mut self) {
         for record in &mut self.records {
             record.class.take_if(|class| !class.literal);
@@ -302,7 +255,6 @@ impl DesignRecords<'_> {
         }
     }
 
-    /// Replace each offset by its place.
     pub(super) fn place(&mut self, place: impl Fn(usize) -> Option<usize>) -> Option<()> {
         for record in &mut self.records {
             record.offset = place(record.offset)?;
@@ -317,21 +269,18 @@ impl DesignRecords<'_> {
         Some(())
     }
 
-    /// Whether a record of the run is the root of a part.
     pub(crate) fn hold_a_part_root(&self) -> bool {
         self.records
             .iter()
             .any(|record| record.field(MAIN_BODY_ROLE).is_some())
     }
 
-    /// Whether a record of the run is a product definition.
     pub(crate) fn holds_product_definition(&self) -> bool {
         self.records
             .iter()
             .any(|record| is_product_definition(record))
     }
 
-    /// Whether a record of the run is an assembly constraint.
     pub(crate) fn holds_constraint_records(&self) -> bool {
         self.records.iter().any(|record| {
             record.object.is_some()
@@ -343,8 +292,6 @@ impl DesignRecords<'_> {
     }
 }
 
-/// Whether `record` defines a product: it names itself in `_RefProduct`, or it
-/// has no owner and lists `_Component`.
 pub(crate) fn is_product_definition(record: &DesignRecord<'_>) -> bool {
     let Some(object) = record.object.as_ref() else {
         return false;
@@ -356,8 +303,6 @@ pub(crate) fn is_product_definition(record: &DesignRecord<'_>) -> bool {
         || (object.owner.is_none() && object.references("_Component").is_some())
 }
 
-/// Read the records of `run`. A record's head precedes its identity delimiter,
-/// so the head that ends one identity interval names the next identity.
 pub(crate) fn read<'a>(data: &'a [u8], run: &LegacyEntityRun) -> DesignRecords<'a> {
     let identities = run.identities().collect::<Vec<_>>();
     let form = run
@@ -430,7 +375,6 @@ struct Head<'a> {
     value_name: Option<&'a str>,
 }
 
-/// The run's texts in order of first occurrence.
 struct Table<'a> {
     order: ByteOrder,
     entries: Vec<&'a [u8]>,
@@ -439,8 +383,6 @@ struct Table<'a> {
 }
 
 impl<'a> Table<'a> {
-    /// The table before the first identity: the texts of the stream header,
-    /// then the class of the opening record head.
     fn opening(form: &StreamForm<'a>) -> Self {
         let mut table = Self {
             order: form.order,
@@ -461,7 +403,6 @@ impl<'a> Table<'a> {
         }
     }
 
-    /// Whether `text` is a new entry.
     fn add(&mut self, text: &'a [u8]) -> bool {
         let new = self.seen.insert(text);
         if new {
@@ -470,14 +411,12 @@ impl<'a> Table<'a> {
         new
     }
 
-    /// Remove the entries from `length` on.
     fn truncate(&mut self, length: usize) {
         for text in self.entries.drain(length.min(self.entries.len())..) {
             self.seen.remove(text);
         }
     }
 
-    /// A length-framed text, or a byte or wide reference to an entry.
     fn name(&self, bytes: &'a [u8], at: usize) -> Option<(Name<'a>, usize)> {
         let lead = *bytes.get(at)?;
         if lead == 0x32 {
@@ -505,7 +444,6 @@ impl<'a> Table<'a> {
         }
     }
 
-    /// A text value: a name, a text with line breaks, or a wide text.
     fn text(&self, bytes: &'a [u8], at: usize) -> Option<(Name<'a>, usize)> {
         let lead = *bytes.get(at)?;
         if let Some(entry @ (Name::Entry { .. }, _)) = self.name(bytes, at) {
@@ -529,7 +467,6 @@ impl<'a> Table<'a> {
     }
 }
 
-/// End of the type header `E5 <length:u32> 11 03 …` at `at`.
 fn type_header(order: ByteOrder, bytes: &[u8], at: usize) -> Option<usize> {
     if bytes.get(at) != Some(&0xe5) {
         return None;
@@ -554,11 +491,8 @@ fn schema_identifier(text: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b' ' | b'-'))
 }
 
-/// The bytes from one identity's record lead to the next identity delimiter.
 struct Interval<'a, 'run> {
-    /// Offset of `bytes` in the stream.
     base: usize,
-    /// Start of the payload of the last field, while it is open.
     open: Option<usize>,
     bytes: &'a [u8],
     form: &'run StreamForm<'a>,
@@ -566,7 +500,6 @@ struct Interval<'a, 'run> {
     record: &'run mut DesignRecord<'a>,
 }
 
-/// The opener of a schema field: `<selector> E8|E9 <flags> <kind>`.
 struct FieldOpener {
     target: u32,
     lead: u8,
@@ -643,13 +576,10 @@ impl<'a> Interval<'a, '_> {
         None
     }
 
-    /// Whether the interval ends with the record head whose class ends at `at`.
     fn head_ends(&self, at: usize) -> bool {
         self.form.head_ends(self.bytes, at, self.bytes.len())
     }
 
-    /// Whether the byte at `at` is the marker of the record head that ends the
-    /// interval. It can also be the length of a text.
     fn marks_head(&self, at: usize) -> bool {
         matches!(self.bytes.get(at), Some(2 | 3 | 7))
             && self
@@ -658,14 +588,12 @@ impl<'a> Interval<'a, '_> {
                 .is_some_and(|(_, end)| self.head_ends(end))
     }
 
-    /// End the payload of the open field at `end`.
     fn close(&mut self, end: usize) {
         if let (Some(start), Some(field)) = (self.open.take(), self.record.fields.last_mut()) {
             field.payload = self.bytes.get(start..end).unwrap_or_default();
         }
     }
 
-    /// The text after `FE` and before a field. It can hold control characters.
     fn qualifier(&self, at: usize) -> Option<(&'a [u8], usize)> {
         let lead = *self.bytes.get(at)?;
         if !(0x02..=0x33).contains(&lead) || self.bytes.get(at.checked_sub(1)?) != Some(&0xfe) {
@@ -697,8 +625,6 @@ impl<'a> Interval<'a, '_> {
         })
     }
 
-    /// `<role> <selector> E8|E9 <flags> <kind> <value>`, with the role at
-    /// `start` and the selector at `at`; returns the value's end.
     fn field(&mut self, role: Name<'a>, start: usize, at: usize) -> Option<usize> {
         let FieldOpener {
             target,
@@ -726,8 +652,6 @@ impl<'a> Interval<'a, '_> {
         Some(end)
     }
 
-    /// The value at `at`, the start of its first item, and its end. The end of
-    /// an integer is the start of its selector.
     fn value(&mut self, at: usize, kind: u8, list: bool) -> (FieldValue<'a>, usize, usize) {
         let stored = self.bytes.get(at) == Some(&1);
         let mut at = at + usize::from(stored);
@@ -799,7 +723,6 @@ impl<'a> Interval<'a, '_> {
         (value, first, at)
     }
 
-    /// One identity or a counted list of identities (`<slot> E5 <len> <bytes>`).
     fn identities(&self, at: usize, list: bool) -> (FieldValue<'a>, usize) {
         if !list {
             return self
@@ -837,7 +760,6 @@ impl<'a> Interval<'a, '_> {
         Some((Some(bytes), end))
     }
 
-    /// One selector, or the counted selectors of a list.
     fn integers(&self, at: usize, list: bool) -> Option<FieldValue<'a>> {
         if !list {
             let (value, _) = self.form.order.selector(self.bytes, at)?;
@@ -853,15 +775,11 @@ impl<'a> Interval<'a, '_> {
         Some(FieldValue::Integers(values))
     }
 
-    /// `<count> 81`, before the items of a list.
     fn list_count(&self, at: usize) -> Option<(u32, usize)> {
         let (count, end) = self.form.order.selector(self.bytes, at)?;
         (self.bytes.get(end) == Some(&0x81)).then_some((count, end + 1))
     }
 
-    /// `FE <selector> <type> (81|82)? (FE | <name>) <value>`; returns the
-    /// value's end. The version states whether the byte after the type is
-    /// stored.
     fn descriptor(&mut self, start: usize) -> Option<usize> {
         if self.bytes.get(start) != Some(&0xfe)
             || self.bytes.get(start + 1) == Some(&0x80)
@@ -926,8 +844,6 @@ impl<'a> Interval<'a, '_> {
     }
 }
 
-/// The key of a location node: `82 81 82 <name> <name> <count> <byte>{count}`,
-/// where each byte is a selector. `bytes` follow the entity identity.
 fn node_key<'a>(form: &StreamForm<'a>, table: &Table<'a>, bytes: &'a [u8]) -> Option<NodeKey> {
     let mut at = NODE_LEAD.len();
     (bytes.get(..at)? == NODE_LEAD).then_some(())?;
@@ -946,7 +862,6 @@ fn node_key<'a>(form: &StreamForm<'a>, table: &Table<'a>, bytes: &'a [u8]) -> Op
     NodeKey::read(&stored)
 }
 
-/// One real item: `E6 <f64>`, or one of the units `E7`, `E8`, and `E9`.
 fn real(order: ByteOrder, bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     let value = match bytes.get(at)? {
         0xe6 => {
@@ -961,12 +876,10 @@ fn real(order: ByteOrder, bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     Some((value, at.checked_add(1)?))
 }
 
-/// The name of a value record. A head after marker `02` opens one.
 fn value_name(name: Name<'_>, marker: Option<u8>) -> Option<&str> {
     (marker == Some(2)).then(|| name.utf8()).flatten()
 }
 
-/// The class of a design record. A head after marker `00` opens one.
 fn record_class(name: Name<'_>, marker: Option<u8>) -> Option<RecordClass> {
     if marker != Some(0) {
         return None;

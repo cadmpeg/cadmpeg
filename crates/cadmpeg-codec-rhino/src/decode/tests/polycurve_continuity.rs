@@ -32,8 +32,6 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
     use crate::test_support::test_archive as support;
     use cadmpeg_ir::geometry::CompositeCurveTransition;
 
-    // In inches the pieces meet 2^-33 apart, within the 2^-32 absolute
-    // coincidence tolerance; in millimetres they are 25.4 times as far.
     let join = 1.0 + 2.0_f64.powi(-33);
     let children = [
         line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
@@ -57,8 +55,6 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
     );
 }
 
-/// The exact forms of a sum surface and of an extrusion join the segments of
-/// their profiles, and the joins move the segment ends.
 #[test]
 fn construction_profiles_that_do_not_meet_report_the_moved_join() {
     use crate::test_support::test_archive as support;
@@ -108,7 +104,6 @@ fn construction_profiles_that_do_not_meet_report_the_moved_join() {
     }
 }
 
-/// The limit is met below the polycurve, where its pieces are evaluated.
 #[test]
 fn a_resource_limit_below_a_polycurve_stays_a_resource_limit() {
     use super::{decoded_nurbs, line_nurbs, test_association, CandidateError};
@@ -143,7 +138,6 @@ fn a_resource_limit_below_a_polycurve_stays_a_resource_limit() {
     ));
 }
 
-/// A line child over the domain 0 to 1.
 fn line(origin: [f64; 3], direction: [f64; 3]) -> ([u8; 16], Vec<u8>) {
     use crate::test_support::test_archive as support;
     (
@@ -152,7 +146,6 @@ fn line(origin: [f64; 3], direction: [f64; 3]) -> ([u8; 16], Vec<u8>) {
     )
 }
 
-/// The segment transitions of the composite curve that `bytes` decodes to.
 fn composite_transitions(bytes: Vec<u8>) -> Vec<cadmpeg_ir::geometry::CompositeCurveTransition> {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 

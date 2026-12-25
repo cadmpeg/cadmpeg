@@ -88,7 +88,6 @@ pub(super) fn angle(value: f64) -> Option<Dimension<Angle>> {
     Angle::new(value).map(Dimension::Literal)
 }
 
-/// The right-handed frame of a sketch plane.
 pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
     Some(FrameValue {
         origin: point3(frame.origin)?,
@@ -144,8 +143,6 @@ pub(super) fn plane(value: &Frame) -> Option<Construction<kinds::Plane>> {
     })
 }
 
-/// A selection of `picks` at the state entering the feature; `None` for a
-/// list that names one target twice.
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<O>> {
     Selection::named(Anchor::Input, picks).ok()
 }
@@ -154,7 +151,6 @@ pub(super) fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Option<Selectio
     selection(targets.into_iter().map(Picked::new).collect())
 }
 
-/// A selection the decoder does not resolve, kept as the source's own text.
 pub(super) fn unread<O: MemberOrder>(source: String) -> Option<Selection<O>> {
     Some(Selection {
         at: Anchor::Input,
@@ -163,7 +159,6 @@ pub(super) fn unread<O: MemberOrder>(source: String) -> Option<Selection<O>> {
     })
 }
 
-/// The boolean of a record's `operation`.
 pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {
     match record.get("operation").and_then(Value::as_str) {
         Some("join") => Some(BooleanOp::Join),
@@ -173,16 +168,7 @@ pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {
     }
 }
 
-/// The output of a solid operation: a new body, or the record's boolean.
-///
-/// A join, cut, or intersect names its bodies in `targets`, or in
-/// `participants` when `targets` is empty. Each name is the feature that
-/// created that body. A star, a blank, or a name with no creator leaves the
-/// whole list unread.
-pub(super) fn output(
-    record: &Value,
-    bodies: &std::collections::BTreeMap<String, u64>,
-) -> SolidOutput {
+pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOutput {
     let solid_extrude = record["type"] == "extrude"
         && matches!(
             record["operation"].as_str(),
@@ -192,9 +178,7 @@ pub(super) fn output(
             record["profiles"]["type"].as_str(),
             Some("all" | "curves" | "sided_curves")
         )
-        && record["thin"].is_null()
-        && record["extent"]["taper"].is_null()
-        && record["extent"]["taper2"].is_null();
+        && record["thin"].is_null();
     SolidOutput {
         body: solid_extrude.then_some(BodyForm::Solid),
         boolean: Some(
@@ -206,7 +190,7 @@ pub(super) fn output(
     }
 }
 
-fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>) -> Targets {
+fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
     let listed = record
         .get("targets")
         .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
@@ -217,25 +201,22 @@ fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>
     else {
         return Targets::unread(Anchor::Input);
     };
-    let mut picks = Vec::new();
-    for name in names {
-        let Some(name) = name
-            .as_str()
-            .filter(|name| !name.is_empty() && *name != "*")
-        else {
-            return Targets::unread(Anchor::Input);
-        };
-        let Some(id) = bodies.get(name) else {
-            return Targets::unread(Anchor::Input);
-        };
-        picks.push(Picked::new(PickTarget::FeatureResult(feature_id(
-            &id.to_string(),
-        ))));
-    }
-    selection(picks).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
+    named_bodies(names, bodies).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
 }
 
-/// The scalar as a native option.
+/// The selection of the bodies `names` lists, each as the result of the feature
+/// that makes it. `None` where a name does not say one feature with one body.
+pub(super) fn named_bodies<O: MemberOrder>(
+    names: &[Value],
+    bodies: &super::bind::BodyNames,
+) -> Option<Selection<O>> {
+    let targets = names.iter().map(|name| {
+        let id = bodies.maker(name.as_str()?)?;
+        Some(PickTarget::FeatureResult(feature_id(&id.to_string())))
+    });
+    named(targets.collect::<Option<_>>()?)
+}
+
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
     Some(match value {
         Value::Bool(value) => NativeOption::Bool(Dimension::Literal(*value)),
@@ -248,19 +229,14 @@ pub(super) fn option(value: &Value) -> Option<NativeOption> {
     })
 }
 
-/// The longest list or record that a native operation keeps as text.
 const NATIVE_TEXT_LIMIT: usize = 1024;
 
-/// The fields of one record as native options, and the names of the fields
-/// that no option states.
 #[derive(Default)]
 pub(super) struct Stated {
     pub(super) options: NativeOptions,
     pub(super) omitted: Vec<String>,
 }
 
-/// The fields of `record` not in `skip`. A list or a record is kept as its
-/// text when it is short. A null states nothing.
 pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
     let mut stated = Stated::default();
     for (key, value) in record.as_object().into_iter().flatten() {
@@ -286,8 +262,6 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use cadmpeg_core::json;
     use cadmpeg_ir::design::options::BodyForm;
 
@@ -295,7 +269,7 @@ mod tests {
 
     #[test]
     fn solid_extrudes_require_a_known_operation_and_profile() {
-        let bodies = BTreeMap::new();
+        let bodies = super::super::bind::BodyNames::default();
         let record = json!({
             "type":"extrude", "operation":"new_body", "profiles":{"type":"all"},
             "extent":{"direction":"positive", "distance":"Depth"}
@@ -307,7 +281,6 @@ mod tests {
             ("operation", json!("other")),
             ("profiles", json!({"type":"other"})),
             ("thin", json!({"thickness":"1 mm"})),
-            ("extent", json!({"distance":"Depth", "taper":"1 deg"})),
         ] {
             let mut ambiguous = record.clone();
             ambiguous[key] = value;

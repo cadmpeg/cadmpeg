@@ -3,7 +3,6 @@
 //! 2 mm plate with walls on its edges at x = 100 and y = 60.
 
 use std::io::Cursor;
-use std::path::Path;
 
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -17,6 +16,7 @@ use cadmpeg_ir::design::selection::{Anchor, Picks, SetSelection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::recipe;
 use crate::test_support::test_archive::rewrite_entry;
 use crate::FcstdCodec;
 
@@ -26,7 +26,6 @@ const NATIVE_FLAT: &str = "feature.sheet-metal-flat-pattern-not-transferred";
 
 struct Decoded {
     ir: CadIr,
-    /// The code and the message of each loss.
     losses: Vec<(String, String)>,
 }
 
@@ -63,15 +62,6 @@ impl Decoded {
     }
 }
 
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
-}
-
-/// The recipe `file` with the value of property `name` changed from `from` to
-/// `to`, and its shapes as they are.
 fn with_value(file: &str, name: &str, from: &str, to: &str) -> Vec<u8> {
     rewrite_entry(&recipe(file), "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -108,7 +98,6 @@ fn is_relief(kind: &SheetMetalKind) -> bool {
     matches!(kind, SheetMetalKind::CornerRelief { .. })
 }
 
-/// Whether `selection` names one entity of a stored state.
 fn is_one_resolved(selection: &SetSelection) -> bool {
     let Picks::Named(picked) = &selection.picks else {
         return false;
@@ -202,8 +191,6 @@ fn an_object_whose_shape_does_not_agree_stays_native_in_its_body() {
     }
 }
 
-/// The recipe `file` with a pocket after its flat pattern, which the pocket
-/// names in the property `base`.
 fn with_pocket_on_flat(file: &str, base: &str) -> Vec<u8> {
     rewrite_entry(&recipe(file), "Document.xml", |data| {
         let mut text = std::str::from_utf8(data)
@@ -237,7 +224,6 @@ fn with_pocket_on_flat(file: &str, base: &str) -> Vec<u8> {
             assert_eq!(text.matches(from).count(), 1, "{from}");
             text = text.replace(from, &to);
         }
-        // The dependency records precede the objects and have their order.
         let first = text.find("<Object type=").expect("Object");
         text.insert_str(
             first,
@@ -363,4 +349,53 @@ fn the_sketch_of_a_hole_is_before_the_hole() {
             .unwrap_or_else(|| panic!("{object}: {members:?}"))
     };
     assert!(position("Sketch001") < position("Hole"));
+}
+
+const CHAINS: &[u8] =
+    include_bytes!("../../../../corpus/freecad_fcstd/fixtures/sheet-chains.FCStd");
+
+fn flat_patterns(decoded: &Decoded) -> Vec<&str> {
+    let mut names = decoded
+        .ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::SheetMetal(sheet)
+                    if matches!(sheet.kind, SheetMetalKind::FlatPattern { fixed: Some(_) })
+            )
+        })
+        .filter_map(|feature| feature.id.as_str().rsplit('#').next())
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn a_strip_with_two_bends_in_a_row_states_its_flat_pattern() {
+    let decoded = decode_bytes(CHAINS.to_vec());
+    assert_eq!(decoded.messages(NATIVE_FLAT), Vec::<&str>::new());
+    assert_eq!(flat_patterns(&decoded), ["BackFlat", "OnFlat"]);
+}
+
+#[test]
+fn a_flat_pattern_that_is_wrong_beyond_the_second_bend_stays_native() {
+    let bytes = rewrite_entry(CHAINS, "BackFlat.Shape.brp", |data| {
+        let text = std::str::from_utf8(data).expect("shape text");
+        assert_eq!(text.matches("85.906194188").count(), 10);
+        text.replace("85.906194188", "84.906194188").into_bytes()
+    });
+    let decoded = decode_bytes(bytes);
+    let messages = decoded.messages(NATIVE_FLAT);
+    let [message] = messages.as_slice() else {
+        panic!("{messages:?}")
+    };
+    assert!(
+        message.contains("BackFlat")
+            && message.contains("its stored shape does not agree with its properties"),
+        "{message}"
+    );
+    assert_eq!(flat_patterns(&decoded), ["OnFlat"]);
 }

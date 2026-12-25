@@ -9,12 +9,10 @@ use crate::dialect::Grammar;
 use super::{Faces, MaterialValue, Points, Record, WalkError, Walker, MAX_SEGMENT_DEPTH};
 use crate::test_support::hsf::{face_tag, range_block, translation, Stream};
 
-/// Walks `bytes` to the end record and returns the record count.
 fn walk(bytes: &[u8]) -> Result<usize, WalkError> {
     walk_as(Grammar::new(19, 10), bytes)
 }
 
-/// Walks `bytes` under the rules of `grammar`.
 fn walk_as(grammar: Grammar, bytes: &[u8]) -> Result<usize, WalkError> {
     let mut walker = Walker::new(View::over_retained(bytes), grammar);
     let mut count = 0;
@@ -26,7 +24,6 @@ fn walk_as(grammar: Grammar, bytes: &[u8]) -> Result<usize, WalkError> {
     }
 }
 
-/// Every record kind once, balanced, ending with the trailer and `z`.
 fn every_record_of(grammar: Grammar) -> Vec<u8> {
     let mut s = Stream::of(grammar);
     s.header(3).camera("default").user_option("length=`3`");
@@ -73,8 +70,6 @@ fn every_record_of(grammar: Grammar) -> Vec<u8> {
     s.into_bytes()
 }
 
-/// One of each geometry item: point, line, arc, circle, and a polyline set of
-/// two polylines.
 fn geometry_items() -> Vec<u8> {
     let mut items = Vec::new();
     let floats = |count: usize| vec![0x3f_u8; 4 * count];
@@ -102,8 +97,8 @@ fn bitmap_trailer(revision: u32, width: i32, height: i32) -> Vec<u8> {
     out.extend_from_slice(&9_u32.to_le_bytes());
     out.push(0xbe);
     out.extend_from_slice(&revision.to_le_bytes());
-    out.extend_from_slice(&0_u32.to_le_bytes()); // reserved
-    out.extend_from_slice(&1_u32.to_le_bytes()); // count
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
     out.extend_from_slice(&96_u32.to_le_bytes());
     let mut carrier = [0_u8; 96];
     carrier[32..36].copy_from_slice(&40_u32.to_le_bytes());
@@ -118,7 +113,7 @@ fn bitmap_trailer(revision: u32, width: i32, height: i32) -> Vec<u8> {
         0xaa,
         usize::try_from(pixel_len).unwrap(),
     ));
-    out.extend_from_slice(&0_u32.to_le_bytes()); // trailing zero
+    out.extend_from_slice(&0_u32.to_le_bytes());
     out.extend_from_slice(b"]z");
     out
 }
@@ -175,20 +170,34 @@ fn errors_report_offset_opcode_and_flag() {
 fn segments_and_geometry_attributes_must_balance() {
     let mut s = Stream::new();
     s.close().raw(b"z");
+    let err = walk(s.bytes()).unwrap_err();
     assert_eq!(
-        walk(s.bytes()).unwrap_err().reason,
-        "unbalanced segment close"
+        (err.offset, err.opcode, err.flag, err.cause),
+        (0, b')', None, Cause::Unreadable)
     );
     let mut s = Stream::new();
     s.open("a").raw(b"z");
+    let err = walk(s.bytes()).unwrap_err();
     assert_eq!(
-        walk(s.bytes()).unwrap_err().reason,
-        "end record inside an open segment"
+        (err.offset, err.opcode, err.flag, err.cause),
+        (3, b'z', None, Cause::Unreadable)
     );
     assert!(walk(b":\0z").is_ok());
-    assert!(walk(b"::z").is_err());
-    assert!(walk(b":z").is_err());
-    assert!(walk(b"z\0").is_err());
+    let err = walk(b"::z").unwrap_err();
+    assert_eq!(
+        (err.offset, err.opcode, err.cause),
+        (1, b':', Cause::Unreadable)
+    );
+    let err = walk(b":z").unwrap_err();
+    assert_eq!(
+        (err.offset, err.opcode, err.cause),
+        (1, b'z', Cause::Unreadable)
+    );
+    let err = walk(b"z\0").unwrap_err();
+    assert_eq!(
+        (err.offset, err.opcode, err.cause),
+        (0, b'z', Cause::Unreadable)
+    );
     assert!(walk(b"z").is_ok());
 }
 
@@ -198,9 +207,10 @@ fn segment_depth_is_capped() {
     for _ in 0..=MAX_SEGMENT_DEPTH {
         s.open("a");
     }
+    let err = walk(s.bytes()).unwrap_err();
     assert_eq!(
-        walk(s.bytes()).unwrap_err().reason,
-        "segment nesting exceeds the cap"
+        (err.opcode, err.flag, err.cause),
+        (b'(', None, Cause::Undecoded)
     );
     let mut s = Stream::new();
     for _ in 0..MAX_SEGMENT_DEPTH {
@@ -215,7 +225,6 @@ fn segment_depth_is_capped() {
 
 #[test]
 fn header_and_bitmap_trailer_follow_user_data_rules() {
-    // Test header with both empty and non-empty include paths.
     for include_len in [0, 32] {
         let mut hdr = Stream::new();
         hdr.header(include_len).raw(b"z");
@@ -234,7 +243,7 @@ fn header_and_bitmap_trailer_follow_user_data_rules() {
     assert!(matches!(walker.next().unwrap(), Record::UserData(_)));
     assert!(matches!(walker.next().unwrap(), Record::End));
     let mut bad = trailer.clone();
-    bad[55] = 1; // corrupt header_len inside carrier (1 + 22 + 32)
+    bad[55] = 1;
     let mut walker = Walker::new(View::over_retained(&bad), Grammar::new(20, 90));
     assert!(matches!(walker.next().unwrap(), Record::Pause));
     assert!(matches!(
@@ -270,7 +279,6 @@ fn v20_90_requires_zero_precision_byte_on_selected_records() {
 
 #[test]
 fn shell_variants_quantized_connectivity_and_attributes_walk() {
-    // Raw shell with 32-bit face list, f32 normals (scheme 0), and attr 28.
     let mut raw = vec![b'S', 0x0a, 5, 0, 0, 0, 0];
     raw.extend(3_u32.to_le_bytes());
     raw.extend([0_u8; 36]);
@@ -304,7 +312,6 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
         other => panic!("{other:?}"),
     }
 
-    // Quantized points (flag 0x11 -> no refinement index, quantized points).
     let mut q = vec![b'S', 0x11, 0, 1];
     q.extend(2_u32.to_le_bytes());
     for f in [0.0_f32, 0.0, 0.0, 1.0, 1.0, 1.0] {
@@ -329,11 +336,10 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
         other => panic!("{other:?}"),
     }
 
-    // Connectivity shell (flag 0x50 -> no refinement index, connectivity stream, raw points).
     let mut conn = vec![b'S', 0x50, 0, 5];
     let mut stream = [0_u8; 24];
-    stream[0] = 2; // layout 2
-    stream[16..20].copy_from_slice(&1_u32.to_le_bytes()); // 1 point
+    stream[0] = 2;
+    stream[16..20].copy_from_slice(&1_u32.to_le_bytes());
     conn.extend(24_u32.to_le_bytes());
     conn.extend(stream);
     conn.extend([0_u8; 12]);
@@ -347,7 +353,6 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
         other => panic!("{other:?}"),
     }
 
-    // Vertex count exceeding cap returns Undecoded.
     let mut capped = vec![b'S', 0x10, 0];
     capped.extend(i32::MAX.to_le_bytes());
     assert_eq!(walk(&capped).unwrap_err().cause, Cause::Undecoded);
@@ -366,8 +371,16 @@ fn shell_attributes_order_is_free_but_duplicates_fail() {
     let tag = face_tag("swfaceid=12", false);
     assert!(walk(&shell(&[range.clone(), tag.clone()].concat())).is_ok());
     assert!(walk(&shell(&[tag.clone(), range.clone()].concat())).is_ok());
-    assert!(walk(&shell(&[range.clone(), range].concat())).is_err());
-    assert!(walk(&shell(&[0x7f])).is_err());
+    let dup = walk(&shell(&[range.clone(), range].concat())).unwrap_err();
+    assert_eq!(
+        (dup.opcode, dup.flag, dup.cause),
+        (b'S', Some(3), Cause::Undecoded)
+    );
+    let bad = walk(&shell(&[0x7f])).unwrap_err();
+    assert_eq!(
+        (bad.opcode, bad.flag, bad.cause),
+        (b'S', Some(0x7f), Cause::Undecoded)
+    );
 }
 
 #[test]
@@ -404,14 +417,11 @@ fn rendering_options_three_words_and_misc_opcodes_walk() {
     for word in [0x8001_0000_u32, 0x8000_0000, 0x0000_0002, 0x0001_0000, 0, 0] {
         bytes.extend(word.to_le_bytes());
     }
-    bytes.push(0); // display_list_level
-                   // Marker size with negative value -> unit byte follows.
+    bytes.push(0);
     bytes.push(b'+');
     bytes.extend((-2.0_f32).to_le_bytes());
     bytes.push(2);
-    // Indexed marker symbol and named line pattern.
     bytes.extend([b'@', 9, b'-', 0xff, 3, b'a', b'b', b'c']);
-    // User index and user index data.
     bytes.push(b'n');
     bytes.extend(1_u32.to_le_bytes());
     bytes.extend(7_i32.to_le_bytes());
@@ -421,18 +431,15 @@ fn rendering_options_three_words_and_misc_opcodes_walk() {
     bytes.extend(42_i32.to_le_bytes());
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend([0xde, 0xad]);
-    // Grid mesh (2x2 raw).
     bytes.push(b'M');
     bytes.push(0);
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend([0_u8; 4 * 12]);
-    // Text with encoding and text region.
     bytes.push(b'x');
     bytes.extend([0_u8; 12]);
     bytes.extend([10, 2, b'h', b'i', 1, 0, 2]);
     bytes.extend([0_u8; 24]);
-    // Elliptical arc, distant light, NURBS curve, selectability, callback, handedness.
     bytes.push(b'e');
     bytes.extend([0_u8; 44]);
     bytes.push(b'd');
@@ -490,7 +497,6 @@ fn wide_and_long_user_options_walk() {
         Record::UserOptionWide(utf16) => assert_eq!(utf16.len(), 18),
         other => panic!("{other:?}"),
     }
-    // Long form (0xffff followed by u32 count).
     let mut long = vec![b'U', 0xff, 0xff];
     long.extend(3_u32.to_le_bytes());
     long.extend(b"xyz");
@@ -504,12 +510,14 @@ fn image_format_width_follows_stream_version() {
     let mut old = Stream::of(Grammar::new(18, 0));
     old.side_image(1, b"jpeg").close().raw(b"z");
     assert!(walk_as(Grammar::new(18, 0), old.bytes()).is_ok());
-    assert!(walk_as(Grammar::new(19, 10), old.bytes()).is_err());
+    let err = walk_as(Grammar::new(19, 10), old.bytes()).unwrap_err();
+    assert_eq!((err.opcode, err.cause), (b'i', Cause::Undecoded));
 
     let mut modern = Stream::of(Grammar::new(19, 10));
     modern.side_image(1, b"jpeg").close().raw(b"z");
     assert!(walk_as(Grammar::new(19, 10), modern.bytes()).is_ok());
-    assert!(walk_as(Grammar::new(18, 0), modern.bytes()).is_err());
+    let err = walk_as(Grammar::new(18, 0), modern.bytes()).unwrap_err();
+    assert_eq!((err.opcode, err.cause), (b'i', Cause::Unreadable));
 }
 
 #[test]
@@ -517,9 +525,10 @@ fn poly_polyline_checks_lengths() {
     let mut bad = vec![0x10, 0x00, 0x0c];
     bad.extend(3_u32.to_le_bytes());
     bad.extend(1_u32.to_le_bytes());
+    let err = walk(&bad).unwrap_err();
     assert_eq!(
-        walk(&bad).unwrap_err().reason,
-        "poly-polyline lengths do not sum to point count"
+        (err.offset, err.opcode, err.flag, err.cause),
+        (0, 0x10, Some(1), Cause::Unreadable)
     );
     let mut bad_flag = vec![0x10, 0x40, 0x00];
     bad_flag.push(b'z');

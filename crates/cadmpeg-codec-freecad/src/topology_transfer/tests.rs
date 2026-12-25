@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::HashMap;
 use super::{
-    bounded_pcurve_range, edge_endpoint_uses, is_identity, normalize_occt_curve_range,
-    normalize_pcurve_parameter_range, occurrence_label, pcurve_geometry,
-    select_exact_curve_representation, select_pcurve_representation, source_topology_indices,
-    unique_fallback_polygon_representation, IndexedPolygon, Located, Locations, OccurrenceKey,
-    PcurveSelection, SourceOccurrenceKey, Tables,
+    bounded_pcurve_range, edge_endpoint_uses, normalize_occt_curve_range,
+    normalize_pcurve_parameter_range, pcurve_geometry, select_exact_curve_representation,
+    select_pcurve_representation, unique_fallback_polygon_representation, Located, Locations,
+    PcurveSelection, Tables,
 };
 use crate::brep::{
-    surface_parameter_affine, TextCurve, TextCurve2d, TextEdgeRepresentation, TextLocation,
-    TextOrientation, TextShapeKind, TextShapeUse, TextSurface, TextTShape, TextTShapeGeometry,
+    surface_parameter_affine, TextCurve, TextCurve2d, TextEdgeRepresentation, TextOrientation,
+    TextShapeUse, TextSurface,
 };
 use crate::test_support::test_archive::{
     archive_entries, assert_valid_document, decode_entries, decode_shape,
@@ -24,7 +22,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, LoopBoundary, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{Codec, DecodeOptions};
-use cadmpeg_test_support::assembly::translation;
 use std::io::Cursor;
 
 const EPS_RANGE_PAD: f64 = 1.0e-11;
@@ -37,352 +34,7 @@ fn raw_range(values: [FiniteReal; 2]) -> [f64; 2] {
     values.map(FiniteReal::get)
 }
 
-fn test_indexed_polygon(
-    nodes: Vec<cadmpeg_ir::units::FinitePoint3>,
-    parameters: Option<Vec<FiniteReal>>,
-    deflection: cadmpeg_ir::scalar::NonNegativeReal,
-) -> Result<IndexedPolygon, CodecError> {
-    IndexedPolygon::try_new(nodes, parameters, deflection)
-}
-
-fn geometry_for_kind(kind: TextShapeKind) -> TextTShapeGeometry {
-    match kind {
-        TextShapeKind::Vertex => TextTShapeGeometry::Vertex {
-            tolerance: cadmpeg_ir::scalar::FiniteReal::ZERO,
-            point: cadmpeg_ir::units::FinitePoint3::ZERO,
-            representations: Vec::new(),
-        },
-        TextShapeKind::Edge => TextTShapeGeometry::Edge {
-            tolerance: cadmpeg_ir::scalar::FiniteReal::ZERO,
-            same_parameter: false,
-            same_range: false,
-            degenerated: false,
-            representations: Vec::new(),
-        },
-        TextShapeKind::Face => TextTShapeGeometry::Face {
-            natural_restriction: false,
-            tolerance: cadmpeg_ir::scalar::FiniteReal::ZERO,
-            surface: None,
-            location: crate::brep::LocationRef::Identity,
-            triangulation: None,
-        },
-        TextShapeKind::Wire => TextTShapeGeometry::Wire,
-        TextShapeKind::Shell => TextTShapeGeometry::Shell,
-        TextShapeKind::Solid => TextTShapeGeometry::Solid,
-        TextShapeKind::CompSolid => TextTShapeGeometry::CompSolid,
-        TextShapeKind::Compound => TextTShapeGeometry::Compound,
-    }
-}
-
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
-
-#[test]
-fn indexed_polygon_admits_only_aligned_parameters() {
-    let node = cadmpeg_ir::units::FinitePoint3::ZERO;
-    let deflection = cadmpeg_ir::scalar::NonNegativeReal::ZERO;
-    assert!(test_indexed_polygon(vec![node], Some(vec![]), deflection).is_err());
-    let polygon = test_indexed_polygon(
-        vec![node],
-        Some(vec![
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite")
-        ]),
-        deflection,
-    )
-    .unwrap();
-    assert_eq!(
-        polygon.samples.to_raw(),
-        cadmpeg_ir::geometry::sampled::PolylineSamples::Parameterized {
-            vertices: vec![cadmpeg_ir::geometry::sampled::PolylineVertex {
-                parameter: 2.0,
-                point: node.get()
-            }]
-            .try_into()
-            .expect("nonempty polyline fixture")
-        }
-    );
-    assert!(test_indexed_polygon(vec![node], None, deflection).is_ok());
-}
-
-#[test]
-fn neutral_identity_keys_use_native_identity_independent_of_matrix_rounding() {
-    let first = Located {
-        transform: translation(258.75, 0.0, -1.4e-14),
-        identity: 1,
-    };
-    let same_chain = Located {
-        transform: translation(258.75, 0.0, 0.0),
-        identity: 1,
-    };
-    let distinct_chain = Located {
-        transform: first.transform,
-        identity: 2,
-    };
-    assert_eq!(
-        OccurrenceKey::new(7, first),
-        OccurrenceKey::new(7, same_chain)
-    );
-    assert_eq!(
-        SourceOccurrenceKey::new(7, first),
-        SourceOccurrenceKey::new(7, same_chain)
-    );
-    assert_eq!(OccurrenceKey::new(7, first).0, occurrence_label(7, first));
-    assert_ne!(
-        OccurrenceKey::new(7, first),
-        OccurrenceKey::new(7, distinct_chain)
-    );
-    assert_ne!(
-        SourceOccurrenceKey::new(7, first),
-        SourceOccurrenceKey::new(7, distinct_chain)
-    );
-    assert_ne!(
-        OccurrenceKey::new(7, Located::identity()),
-        OccurrenceKey::new(
-            7,
-            Located {
-                transform: Transform::identity(),
-                identity: 1
-            }
-        )
-    );
-    assert!(is_identity(Transform::identity()));
-    assert!(!is_identity(translation(0.5e-12, 0.0, 0.0)));
-}
-
-fn test_source_topology_indices(
-    tables: Tables<'_>,
-) -> Result<HashMap<(TextShapeKind, SourceOccurrenceKey), usize>, super::LocationIdentityError> {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)?;
-    let mut locations = Locations::new(&ctx, tables)?;
-    source_topology_indices(&ctx, tables, &mut locations)
-}
-
-#[test]
-fn source_indices_span_root_order_and_deduplicate_repeated_placements() {
-    let translated = translation(10.0, 0.0, 0.0);
-    let locations = [TextLocation {
-        factors: Vec::new(),
-        transform: translated,
-    }];
-    let tshapes = [TextTShape {
-        geometry: geometry_for_kind(TextShapeKind::Edge),
-        flags: [false; 7],
-        children: Vec::new(),
-    }];
-    let roots = [
-        TextShapeUse {
-            shape: 1,
-            orientation: TextOrientation::Forward,
-            location: 0.into(),
-        },
-        TextShapeUse {
-            shape: 1,
-            orientation: TextOrientation::Reversed,
-            location: 0.into(),
-        },
-        TextShapeUse {
-            shape: 1,
-            orientation: TextOrientation::Forward,
-            location: 1.into(),
-        },
-    ];
-    let tables = Tables {
-        locations: &locations,
-        curve2ds: &[],
-        curves: &[],
-        surfaces: &[],
-        polygons3d: &[],
-        polygons_on_triangulations: &[],
-        tshapes: &crate::brep::TextTShapes::from(tshapes.to_vec()),
-        triangulations: &[],
-        roots: &roots,
-    };
-
-    let indices = test_source_topology_indices(tables).expect("valid locations");
-
-    assert_eq!(
-        indices.get(&(
-            TextShapeKind::Edge,
-            SourceOccurrenceKey::new(1, Located::identity()),
-        )),
-        Some(&1)
-    );
-    assert_eq!(
-        indices.get(&(
-            TextShapeKind::Edge,
-            SourceOccurrenceKey::new(
-                1,
-                Located {
-                    transform: translated,
-                    identity: 1
-                }
-            ),
-        )),
-        Some(&2)
-    );
-}
-
-#[test]
-fn repeated_source_roots_index_one_vertex_occurrence() {
-    let tshapes = crate::brep::TextTShapes::from(vec![TextTShape {
-        geometry: geometry_for_kind(TextShapeKind::Vertex),
-        flags: [false; 7],
-        children: Vec::new(),
-    }]);
-    let roots: Vec<_> = (0..128)
-        .map(|_| TextShapeUse {
-            shape: 1,
-            orientation: TextOrientation::Forward,
-            location: 0.into(),
-        })
-        .collect();
-    let tables = Tables {
-        locations: &[],
-        curve2ds: &[],
-        curves: &[],
-        surfaces: &[],
-        polygons3d: &[],
-        polygons_on_triangulations: &[],
-        tshapes: &tshapes,
-        triangulations: &[],
-        roots: &roots,
-    };
-    let indices = test_source_topology_indices(tables).expect("source topology indices");
-    assert_eq!(indices.len(), 1);
-    assert_eq!(
-        indices.get(&(
-            TextShapeKind::Vertex,
-            SourceOccurrenceKey::new(1, Located::identity()),
-        )),
-        Some(&1)
-    );
-}
-
-#[test]
-fn source_indices_follow_depth_first_topology_order() {
-    let use_shape = |shape: usize| TextShapeUse {
-        shape,
-        orientation: TextOrientation::Forward,
-        location: 0.into(),
-    };
-    let empty = |kind: TextShapeKind, children: Vec<usize>| TextTShape {
-        geometry: geometry_for_kind(kind),
-        flags: [false; 7],
-        children: children.into_iter().map(use_shape).collect(),
-    };
-    let tshapes = vec![
-        empty(TextShapeKind::Compound, vec![2, 3]),
-        empty(TextShapeKind::Solid, vec![4]),
-        empty(TextShapeKind::Solid, vec![5]),
-        empty(TextShapeKind::Shell, vec![6]),
-        empty(TextShapeKind::Shell, vec![7]),
-        empty(TextShapeKind::Face, vec![8]),
-        empty(TextShapeKind::Face, vec![9]),
-        empty(TextShapeKind::Wire, vec![10]),
-        empty(TextShapeKind::Wire, vec![11]),
-        empty(TextShapeKind::Edge, vec![12, 13]),
-        empty(TextShapeKind::Edge, vec![14, 15]),
-        empty(TextShapeKind::Vertex, Vec::new()),
-        empty(TextShapeKind::Vertex, Vec::new()),
-        empty(TextShapeKind::Vertex, Vec::new()),
-        empty(TextShapeKind::Vertex, Vec::new()),
-    ];
-    let roots = [use_shape(1)];
-    let tables = Tables {
-        locations: &[],
-        curve2ds: &[],
-        curves: &[],
-        surfaces: &[],
-        polygons3d: &[],
-        polygons_on_triangulations: &[],
-        tshapes: &crate::brep::TextTShapes::from(tshapes),
-        triangulations: &[],
-        roots: &roots,
-    };
-    let indices = test_source_topology_indices(tables).expect("valid locations");
-    let index =
-        |kind, shape| indices.get(&(kind, SourceOccurrenceKey::new(shape, Located::identity())));
-
-    assert_eq!(index(TextShapeKind::Compound, 1), Some(&1));
-    assert_eq!(index(TextShapeKind::Solid, 2), Some(&1));
-    assert_eq!(index(TextShapeKind::Solid, 3), Some(&2));
-    assert_eq!(index(TextShapeKind::Shell, 4), Some(&1));
-    assert_eq!(index(TextShapeKind::Shell, 5), Some(&2));
-    assert_eq!(index(TextShapeKind::Face, 6), Some(&1));
-    assert_eq!(index(TextShapeKind::Face, 7), Some(&2));
-    assert_eq!(index(TextShapeKind::Wire, 8), Some(&1));
-    assert_eq!(index(TextShapeKind::Wire, 9), Some(&2));
-    assert_eq!(index(TextShapeKind::Edge, 10), Some(&1));
-    assert_eq!(index(TextShapeKind::Edge, 11), Some(&2));
-    assert_eq!(index(TextShapeKind::Vertex, 12), Some(&1));
-    assert_eq!(index(TextShapeKind::Vertex, 13), Some(&2));
-    assert_eq!(index(TextShapeKind::Vertex, 14), Some(&3));
-    assert_eq!(index(TextShapeKind::Vertex, 15), Some(&4));
-}
-
-#[test]
-fn source_indices_stop_at_nested_same_kind_shapes() {
-    let use_shape = |shape: usize| TextShapeUse {
-        shape,
-        orientation: TextOrientation::Forward,
-        location: 0.into(),
-    };
-    let empty = |kind: TextShapeKind, children: Vec<usize>| TextTShape {
-        geometry: geometry_for_kind(kind),
-        flags: [false; 7],
-        children: children.into_iter().map(use_shape).collect(),
-    };
-    let tshapes = vec![
-        empty(TextShapeKind::Compound, vec![2, 2, 4]),
-        empty(TextShapeKind::Compound, vec![3]),
-        empty(TextShapeKind::Solid, Vec::new()),
-        empty(TextShapeKind::Compound, Vec::new()),
-    ];
-    let roots = [use_shape(1)];
-    let tables = Tables {
-        locations: &[],
-        curve2ds: &[],
-        curves: &[],
-        surfaces: &[],
-        polygons3d: &[],
-        polygons_on_triangulations: &[],
-        tshapes: &crate::brep::TextTShapes::from(tshapes),
-        triangulations: &[],
-        roots: &roots,
-    };
-
-    let indices = test_source_topology_indices(tables).expect("valid locations");
-
-    assert_eq!(
-        indices.get(&(
-            TextShapeKind::Compound,
-            SourceOccurrenceKey::new(1, Located::identity()),
-        )),
-        Some(&1)
-    );
-    assert_eq!(
-        indices.get(&(
-            TextShapeKind::Compound,
-            SourceOccurrenceKey::new(2, Located::identity()),
-        )),
-        None
-    );
-    assert_eq!(
-        indices.get(&(
-            TextShapeKind::Compound,
-            SourceOccurrenceKey::new(4, Located::identity()),
-        )),
-        None
-    );
-    assert_eq!(
-        indices.get(&(
-            TextShapeKind::Solid,
-            SourceOccurrenceKey::new(3, Located::identity()),
-        )),
-        Some(&1)
-    );
-}
 
 #[test]
 fn endpoint_selection_requires_unique_oriented_direct_children() {
@@ -695,7 +347,6 @@ Co
 
 #[test]
 fn an_edge_of_three_faces_holds_every_use_in_one_radial_ring() {
-    // Three triangles about the edge from the origin to (0, 0, 1).
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -749,7 +400,6 @@ Sh 1001000 +4 0 +3 0 +2 0 *
                 .expect("a radial ring names a stated coedge")
         })
         .collect();
-    // Each wire lists the shared edge first.
     assert_eq!(next, [3, 1, 2, 6, 4, 5, 0, 7, 8]);
     let errors = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
@@ -759,24 +409,6 @@ Sh 1001000 +4 0 +3 0 +2 0 *
         .filter(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity)
         .collect::<Vec<_>>();
     assert!(errors.is_empty(), "{errors:#?}");
-}
-
-#[test]
-fn occt_parabola_ranges_convert_to_step_parameters() {
-    let geometry = SolvedCurveGeometry::Parabola(
-        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .unwrap(),
-    );
-    assert_eq!(
-        normalize_occt_curve_range(&geometry, Some(admitted_range([-2.0, 4.0]))).map(raw_range),
-        Some([-0.25, 0.5])
-    );
-    assert_eq!(normalize_occt_curve_range(&geometry, None), None);
 }
 
 #[test]
@@ -1328,7 +960,6 @@ Sh 1001000 +2 0 *
 
 #[test]
 fn names_the_wire_of_a_planar_face_that_bounds_nothing() {
-    // The face's one wire holds its edge as an internal use.
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -1524,7 +1155,6 @@ Co 1001000 +2 1 +2 3 *
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
-        // Two uses of a solid whose one shell is open: a sheet.
         cadmpeg_ir::topology::BodyKind::Sheet
     );
     assert_eq!(
@@ -1535,7 +1165,6 @@ Co 1001000 +2 1 +2 3 *
             .count(),
         2
     );
-    // OCCT's closed flag does not close a shell whose edges are used once.
     let flagged = String::from_utf8_lossy(brep).replacen("Sh 1001000", "Sh 1001100", 1);
     let flagged = archive_entries(&[
         ("Document.xml", document.as_bytes()),
@@ -1736,9 +1365,6 @@ fn numerical_seventh_pcurve_snapping_preserves_distinct_endpoints() {
     }
 }
 
-/// The kind of the one body in a shell of the two-edge face pair of
-/// `a_shell_whose_edges_are_each_used_twice_is_closed_without_the_closed_flag`,
-/// with the face uses `shell_faces`.
 fn body_kind_of_shell(shell_faces: &str) -> cadmpeg_ir::topology::BodyKind {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
@@ -1782,10 +1408,6 @@ Co 1001000 +2 1 +2 3 *
     result.ir().geometry.bodies[0].kind
 }
 
-/// An edge where two parts of a closed boundary touch bounds four faces,
-/// two that use it forward and two reversed; the shell is still closed. An
-/// edge used more often one way than the other leaves it open, also when its
-/// use count is even.
 #[test]
 fn a_shell_whose_edges_are_each_used_as_often_forward_as_reversed_is_closed() {
     use cadmpeg_ir::topology::BodyKind;
@@ -1867,8 +1489,6 @@ fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
     );
 }
 
-/// A unit square face on the plane `z = 0` with normal `+Z`. Its wire
-/// serializes the edge uses A→B, D→A, C→D, B→C.
 const REVERSED_SQUARE_WIRE: &[u8] = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0

@@ -26,6 +26,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::math::minimum;
 use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
@@ -35,10 +36,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
-/// The largest difference, in metres, between an arc's two endpoint radii.
 const EPS_ARC_RADIUS_M: f64 = 1.0e-9;
-/// The largest distance, in metres, of a three-coordinate point record from
-/// the sketch plane that still reads as a planar point.
 const EPS_PLANE_OFFSET_M: f64 = 1.0e-9;
 
 /// The f32 `-1` at +13 and +31 of every record head.
@@ -47,18 +45,14 @@ const F32_MINUS_ONE: [u8; 4] = [0x00, 0x00, 0x80, 0xbf];
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
 /// The i32 `-2` that follows an arc's centre index.
 const I32_MINUS_TWO: [u8; 4] = [0xfe, 0xff, 0xff, 0xff];
-/// The length of the `sgSketch` header before the first point record.
 const SKETCH_HEADER_LEN: usize = 14;
-/// Where the u16 external flag of a record stands, before its head.
 const EXTERNAL_FLAG_BEFORE: usize = 10;
-/// The largest point count read as an `sgSketch` header.
 // resource-cap: MAX_SKETCH_POINTS = 2
 const MAX_SKETCH_POINTS: usize = 4096;
 /// Where a record's fields start after a head with its eight zero bytes.
 const CURRENT_FIELDS: usize = arc::START;
 /// Where a record's fields start in files before `swVersion` 11000.
 const LEGACY_FIELDS: usize = legacy_arc::START;
-/// Where a record's u16 selector stands.
 const SELECTOR: usize = head::SELECTOR;
 /// The selector bit of a helper record. What the indices of a curve record
 /// with this bit set select is open item EV-27.
@@ -66,75 +60,47 @@ const SELECTOR_OPEN_BIT: u16 = 1;
 /// The selector bits a helper line, arc or circle record can set: bit 0,
 /// bit 2 and the construction bit 3 (`1`, `5`, `13`).
 const HELPER_CURVE_SELECTOR_BITS: u16 = 0b1101;
-/// The selector bit of a construction curve.
 const SELECTOR_CONSTRUCTION_BIT: u16 = 8;
-/// Where a record's u16 state stands.
 const STATE: usize = head::STATE;
-/// The state of a curve record outside the sketch's profile.
 const STATE_OUTSIDE_PROFILE: u16 = 0;
-/// The selectors of the curve records whose kind [`framed_curve`] and
-/// [`SketchRecordLists::listed_curve`] decide.
 const ROSTER_SELECTORS: [u16; 2] = [4, 12];
 /// The head words a curve record of a sketch's profile can hold in place of
 /// the schema version, which no reader reads (open item EV-16).
 const UNREAD_HEAD_WORDS: [u16; 3] = [0x0018, 0x0019, 0x001b];
-/// The locus of a geometry curve record.
 const OBJECT_INDEX_LOCUS: [u8; 4] = [0x05, 0x00, 0x01, 0x00];
-/// The locus of a profile record.
 const PROFILE_LOCUS: [u8; 4] = [0x04, 0x00, 0x02, 0x00];
 /// Where a curve record's f64 `-1` stands after its fields start.
 const MINUS_ONE: usize = arc::MINUS_ONE - arc::START;
-/// Where a curve record's sense word stands after its fields start.
 const SENSE: usize = arc::SENSE - arc::START;
-/// Where a line record's next-side word stands after its fields start.
 const LINE_NEXT_SIDE: usize = line::TRAILER - CURRENT_FIELDS;
-/// Where a line record's identity word stands after its fields start.
 const LINE_IDENTITY: usize = line::RECORD_ID - CURRENT_FIELDS;
-/// Length past a line's fields to its 2-byte zero terminator before a curve-list header.
 const LINE_SHORT_LEN: usize = LINE_IDENTITY + 2;
-/// Length past a line's fields to the end of its full 92- or 84-byte record.
 const LINE_FULL_LEN: usize = side_words::LEN - CURRENT_FIELDS;
-/// Where an arc record's centre index stands after its fields start.
 const CENTER: usize = arc::CENTER - arc::START;
 /// Where an arc record's four i32 `-2` start after its fields start.
 const MINUS_TWO: usize = arc::MINUS_TWO - arc::START;
-/// Where an arc record's next-side word stands after its fields start: past the
-/// four `i32(-2)` words and the 2-byte tail word.
 const ARC_NEXT_SIDE: usize = MINUS_TWO + 4 * I32_MINUS_TWO.len() + 2;
-/// Where an arc record's identity word stands after its fields start.
 const ARC_IDENTITY: usize = ARC_NEXT_SIDE + 4;
-/// Length past an arc's fields to the end of its 112- or 104-byte record.
 const ARC_FULL_LEN: usize = ARC_IDENTITY + 4;
 /// The sense word of a counterclockwise arc.
 const COUNTERCLOCKWISE: i32 = 1;
 /// The sense word of a clockwise arc.
 const CLOCKWISE: i32 = -1;
-/// The low half of a line's sense word.
 const LINE_TYPE_MASK: i32 = 0xffff;
 /// A point record's coordinate masks: bit 4 set writes two coordinates.
 const PLANAR_POINT_MASKS: [u16; 6] = [0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f];
-/// A point record's coordinate masks that write three coordinates.
 pub(super) const SPATIAL_POINT_MASKS: [u16; 3] = [0x06, 0x0e, 0x0f];
-/// Where the u16 point type follows the two coordinates of a point record.
 const PLANAR_POINT_TYPE: usize = 18;
-/// Where the u16 point type follows the three coordinates of a point record.
 const SPATIAL_POINT_TYPE: usize = 26;
-/// The sense word of a spline: curve type `2` in its low half.
 const SPLINE_SENSE: i32 = 2;
 /// Where the u16 after a spline record's sense word stands after its fields
 /// start: u16 `4` in a spline of curve type `2`, `0xffff` in a spline of
 /// curve type `1`.
 const SPLINE_LIST_MARK: usize = SENSE + 4;
-/// The u16 after the sense word of a spline of curve type `1`.
 const TYPE_ONE_SPLINE_MARK: u16 = 0xffff;
-/// Where a spline record's fit-point list object starts after its fields
-/// start: past the sense word and the u16 after it.
 const SPLINE_POINT_LIST: usize = SENSE + 6;
-/// The class declaration mark before a fit-point list's class name.
 const CLASS_DECLARATION: [u8; 2] = [0xff, 0xff];
-/// The bit of a u16 that marks a class reference or a handle reference.
 const REFERENCE_BIT: u16 = 0x8000;
-/// The length of one handle reference of a fit-point list.
 const FIT_POINT_HANDLE_LEN: usize = 12;
 /// The two u16 flags and the u32 after a fit-point list.
 const FIT_POINT_LIST_TAIL: usize = 8;
@@ -144,7 +110,6 @@ const F64_MINUS_THOUSAND: [u8; 8] = [0, 0, 0, 0, 0, 0x40, 0x8f, 0xc0];
 const SPLINE_KNOT_COUNT: usize = 62;
 /// The eight zero bytes and u32 `9` after a spline's second f64 `-1000`.
 const KNOT_PREFIX: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0];
-/// The length of one control point: f64 x, y and z in metres.
 const CONTROL_POINT_LEN: usize = 24;
 
 /// The head form of a sketch record (`docs/formats/sldprt.md`, "Sketch
@@ -159,7 +124,6 @@ enum HeadForm {
     Head42,
 }
 
-/// Where the fields of one record head stand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RecordHead {
     form: HeadForm,
@@ -182,8 +146,6 @@ impl RecordHead {
         selector: SELECTOR,
     };
 
-    /// The head of the record at `offset`: the 48-byte or the 42-byte head
-    /// where [`Self::shorter`] finds one, the 64-byte head otherwise.
     fn at(payload: &[u8], offset: usize) -> Self {
         Self::shorter(payload, offset).unwrap_or(Self::HEAD64)
     }
@@ -243,8 +205,6 @@ impl RecordHead {
         View::u16_le_at(payload, offset.checked_add(self.state)?)
     }
 
-    /// Whether the record writes an object (an `sgExtEnt_c`) at its object
-    /// pointer.
     fn external(self, payload: &[u8], offset: usize) -> bool {
         offset
             .checked_add(self.pointer)
@@ -253,7 +213,6 @@ impl RecordHead {
     }
 }
 
-/// Whether the record at `offset` opens with a 48-byte or a 42-byte head.
 pub(super) fn shorter_head_record(payload: &[u8], offset: usize) -> bool {
     RecordHead::shorter(payload, offset).is_some()
 }
@@ -294,7 +253,6 @@ pub(super) fn kind_offset(payload: &[u8], offset: usize) -> usize {
     RecordHead::at(payload, offset).kind
 }
 
-/// The u16 role of the record at `offset`.
 pub(super) fn record_role(payload: &[u8], offset: usize) -> Option<u16> {
     View::u16_le_at(
         payload,
@@ -313,11 +271,12 @@ pub(super) fn spatial_coordinates_at(payload: &[u8], offset: usize) -> Option<us
         .flatten()
 }
 
-/// A curve record's sense word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CurveForm {
-    /// Low half `0`: the segment from the first endpoint to the second.
-    Line { start: usize, end: usize },
+    Line {
+        start: usize,
+        end: usize,
+    },
     /// `1` or `-1`: the arc about `center` from `start` to `end`, swept
     /// counterclockwise for `1`; a full circle through `start` when the two
     /// endpoint indices are equal.
@@ -329,7 +288,6 @@ pub(super) enum CurveForm {
     },
 }
 
-/// One sketch's point records and curve records, by stream offset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct SketchRecordList {
     points: Vec<usize>,
@@ -337,26 +295,20 @@ pub(super) struct SketchRecordList {
 }
 
 impl SketchRecordList {
-    /// The stream offset of point record `index`.
     pub(super) fn point(&self, index: usize) -> Option<usize> {
         self.points.get(index).copied()
     }
 }
 
-/// The record a stream offset starts, located in its sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ListedRecord<'a> {
-    /// A point record.
     Point,
-    /// A curve record of `sketch`; `later` when it follows the first curve
-    /// list.
     Curve {
         sketch: &'a SketchRecordList,
         later: bool,
     },
 }
 
-/// Where a record stands in its sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RecordPlace {
     Point,
@@ -364,22 +316,15 @@ enum RecordPlace {
     LaterCurveList,
 }
 
-/// Every `sgSketch` record list of one stream.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SketchRecordLists {
     lists: Vec<SketchRecordList>,
-    /// Record offset to list index and place.
     records: BTreeMap<usize, (usize, RecordPlace)>,
-    /// The outcome of [`fit_point_records`] for each spline record offset,
-    /// computed once.
     fit_checks: RefCell<HashMap<usize, Result<[usize; 2], &'static str>>>,
-    /// The curve records whose head word no reader reads, with that word.
     unread_heads: Vec<(usize, u16)>,
 }
 
 impl SketchRecordLists {
-    /// The outcome of `check` for the spline record at `offset`, run once
-    /// per record.
     fn fit_checked(
         &self,
         offset: usize,
@@ -393,9 +338,6 @@ impl SketchRecordLists {
         outcome
     }
 
-    /// Find the `sgSketch` record lists of `payload`. A curve record after
-    /// the first curve list belongs to the nearest sketch whose point records
-    /// precede it.
     pub(crate) fn new(payload: &[u8]) -> Self {
         let heads = record_heads(payload);
         let mut lists: Vec<SketchRecordList> = Vec::new();
@@ -444,13 +386,10 @@ impl SketchRecordLists {
         }
     }
 
-    /// The curve records of the payload whose head word no reader reads, with
-    /// that word.
     pub(crate) fn unread_heads(&self) -> &[(usize, u16)] {
         &self.unread_heads
     }
 
-    /// The offsets of the curve records that start in `range`.
     pub(super) fn curves_in(
         &self,
         range: std::ops::Range<usize>,
@@ -461,7 +400,6 @@ impl SketchRecordLists {
             .map(|(&offset, _)| offset)
     }
 
-    /// Whether a curve record starts at `offset`.
     pub(crate) fn is_curve(&self, payload: &[u8], offset: usize) -> bool {
         matches!(
             self.records.get(&offset),
@@ -469,8 +407,6 @@ impl SketchRecordLists {
         ) && curve_record(payload, offset)
     }
 
-    /// Whether a curve record or a point record of a sketch's own starts at
-    /// `offset`.
     pub(crate) fn is_entity(&self, payload: &[u8], offset: usize) -> bool {
         self.is_curve(payload, offset)
             || (matches!(self.records.get(&offset), Some((_, RecordPlace::Point)))
@@ -478,9 +414,6 @@ impl SketchRecordLists {
                 && !external_record(payload, offset))
     }
 
-    /// The form of the curve record of a sketch's first curve list that
-    /// starts at `offset`, when it is in the current layout with selector `4`
-    /// or `12` and [`curve_form`] reads it as a line or an arc.
     pub(super) fn listed_curve(&self, payload: &[u8], offset: usize) -> Option<CurveForm> {
         let &(_, RecordPlace::FirstCurveList) = self.records.get(&offset)? else {
             return None;
@@ -494,8 +427,6 @@ impl SketchRecordLists {
         curve_form(payload, offset)
     }
 
-    /// The kind of the curve record of a list that starts at `offset`,
-    /// decided from the record's own shape ([`framed_curve`]).
     pub(super) fn listed_curve_kind(&self, payload: &[u8], offset: usize) -> Option<FramedCurve> {
         match self.record(offset)? {
             ListedRecord::Curve { .. } => framed_curve(payload, offset).map(|(_, kind)| kind),
@@ -503,7 +434,6 @@ impl SketchRecordLists {
         }
     }
 
-    /// The listed record that starts at `offset`.
     pub(super) fn record(&self, offset: usize) -> Option<ListedRecord<'_>> {
         let &(list, place) = self.records.get(&offset)?;
         let sketch = self.lists.get(list)?;
@@ -520,12 +450,10 @@ impl SketchRecordLists {
         })
     }
 
-    /// The owning sketch list index of `offset`.
     pub(super) fn list_of(&self, offset: usize) -> Option<usize> {
         self.records.get(&offset).map(|&(list, _)| list)
     }
 
-    /// All curve offsets belonging to `list_index` in ascending byte order.
     pub(super) fn curves_of(&self, list_index: usize) -> Vec<usize> {
         self.records
             .iter()
@@ -535,7 +463,6 @@ impl SketchRecordLists {
     }
 }
 
-/// The raw side-face words and extent of a line or arc/circle record in an `sgSketch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CurveSideTail {
     /// `0` when active (the u32 at `+80`/`+72` on a line, or `0` on an arc).
@@ -601,15 +528,10 @@ pub(super) fn curve_list_header(payload: &[u8], offset: usize) -> Option<(u32, u
     ))
 }
 
-/// The ids of the markers of `lane` whose record is a curve record or a
-/// point record of an `sgSketch` object ([`SketchRecordLists::is_entity`]).
-/// Such a marker is a curve or a point of its sketch, whatever its u32 kind,
-/// and states no relation.
 pub(crate) fn record_markers(lane: &FeatureInputLane) -> HashSet<&str> {
     entity_markers(lane, &SketchRecordLists::new(&lane.native_payload))
 }
 
-/// The ids of the markers of `lane` that `lists` holds as entities.
 pub(crate) fn entity_markers<'a>(
     lane: &'a FeatureInputLane,
     lists: &SketchRecordLists,
@@ -624,14 +546,6 @@ pub(crate) fn entity_markers<'a>(
         .collect()
 }
 
-/// The sketch whose first point record is `heads[first]`: the 14-byte header
-/// before it states *N*, and the *N* heads from there are point records (or
-/// records projected from outside the sketch). The curve list is the run of
-/// curve records and projected records after them, up to its last curve
-/// record. A sketch of points alone has no curve record: at least one of its
-/// *N* records is a point record of its own, and the next record is a
-/// projected record, whose external flag ten bytes before it is `1`, or the
-/// first point record of the next sketch.
 fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchRecordList> {
     let head = *heads.get(first)?;
     let count = list_count(payload, head)?;
@@ -644,14 +558,16 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     }) {
         return None;
     }
+    // The words before a projected record among the curves can look like a header.
+    if matches!(points, [point] if external_record(payload, *point)) {
+        return None;
+    }
     let run = heads
         .get(end..)?
         .iter()
         .copied()
         .take_while(|&curve| curve_record(payload, curve) || external_record(payload, curve))
         .collect::<Vec<_>>();
-    // Projected records stand among the curve records; the list ends at its
-    // last curve record.
     let curves = match run.iter().rposition(|&curve| curve_record(payload, curve)) {
         Some(last) => run.get(..=last)?.to_vec(),
         None => {
@@ -710,8 +626,6 @@ fn record_head(payload: &[u8], offset: usize) -> bool {
     full || shorter_head_record(payload, offset)
 }
 
-/// The sketch curve records of `payload` whose head word no reader reads
-/// ([`UNREAD_HEAD_WORDS`]), with that word.
 fn unread_head_records(payload: &[u8]) -> Vec<(usize, u16)> {
     let Some(end) = payload.len().checked_sub(arc::MINUS_ONE + 8) else {
         return Vec::new();
@@ -739,8 +653,6 @@ fn unread_head_record(payload: &[u8], offset: usize) -> Option<u16> {
     .then_some(word)
 }
 
-/// Whether the record at `offset` writes an `sgExtEnt_c` object at its object
-/// pointer: a record projected from outside the sketch.
 pub(super) fn external_record(payload: &[u8], offset: usize) -> bool {
     RecordHead::at(payload, offset).external(payload, offset)
 }
@@ -768,7 +680,6 @@ fn field_starts(payload: &[u8], offset: usize) -> [Option<usize>; 2] {
     }
 }
 
-/// The fields of a point record: its coordinate mask stands first.
 fn point_fields(payload: &[u8], offset: usize) -> Option<(usize, u16)> {
     field_starts(payload, offset)
         .into_iter()
@@ -857,7 +768,6 @@ fn kind_layout(payload: &[u8], offset: usize, fields: usize) -> bool {
         || RecordHead::at(payload, offset).form != HeadForm::Head64
 }
 
-/// The planar coordinates of the point record at `offset`, in metres.
 pub(super) fn point_coordinates(payload: &[u8], offset: usize) -> Option<[f64; 2]> {
     if curve_fields(payload, offset).is_some() {
         return None;
@@ -873,14 +783,10 @@ pub(super) fn point_coordinates(payload: &[u8], offset: usize) -> Option<[f64; 2
     (u.is_finite() && v.is_finite()).then_some([u, v])
 }
 
-/// The kind of a curve record from its own shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FramedCurve {
-    /// Type `0`.
     Line,
-    /// Sense `1` or `-1` in its arc layout with equal endpoint indices.
     Circle,
-    /// Sense `1` or `-1` in its arc layout with distinct endpoint indices.
     Arc,
 }
 
@@ -944,7 +850,6 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
     (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
 }
 
-/// Where a curve record's chain identifier stands before its head.
 const CHAIN_IDENTIFIER: usize = 8;
 
 /// The chain identifier of the curve record at `offset`, by which a
@@ -978,15 +883,10 @@ pub(super) fn spatial_arc(payload: &[u8], offset: usize) -> Option<([usize; 4], 
     Some((points, sense == CLOCKWISE))
 }
 
-/// Why a curve handle states no curve: its slot holds no curve record.
 pub(super) const CURVE_RECORD_NOT_LISTED: &str = "sketch-curve-record-not-listed";
 
-/// Why a curve handle states no curve although a curve record stands at its
-/// slot: no curve list of its sketch holds that record.
 pub(super) const CURVE_RECORD_OUTSIDE_ITS_LIST: &str = "sketch-curve-record-outside-its-list";
 
-/// Why a curve handle states no curve although its record is listed: the
-/// points of the record define no minor arc.
 pub(super) const ARC_POINTS_DO_NOT_DEFINE_CIRCLE: &str = "arc-points-do-not-define-circle";
 
 pub(super) fn unresolved_handle_reason(
@@ -1060,7 +960,6 @@ pub(super) fn construction_record(payload: &[u8], offset: usize) -> bool {
             .is_some_and(|selector| selector & SELECTOR_CONSTRUCTION_BIT != 0)
 }
 
-/// The selector of the record at `offset`.
 pub(super) fn record_selector(payload: &[u8], offset: usize) -> Option<u16> {
     RecordHead::at(payload, offset).selector(payload, offset)
 }
@@ -1126,9 +1025,6 @@ fn line_or_arc_record(payload: &[u8], offset: usize) -> bool {
         })
 }
 
-/// Whether the curve record at `offset` is a text's record: in place of its
-/// curve type stands a class declaration of `moDimText_c`, or a class
-/// reference that `classes` resolves to it, and the text object follows.
 fn text_record(payload: &[u8], offset: usize, classes: Option<&HashMap<u16, String>>) -> bool {
     let text = || -> Option<bool> {
         let at = curve_fields(payload, offset)?.checked_add(SENSE)?;
@@ -1146,10 +1042,8 @@ fn text_record(payload: &[u8], offset: usize, classes: Option<&HashMap<u16, Stri
     text().unwrap_or(false)
 }
 
-/// The class name of a sketch text object.
 const TEXT_CLASS: &[u8] = b"moDimText_c";
 
-/// The u16 point type of the point record at `offset`, after its coordinates.
 fn point_type(payload: &[u8], offset: usize) -> Option<u16> {
     if curve_fields(payload, offset).is_some() {
         return None;
@@ -1163,14 +1057,11 @@ fn point_type(payload: &[u8], offset: usize) -> Option<u16> {
     View::u16_le_at(payload, fields.checked_add(after)?)
 }
 
-/// The knot vector, control points and fit points of a spline record.
 #[derive(Debug, Clone, PartialEq)]
 struct SplineRecord {
     degree: u32,
     knots: Vec<f64>,
-    /// In metres in the sketch plane.
     poles: Vec<[f64; 2]>,
-    /// The point record index of each fit point, in order.
     fit: Vec<u16>,
 }
 
@@ -1213,23 +1104,18 @@ fn type_one_spline(payload: &[u8], fields: usize, classes: Option<&HashMap<u16, 
     )
 }
 
-/// What the point list object of a curve record of curve type `1` states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TypeOneList {
     /// A null pointer, a class declaration of `cptsSplineList_c` or
     /// `modifSplineList_c`, or a class reference that resolves to one of
     /// those names.
     Spline,
-    /// A class reference that the lane's class map does not resolve: read as
-    /// a spline list, the assumed reading ([`report_assumed_spline_lists`]).
     Unresolved,
     /// A class reference that resolves to another class, a mark that is not
     /// `0xffff`, or a point list the record does not lay out.
     Other,
 }
 
-/// What the point list of the curve record whose fields start at `fields`
-/// states ([`TypeOneList`]).
 fn type_one_list(
     payload: &[u8],
     fields: usize,
@@ -1269,9 +1155,6 @@ fn type_one_list(
     state().unwrap_or(TypeOneList::Other)
 }
 
-/// Whether the listed curve record at `offset` states a spline whose point
-/// list is a class reference that the lane's class map does not resolve
-/// ([`TypeOneList::Unresolved`]).
 fn assumed_spline_list(
     payload: &[u8],
     offset: usize,
@@ -1284,7 +1167,6 @@ fn assumed_spline_list(
         && type_one_list(payload, fields, classes) == TypeOneList::Unresolved
 }
 
-/// The class names of a spline's fit-point list object.
 const SPLINE_LIST_CLASSES: [&[u8]; 2] = [b"cptsSplineList_c", b"modifSplineList_c"];
 
 fn read_spline(payload: &[u8], fields: usize) -> Result<SplineRecord, &'static str> {
@@ -1369,8 +1251,6 @@ fn read_spline(payload: &[u8], fields: usize) -> Result<SplineRecord, &'static s
     })
 }
 
-/// The point of the spline of `degree`, `knots` and `poles` at the start of
-/// its domain, or at its end ([`spline_point`]).
 fn spline_end(degree: u32, knots: &[f64], poles: &[[f64; 2]], end: bool) -> Option<[f64; 2]> {
     let p = usize::try_from(degree).ok()?;
     let u = if end {
@@ -1381,10 +1261,6 @@ fn spline_end(degree: u32, knots: &[f64], poles: &[[f64; 2]], end: bool) -> Opti
     spline_point(degree, knots, poles, u)
 }
 
-/// The point of the spline of `degree`, `knots` and `poles` at `u`, by de
-/// Boor's algorithm in the last non-empty knot span that starts at or before
-/// `u`. `None` where no such span exists, where a span of the algorithm is
-/// empty, or where the point is not finite.
 fn spline_point(degree: u32, knots: &[f64], poles: &[[f64; 2]], u: f64) -> Option<[f64; 2]> {
     let p = usize::try_from(degree).ok()?;
     let span = (p..poles.len()).rfind(|&span| {
@@ -1420,10 +1296,6 @@ fn spline_point(degree: u32, knots: &[f64], poles: &[[f64; 2]], u: f64) -> Optio
         .filter(|point| point.iter().all(|coordinate| coordinate.is_finite()))
 }
 
-/// Whether the spline of `degree`, `knots` and `poles` passes within
-/// `tolerance` of `point`: in a non-empty knot span whose control points,
-/// widened by `tolerance`, bound `point` ([`span_distance`]). `None` where a
-/// point of the spline does not evaluate.
 fn passes_near(
     degree: u32,
     knots: &[f64],
@@ -1453,11 +1325,6 @@ fn passes_near(
     Some(false)
 }
 
-/// The least distance from `point` to the spline of `degree`, `knots` and
-/// `poles` over knot span `span`: the least distance at [`SPAN_SAMPLES`]
-/// steps, narrowed by golden-section search over the steps on either side
-/// of the closest one. `None` for an empty span and where a point of the
-/// spline does not evaluate.
 fn span_distance(
     degree: u32,
     knots: &[f64],
@@ -1466,47 +1333,28 @@ fn span_distance(
     point: [f64; 2],
 ) -> Option<f64> {
     let distance = |u: f64| {
-        let at = spline_point(degree, knots, poles, u)?;
-        Some((at[0] - point[0]).hypot(at[1] - point[1]))
+        let at = spline_point(degree, knots, poles, u).ok_or(())?;
+        Ok::<_, ()>((at[0] - point[0]).hypot(at[1] - point[1]))
     };
     let low = *knots.get(span)?;
     let high = *knots.get(span.checked_add(1)?)?;
     if high <= low {
         return None;
     }
-    let step = (high - low) / f64::from(SPAN_SAMPLES);
-    let mut closest = (low, distance(low)?);
-    for sample in 1..=SPAN_SAMPLES {
-        let u = low + step * f64::from(sample);
-        let at = distance(u)?;
-        if at < closest.1 {
-            closest = (u, at);
-        }
-    }
-    let (mut from, mut to) = ((closest.0 - step).max(low), (closest.0 + step).min(high));
-    for _ in 0..GOLDEN_SECTION_STEPS {
-        let left = to - GOLDEN_RATIO_INVERSE * (to - from);
-        let right = from + GOLDEN_RATIO_INVERSE * (to - from);
-        if distance(left)? < distance(right)? {
-            to = right;
-        } else {
-            from = left;
-        }
-    }
-    Some(closest.1.min(distance(0.5 * (from + to))?))
+    minimum::sampled(
+        [low, high],
+        SPAN_SAMPLES,
+        GOLDEN_SECTION_STEPS,
+        f64::NEG_INFINITY,
+        distance,
+    )
+    .ok()?
+    .map(|closest| closest.value)
 }
 
-/// The steps of each knot span at which [`span_distance`] samples the
-/// spline.
 const SPAN_SAMPLES: u32 = 16;
-/// The golden-section steps of [`span_distance`]: they narrow two sample
-/// steps to less than `1e-12` of one.
-const GOLDEN_SECTION_STEPS: usize = 64;
-/// The inverse of the golden ratio.
-const GOLDEN_RATIO_INVERSE: f64 = 0.618_033_988_749_894_9;
+const GOLDEN_SECTION_STEPS: u32 = 64;
 
-/// One loss for each spline record of `lanes` that gives no sketch curve
-/// ([`spline_failure`]): the one place that charges such a record.
 pub(crate) fn report_unread_splines<'map>(
     lanes: &[FeatureInputLane],
     cache: &LaneScanCache<'_>,
@@ -1531,10 +1379,6 @@ pub(crate) fn report_unread_splines<'map>(
     }
 }
 
-/// One loss for each listed curve record of `lanes` whose spline list is a
-/// class reference that the lane's class map does not resolve
-/// ([`assumed_spline_list`]): the decoder reads it as a spline list, and the
-/// curve is the one the record's spline states.
 pub(crate) fn report_assumed_spline_lists<'map>(
     lanes: &[FeatureInputLane],
     cache: &LaneScanCache<'_>,
@@ -1557,9 +1401,6 @@ pub(crate) fn report_assumed_spline_lists<'map>(
     }
 }
 
-/// One loss for each lane of `lanes` that holds curve records whose head word
-/// no reader reads ([`unread_head_records`]): the curves such a record states
-/// join no sketch curve.
 pub(crate) fn report_unread_record_heads(
     lanes: &[FeatureInputLane],
     cache: &LaneScanCache<'_>,
@@ -1593,11 +1434,6 @@ pub(crate) fn report_unread_record_heads(
     }
 }
 
-/// Why the spline record at `offset` gives no sketch curve, read on its
-/// point records in metres: its record does not read, its knots and
-/// control points form no NURBS curve, or the curve misses its fit and
-/// endpoint point records. `None` for a record that states no spline and
-/// for a spline that reads.
 fn spline_failure(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -1615,34 +1451,19 @@ fn spline_failure(
     }
 }
 
-/// The entity a listed record gives the marker that stands on it.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ListedEntity {
     pub(super) geometry: SketchGeometry,
-    /// The stream offsets of the point records a line or an arc runs
-    /// between, the first at the start of [`Self::geometry`].
     pub(super) endpoints: Option<[usize; 2]>,
-    /// The stream offset of the point record at the center of an arc or a
-    /// circle.
     pub(super) center: Option<usize>,
-    /// Bit 3 of the curve selector, when the record is a curve.
     pub(super) construction: Option<bool>,
-    /// The record is a curve record of state `0`: a curve outside the
-    /// sketch's profile.
     pub(super) outside_profile: bool,
 }
 
-/// Why the curve record of a marker gives it no entity, so that the marker
-/// keeps what another reading gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChordConflict {
-    /// A point record the record indexes writes no planar coordinates, or an
-    /// index lies past the point records.
     PointUnread,
-    /// The record's endpoints and centre define no arc.
     NoArc,
-    /// The record's arc, placed in the sketch, ends off its endpoint point
-    /// records.
     MissesChord,
     /// The record has a line or arc sense and selector bit 0 set (open item
     /// EV-27).
@@ -1650,21 +1471,15 @@ pub(crate) enum ChordConflict {
     /// The record has sense `1` or `-1`, no four i32 `-2` after its centre
     /// index and no spline list: an ellipse.
     Ellipse,
-    /// The record's sense word has a curve type other than `0` and is not
-    /// `1`, `-1` or `2`.
     OtherSense(i32),
-    /// The record states a spline ([`spline_record`]) that does not read.
     SplineUnread(&'static str),
     /// The record is a line of the 42-byte head whose 68 bytes no record,
     /// curve list header or closing zero bytes follow.
     LineUnbounded,
-    /// The record is an arc or a spline, and the line comes from a reading that does not
-    /// compare the two.
     Unchecked,
 }
 
 impl std::fmt::Display for ChordConflict {
-    /// What the record states, as the predicate of a sentence about it.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::PointUnread => f.write_str("states an arc whose point records are not all read"),
@@ -1729,11 +1544,6 @@ pub(super) fn listed_entity(
     )
 }
 
-/// The entity [`listed_entity`] reads at `offset` from the point records of
-/// any feature object, where an arc record that it refuses with
-/// [`ChordConflict::MissesChord`] reads all the same, without endpoints: the
-/// arc about its centre point record from its start point record, swept in
-/// its sense to the direction of its end point record.
 pub(super) fn off_chord_arc(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -1753,12 +1563,9 @@ pub(super) fn off_chord_arc(
     .ok()
 }
 
-/// Whether an arc record must end on its endpoint point records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChordTest {
-    /// An arc that ends off them is [`ChordConflict::MissesChord`].
     Required,
-    /// An arc that ends off them reads without endpoints.
     Waived,
 }
 
@@ -1917,12 +1724,6 @@ fn read_spline_entity(
     Ok((geometry, endpoints))
 }
 
-/// The start and end point records of the spline record at `offset` on the
-/// point records of `sketch`, in metres: the first and last fit points are
-/// the record's endpoint indices, every fit point index selects a point
-/// record, the curve starts and ends on the endpoint point records, and it
-/// passes through every other fit point record within the linear
-/// resolution. The reason where one of these fails.
 fn fit_point_records(
     payload: &[u8],
     offset: usize,
@@ -1986,17 +1787,8 @@ fn fit_point_records(
     Ok([start_at, end_at])
 }
 
-/// How far, in metres, a spline may pass from a fit point record and its
-/// ends from its endpoint point records: the linear resolution.
 const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / 1000.0;
 
-/// The conflict of the listed curve record at `offset` with a line that a
-/// reading other than [`listed_entity`] gave its marker: [`ChordConflict::Unchecked`]
-/// for an arc or a spline record and the form conflict for a record whose form
-/// [`curve_form`] does not read. `None` when the offset starts no listed
-/// curve record or the record states a line. A spline that reads replaces a
-/// line that joins its endpoint point records ([`listed_spline`]); the
-/// conflict stands for a line that does not.
 pub(crate) fn unchecked_record_conflict(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -2050,10 +1842,8 @@ fn unread_form_conflict(
     )
 }
 
-/// How an arc record runs from its start point to its end point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArcSweep {
-    /// Equal endpoint indices: the full circle through the start point.
     Full,
     Counterclockwise,
     Clockwise,

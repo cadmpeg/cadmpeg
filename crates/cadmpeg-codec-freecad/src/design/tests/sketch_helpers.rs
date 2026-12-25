@@ -16,21 +16,16 @@ use crate::test_support::test_archive::archive;
 
 const POINT_TOLERANCE: f64 = 1.0e-12;
 
-/// What a helper is aligned to.
 #[derive(Clone, Copy)]
 enum Aligned {
     Pole,
     Knot,
 }
 
-/// A sketch with the spline of `poles` and `knots`, each knot a value and a
-/// multiplicity, and a point aligned to each of the knots `aligned`.
 fn spline(periodic: bool, poles: &[[f64; 2]], knots: &[(f64, usize)], aligned: &[usize]) -> CadIr {
     aligned_spline(periodic, poles, knots, Aligned::Knot, aligned)
 }
 
-/// The same with a helper aligned to each of the poles or knots `aligned`: a
-/// circle for a pole, and a point for a knot.
 fn aligned_spline(
     periodic: bool,
     poles: &[[f64; 2]],
@@ -85,7 +80,6 @@ fn aligned_spline(
     )))
 }
 
-/// The spline of `ir` that `of` names.
 fn curve_of<'a>(ir: &'a CadIr, of: &cadmpeg_ir::design::ids::SketchEntityId) -> &'a PcurveNurbs {
     let entity = ir
         .design
@@ -99,8 +93,6 @@ fn curve_of<'a>(ir: &'a CadIr, of: &cadmpeg_ir::design::ids::SketchEntityId) -> 
     curve
 }
 
-/// The knot values that the helpers of `ir` name, in the order of their
-/// entities.
 fn knot_values(ir: &CadIr) -> Vec<f64> {
     ir.design
         .sketch_entities
@@ -167,8 +159,6 @@ fn a_knot_alignment_past_the_stored_knots_stays_native() {
     }
 }
 
-/// The pole indices that the helpers of `ir` name, in the order of their
-/// entities.
 fn pole_indices(ir: &CadIr) -> Vec<u32> {
     ir.design
         .sketch_entities
@@ -181,8 +171,6 @@ fn pole_indices(ir: &CadIr) -> Vec<u32> {
         .collect()
 }
 
-/// The neutral curve of a periodic spline repeats its first poles at the end.
-/// No helper names those.
 #[test]
 fn a_pole_alignment_past_the_stored_poles_stays_native() {
     let poles = [[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]];
@@ -215,9 +203,6 @@ fn a_pole_alignment_past_the_stored_poles_stays_native() {
     }
 }
 
-/// The helpers that the application stored lie on the poles and the knots
-/// that their roles name, and each pole circle has the pole's weight as its
-/// radius.
 #[test]
 fn stored_helpers_lie_at_the_poles_and_knots_they_name() {
     let ir = decode_valid(include_bytes!(concat!(

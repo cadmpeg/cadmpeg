@@ -16,8 +16,6 @@ use crate::pmdc::PmDcReference;
 
 const EPS_PLATE_DIRECTION: f64 = 1.0e-10;
 const EPS_ATTACHMENT_DIRECTION: f64 = 1.0e-10;
-/// Smallest V component of an oblique second attachment direction; a smaller
-/// component leaves the plate plane parallel to the attached face.
 const EPS_OBLIQUE_SECOND_DIRECTION: f64 = 1.0e-6;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,10 +27,6 @@ pub(crate) struct PlateOperands {
     pub(crate) transition: NonNegativeLength,
 }
 
-/// The property layout of an attached plate.
-///
-/// The form fixes the plate property count, the slot that holds the result,
-/// and the paired bend layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlateForm {
     /// 15 properties; slot 6 holds the result surface body.
@@ -43,7 +37,6 @@ pub(crate) enum PlateForm {
 }
 
 impl PlateForm {
-    /// The form with `count` plate properties.
     pub(crate) const fn of_count(count: usize) -> Option<Self> {
         match count {
             15 => Some(Self::Body),
@@ -52,12 +45,10 @@ impl PlateForm {
         }
     }
 
-    /// The form of an attached plate record.
     pub(crate) fn of(source: &PmDcFeature) -> Option<Self> {
         Self::of_count(source.properties.references().len())
     }
 
-    /// The plate slot that holds the result.
     pub(crate) const fn result_slot(self) -> usize {
         match self {
             Self::Body => 6,
@@ -65,7 +56,6 @@ impl PlateForm {
         }
     }
 
-    /// The paired bend slot that holds the result.
     pub(crate) const fn bend_result_slot(self) -> usize {
         match self {
             Self::Body => 5,
@@ -73,7 +63,6 @@ impl PlateForm {
         }
     }
 
-    /// The paired bend property count.
     pub(crate) const fn bend_count(self) -> usize {
         match self {
             Self::Body => 9,
@@ -107,7 +96,6 @@ pub(crate) fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> 
     }
 }
 
-/// Whether the record is the plate profile selection with value 0.
 fn profile_selection(property: Option<&PmDcFeatureProperty>) -> bool {
     property.is_some_and(|selection| {
         selection.identity.type_id.as_str()
@@ -139,7 +127,6 @@ pub(crate) fn feature_dimensions(property: Option<&PmDcFeatureProperty>) -> bool
     )
 }
 
-/// Whether the record is the plate scalar 0.
 fn plate_control(property: Option<&PmDcFeatureProperty>) -> bool {
     matches!(
         property.and_then(sheet),
@@ -166,7 +153,6 @@ pub(crate) fn plate_side(property: &PmDcFeatureProperty) -> Option<PlateSide> {
     }
 }
 
-/// Whether the record is the part-operation enumeration `(5, value)`.
 pub(crate) fn part_operation(property: Option<&PmDcFeatureProperty>, value: u16) -> bool {
     matches!(
         property.map(|p| &p.kind),
@@ -178,7 +164,6 @@ pub(crate) fn part_operation(property: Option<&PmDcFeatureProperty>, value: u16)
     )
 }
 
-/// The records that a plate with an attachment control states in one way.
 pub(crate) struct Controls<'a> {
     pub(crate) attachment: &'a Attachment,
     pub(crate) relief: BendRelief,
@@ -319,12 +304,6 @@ pub(crate) fn plate<'a>(
     let first_along_u = along_u.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
     let first_along_v = along_v_axis.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
     require(first_along_u || first_along_v, PlateRefusal::FirstDirection)?;
-    // The second direction is perpendicular to the first direction. When the
-    // first direction follows U, the second direction has a positive component
-    // along V (or is antiparallel to V when the first direction reverses U).
-    // When the first direction follows V, the second direction has a positive
-    // component along `normal x first_direction` (in the sketch plane, orthogonal
-    // to the bend line).
     let along_v = second_direction.as_raw().dot(*v_axis.as_raw());
     let first_reversed = along_u < 0.0;
     let along_in_plane = second_direction
@@ -364,8 +343,6 @@ pub(crate) fn plate<'a>(
     })
 }
 
-/// Whether an attachment extension is the state-10 record that names the
-/// record of `attachment` and repeats its lengths and options.
 fn extension_repeats(
     extension: Option<&PmDcFeatureProperty>,
     record: PmDcReference,
@@ -396,11 +373,6 @@ fn extension_repeats(
     .all(|&(stated, own)| same(stated, own))
 }
 
-/// The bend relief of a plate: a relief record whose width and minimum
-/// remnant repeat the attachment references `[width, minimum_remnant]`, or whose
-/// seam gap takes the place of the width there, and
-/// whose form has the enumeration type of the document-style bend-relief form.
-/// A different value is admitted; `relief_form_losses` charges the assumption.
 fn relief<'a>(
     source: Option<&PmDcFeatureProperty>,
     style: &Style,
@@ -447,8 +419,6 @@ fn relief<'a>(
     })
 }
 
-/// The transition of a plate: a transition record with a true control and
-/// the document-style transition form.
 fn transition<'a>(
     source: Option<&PmDcFeatureProperty>,
     style: &Style,
@@ -494,8 +464,6 @@ fn corner<'a>(
     else {
         return false;
     };
-    // The corner child feature owns these values; the plate only requires the
-    // shared control to be well formed.
     [*control, *option]
         .iter()
         .all(|reference| property(*reference).and_then(boolean).is_some())
@@ -507,11 +475,6 @@ fn corner<'a>(
             .all(|reference| length(*reference).is_some_and(|value| value.get() >= 0.0))
 }
 
-/// The attachment control that `plate` and `bend` share, where the plate
-/// stores no attachment selection and the bend joins its wall to the sheet:
-/// plate slots 5 and 9 to 14, and slot 6 of the 17-property form, are null, and
-/// the bend repeats the edge collection, thickness, attachment control, and
-/// result of the plate and the radius of that control.
 pub(crate) fn unattached_bend<'a>(
     plate: &PmDcFeature,
     bend: &PmDcFeature,
@@ -553,8 +516,6 @@ pub(crate) fn unattached_bend<'a>(
     }
 }
 
-/// The relief and transition records of a bend whose plate has none. Their
-/// width and minimum remnant repeat the attachment control of the bend.
 pub(crate) fn bend_controls<'a>(
     bend: &PmDcFeature,
     style: Option<&Style>,
@@ -584,8 +545,6 @@ pub(crate) fn bend_controls<'a>(
     })
 }
 
-/// The save-version major whose 11-property bend stores scalar 0 without a
-/// state in slot 8.
 const COLLECTION_BEND_UNSTATED_CONTROL_VERSION: u8 = 20;
 
 pub(crate) fn bend<'a>(
@@ -624,8 +583,6 @@ pub(crate) fn bend<'a>(
     }
 }
 
-/// Whether the 11-property bend repeats the operands of a 17-property plate
-/// and names `radius` in slot 1 and `thickness` in slot 2.
 pub(crate) fn collection_bend<'a>(
     plate: &PmDcFeature,
     bend: &PmDcFeature,
@@ -661,14 +618,9 @@ pub(crate) fn collection_bend<'a>(
 #[cfg(test)]
 mod tests;
 
-/// The slot of the 17-property plate that holds the joined-edge collection of
-/// a plate-and-bend face record.
 pub(crate) const JOINED_EDGE_SLOT: usize = 5;
-/// The slot of the attachment selection list.
 pub(crate) const SELECTION_LIST_SLOT: usize = 12;
 
-/// The plate slot that holds the attachment selection: the slot-12 list, or
-/// the slot-5 joined-edge collection of a 17-property plate with a null slot 12.
 pub(crate) fn selection_slot(source: &PmDcFeature) -> usize {
     let slots = source.properties.references();
     if PlateForm::of(source) == Some(PlateForm::Collection)
@@ -682,7 +634,6 @@ pub(crate) fn selection_slot(source: &PmDcFeature) -> usize {
     }
 }
 
-/// The edge collections of an attachment selection list, in list order.
 pub(crate) fn attachment_list<'a>(
     selection: &PmDcFeatureProperty,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -706,9 +657,6 @@ pub(crate) fn attachment_list<'a>(
         .collect()
 }
 
-/// The edge-selector source indexes that the attachment selection of a plate
-/// lists, in item order, when every item of its edge collections has source
-/// indexes and none repeats. An empty collection selects no edge.
 pub(crate) fn selection_sources<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,

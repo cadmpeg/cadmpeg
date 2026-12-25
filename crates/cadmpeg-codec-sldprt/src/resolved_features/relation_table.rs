@@ -56,7 +56,6 @@ const MAX_ARRAY: usize = 100_000;
 // resource-cap: MAX_OPERANDS = 1
 const MAX_OPERANDS: usize = 16;
 
-/// The kind of a sketch block array, and of a handle cell's operand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ArrayKind {
     Point,
@@ -64,14 +63,12 @@ pub(crate) enum ArrayKind {
     Arc,
 }
 
-/// A handle cell's class tag.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum HandleTag {
     /// `0x8000 | class index`.
     Class(u16),
     /// `ff 7f` and a `u32` class index.
     Wide(u32),
-    /// An inline declaration of the named class.
     Declared(String),
 }
 
@@ -81,7 +78,6 @@ pub(crate) struct RowOperand {
     pub(crate) slot: u16,
 }
 
-/// One relation-table row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RelationRow {
     pub(crate) offset: usize,
@@ -90,7 +86,6 @@ pub(crate) struct RelationRow {
     pub(crate) operands: Vec<RowOperand>,
 }
 
-/// One sketch block's arrays (record offsets by slot) and its table rows.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SketchTable {
     pub(crate) points: Vec<usize>,
@@ -110,9 +105,6 @@ impl SketchTable {
     }
 }
 
-/// The identity of the sketch constraint a relation row projects to. The row
-/// is read from its lane's payload and is not a native arena record, so the
-/// constraint names it by this identity and carries no `native_ref`.
 pub(crate) fn row_id(lane_key: &str, offset: usize) -> String {
     format!("sldprt:model:sketch-constraint#relation-row:{lane_key}:{offset}")
 }
@@ -165,7 +157,6 @@ fn external(payload: &[u8], offset: usize) -> bool {
     offset >= 10 && View::u16_le_at(payload, offset - 10) == Some(1)
 }
 
-/// The kind an array's non-external records agree on, or `None`.
 fn array_kind(payload: &[u8], records: &[usize]) -> Option<ArrayKind> {
     let mut kind = None;
     for &record in records {
@@ -182,8 +173,6 @@ fn array_kind(payload: &[u8], records: &[usize]) -> Option<ArrayKind> {
     kind
 }
 
-/// Handle cells from `offset`: at most [`MAX_OPERANDS`], ending at the first
-/// bytes that are not a cell. Returns the cells and the offset after them.
 pub(crate) fn handle_cells(payload: &[u8], mut offset: usize) -> (Vec<RowOperand>, usize) {
     let mut cells = Vec::new();
     while cells.len() < MAX_OPERANDS {
@@ -264,18 +253,9 @@ fn rows_between(payload: &[u8], start: usize, end: usize) -> Vec<RelationRow> {
     rows
 }
 
-/// Every sketch block of a lane, with the relation rows that follow it.
-///
-/// Arrays chain while each record's count field names a run of records that
-/// stays inside the marker list; a point array starts a new sketch, and every
-/// later array of the chain (of any kind) belongs to it. A sketch's rows are
-/// read from after its last record to the next marker record of the lane: a
-/// block this reading does not segment must not lend its rows to the sketch
-/// before it.
 pub(crate) fn lane_tables(payload: &[u8]) -> Vec<SketchTable> {
     let markers = marker_offsets(payload);
     let mut sketches: Vec<SketchTable> = Vec::new();
-    // The marker index of each sketch's last record.
     let mut last_records: Vec<usize> = Vec::new();
     let mut index = 0;
     while index < markers.len() {
@@ -355,23 +335,6 @@ fn curve_ends(payload: &[u8], record: usize) -> Option<[u16; 2]> {
 const POINT_HANDLE: &str = "sgPointHandle";
 const LINE_HANDLE: &str = "sgLineHandle";
 const ARC_HANDLE: &str = "sgArcHandle";
-
-/// The operand kind of each class tag in a part's lanes.
-///
-/// 1. A point record's cell `(tag, k)`, where curve `k` of a kind ends at that
-///    point, votes `tag` for that kind (lines and arcs).
-/// 2. Ascending class tags follow the first declarations of the handle classes,
-///    because a class tag is `0x8000` or-ed with the class's archive index;
-///    unknown tags between voted ones take the declared classes in order when the
-///    counts match. Only when every handle class is declared in one lane.
-/// 3. Otherwise, when exactly one other class tag occurs in the rows, it is the
-///    point tag.
-#[cfg(test)]
-pub(crate) fn tag_kinds<'a>(
-    lanes: impl IntoIterator<Item = (&'a [u8], &'a [SketchTable])> + Clone,
-) -> HashMap<HandleTag, ArrayKind> {
-    tag_kinds_with_declarations(lanes, None)
-}
 
 fn tag_kinds_with_declarations<'a>(
     lanes: impl IntoIterator<Item = (&'a [u8], &'a [SketchTable])> + Clone,
@@ -468,9 +431,6 @@ fn tag_kinds_with_declarations<'a>(
         .map(|(lane, _, _)| *lane)
         .collect::<HashSet<_>>();
     if declared.is_empty() || lanes_declaring.len() != 1 {
-        // With no single-lane declaration order to contradict it, the one
-        // unknown tag left is the point's. Where an order exists, only the
-        // order assigns: elimination can contradict it.
         if unknown.len() == 1 {
             if let Some(&tag) = unknown.iter().next() {
                 kinds.insert(HandleTag::Class(tag), ArrayKind::Point);
@@ -539,7 +499,6 @@ fn tag_kinds_with_declarations<'a>(
     kinds
 }
 
-/// The kind of an operand: its tag's, or its inline declaration's class.
 pub(crate) fn operand_kind(
     operand: &RowOperand,
     kinds: &HashMap<HandleTag, ArrayKind>,
@@ -608,10 +567,6 @@ impl CurveIndex {
     }
 }
 
-/// The locus of point slot `slot` on a curve that names it, taken only when the
-/// IR curve's point at that locus lies at the point record's own coordinates
-/// (native metres, IR millimetres). A curve end is preferred to the point
-/// entity: it binds the curve, where a point entity binds nothing else.
 fn point_locus_on_curves(
     payload: &[u8],
     sketch: &SketchTable,
@@ -643,16 +598,10 @@ fn point_locus_on_curves(
 
 const NATIVE_TO_IR: f64 = 1000.0;
 
-/// A position or length agrees with another within this fraction of the
-/// coordinates it is measured among (at least 1 mm).
 const RELATIVE_TOLERANCE: f64 = 1e-6;
 
-/// Largest sine or cosine residual at which two unit directions are
-/// parallel, perpendicular, or collinear.
 const DIRECTION_TOLERANCE: f64 = 1e-7;
 
-/// Relation codes typed into the neutral IR from flag-0 rows. Concentric (`10`)
-/// is not among them: its operand roles are not settled.
 const TYPED_CODES: [u32; 14] = [4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 25, 26, 27, 28];
 
 struct Resolved<'a> {
@@ -666,7 +615,6 @@ struct Resolved<'a> {
 }
 
 impl Resolved<'_> {
-    /// Whether the operand names an entity or locus of `in_sketch`'s sketch.
     fn complete(&self, in_sketch: impl Fn(&SketchEntityId) -> bool) -> bool {
         match self.kind {
             None => false,
@@ -690,12 +638,6 @@ fn geometry_kind(entity: &SketchEntity) -> Option<ArrayKind> {
     }
 }
 
-/// The neutral definition of a flag-0 row whose operands all resolved, or
-/// `None` when its code or operand kinds have no typed form here.
-///
-/// Not typed although the code is: tangency between two lines, which has no
-/// neutral meaning, and symmetry of two lines, which `SolidWorks` holds on the
-/// lines' carriers where `SketchLocus::Entity` would mirror their end points.
 fn typed_definition(
     code: u32,
     operands: &[Resolved<'_>],
@@ -799,7 +741,6 @@ fn typed_definition(
     }
 }
 
-/// The rounding of a solution whose largest coordinate or radius is `reach`.
 struct SolvedRow {
     reach: f64,
 }
@@ -814,9 +755,6 @@ impl Tolerance for SolvedRow {
     }
 }
 
-/// Whether the IR geometry satisfies a typed definition: a row whose operands
-/// resolved into the wrong records, or whose stored solution does not hold it,
-/// stays native rather than becoming a constraint the IR contradicts.
 fn holds(
     definition: &SketchConstraintDefinitionInput,
     entities: &HashMap<&SketchEntityId, &SketchEntity>,
@@ -827,9 +765,6 @@ fn holds(
     measure::residual(&relation, None, entity, &SolvedRow { reach }).is_some_and(Residual::holds)
 }
 
-/// How much of a row a projection resolved: typed, native with every operand
-/// resolved, or native with an operand unresolved. A later projection replaces
-/// an earlier one of the same row only when it resolves more.
 fn resolution(definition: &SketchConstraintDefinitionInput) -> u8 {
     match definition {
         SketchConstraintDefinitionInput::Native { operands, .. } => u8::from(
@@ -841,14 +776,6 @@ fn resolution(definition: &SketchConstraintDefinitionInput) -> u8 {
     }
 }
 
-/// Project every relation-table row of every lane into `constraints`.
-///
-/// A flag-0 row of a confirmed code whose operands resolve to the sketch's
-/// entities, and whose definition the IR geometry satisfies, is typed. Every
-/// other row whose sketch is known is retained as a `Native` constraint carrying
-/// its code, flag, and each operand's kind, slot, class tag and marker. A row
-/// whose operands do not identify one sketch is left to
-/// `sketch.relation-unprojected`.
 #[cfg(test)]
 pub(super) fn project_relation_tables(
     constraints: &mut Vec<SketchConstraint>,
@@ -928,8 +855,6 @@ pub(super) fn project_relation_tables_with_cache(
             .iter()
             .map(|marker| (marker.offset(), marker))
             .collect::<HashMap<_, _>>();
-        // A configuration lane repeats the sketches of the same features, so the
-        // sketch of a feature is read from this lane's own entities first.
         let mut lane_sketches = HashMap::<&str, BTreeMap<&SketchId, usize>>::new();
         for marker in &lane.sketch_entities {
             if let (Some(feature), Some(entity)) = (
@@ -1003,8 +928,6 @@ pub(super) fn project_relation_tables_with_cache(
                     },
                     _ => continue,
                 };
-                // A feature that keeps a profile-stream sketch beside its
-                // unbound marker reading keeps its relations on that sketch.
                 let bound = sketches_by_feature.get(feature).copied();
                 let lane_sketch = lane_sketches
                     .get(feature)
@@ -1064,7 +987,6 @@ pub(super) fn project_relation_tables_with_cache(
     }
 }
 
-/// The feature most of a block's records belong to, by their markers.
 fn block_feature<'a>(
     sketch: &SketchTable,
     markers_by_offset: &HashMap<u64, &'a SketchInputEntity>,
@@ -1098,10 +1020,6 @@ fn handle_tag_text(tag: &HandleTag) -> String {
     }
 }
 
-/// A row retained with its code, flag, and every operand: its kind (or
-/// `unknown` when the class tag has none), its slot, its class tag, and the
-/// marker it resolved to. An operand that names no entity of the sketch is
-/// marked `:unresolved`.
 fn native_definition(
     row: &RelationRow,
     operands: &[Resolved<'_>],

@@ -1,7 +1,7 @@
 use crate::design::decode::scopes::position::TYPE_GUID;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 pub(crate) const OCCURRENCE_KEY: &str = "11111111-2222-4333-8444-555555555555";
 
@@ -39,11 +39,12 @@ pub(crate) fn fixture(
     bytes.resize(tail + 72, 0);
     bytes[tail + 30..tail + 34].copy_from_slice(&u32::MAX.to_le_bytes());
     super::indexed_header(&mut bytes, *b"258", 500);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::native("Position"),
         500,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.class_tag = "257".to_owned().try_into().unwrap();
@@ -62,14 +63,6 @@ pub(crate) fn fixture(
         scope,
         crate::design::decode::meta::StreamTypes::from_iter([(500, (TYPE_GUID, 6))]),
     )
-}
-
-pub(crate) fn append_locator(
-    bytes: &mut Vec<u8>,
-    types: &mut crate::design::decode::meta::StreamTypes<'static>,
-    backlink: u32,
-) {
-    append_locator_path(bytes, types, backlink, &[OCCURRENCE_KEY], &[]);
 }
 
 pub(crate) fn append_locator_path(
@@ -125,15 +118,12 @@ pub(crate) fn append_locator_path(
     types.insert(
         701,
         (
-            crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
+            cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
             1,
         ),
     );
 }
 
-/// A Position record without ordered references. A joint is its references,
-/// its selector, and one freedom per entry; a freedom is its optional
-/// reference, its reference word, its code, and its value.
 pub(crate) struct Record<'a> {
     pub(crate) version: u32,
     pub(crate) flag: bool,
@@ -142,12 +132,10 @@ pub(crate) struct Record<'a> {
     pub(crate) rows: &'a [(u8, u32, Option<Matrix>)],
 }
 
-/// Row-major coefficients.
 type Matrix = [[f64; 4]; 4];
 
 pub(crate) type Freedom = (Option<u32>, u32, u32, f64);
 
-/// The bytes of the reference to `target` in one of its two spellings.
 pub(crate) fn reference(target: u32, typed: bool) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend_from_slice(&u64::from(target).to_le_bytes());
@@ -187,7 +175,6 @@ impl Record<'_> {
         }
     }
 
-    /// The scope frame of record 500, and the offset of its joint count.
     pub(crate) fn bytes(&self) -> (Vec<u8>, usize) {
         let mut bytes = Vec::new();
         super::indexed_header(&mut bytes, *b"257", 500);
@@ -248,8 +235,6 @@ impl Record<'_> {
     }
 }
 
-/// The record 500, a version-6 Position without rows and ordered references,
-/// whose two headers have the class tag `class`.
 pub(crate) fn without_references(class: [u8; 3]) -> Vec<u8> {
     let (mut bytes, _) = Record {
         version: 6,

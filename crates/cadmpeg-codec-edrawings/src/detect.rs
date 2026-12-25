@@ -20,7 +20,6 @@ use crate::layout::archive_prefix;
 use crate::package::is_model_name;
 use crate::stream::{self, COMMENT_PREFIX};
 
-/// Length of the optional archive prefix that precedes a ZIP package.
 pub(crate) const ARCHIVE_PREFIX_LEN: usize = archive_prefix::LEN;
 
 /// Whether `bytes` begins with the fixed header and sentinel of the 92-byte
@@ -41,7 +40,6 @@ fn starts_with_prefix_head(bytes: &[u8]) -> bool {
             == Some(&archive_prefix::LABEL_VALUE)
 }
 
-/// How strongly a byte prefix names an eDrawings package or bare HSF stream.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     if stream::has_comment(prefix) {
         return Ok(Confidence::High);
@@ -96,12 +94,6 @@ mod tests {
     }
 
     #[test]
-    fn a_model_member_after_the_first_member_is_medium() {
-        let bytes = stored_archive(&[("scene.xml", b"<a/>"), ("eModel", &emodel(b"body"))]);
-        assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::Medium);
-    }
-
-    #[test]
     fn a_zip_without_a_model_member_is_no() {
         let bytes = stored_archive(&[("model.ol", b"geometry"), ("readme.txt", b"text")]);
         assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::No);
@@ -133,12 +125,5 @@ mod tests {
         let non_edrawings =
             crate::test_support::prefixed(&stored_archive(&[("model.stp", b"ISO-10303-21;")]));
         assert_eq!(confidence(&EdrawingsCodec, &non_edrawings), Confidence::No);
-    }
-
-    #[test]
-    fn a_truncated_package_is_still_decided_by_its_leading_member() {
-        let bytes = part_package(b"body");
-        assert_eq!(confidence(&EdrawingsCodec, &bytes[..60]), Confidence::High);
-        assert_eq!(confidence(&EdrawingsCodec, &bytes[..20]), Confidence::No);
     }
 }

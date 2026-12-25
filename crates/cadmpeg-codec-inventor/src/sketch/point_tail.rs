@@ -12,8 +12,6 @@ use crate::loss::InventorLossCode;
 use crate::pmdc::{reference_list, PmDcContentHeader, PmDcReference};
 use crate::reader::Cursor;
 
-/// The segment major version whose point tails store the paired association
-/// form and the link-reference list.
 const LINKED_POINT_TAIL_FIRST_MAJOR: u8 = 24;
 
 #[derive(Deserialize)]
@@ -67,18 +65,13 @@ pub(crate) fn paired_association_loss(count: usize) -> Option<cadmpeg_ir::report
     })
 }
 
-/// Kernel linear tolerance, in internal centimetres.
 const PAIRED_ON_CURVE_CM: f64 = 1.0e-6;
 
-/// A curve a state-2 point can be coincident with.
 enum PairedCurve {
     Line,
     Circle,
 }
 
-/// Whether `point` lies on both operands within the kernel linear tolerance
-/// and the pair is two lines, or one line and one circle. Two circles stay
-/// unmatched.
 pub(super) fn on_line_or_circle_pair(
     point: [FiniteReal; 2],
     operands: [&PmDcSketchEntityKind; 2],
@@ -189,7 +182,6 @@ pub(crate) struct PointPairedAssociation {
 }
 
 impl PointPairedAssociation {
-    /// The two entity operands, in record order.
     pub(crate) fn operands(&self) -> &[PmDcReference; 2] {
         &self.operands
     }

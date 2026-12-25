@@ -5,7 +5,6 @@ use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use super::record::Parameter;
 
-/// Preserve source names and reserve them before suffixing collisions.
 pub(super) fn normalize(parameters: &mut [Parameter]) {
     let mut taken = TakenNames::default();
     for parameter in &*parameters {

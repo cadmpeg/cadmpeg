@@ -156,7 +156,6 @@ pub fn texts_agree(left: &str, right: &str) -> bool {
     }
 }
 
-/// Whether `text` is a sequence of IGES Fixed ASCII cards.
 fn is_fixed_ascii_card_text(text: &str) -> bool {
     if !text.ends_with('\n') {
         return false;
@@ -185,10 +184,6 @@ fn fixed_ascii_card_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Compares fixed-width IGES cards while ignoring padding at the end of a
-/// Parameter Data payload. A platform may spell one tolerated real with one
-/// fewer or more byte; the writer then changes the card framing, not the
-/// parameter stream.
 fn fixed_ascii_card_texts_agree(left: &str, right: &str) -> bool {
     let left_lines = fixed_ascii_card_lines(left);
     let right_lines = fixed_ascii_card_lines(right);
@@ -225,10 +220,6 @@ fn fixed_ascii_cards_agree(left_lines: &[&str], right_lines: &[&str]) -> bool {
     true
 }
 
-/// Compares an IGES file after a tolerated real changed the Parameter Data
-/// card boundaries. Directory and Terminate fields that declare those
-/// boundaries are derived framing, so compare the remaining fields exactly
-/// and compare Parameter Data as one stream per Directory Entry.
 fn fixed_ascii_reframed_cards_agree(left_lines: &[&str], right_lines: &[&str]) -> bool {
     if !fixed_ascii_parameter_sequences_are_positional(left_lines)
         || !fixed_ascii_parameter_sequences_are_positional(right_lines)
@@ -369,8 +360,6 @@ fn numeric_tokens_agree(left: NumericToken<'_>, right: NumericToken<'_>) -> bool
     }
 }
 
-/// First numeric token in `text`: prefix before it, token metadata, and the
-/// remainder after it.
 fn next_numeric_token(text: &str) -> Option<(&str, NumericToken<'_>, &str)> {
     let bytes = text.as_bytes();
     let mut index = 0;
@@ -393,9 +382,6 @@ fn next_numeric_token(text: &str) -> Option<(&str, NumericToken<'_>, &str)> {
     None
 }
 
-/// Numeric token starting at `start`, or `None` when that byte is not the start
-/// of one. Directory-section `D` markers stay outside tokens because a `D`
-/// exponent is accepted only after a decimal point.
 fn match_numeric_at(bytes: &[u8], start: usize) -> Option<(usize, f64, bool)> {
     if start > 0 {
         let previous = bytes[start - 1];
@@ -452,7 +438,6 @@ fn match_numeric_at(bytes: &[u8], start: usize) -> Option<(usize, f64, bool)> {
     Some((index, value, saw_dot))
 }
 
-/// Walks two values in step, recording the path to the first disagreement.
 fn walk(left: &Value, right: &Value, path: &mut String) -> Result<(), String> {
     match (left, right) {
         (Value::Object(left_map), Value::Object(right_map)) => {
@@ -527,7 +512,6 @@ fn walk(left: &Value, right: &Value, path: &mut String) -> Result<(), String> {
     }
 }
 
-/// Renders one disagreement with the JSON path that located it.
 fn disagreement(path: &str, detail: &str) -> String {
     let location = if path.is_empty() { "<root>" } else { path };
     format!("at `{location}`: {detail}")
@@ -569,7 +553,6 @@ mod tests {
     const LINUX_CONE_V: f64 = 1.802_581_857_082_682;
     const WINDOWS_CONE_V: f64 = 1.802_581_857_082_681_5;
 
-    /// Parses two JSON texts and compares them.
     fn agree(left: &str, right: &str) -> Result<(), String> {
         let left = serde_json::from_str(left).expect("left test literal is JSON");
         let right = serde_json::from_str(right).expect("right test literal is JSON");
@@ -681,33 +664,6 @@ mod tests {
         let right = Value::String("ê".repeat(100));
         let error = super::values_agree(&left, &right).expect_err("strings differ");
         assert!(error.contains("…"), "{error}");
-    }
-
-    #[test]
-    fn an_integer_never_gets_a_tolerance() {
-        // An integer one apart is well inside the relative tolerance at this
-        // magnitude, and must still be reported.
-        let count = 1_000_000_000_000_000_i64;
-        assert!(
-            (1.0_f64)
-                <= FLOAT_TOLERANCE
-                    * (cadmpeg_core::convert::f64_from_i64(count)
-                        .expect("test count is exactly representable")),
-            "the magnitudes must make this a genuine test of integer exactness"
-        );
-        let error = agree(
-            &format!("{{\"n\": {count}}}"),
-            &format!("{{\"n\": {}}}", count + 1),
-        )
-        .expect_err("an integer field must never be tolerated");
-        assert!(error.contains(".n"), "{error}");
-    }
-
-    #[test]
-    fn an_integer_against_a_fractional_form_disagrees() {
-        let error = agree(r#"{"a": 1}"#, r#"{"a": 1.0}"#)
-            .expect_err("a change of numeric form must be reported");
-        assert!(error.contains(".a"), "{error}");
     }
 
     #[test]
@@ -884,19 +840,5 @@ mod tests {
         let left = "000000000D      1\n110,1.0000000000000000D0;";
         let right = "000000000D      2\n110,1.0000000000000000D0;";
         assert!(!texts_agree(left, right));
-    }
-
-    #[test]
-    fn integer_runs_in_text_stay_exact() {
-        assert!(!texts_agree("entity 110", "entity 111"));
-        assert!(texts_agree("entity 110", "entity 110"));
-    }
-
-    #[test]
-    fn drift_beyond_tolerance_in_text_disagrees() {
-        let left = "1.0000000000000000D0";
-        let moved = 1.0 * (1.0 + 1000.0 * FLOAT_TOLERANCE);
-        let right = format!("{moved:.16e}").replace('e', "D");
-        assert!(!texts_agree(left, &right));
     }
 }

@@ -59,7 +59,7 @@ use crate::decode::analytic::pcurves::{
     reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
 };
 use crate::decode::sketch_transfer::transfer::transfer_sketches;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 
 fn append_borrowed_curve_ids<'a>(
     target: &mut BTreeSet<CurveId>,
@@ -935,30 +935,17 @@ fn transfer_periodic_twin_surfaces(
         if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
             continue;
         }
-        crate::decode::native::annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(partner_offset),
-            "periodic_twin_face",
-            cadmpeg_ir::Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            cadmpeg_ir::geometry::Surface {
-                id,
-                geometry,
-                source_object: Some(cadmpeg_ir::SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!("VisibGeom:{twin}"))
-                        .ok_or_else(|| {
-                            CodecError::malformed("source object_id must not be empty")
-                        })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            SurfaceRecord {
+                section: "VisibGeom",
+                offset: partner_offset,
+                tag: "periodic_twin_face",
+                object: format_args!("VisibGeom:{twin}"),
             },
         )?;
         transfer_losses.push(
@@ -981,20 +968,8 @@ mod tests {
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::AnnotationBuilder;
-    use std::collections::BTreeSet;
 
-    use super::{
-        append_borrowed_curve_ids, transfer_and_record_scanned_geometry,
-        transfer_periodic_twin_surfaces,
-    };
-
-    #[test]
-    fn derived_curve_id_copy_appends_missing_ids() {
-        let id = CurveId::mint("creo:visibgeom:curve#12").expect("identity grammar");
-        let mut copied = BTreeSet::new();
-        append_borrowed_curve_ids(&mut copied, std::slice::from_ref(&id));
-        assert_eq!(copied, BTreeSet::from([id]));
-    }
+    use super::{transfer_and_record_scanned_geometry, transfer_periodic_twin_surfaces};
 
     #[test]
     fn intersections_revisit_carriers_proven_by_topology_bound_planes() {

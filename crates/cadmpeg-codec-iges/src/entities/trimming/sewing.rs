@@ -28,7 +28,7 @@ use cadmpeg_ir::topology::{
     PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::sync::OnceLock;
 
@@ -54,7 +54,6 @@ const EPS_PCURVE_SPAN_COMPARE: f64 = 1.0e-12;
 const EPS_ZERO_LENGTH_MM: f64 = 1.0e-9;
 const EPS_TOLERANCE_MARGIN_MM: f64 = 1.0e-12;
 
-/// One decoded Type 144 / Type 143 face staged before cross-face sewing.
 pub(super) struct StagedTrimmedFace<'entry> {
     pub(super) entry: &'entry DirectoryEntry,
     pub(super) draft: ModelDraft,
@@ -65,7 +64,6 @@ pub(super) struct StagedTrimmedFace<'entry> {
     pub(super) face_id: FaceId,
 }
 
-/// Final commit unit after trimmed-surface sewing.
 pub(super) enum SewnGroup<'entry> {
     Single(StagedTrimmedFace<'entry>),
     Multi {
@@ -186,9 +184,6 @@ struct SewingWorkspace<'entry> {
     face_by_loop: HashMap<LoopId, usize>,
 }
 
-/// Sews staged trimmed and bounded faces into connected shells and promotes
-/// closed, consistently orientable manifold shells with positive enclosed volume
-/// to [`BodyKind::Solid`].
 pub(super) fn build_sewn_groups<'entry>(
     staged: Vec<StagedTrimmedFace<'entry>>,
     carrier_index: &ModelIndex<'_>,
@@ -307,8 +302,6 @@ impl<'entry> SewingWorkspace<'entry> {
                 extra_surfaces.insert(s.id.clone(), s.clone());
             }
             for ps in &g.procedural_surfaces {
-                // Only `implicit_outer_domain` puts local surfaces into a staged draft, and
-                // it always owns a single derived Surface whose `procedural_construction` ID matches.
                 for s in &g.surfaces {
                     if s.geometry.procedural_construction() == Some(&ps.id) {
                         extra_procedural_surfaces.insert(s.id.clone(), ps.clone());
@@ -346,8 +339,6 @@ impl<'entry> SewingWorkspace<'entry> {
         self.points.get(&vertex.point).map(|p| p.position().get())
     }
 
-    /// The surface of a face, to evaluate it. A surface that the face has for
-    /// itself bounds a shared one, which has the same points.
     fn face_carrier<'a, 'ir>(
         &'a self,
         carrier_index: &'a ModelIndex<'ir>,
@@ -363,9 +354,6 @@ impl<'entry> SewingWorkspace<'entry> {
         ModelSurfaceEvaluator::new(carrier_index, shared).map(FaceCarrier)
     }
 
-    /// The curve of `edge` in its own direction, with the parameter curves of its
-    /// use `coedge`. `None` where the edge states neither a curve nor a parameter
-    /// curve with a range.
     fn edge_track<'a, 'ir>(
         &'a self,
         carrier_index: &'a ModelIndex<'ir>,
@@ -390,7 +378,7 @@ impl<'entry> SewingWorkspace<'entry> {
             let Some(pcurve) = self.pcurves.get(&pcurve_use.pcurve) else {
                 return Ok(None);
             };
-            let Some(range) = pcurve_use_range(pcurve_use, pcurve) else {
+            let Some(range) = pcurve.range_of(pcurve_use) else {
                 return Ok(None);
             };
             parts.push(LiftedPart {
@@ -410,7 +398,6 @@ impl<'entry> SewingWorkspace<'entry> {
         }))
     }
 
-    /// [`Self::edge_track`] with the first use of an edge.
     fn first_edge_track<'a, 'ir>(
         &'a self,
         carrier_index: &'a ModelIndex<'ir>,
@@ -422,24 +409,6 @@ impl<'entry> SewingWorkspace<'entry> {
             (Some(edge), Some(coedge)) => self.edge_track(carrier_index, edge, coedge),
             _ => Ok(None),
         }
-    }
-}
-
-fn pcurve_use_range(pcurve_use: &PcurveUse, pcurve: &Pcurve) -> Option<[f64; 2]> {
-    if let Some(range) = pcurve_use.parameter_range {
-        return Some(range.endpoints());
-    }
-    if let Some(range) = pcurve.metadata.parameter_range() {
-        return Some(range.get());
-    }
-    match &pcurve.geometry {
-        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            nurbs.degree(),
-            nurbs.knots(),
-            nurbs.pole_rows().count(),
-        )
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
-        _ => None,
     }
 }
 
@@ -519,7 +488,6 @@ fn split_edges_at_shared_vertices(
     let mut split_points: Vec<Point3> = ws.points.values().map(|p| p.position().get()).collect();
     split_points.extend(collect_c0_kink_points(ws, carrier_index, ctx)?);
 
-    // Sort candidate points by X coordinate and deduplicate within epsilon for O(log N) lookup.
     split_points.sort_by(|a, b| {
         a.x.total_cmp(&b.x)
             .then_with(|| a.y.total_cmp(&b.y))
@@ -549,22 +517,14 @@ fn split_edges_at_shared_vertices(
     Ok(())
 }
 
-/// Where the points of other faces split an edge.
 struct EdgeSplit {
     edge_id: EdgeId,
-    /// The place of the edge among those of the group, for the identities of its
-    /// parts.
     ordinal: usize,
-    /// The parameters of the edge and the points at which it splits.
     stops: Vec<(f64, FinitePoint3)>,
-    /// The parameter curves of each part in loop order, none where the use of the
-    /// edge has none.
     slices: Vec<Vec<PcurveUse>>,
     tolerance: f64,
 }
 
-/// The split of `edge_id` at those of `points` that lie on it. The points are
-/// sorted by their first coordinate.
 fn split_of_edge(
     ws: &SewingWorkspace<'_>,
     carrier_index: &ModelIndex<'_>,
@@ -586,7 +546,6 @@ fn split_of_edge(
     let Some(track) = ws.edge_track(carrier_index, edge, coedge)? else {
         return Ok(None);
     };
-    // The parts of an edge with a curve but no range would lose the curve.
     let loses_curve =
         matches!(track, EdgeTrack::Lifted { .. }) && !matches!(edge.carrier, EdgeCarrier::Free);
     if edge.ends.is_none() || loses_curve {
@@ -657,8 +616,6 @@ fn split_of_edge(
     }
     stops.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    // The parameter curves run in loop order. A point that has no place on
-    // them splits the edge nowhere, and the other points still do.
     let mut slices = Vec::new();
     if !coedge.pcurves.is_empty() {
         let reversed = coedge.sense == Sense::Reversed;
@@ -706,7 +663,6 @@ fn split_of_edge(
 }
 
 impl EdgeSplit {
-    /// Puts the parts of the edge in its place.
     fn apply(self, ws: &mut SewingWorkspace<'_>) -> Result<(), CodecError> {
         let Some(edge) = ws.edges.remove(&self.edge_id) else {
             return Ok(());
@@ -820,7 +776,6 @@ impl EdgeSplit {
     }
 }
 
-/// The least and the greatest of each coordinate of `points`.
 fn extent(points: impl Iterator<Item = Point3>) -> [[f64; 3]; 2] {
     let start = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
     points.fold(start, |[mut min, mut max], point| {
@@ -832,14 +787,11 @@ fn extent(points: impl Iterator<Item = Point3>) -> [[f64; 3]; 2] {
     })
 }
 
-/// A point that splits an edge, and how far along the edge it lies: 0 at its
-/// start and 1 at its end.
 struct SplitStop {
     point: Point3,
     progress: f64,
 }
 
-/// One used parameter curve, with points of it in 3D.
 struct PcurveSegment<'uses> {
     pcurve_use: &'uses PcurveUse,
     pcurve: &'uses PcurveGeometry,
@@ -848,25 +800,17 @@ struct PcurveSegment<'uses> {
 }
 
 impl PcurveSegment<'_> {
-    /// Whether nothing of the segment lies between the parameters `from` and `to`.
     fn is_empty_between(&self, from: f64, to: f64) -> bool {
         let [start, end] = self.range;
         (to - from).abs() <= 1.0e-13 * (end - start).abs().max(1.0)
     }
 }
 
-/// The parameter curves of an edge, cut at the points that have a place on them.
 struct PcurvePartition {
-    /// For each point, whether it has a place.
     placed: Vec<bool>,
-    /// The uses between two neighbouring places, in loop order.
     slices: Vec<Vec<PcurveUse>>,
 }
 
-/// Cuts the parameter curves `uses` at `stops`, which lie in the order of the
-/// loop. A stop has no place where the curves pass it at more than `tol`, or
-/// only before the place of the stop before it. `None` when the curves cannot be
-/// evaluated.
 fn partition_pcurves(
     ws: &SewingWorkspace<'_>,
     carrier: &FaceCarrier<'_, '_>,
@@ -880,7 +824,7 @@ fn partition_pcurves(
         let Some(pcurve) = ws.pcurves.get(&pcurve_use.pcurve) else {
             return Ok(None);
         };
-        let Some(range) = pcurve_use_range(pcurve_use, pcurve) else {
+        let Some(range) = pcurve.range_of(pcurve_use) else {
             return Ok(None);
         };
         let pcurve = &pcurve.geometry;
@@ -902,7 +846,6 @@ fn partition_pcurves(
     let mut placed = Vec::with_capacity(stops.len());
     let mut slices = Vec::with_capacity(stops.len() + 1);
     for stop in stops {
-        // Every piece must keep some part of the curves, the last one too.
         let place =
             place_on_pcurves(carrier, ctx, &segments, previous, stop, tol)?.filter(|&place| {
                 !pcurves_between(&segments, previous, place).is_empty()
@@ -918,9 +861,6 @@ fn partition_pcurves(
     Ok(Some(PcurvePartition { placed, slices }))
 }
 
-/// The place, as a segment and a parameter, where the curves pass `stop` within
-/// `tol`, at `from` or later. Of two places it is the one that lies as far along
-/// the curves as the stop does along the edge.
 fn place_on_pcurves(
     carrier: &FaceCarrier<'_, '_>,
     ctx: &DecodeContext<'_>,
@@ -929,11 +869,9 @@ fn place_on_pcurves(
     stop: &SplitStop,
     tol: f64,
 ) -> Result<Option<(usize, f64)>, CodecError> {
-    /// The step of one pass of the curves that lies nearest to the stop.
     struct Pass {
         segment: usize,
         step: Step,
-        /// The parameter from which the step is free.
         start: f64,
         gap: f64,
         length_before: f64,
@@ -996,7 +934,6 @@ fn place_on_pcurves(
     Ok(best.map(|(place, _)| place))
 }
 
-/// The uses of `segments` from one place to a later one.
 fn pcurves_between(
     segments: &[PcurveSegment<'_>],
     from: (usize, f64),
@@ -1034,8 +971,6 @@ struct EdgeDescriptor {
     start: Point3,
     end: Point3,
     samples: Vec<Point3>,
-    /// The samples of the track of the edge, from the first search for a place on
-    /// it. `None` in the cell where the track has no point.
     scan: OnceLock<Option<Polyline>>,
     length: f64,
     tol: f64,
@@ -1128,7 +1063,6 @@ fn match_and_merge_edges(
         .flatten()
         .collect();
 
-    // Sort by minimum X coordinate and sweep only overlapping AABBs within max tolerance.
     descs.sort_by(|a, b| a.aabb_min[0].total_cmp(&b.aabb_min[0]));
     let max_tol = descs.iter().map(|d| d.tol).fold(0.0_f64, f64::max);
 
@@ -1159,7 +1093,6 @@ fn match_and_merge_edges(
         Ok::<_, CodecError>(matches)
     })?;
 
-    // For each edge, the edges that coincide with it and whether they run against it.
     let mut adj: Vec<Vec<(usize, bool)>> = vec![Vec::new(); descs.len()];
     for (i, matches) in matches.enumerate() {
         for (j, opposite) in matches {
@@ -1171,7 +1104,6 @@ fn match_and_merge_edges(
     let mut matched = vec![false; descs.len()];
     let mut accepted = Vec::<(usize, usize, bool)>::new();
 
-    // Pass 1: unambiguous degree-2 mutual matches (`adj[i] == [(j, opp)]` and `adj[j] == [(i, opp)]`).
     for i in 0..descs.len() {
         if matched[i] || adj[i].len() != 1 {
             continue;
@@ -1184,8 +1116,6 @@ fn match_and_merge_edges(
         }
     }
 
-    // Pass 2: if >2 edges meet geometrically (for example, two distinct shells touching along a
-    // shared edge), pair remaining edges only within the SAME Pass-1 connected face component.
     if adj
         .iter()
         .enumerate()
@@ -1221,7 +1151,6 @@ fn match_and_merge_edges(
         return Ok(Vec::new());
     }
 
-    // Union-find vertices across accepted edge merges, keeping `keep_edge` preferring 3D curves.
     let mut v_idx_map: HashMap<VertexId, usize> = HashMap::new();
     let mut v_ids: Vec<VertexId> = ws.vertices.keys().cloned().collect();
     for (idx, id) in v_ids.iter().enumerate() {
@@ -1256,7 +1185,6 @@ fn match_and_merge_edges(
         });
     }
 
-    // Canonicalize each merged vertex cluster to the centroid of its members and update tolerances.
     let mut cluster_members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for idx in 0..v_ids.len() {
         let root = disjoint_set::root(&mut v_parent, idx);
@@ -1331,7 +1259,6 @@ fn match_and_merge_edges(
     }
     v_ids.clear();
 
-    // Link merged coedge rings and widen canonical edge tolerances to cover curve/pcurve mismatch.
     for merge in &merges {
         let Some(ce_keep_id) = ws.coedge_by_edge.get(&merge.keep_edge).cloned() else {
             continue;
@@ -1434,7 +1361,7 @@ fn measure_shared_edge_deviation(
             let Some((pcurve_use, pcurve)) = pcurve else {
                 continue;
             };
-            let Some(range) = pcurve_use_range(pcurve_use, pcurve) else {
+            let Some(range) = pcurve.range_of(pcurve_use) else {
                 continue;
             };
             if let Some(point) = carrier.lifted(ctx, &pcurve.geometry, range[at])? {
@@ -1446,9 +1373,6 @@ fn measure_shared_edge_deviation(
     Ok(max_dev)
 }
 
-/// The points between the ends of `edge` that divide its length into
-/// [`EDGE_SAMPLES`] equal parts. The parameters of an edge can run fast over one
-/// part of its curve and slowly over another.
 fn points_at_equal_lengths(edge: &EdgeDescriptor) -> Vec<Point3> {
     let part = edge.length / EDGE_SAMPLES_F64;
     let mut points = Vec::with_capacity(EDGE_SAMPLES);
@@ -1466,9 +1390,6 @@ fn points_at_equal_lengths(edge: &EdgeDescriptor) -> Vec<Point3> {
     points
 }
 
-/// Whether `right` runs along the curve of `left`, and if so whether it runs
-/// against it. `on_edge` tells whether points lie on the curve of an edge within
-/// a tolerance.
 fn edges_match(
     left: &EdgeDescriptor,
     right: &EdgeDescriptor,
@@ -1482,7 +1403,6 @@ fn edges_match(
     let opp_ends = left.start.distance(right.end) <= tol && left.end.distance(right.start) <= tol;
     let against = match (same_ends, opp_ends) {
         (false, false) => return Ok(None),
-        // A closed edge has the same ends in both directions.
         (true, true) => {
             let apart = |(left, right): (&Point3, &Point3)| left.distance(*right);
             let [left, right] = [left, right].map(points_at_equal_lengths);
@@ -1496,10 +1416,6 @@ fn edges_match(
     Ok(coincide.then_some(against))
 }
 
-/// Whether each of `points` lies within `tol` of the curve of `edge`, which
-/// `track_of_edge` finds. A point off the nearest chord can still be on the arc
-/// that the chord cuts off. The pieces of a joined curve can run at very
-/// different speeds, so the samples at its knots tell which piece is near.
 fn points_on_edge<'a, 'ir: 'a>(
     points: &[Point3],
     edge: &EdgeDescriptor,
@@ -1548,45 +1464,13 @@ fn points_on_edge<'a, 'ir: 'a>(
     Ok(true)
 }
 
+/// The faces that chains of shared edges join, by the slot of each face.
 fn connected_face_components(ws: &SewingWorkspace<'_>) -> Vec<Vec<usize>> {
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); ws.face_slots.len()];
-    let mut faces_by_edge: HashMap<&EdgeId, Vec<usize>> = HashMap::new();
-    for ce in ws.coedges.values() {
-        if let Some(&f_idx) = ws.face_by_loop.get(&ce.owner_loop) {
-            faces_by_edge.entry(&ce.edge).or_default().push(f_idx);
-        }
-    }
-    for inc in faces_by_edge.values() {
-        for w in inc.windows(2) {
-            if w[0] != w[1] {
-                adj[w[0]].push(w[1]);
-                adj[w[1]].push(w[0]);
-            }
-        }
-    }
-    let mut visited = vec![false; ws.face_slots.len()];
-    let mut comps = Vec::new();
-    for start in 0..ws.face_slots.len() {
-        if visited[start] {
-            continue;
-        }
-        let mut comp = Vec::new();
-        let mut queue = VecDeque::new();
-        visited[start] = true;
-        queue.push_back(start);
-        while let Some(u) = queue.pop_front() {
-            comp.push(u);
-            for &v in &adj[u] {
-                if !visited[v] {
-                    visited[v] = true;
-                    queue.push_back(v);
-                }
-            }
-        }
-        comp.sort_unstable();
-        comps.push(comp);
-    }
-    comps
+    let uses = ws.coedges.values().filter_map(|coedge| {
+        let face = *ws.face_by_loop.get(&coedge.owner_loop)?;
+        Some((face, &coedge.edge))
+    });
+    disjoint_set::groups(&disjoint_set::labels(ws.face_slots.len(), uses))
 }
 
 fn face_has_sewn_edge(ws: &SewingWorkspace<'_>, face_idx: usize) -> bool {
@@ -1738,10 +1622,6 @@ fn collect_component_edge_coedges(
     by_edge
 }
 
-/// Turns the faces of `component` so that the two uses of each edge run
-/// opposite ways, from the first face on. Whether every edge with two uses
-/// then has them so: a face that uses an edge twice in one direction, or a
-/// ring of faces that comes back turned over, has one side only.
 fn orient_component(
     ws: &mut SewingWorkspace<'_>,
     component: &[usize],
@@ -1777,7 +1657,7 @@ fn flip_face_orientation(ws: &mut SewingWorkspace<'_>, face_idx: usize) {
     let unstated = |use_: &PcurveUse| {
         let range = pcurves
             .get(&use_.pcurve)
-            .and_then(|pcurve| pcurve_use_range(use_, pcurve));
+            .and_then(|pcurve| pcurve.range_of(use_));
         Ok::<_, Infallible>(range.and_then(|range| DirectedParameterRange::new(range).ok()))
     };
     for loop_id in &slot.loop_ids {
@@ -1824,7 +1704,6 @@ fn component_signed_volume(
                     return Ok(None);
                 };
                 for step in 0..EDGE_SAMPLES {
-                    // Both uses of an edge take the same points of it.
                     let step = match ce.sense {
                         Sense::Forward => step,
                         Sense::Reversed => EDGE_SAMPLES - step,
@@ -1837,7 +1716,7 @@ fn component_signed_volume(
                 }
                 for pu in &ce.pcurves {
                     if let Some(pc) = ws.pcurves.get(&pu.pcurve) {
-                        if let Some([u0, u1]) = pcurve_use_range(pu, pc) {
+                        if let Some([u0, u1]) = pc.range_of(pu) {
                             let um = 0.5 * (u0 + u1);
                             if let Some(uv) =
                                 finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
@@ -1871,8 +1750,6 @@ fn component_signed_volume(
     })
 }
 
-/// A point inside a face whose boundary, the polylines `rings`, has no parameter
-/// curves. `None` for a plane, on which the mean of the boundary serves.
 fn inside_curved_face(
     ws: &SewingWorkspace<'_>,
     face_idx: usize,

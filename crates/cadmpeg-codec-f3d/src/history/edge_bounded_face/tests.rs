@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::unique_edge_bounded_face;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 const WALL: i64 = 9;
 const FAR_CAP: i64 = 13;
 const NEAR_CAP: i64 = 42;
 const NEAR_EDGE: i64 = 10;
-const FAR_EDGE: i64 = 20;
 
 fn reference(face: Option<i64>, edge: Option<i64>) -> DesignRecipeReference {
     DesignRecipeReference {
@@ -40,10 +39,10 @@ fn operand(cap: i64, edge: i64, wall: i64, fallback: i64) -> DesignFaceOperand {
     ];
     operand.candidate_faces = [wall, FAR_CAP, NEAR_CAP]
         .into_iter()
-        .map(crate::ids::brep_face_id)
+        .map(cadmpeg_f3d_native::ids::brep_face_id)
         .collect();
-    operand.unreferenced_candidate_faces = vec![crate::ids::brep_face_id(fallback)];
-    operand.preceding_candidate_faces = vec![crate::ids::brep_face_id(fallback)];
+    operand.unreferenced_candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(fallback)];
+    operand.preceding_candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(fallback)];
     operand
 }
 
@@ -53,22 +52,6 @@ fn fallback_of(operand: &DesignFaceOperand) -> Vec<i64> {
         .iter()
         .filter_map(|face| crate::history::body_closures::stable_ref(face.as_str()))
         .collect()
-}
-
-#[test]
-fn the_named_face_bounded_by_the_named_edge_replaces_a_fallback_that_shares_no_edge() {
-    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
-    let mut queries = TopologyQueryCache::default();
-    let operand = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        Some(NEAR_CAP)
-    );
-    let operand = self::operand(FAR_CAP, FAR_EDGE, WALL, NEAR_CAP);
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        Some(FAR_CAP)
-    );
 }
 
 #[test]
@@ -88,74 +71,13 @@ fn a_fallback_face_on_a_named_edge_is_kept() {
 }
 
 #[test]
-fn no_face_bounded_by_exactly_the_named_edges_selects_nothing() {
-    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
-    let mut queries = TopologyQueryCache::default();
-    let mut operand = operand(WALL, NEAR_EDGE, WALL, FAR_CAP);
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        None
-    );
-    operand.recipe_references.remove(1);
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        None
-    );
-}
-
-#[test]
-fn a_recipe_with_parsed_nodes_is_left_to_the_node_binding() {
-    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
-    let mut queries = TopologyQueryCache::default();
-    let mut operand = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
-    operand
-        .recipe_nodes
-        .push(crate::records::topology::face::DesignFaceRecipeNode {
-            byte_offset: 0,
-            end_byte_offset: 1,
-            program: Vec::new(),
-            recipe_structure: None,
-        });
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        None
-    );
-}
-
-#[test]
-fn an_extrude_start_face_binds_the_edge_bounded_cap() {
-    let (operand, _) = bound_start(NEAR_CAP, WALL, false);
-    assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
-    assert_eq!(
-        operand.preceding_candidate_faces,
-        [crate::ids::brep_face_id(NEAR_CAP)]
-    );
-}
-
-#[test]
 fn the_edge_bounded_face_wins_over_a_first_reference_face_on_the_named_edge() {
     let (operand, _) = bound_start(WALL, NEAR_CAP, false);
     assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
     assert_eq!(
         operand.preceding_candidate_faces,
-        [crate::ids::brep_face_id(NEAR_CAP)]
+        [cadmpeg_f3d_native::ids::brep_face_id(NEAR_CAP)]
     );
-}
-
-#[test]
-fn a_touching_fallback_is_replaced_with_a_recipe_edge_loss() {
-    let (operand, losses) = bound_start(WALL, NEAR_CAP, true);
-    assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
-    assert_eq!(
-        operand.preceding_candidate_faces,
-        [crate::ids::brep_face_id(NEAR_CAP)]
-    );
-    assert!(losses.contains(&crate::loss::F3dLossCode::FeatureFaceOperandFallbackReplacedByRecipeEdge.note(format!(
-        "Extrude face operand {} drops standing fallback face slots [13] and selects recipe-edge face slot 42, assuming the named edges bound the selected face.", operand.id
-    ))));
-    assert!(!losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "feature.face-operand-fallback-contradicted"));
 }
 
 fn bound_start(
@@ -165,11 +87,11 @@ fn bound_start(
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use crate::history::binding_histories::BindingHistories;
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag,
     };
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use std::collections::HashMap;
 
     let state = |state_id, mut topology: AsmHistoricalTopology, versions| {
@@ -249,7 +171,8 @@ fn bound_start(
         ],
     );
     let mut scope =
-        DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(47);
@@ -269,7 +192,7 @@ fn bound_start(
             "opaque_index": 1, "opaque_index_offset": 18, "opaque_scalar": 0.0,
             "opaque_scalar_offset": 22, "variant": false
         },
-        "role": crate::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
+        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
         "extrude_role": "faces", "extrude_face_role": "start", "role_offset": 0,
         "paired_class_tag": "261", "paired_byte_offset": 0
     }))

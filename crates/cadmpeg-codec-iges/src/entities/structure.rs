@@ -11,7 +11,7 @@ use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
 use super::{existing_pointer, point_position};
 use crate::attribute_table;
 use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
-use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
+use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal};
 use crate::parameter::{
     connect_node_layout, signal_string_layout, text_node_layout, ParameterRecord, TokenValue,
     TrailingPointerAnalysis,
@@ -103,14 +103,7 @@ fn subfigure_definition_transform_valid(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    match entry_transform(
-        entry,
-        entries,
-        records,
-        global.length_factor_mm(),
-        global.real_precision(),
-        ctx,
-    ) {
+    match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
         Ok(_) => Ok(true),
         Err(error) => {
             error.non_resource()?;
@@ -742,10 +735,6 @@ fn property_fields_valid(
     end: usize,
     entries: &BTreeMap<u32, &DirectoryEntry>,
 ) -> bool {
-    // The property count is stated in `u64`: every caller derives it from an
-    // in-memory token count, and the record's own declaration is compared in
-    // that width. A declaration a `u64` cannot state — a negative one — equals
-    // no count, so it is refused by the comparison rather than folded.
     let exact = |count: u64| {
         record
             .integer(1)
@@ -1102,9 +1091,6 @@ fn predefined_associativity_valid(
                         )
                     })
             };
-            // The legacy bounded-plane face gives up the slot of a child
-            // pointer that names no entry, and of a Type 108 child without
-            // its back pointer, and keeps its other holes.
             let plane_parent = existing_pointer(record, 3, entries)
                 .and_then(|parent| entries.get(&parent))
                 .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1);
@@ -1294,8 +1280,6 @@ fn linear_nurbs_is_simple_closed(
     closed_points_are_simple(&points, context)
 }
 
-/// Whether a closed point sequence has no coincident points and, projected
-/// into the plane, no self-intersection.
 fn closed_points_are_simple(
     points: &[Point3],
     context: PlaneBoundarySimplicity<'_, '_, '_>,
@@ -1344,8 +1328,6 @@ struct PlaneBoundarySimplicity<'index, 'ir, 'ctx> {
     ctx: &'ctx DecodeContext<'ctx>,
 }
 
-/// The tolerance and point-pair allowance that one structure pass's plane
-/// boundary checks share.
 #[derive(Clone, Copy)]
 struct PlaneBoundaryRules<'pass> {
     resolution: f64,
@@ -1514,16 +1496,12 @@ impl From<CodecError> for PlaneBoundaryError {
     }
 }
 
-/// A closed boundary curve of a plane face, with its traversal against the
-/// neutral loop direction.
 struct PlaneBoundary {
-    /// Its position among the boundaries of the face; the outer one is 0.
     index: usize,
     edge: Edge,
     winding: BoundaryWinding,
 }
 
-/// Reports each boundary of the face of `entry` that has no winding.
 fn push_unresolved_plane_windings(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -1544,9 +1522,6 @@ fn push_unresolved_plane_windings(
     }
 }
 
-/// The boundary at `boundary_index` of a face with the oriented normal
-/// `face_normal`: the curve at Directory sequence `boundary_sequence`, which
-/// closes on the given plane.
 fn plane_boundary(
     index: &ModelIndex<'_>,
     (origin, normal): (Point3, UnitVector3),
@@ -1783,24 +1758,17 @@ struct LegacyPlaneSource<'a> {
     trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
-/// A child of a Type 402 Form 9 relation that bounds no hole of the
-/// relation's face: the loop it would state, the child it names, and why.
 struct LostHole {
     loop_id: cadmpeg_ir::ids::LoopId,
     child: LostChild,
 }
 
-/// The child of a [`LostHole`].
 enum LostChild {
     Malformed,
-    /// The child pointer names no Directory entry.
     Dangling(i64),
-    /// The child at this Directory sequence bounds no hole, and why.
     Unbounded(u32, &'static str),
 }
 
-/// The face a Type 402 Form 9 relation states: its draft, the Type 108
-/// planes it bounds with, and the children that bound no hole of it.
 struct LegacyFace {
     draft: ModelDraft,
     planes: Vec<u32>,
@@ -1883,8 +1851,6 @@ fn legacy_single_parent_face(
     };
     let mut boundaries = vec![boundary(0, parent_sequence, parent_plane)?];
     let mut planes = vec![parent_sequence];
-    // Each child bounds its own hole: one that does not leaves the holes of
-    // the others stated (§3.3).
     let mut lost = Vec::new();
     for (offset, (pointer, child)) in children.into_iter().enumerate().filter(|(_, (_, child))| {
         !child
@@ -2143,7 +2109,6 @@ fn flow_associativity(
         })
 }
 
-/// The structure admission failure for one product instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlacementRejection {
     MissingRecord,
@@ -2152,14 +2117,11 @@ pub(crate) enum PlacementRejection {
     InvalidMetadata { definition: u32 },
 }
 
-/// The local affine placement of a subfigure or network instance.
 pub(crate) enum PlacementAffineError {
     Invalid(PlacementFailure),
     Resource(CodecError),
 }
 
-/// Why the placement of a subfigure or network instance has no affine
-/// transform.
 #[derive(Debug)]
 pub(crate) enum PlacementFailure {
     /// The definition pointer or a supplied placement field has the wrong
@@ -2167,13 +2129,10 @@ pub(crate) enum PlacementFailure {
     Field,
     /// The finite placement fields compose to a non-finite transform.
     NonFinite,
-    /// The Directory transformation does not resolve.
     Transform(TransformFailure),
 }
 
 impl PlacementFailure {
-    /// The cause of the give-up of the instance that this failure keeps
-    /// from its placement.
     pub(crate) fn cause(&self) -> Cause {
         match self {
             Self::Field => Cause::Unreadable,
@@ -2182,8 +2141,6 @@ impl PlacementFailure {
         }
     }
 
-    /// The transformation entity that has no Directory Entry in the
-    /// projection.
     pub(crate) fn needs(&self) -> Option<u32> {
         match self {
             Self::Transform(failure) => failure.needs(),
@@ -2236,10 +2193,10 @@ pub(crate) fn placement_affine(
     record: &ParameterRecord,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
-    length_factor: f64,
-    precision: RealPrecision,
+    matrices: MatrixContext,
     ctx: &DecodeContext<'_>,
 ) -> Result<(u32, Transform), PlacementAffineError> {
+    let length_factor = matrices.length_factor_mm;
     let definition = u32::try_from(record.integer(1).ok_or(())?).map_err(|_| ())?;
     let translation_component = |index| {
         record
@@ -2297,8 +2254,7 @@ pub(crate) fn placement_affine(
             instance.transform,
             entries,
             records,
-            length_factor,
-            precision,
+            matrices,
             &mut std::collections::BTreeSet::new(),
             ctx,
         )
@@ -2353,8 +2309,6 @@ pub(super) fn project(
     let mut legacy_plane_sequences = BTreeSet::new();
     let mut failed_holes = Vec::<(&DirectoryEntry, u32, cadmpeg_ir::report::loss::LossNote)>::new();
     let mut lost_holes = Vec::<(&DirectoryEntry, FaceId, LostHole)>::new();
-    // The Type 402 Form 9 relation that names each Type 108 child of a
-    // Type 108 Form 1 parent.
     let mut hole_relations = BTreeMap::<u32, u32>::new();
     let mut flows = BTreeMap::new();
     for entry in directory
@@ -3547,8 +3501,7 @@ pub(super) fn project(
                     i64::from(*transformation),
                     &entries,
                     &records,
-                    global.length_factor_mm(),
-                    global.real_precision(),
+                    global.matrix_context(),
                     &mut BTreeSet::new(),
                     ctx,
                 ) {

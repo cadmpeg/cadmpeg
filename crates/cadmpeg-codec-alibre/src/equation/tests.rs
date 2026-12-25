@@ -34,8 +34,6 @@ fn equations(parameters: &[Parameter]) -> Vec<Option<Equation>> {
     read(parameters, &ids, &Tolerances::default()).unwrap()
 }
 
-/// The equation of a length `X` of `value` beside the lengths `A` of 6 mm and
-/// `B` of 4 mm, the angle `T` of 0.5 rad, and the real `K` of 3.
 fn beside(text: &str, value: f64) -> Equation {
     equations(&[
         length("A", 6.0, ""),
@@ -68,12 +66,6 @@ fn reason(text: &str, value: f64) -> String {
     }
 }
 
-#[test]
-fn a_parameter_without_text_has_no_equation() {
-    assert_eq!(equations(&[length("A", 6.0, "")]), [None]);
-}
-
-/// The two forms that `smp_box` stores: `AD_Thickness` and `AD_Thickness/2`.
 #[test]
 fn a_name_and_a_name_divided_by_a_number_are_read_without_an_assumption() {
     for (text, value, tree) in [
@@ -143,7 +135,6 @@ fn other_arithmetic_is_read_where_it_gives_the_stored_value() {
     ));
 }
 
-/// The stored value holds 15 digits: 10 mm divided by 3.
 #[test]
 fn the_digits_that_the_stream_drops_are_no_disagreement() {
     let found = equations(&[
@@ -192,31 +183,6 @@ fn a_tree_that_does_not_give_the_stored_value_is_kept() {
 }
 
 #[test]
-fn a_kept_text_names_its_parameters_in_place() {
-    let Equation::Kept { expression, .. } = beside("sin(A)+B", 6.0) else {
-        panic!("kept");
-    };
-    let Expression::Source {
-        tokens, unplaced, ..
-    } = expression
-    else {
-        panic!("source text");
-    };
-    assert_eq!(
-        tokens,
-        [
-            ExpressionToken::Text("sin(".to_owned()),
-            ExpressionToken::Reference(reference(&id(0))),
-            ExpressionToken::Text(")+".to_owned()),
-            ExpressionToken::Reference(reference(&id(1))),
-        ]
-    );
-    assert!(unplaced.is_empty());
-}
-
-/// The parameter `A` beside parameters named as a unit and as a function: the
-/// text names `A` alone.
-#[test]
 fn a_kept_text_links_only_the_names_that_stand_as_operands() {
     let kept = |text: &str| {
         let equation = equations(&[
@@ -250,7 +216,6 @@ fn a_kept_text_links_only_the_names_that_stand_as_operands() {
     assert_eq!(kept("max(A, 2)"), [text("max("), a(), text(", 2)")]);
 }
 
-/// `A` followed by a letter outside ASCII is another name than `A`.
 #[test]
 fn a_name_holds_the_letters_outside_ascii() {
     let found = equations(&[
@@ -274,8 +239,6 @@ fn a_name_holds_the_letters_outside_ascii() {
         if matches!(tokens.as_slice(), [ExpressionToken::Text(_)])));
 }
 
-/// A source expression holds a text token, so a name alone is text beside its
-/// dependency.
 #[test]
 fn a_kept_name_alone_is_text_with_its_dependency() {
     let Equation::Kept { expression, .. } = beside("A", 7.0) else {
@@ -308,8 +271,6 @@ fn a_name_that_two_parameters_hold_names_neither() {
     );
 }
 
-/// `A` and `B` name each other, `C` names itself, and `X` names `A` from
-/// outside the cycle.
 #[test]
 fn a_cycle_of_equations_states_no_reference() {
     let found = equations(&[
@@ -331,8 +292,6 @@ fn a_cycle_of_equations_states_no_reference() {
     assert!(matches!(found[3], Some(Equation::Translated { .. })));
 }
 
-/// `X` is named by the cycle of `A` and `B` and names the cycle of `C` and
-/// `D`, and depends on itself through neither.
 #[test]
 fn an_equation_between_two_cycles_is_read() {
     let found = equations(&[

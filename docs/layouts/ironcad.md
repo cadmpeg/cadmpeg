@@ -53,7 +53,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `magic` | `u32` | little | spec | \| 0 \| 4 \| `magic` \| `0x3de3de00`. \| · value `1038343680` |
-| 4 | 4 | `block_size` | `u32` | little | spec | \| 4 \| 4 \| `block_size` \| `0x40000`. · value `262144` |
+| 4 | 4 | `block_size` | `u32` | little | spec | \| 4 \| 4 \| `block_size` \| `0x40000` or `0x10000`. |
 | 8 | 8 | `payload_length` | `u64` | little | spec | \| 8 \| 8 \| `payload_length` \| |
 | 16 | 4 | `compressed_length` | `u32` | little | spec | \| 16 \| 4 \| `compressed_length` \| |
 

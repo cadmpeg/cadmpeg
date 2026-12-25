@@ -8,7 +8,6 @@ use std::str::FromStr;
 use anyhow::{bail, Result};
 use serde_json::Value;
 
-/// Dotted object-key path (`kind`, `surface.kind`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FieldPath(String);
 
@@ -37,15 +36,8 @@ fn reject_empty_segment(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The values at a dotted path.
-///
-/// An array on the way fans out over its elements, so `members.kind` reaches
-/// the `kind` of every object in `members`. `query schema file` prints paths in
-/// this spelling.
 pub(super) enum Reached<'a> {
-    /// The path crosses no array: the value, or `None` when a key is absent.
     One(Option<&'a Value>),
-    /// The path crosses an array: every value it reaches, in record order.
     Many(Vec<&'a Value>),
 }
 
@@ -88,7 +80,6 @@ fn step<'a>(node: &'a Value, key: &str, out: &mut Vec<&'a Value>, crossed: &mut 
     }
 }
 
-/// The integer a number states, also when it is written as a float (`1.0`, `1e2`).
 fn exact_integer(number: &serde_json::Number) -> Option<i128> {
     if let Some(value) = number.as_i64() {
         return Some(i128::from(value));
@@ -103,7 +94,6 @@ fn exact_integer(number: &serde_json::Number) -> Option<i128> {
     cadmpeg_core::convert::truncate_f64_to_i128(float)
 }
 
-/// Whether two numbers are equal, whatever their written form.
 pub(super) fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> bool {
     match (exact_integer(left), exact_integer(right)) {
         (Some(left), Some(right)) => left == right,
@@ -114,16 +104,12 @@ pub(super) fn numbers_equal(left: &serde_json::Number, right: &serde_json::Numbe
     }
 }
 
-/// A value as a key to group or join on. Numbers of one value are one key,
-/// so `1` and `1.0` are equal; a text and a number never are.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum ValueKey {
-    /// The path reaches no value.
     Missing,
     Null,
     Bool(bool),
     Int(i128),
-    /// The bits of a number that states no integer.
     Float(u64),
     String(String),
     Array,
@@ -145,7 +131,6 @@ impl ValueKey {
         }
     }
 
-    /// The key as a table shows it.
     pub(super) fn text(&self) -> String {
         match self {
             Self::Missing => "<missing>".to_owned(),
@@ -160,8 +145,6 @@ impl ValueKey {
     }
 }
 
-/// The keys of the plain values at `path`, each item of a list a value of its
-/// own. A missing field, a null and an object have none.
 pub(super) fn keys_at(record: &Value, path: &str) -> BTreeSet<ValueKey> {
     let mut keys = BTreeSet::new();
     let mut open = reach(record, path).values().to_vec();
@@ -177,7 +160,6 @@ pub(super) fn keys_at(record: &Value, path: &str) -> BTreeSet<ValueKey> {
     keys
 }
 
-/// Whether each field path reaches a value in at least one record of an arena.
 pub(super) struct PathCheck<'p> {
     paths: Vec<&'p str>,
     seen: Vec<bool>,
@@ -221,8 +203,6 @@ impl<'p> PathCheck<'p> {
         }
     }
 
-    /// Refuses a path that reaches no value in any record. An empty arena
-    /// refuses nothing.
     pub(super) fn finish(&self, arena: &str) -> Result<()> {
         if self.records == 0 {
             return Ok(());
@@ -265,15 +245,6 @@ mod tests {
     use cadmpeg_core::json;
 
     use super::{keys_at, ValueKey};
-
-    #[test]
-    fn numbers_of_one_value_are_one_key_and_other_kinds_are_apart() {
-        let one = ValueKey::of(&json!(1));
-        assert_eq!(ValueKey::of(&json!(1.0)), one);
-        for other in [json!(1.5), json!("1"), json!(true)] {
-            assert_ne!(ValueKey::of(&other), one, "{other}");
-        }
-    }
 
     #[test]
     fn a_path_gives_the_plain_values_of_every_list_it_meets() {

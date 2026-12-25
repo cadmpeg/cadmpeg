@@ -2,13 +2,13 @@
 //! Validate Design dimension recipes, locus pairs and groups, and their frames.
 
 use super::{design_stream, push_constant_finding, Ctx};
+use crate::design;
 use crate::design::decode::dimension_frames::{annotation_can_follow_parameter, CompanionBounds};
-use crate::{design, records};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
-/// Whether the parameter record at `parameter_record_index` is a dimension.
 fn is_dimension_parameter(ctx: &Ctx, stream: &str, parameter_record_index: u32) -> bool {
     ctx.parameters_by_index
         .get(&(stream, parameter_record_index))
@@ -17,7 +17,6 @@ fn is_dimension_parameter(ctx: &Ctx, stream: &str, parameter_record_index: u32) 
         })
 }
 
-/// Whether the owner of `companion` holds a dimension parameter.
 fn is_dimension_companion(
     ctx: &Ctx,
     stream: &str,
@@ -28,7 +27,6 @@ fn is_dimension_companion(
         .is_some_and(|owner| is_dimension_parameter(ctx, stream, owner.parameter_record_index()))
 }
 
-/// Whether `frame_offset` lies in the payload of `companion`, before the next parameter owner.
 fn companion_holds_frame(
     ctx: &Ctx,
     stream: &str,
@@ -45,7 +43,6 @@ fn companion_holds_frame(
         })
 }
 
-/// Validate dimension recipe records; returns the owned recipe ids.
 pub(super) fn validate_dimension_recipe_records<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -134,7 +131,6 @@ pub(super) fn validate_dimension_recipe_records<'a>(
     dimension_recipe_ids
 }
 
-/// Report dimension companions owning an unresolved construction recipe.
 pub(super) fn validate_dimension_companion_recipes<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -161,7 +157,6 @@ pub(super) fn validate_dimension_companion_recipes<'a>(
     }
 }
 
-/// Validate dimension locus pairs; returns their companion set.
 pub(super) fn validate_dimension_locus_pairs<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -207,7 +202,6 @@ pub(super) fn validate_dimension_locus_pairs<'a>(
     locus_pair_companions
 }
 
-/// Validate dimension annotation frames and their operand runs.
 pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let parameters_by_index = &ctx.parameters_by_index;
@@ -316,7 +310,6 @@ pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec
     }
 }
 
-/// Validate direct dimension presentation frames and their sketch-owner joins.
 pub(super) fn validate_dimension_presentation_frames(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let parameters_by_index = &ctx.parameters_by_index;
@@ -426,7 +419,6 @@ pub(super) fn validate_dimension_presentation_frames(ctx: &Ctx, findings: &mut V
     }
 }
 
-/// Validate dimension locus groups; returns their companion set.
 pub(super) fn validate_dimension_locus_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -537,7 +529,6 @@ pub(super) fn validate_dimension_locus_groups<'a>(
     locus_group_companions
 }
 
-/// Validate null-locus dimension pairs against typed companions.
 pub(super) fn validate_dimension_null_locus_pairs<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -586,6 +577,3 @@ pub(super) fn validate_dimension_null_locus_pairs<'a>(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

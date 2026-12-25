@@ -20,17 +20,12 @@ use super::v11::sketches::StoredSketch;
 
 const NO_SHAPE: &str = "its shape or that of the sheet it folds is not decoded";
 
-/// An unfolded wall that no fold has folded back.
 struct Unfolded<'a> {
     state: &'a FlatState,
     k_factor: f64,
-    /// Its position in the Body.
     position: usize,
 }
 
-/// States for each fold of `features` whose line is on the bend of an unfolded
-/// wall before it in its Body whether it folds that bend back, or why not.
-/// `entering` holds the object whose result each member of a Body starts from.
 pub(super) fn settle(
     stored: &StoredShapes<'_>,
     bodies: &[ReadBody],
@@ -100,7 +95,6 @@ pub(super) fn settle(
     }
 }
 
-/// The ends of the one line of the sketch that `fold` names.
 fn line(sketches: &[StoredSketch], fold: &ReadFold) -> Option<[Point3; 2]> {
     let sketch = sketches.iter().find(|sketch| sketch.id == fold.line)?;
     let frame = sketch.frame.as_ref()?;
@@ -124,7 +118,6 @@ fn line(sketches: &[StoredSketch], fold: &ReadFold) -> Option<[Point3; 2]> {
     Some([in_space(start.get()), in_space(end.get())])
 }
 
-/// Whether `line` runs along the bend of the flat state on a face of the sheet.
 fn is_on_bend(state: &FlatState, line: [Point3; 2]) -> bool {
     let [[first, side], [second, other]] = line.map(|point| state.section_of(point));
     let near = |value: f64, expected: f64| (value - expected).abs() <= EPS_VERTEX_MM;
@@ -136,8 +129,6 @@ fn is_on_bend(state: &FlatState, line: [Point3; 2]) -> bool {
         && first <= state.developed + EPS_VERTEX_MM
 }
 
-/// The points where edge `edge` of the flat sheet crosses a limit of the bend.
-/// `None` where they are not known.
 fn crossings(stored: &StoredShapes<'_>, state: &FlatState, edge: &str) -> Option<Vec<Point3>> {
     let straight = stored
         .ends(edge)
@@ -147,20 +138,15 @@ fn crossings(stored: &StoredShapes<'_>, state: &FlatState, edge: &str) -> Option
         Some(SolvedCurveGeometry::Line(_)) => Some(straight),
         Some(SolvedCurveGeometry::Circle(circle)) => {
             let Some(range) = stored.range(edge) else {
-                // A circle clear of the bend is so whatever part of it is stored.
                 let whole = state.arc_crossings(circle, [0.0, TAU]);
                 return whole.is_empty().then_some(whole);
             };
             Some(state.arc_crossings(circle, range))
         }
-        // Ends on both sides of a limit show that the curve crosses it, and
-        // not where.
         _ => straight.is_empty().then_some(straight),
     }
 }
 
-/// Compares the shape of `object` with the sheet that `fold` names, folded about
-/// the bend of `wall`.
 fn compare(
     stored: &StoredShapes<'_>,
     object: &str,

@@ -12,9 +12,6 @@ use cadmpeg_ir::native::NativeToken;
 use crate::loss::RhinoLossCode;
 use crate::RhinoArchiveVersion;
 
-/// The regions that state no complete shell list and hold no partial face.
-/// Their stated faces can close, and 3DM reads a closed Brep as a solid, so
-/// the writer writes each of their faces as its own Brep.
 fn unjoined_regions(ir: &cadmpeg_ir::CadIr) -> std::collections::BTreeSet<&str> {
     let geometry = &ir.geometry;
     let lists = geometry.child_lists();
@@ -56,6 +53,7 @@ pub(crate) fn plan(
     let source = input.ir;
     let unjoined = unjoined_regions(source);
     let (complete, partial_losses) = match cadmpeg_ir::codec::write::without_partial_topology(
+        ctx,
         source,
         "Rhino",
         "its faces are written as an open Brep",
@@ -115,18 +113,10 @@ pub(crate) fn plan(
             )));
         }
     }
-    if !recovered.sampled_agreements.is_empty() {
-        losses.push(RhinoLossCode::EdgePcurveAgreementSampled.note(format!(
-            "{} recovered edge(s) have coedge curves compared at five parameters; agreement between samples is not established",
-            recovered.sampled_agreements.len()
-        )));
-    }
-    if !recovered.sampled_fits.is_empty() {
-        losses.push(RhinoLossCode::EdgePcurveSampledToBspline.note(format!(
-            "{} recovered edge(s) were fitted as B-splines with sampled residual at most {} model length units",
-            recovered.sampled_fits.len(), recovered.residual_limit
-        )));
-    }
+    losses.extend(recovered.sampled.losses(
+        |text| RhinoLossCode::EdgePcurveAgreementSampled.note(text),
+        |text| RhinoLossCode::EdgePcurveSampledToBspline.note(text),
+    ));
     if vertex_quantization {
         losses.push(RhinoLossCode::MeshVertexPrecisionReduced.note(
             "archive version 50 stores standalone mesh vertices as f32; \
@@ -175,17 +165,6 @@ fn native_dispositions(token: NativeToken, ir: &cadmpeg_ir::CadIr) -> NativeDisp
     native
 }
 
-/// What `prepare_write` does with each model arena.
-///
-/// Arenas 3DM is not written with are `Omitted`: the archive is written
-/// without them, and the export wrapper charges each non-empty one. Procedural
-/// surfaces and curves are definitions beside the solved carriers the archive
-/// holds. Topology and pcurves are written as Brep and point objects;
-/// `WriterRecordOmitted` names each record the writer leaves out.
-/// `points`, `curves` and `surfaces` are `Reported` because
-/// `WriterSupportGeometryWithheld` accounts for withheld support records, and
-/// `tessellations` because `WriterDisplayMeshWithheld` accounts for the display
-/// meshes the writer cannot attach as display data.
 const COVERAGE: ArenaDispositions = {
     use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {

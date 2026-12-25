@@ -29,25 +29,16 @@ pub(super) const BLEND_NAME: [u8; 16] = [
 pub(super) const EDGE_NAME: [u8; 16] = [
     0xa6, 0xe0, 0x32, 0xbf, 0xd1, 0x11, 0x46, 0x4a, 0x00, 0x08, 0x88, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
-/// Type of an edge name record that names an edge by the sketch entity that
-/// made it.
 pub(super) const EDGE_SKETCH_NAME: [u8; 16] = [
     0x1c, 0x28, 0xb4, 0x9b, 0x02, 0x48, 0x2c, 0xa8, 0x27, 0x8b, 0x50, 0x98, 0xfe, 0xd7, 0x2e, 0xa8,
 ];
-/// Type of the second edge name record form that names an edge by the sketch
-/// entity that made it, with the same layout as `EDGE_SKETCH_NAME`.
 pub(super) const EDGE_SKETCH_NAME_ALT: [u8; 16] = [
     0x18, 0x0d, 0x36, 0xf4, 0xd1, 0x11, 0x42, 0x4a, 0x00, 0x08, 0x88, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
-/// `word_a` of a generated name record.
 const GENERATED_FORM: u32 = 5;
-/// `word_a` of an edge name record.
 const EDGE_FORM: u32 = 1;
-/// The list signature of the name-record prefix.
 const NAME_SIGNATURE: u32 = 0x3000_0002;
 
-/// One generated name: ordered `(source, name value)` pairs and the tail
-/// bytes after them.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct GeneratedName {
     pub(super) family: NameFamily,
@@ -84,7 +75,6 @@ impl NameFamily {
         }
     }
 
-    /// The tail values of a name record that its matching attribute repeats.
     pub(super) fn record_tail(self, tail: &[u8]) -> Option<Vec<i64>> {
         let word = |offset: usize| View::u32_le_at(tail, offset).map(i64::from);
         let byte = |offset: usize| tail.get(offset).copied().map(i64::from);
@@ -118,8 +108,6 @@ impl NameFamily {
         }
     }
 
-    /// The tail values of a generated-name attribute that its name record
-    /// stores.
     pub(super) fn attribute_tail(self, tail: &[i64]) -> Option<Vec<i64>> {
         match (self, tail) {
             (Self::Generated, [associative, 0, role, ..]) => Some(vec![*associative, *role]),
@@ -136,7 +124,6 @@ pub(super) enum EntityKind {
     Edge,
 }
 
-/// One generated-name attribute of the active body.
 pub(super) struct AttributeName<'m> {
     pub(super) kind: EntityKind,
     pub(super) entity: &'m str,
@@ -144,7 +131,6 @@ pub(super) struct AttributeName<'m> {
     pub(super) tail: Vec<i64>,
 }
 
-/// The generated-name attributes of the active body, keyed by their pairs.
 #[derive(Default)]
 pub(super) struct BodyNames<'m> {
     pub(super) by_pairs: HashMap<Vec<(i64, i64)>, Vec<AttributeName<'m>>>,
@@ -199,7 +185,6 @@ impl<'m> BodyNames<'m> {
         names
     }
 
-    /// The unique entity of `kind` whose generated name equals `name`.
     pub(super) fn select(&self, name: &GeneratedName, kind: EntityKind) -> Option<&'m str> {
         let expected = name.family.record_tail(&name.tail)?;
         let mut found = None;
@@ -219,7 +204,6 @@ impl<'m> BodyNames<'m> {
         found
     }
 
-    /// The unique edge that bounds both faces.
     pub(super) fn shared_edge(&self, first: &str, second: &str) -> Option<&'m str> {
         let first = self.face_edges.get(first)?;
         let second = self.face_edges.get(second)?;
@@ -229,7 +213,6 @@ impl<'m> BodyNames<'m> {
     }
 }
 
-/// The common prefix of a name record, up to its first list.
 fn name_prefix(cursor: &mut Cursor<'_>, form: u32) -> Result<(), CodecError> {
     cursor.u32("name header value")?;
     cursor.u16("name header id")?;
@@ -249,8 +232,6 @@ fn name_prefix(cursor: &mut Cursor<'_>, form: u32) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// The `(source, value)` pairs of a kind-2 list, with its two metadata words
-/// when the list is nonempty.
 fn pair_list(cursor: &mut Cursor<'_>) -> Result<Vec<(i64, i64)>, CodecError> {
     let (count, _) = cursor.list_head(2, 8, "name list", Cursor::u32_array::<2>)?;
     let mut pairs = Vec::new();
@@ -284,12 +265,6 @@ pub(super) fn generated_name(
     })
 }
 
-/// The two face names of an edge name record, or `None` for a record whose
-/// face count is not two.
-///
-/// After the common prefix the record stores two `(context, key)` pairs, a
-/// flag byte, the maker pairs, a count of near entries of `(context, key,
-/// role)`, and the faces the edge ran between.
 pub(super) fn edge_name(payload: View<'_>) -> Result<Option<[u32; 2]>, CodecError> {
     let mut cursor = Cursor::new(payload);
     name_prefix(&mut cursor, EDGE_FORM)?;
@@ -320,14 +295,6 @@ pub(super) fn edge_name(payload: View<'_>) -> Result<Option<[u32; 2]>, CodecErro
     Ok(Some(faces))
 }
 
-/// The makers, sketch entity, and kind of an edge name record that names an
-/// edge by the sketch entity that made it.
-///
-/// After the common prefix the record stores two `(context, key)` pairs, a
-/// flag byte, the maker pairs, a count of near entries of `(context, key,
-/// role)`, a second pair list, a `(context, word)` pair, a zero word, the
-/// sketch entity, and the kind. The bytes that follow the kind are retained
-/// unread.
 pub(super) struct EdgeSketchName {
     pub(super) makers: Vec<(i64, i64)>,
     pub(super) entity: u32,
@@ -335,9 +302,6 @@ pub(super) struct EdgeSketchName {
 }
 
 impl EdgeSketchName {
-    /// The generated name that matches the stored attributes of the named
-    /// edge: the maker pairs, with the entity and kind as the associative
-    /// identifier and role.
     pub(super) fn generated(&self) -> GeneratedName {
         let mut tail = Vec::with_capacity(16);
         tail.extend_from_slice(&0u32.to_le_bytes());

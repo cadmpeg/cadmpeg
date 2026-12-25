@@ -26,11 +26,8 @@ use crate::application::document::{DocumentEdit, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 use crate::design_projection::{self, DesignIndex};
 
-/// A `--set` or `--config` request of one `edit` invocation.
 pub(crate) enum EditRequest<'a> {
-    /// `--set PARAM=VALUE`, in order.
     Parameters(&'a [String]),
-    /// `--config CONFIG`, with `--scope SCOPE`.
     Configuration {
         config: &'a str,
         scope: Option<&'a str>,
@@ -38,7 +35,6 @@ pub(crate) enum EditRequest<'a> {
 }
 
 impl EditRequest<'_> {
-    /// The edit as the write admission names it, before the document is read.
     pub(crate) fn document_edit(&self) -> DocumentEdit {
         match self {
             Self::Parameters(sets) => DocumentEdit::Parameters(
@@ -56,13 +52,9 @@ impl EditRequest<'_> {
     }
 }
 
-/// What an applied edit changed.
 pub(crate) struct EditOutcome {
-    /// The `edit` object of the command report.
     pub(crate) report: serde_json::Value,
-    /// One line per fact, for standard error.
     pub(crate) summary: Vec<String>,
-    /// The features whose states the edit invalidated, by name.
     pub(crate) affected: Vec<String>,
 }
 
@@ -154,8 +146,6 @@ impl ReportValue {
     }
 }
 
-/// Applies `request` to the loaded document and reports its impact. An edit
-/// that changes no value leaves the document as it was.
 pub(crate) fn apply(
     loaded: &mut LoadedDocument,
     request: &EditRequest<'_>,
@@ -402,7 +392,6 @@ struct SwitchedConfiguration<'a> {
     new: &'a ConfigurationId,
 }
 
-/// What an applied edit changed beyond the edited values.
 struct Impact {
     recomputed: Vec<ParameterChange>,
     cleared: Vec<ParameterChange>,
@@ -585,8 +574,6 @@ fn switched_features(
     Ok(features)
 }
 
-/// The name of the active configuration that states its own expression for
-/// `parameter`.
 fn active_override(document: &CadIr, parameter: &ParameterId) -> Option<String> {
     let scope = &document
         .design
@@ -618,9 +605,6 @@ fn active_override(document: &CadIr, parameter: &ParameterId) -> Option<String> 
     ))
 }
 
-/// The parameter overrides of configurations and arrangements that the edit
-/// removed: an override that states no expression holds a cache only, and an
-/// edit of the value it depends on clears and removes it.
 fn removed_overrides(before: &DesignIndex<'_>, after: &CadIr) -> Vec<RemovedOverride> {
     let mut removed = Vec::new();
     let mut compare =
@@ -860,8 +844,6 @@ fn report_value(
     })
 }
 
-/// The canonical unit of a quantity: millimetre, kilogram, radian, and
-/// second to its exponents. `None` for a dimensionless quantity.
 fn canonical_unit(quantity: Quantity) -> Option<String> {
     let factors = [
         ("mm", quantity.length),
@@ -894,7 +876,6 @@ fn canonical_unit(quantity: Quantity) -> Option<String> {
     }
 }
 
-/// A unit `--set` reads for a quantity.
 fn set_unit(quantity: Quantity) -> Option<&'static str> {
     match (
         quantity.length,

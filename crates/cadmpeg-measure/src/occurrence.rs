@@ -28,33 +28,22 @@ use crate::report::{DescendantMeasures, OccurrenceMeasures};
 use crate::tolerance::COMPARE_OCCURRENCE_SCALE_DEVIATION;
 use crate::value::Unavailable;
 
-/// The instance space of an occurrence.
 pub(crate) struct Space<'ir> {
-    /// The occurrence block of the report.
     pub(crate) report: OccurrenceMeasures,
-    /// The composed placement of each body of the subtree; empty when the
-    /// space has no rows.
     pub(crate) placements: BTreeMap<&'ir str, Transform>,
-    /// The bodies of the subtree.
     pub(crate) bodies: BTreeSet<&'ir str>,
 }
 
 impl Space<'_> {
-    /// Whether the space places its bodies, so that it has rows.
     pub(crate) const fn placed(&self) -> bool {
         self.report.unavailable.is_none()
     }
 
-    /// Why the space has no rows.
     pub(crate) const fn unavailable(&self) -> Option<&Unavailable<()>> {
         self.report.unavailable.as_ref()
     }
 }
 
-/// The occurrences from the root to `occurrence` through `above`, or `None`
-/// when a listed occurrence does not place the owner of the next, an owning
-/// definition above the first is placed by no occurrence or by several, or
-/// the chain repeats.
 pub(crate) fn chain<'ir>(
     ir: &'ir CadIr,
     above: &[&'ir Occurrence],
@@ -81,13 +70,10 @@ pub(crate) fn chain<'ir>(
     Some(chain)
 }
 
-/// The placement of the last instance of `path`, outermost first, in the
-/// frame of the one above it.
 fn placed(path: &[&Occurrence]) -> Transform {
     InstanceState::of(path).transform.unwrap_or_default()
 }
 
-/// Whether a transform scales an axis.
 fn scaled(transform: Transform) -> bool {
     let rows = transform.affine_rows();
     (0..3).any(|column| {
@@ -100,7 +86,6 @@ fn scaled(transform: Transform) -> bool {
     })
 }
 
-/// The first reason a space has no rows; later failures keep it.
 #[derive(Default)]
 struct FirstFailure(Option<Unavailable<()>>);
 
@@ -112,18 +97,13 @@ impl FirstFailure {
     }
 }
 
-/// One member of the subtree below the occurrence.
 struct Member<'ir> {
     occurrence: &'ir Occurrence,
     parent: &'ir str,
     placement: Option<Transform>,
-    /// The bodies the member shows.
     bodies: &'ir [BodyId],
 }
 
-/// The instance space of `id` reached through `above` (outermost first), or
-/// `None` when the document has no such occurrence or holds no occurrence
-/// of `above`.
 pub(crate) fn space<'ir>(
     ir: &'ir CadIr,
     above: &[OccurrenceId],
@@ -135,7 +115,6 @@ pub(crate) fn space<'ir>(
     for occurrence in &model.occurrences {
         by_id.insert(occurrence.id.as_str(), occurrence);
     }
-    // The occurrences each definition owns, in its order.
     let mut owned: FastMap<&str, Vec<&'ir Occurrence>> = fast_map_with_capacity(definitions.len());
     let mut local = fast_map_with_capacity(definitions.len());
     for definition in definitions {
@@ -164,7 +143,6 @@ pub(crate) fn space<'ir>(
     let mut world = None;
     let path = chain.clone().unwrap_or_else(|| vec![occurrence]);
     let root = owner(definitions, &path[0].id).filter(|_| chain.is_some());
-    // The bodies that the instance at a path shows.
     let shown = |path: &[&'ir Occurrence]| -> &'ir [BodyId] {
         root.and_then(|root| instance_bodies(root, path, |id| local.get(id.as_str()).copied()))
             .or_else(|| {

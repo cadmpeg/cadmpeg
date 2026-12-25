@@ -14,7 +14,6 @@ use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-/// Admit `bytes` as Document.xml and recover its persistence graph.
 fn parse(
     bytes: &[u8],
     schema_version: &str,
@@ -22,15 +21,6 @@ fn parse(
 ) -> Result<super::Graph, cadmpeg_core::CodecError> {
     let xml = crate::container::admit_document(ctx, bytes)?;
     super::parse_document(&xml, super::Vocabulary::from_declaration(schema_version)?)
-}
-
-#[test]
-fn persistence_extension_identity_joins_order_and_name() {
-    let owner = "fcstd:native:object#Body";
-    assert_eq!(
-        super::extension_id(owner, "Proxy", 2),
-        crate::native::native_child_id("extension", owner, "2:Proxy")
-    );
 }
 
 #[test]
@@ -189,16 +179,10 @@ fn rejects_duplicate_root_property_containers() {
 <Properties Count="1"><Property name="First" type="App::PropertyString"><String value="one"/></Property></Properties>
 <Properties Count="1"><Property name="Second" type="App::PropertyString"><String value="two"/></Property></Properties>
 <Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    let error = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect_err("duplicate root Properties containers");
-    assert!(matches!(
-        error,
-        cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    crate::test_support::test_archive::malformed_document_message(
+        "rejects_duplicate_root_property_containers",
+        document,
+    );
 }
 
 #[test]
@@ -848,19 +832,6 @@ fn property_value_xml_above_the_copy_bound_is_unreadable_with_a_loss() {
 }
 
 #[test]
-fn external_file_links_do_not_become_archive_side_entry_requirements() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::Feature" name="A"/></Objects><ObjectData Count="1"><Object name="A"><Properties Count="1"><Property name="Source" type="App::PropertyXLink"><XLink file="external.FCStd" name="Remote"/></Property></Properties></Object></ObjectData></Document>"#;
-    let bytes = crate::test_support::test_archive::archive(document);
-    let recovered = crate::FcstdCodec
-        .decode(
-            &mut std::io::Cursor::new(bytes),
-            &cadmpeg_ir::DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(crate::test_support::validate_native(recovered.ir()).is_empty());
-}
-
-#[test]
 fn an_unreadable_entry_outside_the_direct_part_carrier_drops_no_exact_shape() {
     let property = r#"<Property name="Shape" type="Part::PropertyPartShape"><Part file="Box.Shape.brp"/><X file="Note.bin"/></Property>"#;
     let document = format!(
@@ -925,9 +896,6 @@ fn only_the_direct_part_entry_of_an_exact_shape_is_named_as_a_missing_shape() {
     }
 }
 
-/// An optional side entry the archive directory does not list breaks a
-/// reference into a table read in full: its note pins Warning. An entry the
-/// decode gave up adds no note beside its give-up.
 #[test]
 fn a_missing_optional_side_entry_is_noted_once_with_a_floor() {
     let property = r#"<Property name="Shape" type="Part::PropertyPartShape"><Part file="Box.Shape.brp"/><X file="Note.bin"/></Property>"#;

@@ -14,18 +14,11 @@ use crate::loss::StepLossCode;
 use crate::writer::{refs, string, Emitter, Ref};
 use crate::StepSchema;
 
-/// What a validation property names.
 enum Validated {
-    /// A product definition shape.
     Shape(Ref),
-    /// A shape aspect of `shape` to write, identifying each item of the
-    /// representation that holds it.
     Aspect { shape: Ref, items: Vec<(Ref, Ref)> },
 }
 
-/// The distinct items of `items` grouped by the representation that holds
-/// them, in first-seen order: the items one usage of an aspect identifies in
-/// each representation.
 fn held_items(items: Vec<(Ref, Ref)>) -> Vec<(Ref, Vec<Ref>)> {
     let mut held = Vec::<(Ref, Vec<Ref>)>::new();
     for (representation, item) in items {
@@ -41,7 +34,6 @@ fn held_items(items: Vec<(Ref, Ref)>) -> Vec<(Ref, Vec<Ref>)> {
     held
 }
 
-/// The derived units of the written measures, in the writer's millimetres.
 #[derive(Default)]
 struct MeasureUnits {
     area: Option<Ref>,
@@ -49,8 +41,6 @@ struct MeasureUnits {
 }
 
 impl Builder<'_> {
-    /// Writes each declared measure that has a CAx-IF validation property
-    /// form, and charges a loss for each other one.
     pub(super) fn emit_validation_properties(&mut self, context: Ref) {
         let ir = self.ir;
         let mut units = MeasureUnits::default();
@@ -147,11 +137,6 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// What a validation property of `target` names: the shape of a written
-    /// product definition, or a shape aspect of the shape of the one written
-    /// product definition whose shape representation, or a representation
-    /// related to it, holds the items of the target bodies, each written
-    /// without a placement.
     fn validated_target(&self, target: &DeclaredTarget) -> Result<Validated, &'static str> {
         match target {
             DeclaredTarget::Definition { definition } => {
@@ -288,8 +273,6 @@ impl Builder<'_> {
         )
     }
 
-    /// The derived unit of the writer's millimetre at `exponent`, written
-    /// once.
     fn measure_unit(&mut self, slot: &mut Option<Ref>, exponent: u8) -> Ref {
         if let Some(unit) = *slot {
             return unit;

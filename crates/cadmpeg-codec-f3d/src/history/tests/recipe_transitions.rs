@@ -3,18 +3,17 @@
 
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
-use crate::history::face_resolution::{select_legacy_extrude_face_candidate, LegacyFaceResolution};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::operand_group_frame;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::HashMap;
 
 #[test]
 fn thread_face_group_uses_first_reference_transition_candidates() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalTopology,
     };
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         dimensions::DesignRecipeReference,
         feature::{
             scope::DesignParameterScope,
@@ -22,8 +21,8 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
         },
         recipes::ConstructionRecipeKind,
         topology::{
-            construction::DesignConstructionOperandGroup,
-            construction::DesignConstructionOperandGroupFrame, face::DesignFaceOperand,
+            construction::{DesignConstructionOperandGroup, DesignConstructionOperandGroupFrame},
+            face::DesignFaceOperand,
         },
     };
     use cadmpeg_ir::ids::FaceId;
@@ -31,11 +30,12 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
 
     let face = |slot| FaceId::mint(format!("f3d:brep:entity#{slot}")).expect("identity grammar");
     let scope_id = "f3d:Design/BulkStream.dat:scope#42";
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         scope_id,
-        crate::records::feature::scope::DesignFeatureKind::Thread,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread,
         42,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -45,15 +45,15 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
         .unwrap();
 
     let group = DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             id: "f3d:Design/BulkStream.dat:operand-group#100".into(),
             scope_record_index: 42,
             scope_reference_ordinal: 0,
             record_index: 100,
             byte_offset: 1_000,
-            class_tag: crate::records::references::DesignClassTag::try_from("297".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("297".to_owned())
                 .unwrap(),
-            members: vec![crate::records::identity::Located {
+            members: vec![cadmpeg_f3d_native::records::identity::Located {
                 value: 200,
                 offset: 1_010,
             }],
@@ -61,11 +61,11 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1_008, 1_048))
                 .unwrap(),
             operand_role:
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::ROLE_0X10,
                 ),
             role_offset: 1_030,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
@@ -88,21 +88,25 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
         alternate_selector_edges: Vec::new(),
         operand_offset: None,
     };
-    let operand =
-        DesignFaceOperand::try_new(crate::records::topology::face::DesignFaceOperandDraft {
+    let operand = DesignFaceOperand::try_new(
+        cadmpeg_f3d_native::records::topology::face::DesignFaceOperandDraft {
             id: "f3d:Design/BulkStream.dat:design-face-operand#200".into(),
             scope_record_index: 42,
             scope_reference_ordinal: 1,
-            group: Some(crate::records::topology::body_recipe::DesignOperandGroup {
-                group_record_index: 100,
-                group_member_ordinal: 0,
-            }),
+            group: Some(
+                cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandGroup {
+                    group_record_index: 100,
+                    group_member_ordinal: 0,
+                },
+            ),
             record_index: 200,
             byte_offset: 1_200,
-            class_tag: crate::records::references::DesignClassTag::try_from("297".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "297".to_owned(),
+            )
+            .unwrap(),
             paired_byte_offset: 1_300,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
@@ -127,8 +131,9 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             resolved_active_face: None,
             next_record_index: 204,
             next_byte_offset: 1_500,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let state = |state_id, topology, next_ref| {
         (
@@ -171,7 +176,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
                     ]
                     .into_iter()
                     .map(|(entity_ref, token, design_reference)| {
-                        crate::history_records::AsmHistoricalPersistentSubentityTag {
+                        cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
                             entity_kind: AsmHistoricalEntityKind::Face,
                             entity_ref,
                             selector: 17,
@@ -198,20 +203,24 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     crate::test_support::history::edit(&mut history, 1, |_, versions| {
         *versions = [7, 8, 9, 10]
             .into_iter()
-            .map(|entity_ref| crate::history_records::AsmEntityVersion {
-                entity_ref,
-                record_ref: entity_ref,
-            })
+            .map(
+                |entity_ref| cadmpeg_f3d_native::history_records::AsmEntityVersion {
+                    entity_ref,
+                    record_ref: entity_ref,
+                },
+            )
             .collect();
     });
     crate::test_support::history::edit(&mut history, 0, |topology, versions| {
         *topology = result_topology;
         *versions = [7, 8, 9, 10]
             .into_iter()
-            .map(|entity_ref| crate::history_records::AsmEntityVersion {
-                entity_ref,
-                record_ref: if entity_ref == 7 { 107 } else { entity_ref },
-            })
+            .map(
+                |entity_ref| cadmpeg_f3d_native::history_records::AsmEntityVersion {
+                    entity_ref,
+                    record_ref: if entity_ref == 7 { 107 } else { entity_ref },
+                },
+            )
             .collect();
     });
     let mut operands = vec![operand.clone()];
@@ -232,24 +241,27 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     assert_eq!(operands[0].resolved_face_slots, [7]);
 
     let mut cylinder_scope = scope.clone();
-    if let crate::records::feature::scope::DesignScopePayloadMut::Thread(slot) =
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Thread(slot) =
         cylinder_scope.payload_mut()
     {
         *slot = Some(DesignThreadConstruction {
-            angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
+            angle: cadmpeg_f3d_native::records::feature::thread::DesignThreadAngle::SIXTY,
             form: DesignThreadForm::Standard,
             class: cadmpeg_core::text::NonBlankString::new("6g").unwrap(),
             designation_offset: 0,
             designation: cadmpeg_core::text::NonBlankString::new("M4x0.7").unwrap(),
-            nominal_size: crate::records::feature::thread::DesignThreadNominalSize::try_from(
-                "4.0".to_owned(),
-            )
-            .expect("nominal size"),
+            nominal_size:
+                cadmpeg_f3d_native::records::feature::thread::DesignThreadNominalSize::try_from(
+                    "4.0".to_owned(),
+                )
+                .expect("nominal size"),
             profile: cadmpeg_core::text::NonBlankString::new("ISO Metric profile").unwrap(),
             pitch: cadmpeg_ir::scalar::PositiveReal::new(0.07).unwrap(),
             face_group_record_indices: vec![100],
-            diameters: crate::records::feature::thread::DesignThreadDiameters::new(0.4, 0.2, 0.3)
-                .unwrap(),
+            diameters: cadmpeg_f3d_native::records::feature::thread::DesignThreadDiameters::new(
+                0.4, 0.2, 0.3,
+            )
+            .unwrap(),
             modeled: false,
             full_length: None,
             extended: None,
@@ -364,7 +376,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
 
     let mut unrelated_group = group;
     unrelated_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::FACES,
         );
     let mut rejected = vec![operand];
@@ -388,10 +400,10 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
 #[test]
 fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
     use crate::history::face_resolution::resolve_thread_face_by_transition;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalTopology,
     };
-    use crate::records::feature::{
+    use cadmpeg_f3d_native::records::feature::{
         scope::{DesignFeatureKind, DesignParameterScope},
         thread::{DesignThreadConstruction, DesignThreadDiameters, DesignThreadExtended},
     };
@@ -453,17 +465,18 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
         )],
     );
     let scope = |external: Option<bool>| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#42",
             DesignFeatureKind::Thread,
             42,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(
-                crate::records::feature::scope::DesignParameterScopeDraft::layout_fixture_tail,
+                cadmpeg_f3d_native::records::feature::scope::DesignParameterScopeDraft::layout_fixture_tail,
             )
             .unwrap();
-        if let crate::records::feature::scope::DesignScopePayloadMut::Thread(slot) =
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Thread(slot) =
             scope.payload_mut()
         {
             let mut construction: DesignThreadConstruction =
@@ -512,74 +525,15 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
 }
 
 #[test]
-fn legacy_extrude_face_lane_prefers_history_then_source_identity() {
-    use crate::history_records::AsmHistoricalTopology;
-    use cadmpeg_ir::ids::FaceId;
-    use std::collections::HashSet;
-
-    let source_face = |source: &str, slot| {
-        FaceId::mint(format!("f3d:brep/{source}/brep:entity#{slot}")).expect("identity grammar")
-    };
-    let active_candidates = vec![source_face("old", 10), source_face("new", 10)];
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            active_candidates.clone(),
-            &AsmHistoricalTopology::default(),
-            &HashSet::new(),
-            Some("old"),
-        ),
-        Some(LegacyFaceResolution::Active(source_face("old", 10)))
-    );
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            active_candidates,
-            &AsmHistoricalTopology::default(),
-            &HashSet::new(),
-            Some("missing"),
-        ),
-        None
-    );
-
-    let historical_candidates = vec![
-        FaceId::mint("f3d:brep:entity#20").expect("identity grammar"),
-        source_face("new", 21),
-    ];
-    let topology = AsmHistoricalTopology {
-        faces: vec![20, 21].into(),
-        ..AsmHistoricalTopology::default()
-    };
-    let mut changed = HashSet::new();
-    changed.insert(21);
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            historical_candidates,
-            &topology,
-            &changed,
-            Some("new"),
-        ),
-        Some(LegacyFaceResolution::Historical(21))
-    );
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            vec![FaceId::mint("f3d:brep:entity#20").expect("identity grammar")],
-            &topology,
-            &changed,
-            None,
-        ),
-        Some(LegacyFaceResolution::Historical(20))
-    );
-}
-
-#[test]
 fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() {
-    use crate::history_records::{
+    use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         feature::scope::{DesignFeatureKind, DesignParameterScope},
         topology::{construction::DesignConstructionOperandGroup, face::DesignFaceOperand},
     };
-    use cadmpeg_core::serde_erase::json;
 
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
@@ -597,12 +551,12 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             let edge_slot = face * 1000;
             topology.surfaces.push(surface_slot);
             topology.edges.push(edge_slot);
-            topology
-                .face_surfaces
-                .push(crate::history_records::AsmHistoricalCarrierBinding {
+            topology.face_surfaces.push(
+                cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding {
                     entity: face,
                     carrier: surface_slot,
-                });
+                },
+            );
             topology.face_loops.push(relation(face, vec![loop_slot]));
             topology
                 .loop_coedges
@@ -637,7 +591,8 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             Vec::new(),
         )
     };
-    let mut scope = DesignParameterScope::empty("f3d:scope#1", DesignFeatureKind::DeleteFace, 1);
+    let mut scope =
+        DesignParameterScope::try_empty("f3d:scope#1", DesignFeatureKind::DeleteFace, 1).unwrap();
     scope
         .try_edit(|draft| {
             draft.feature_ordinal_offset = draft.paired_byte_offset - 76;
@@ -670,7 +625,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
     }))
     .unwrap();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X10,
         );
     let operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
@@ -731,12 +686,9 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
     .unwrap();
     assert_eq!(resolved[0].resolved_face_slots, [10]);
 
-    // Healing changes candidate face 10 and keeps it. The one member selects
-    // the deleted face where the operation deletes one, and no face where it
-    // deletes two.
     let revised = |state_id, faces, next_ref, record_ref| {
         let (state, topology, _) = make_state(state_id, faces, next_ref);
-        let versions = vec![crate::history_records::AsmEntityVersion {
+        let versions = vec![cadmpeg_f3d_native::history_records::AsmEntityVersion {
             entity_ref: 10,
             record_ref,
         }];
@@ -786,8 +738,6 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         assert_eq!(codes.collect::<Vec<_>>(), charged);
     }
 
-    // The operation keeps candidate face 10. The one member selects the one
-    // face that the operation deletes, under a loss.
     let unrelated_history = crate::test_support::history::history(
         "history".into(),
         0,

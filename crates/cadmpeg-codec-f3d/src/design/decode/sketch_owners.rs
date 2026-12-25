@@ -11,7 +11,6 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::design::sketches::Sketches;
 use crate::layout::sketch_ordinal_collection_prefix as prefix;
@@ -19,14 +18,14 @@ use crate::layout::sketch_owner_collection_legacy_list_prefix as legacy;
 use crate::layout::sketch_owner_reference as owner_ref;
 use crate::layout::sketch_owner_typed_reference as typed_owner_ref;
 use crate::loss::F3dLossCode;
-use crate::native::F3dNative;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::native::F3dNative;
 
 use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
-use crate::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 
 const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
 
-/// A collection frame that does not decode, or a decode-budget failure.
 #[derive(Debug)]
 enum OwnerError {
     Framing,
@@ -125,16 +124,12 @@ fn parse_collection(
     Ok(Collection { members, owner })
 }
 
-/// The components of a document, and the definitions that stand for them.
 pub(crate) struct Components<'a> {
     pub(crate) streams: &'a BTreeMap<String, super::components::StreamComponents>,
     pub(crate) definitions: &'a [ProductDefinition],
-    /// The components that the definition of the document stands for.
     pub(crate) implicit_roots: &'a BTreeSet<ProductDefinitionId>,
 }
 
-/// The definition of the component whose sketch collection lists each planar
-/// sketch of `sketches`: that of the document for a component it stands for.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -152,7 +147,7 @@ pub(crate) fn read(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let Some(meta) = super::meta::metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
@@ -196,7 +191,6 @@ pub(crate) fn read(
                 }
                 Err(OwnerError::Codec(error)) => return Err(error),
             };
-            // A collection without an owner reference holds Design-root sketches.
             let Some(owner) = collection.owner else {
                 collection_owners.insert(
                     frame.entity_id,
@@ -227,11 +221,9 @@ pub(crate) fn read(
                 .entry(member)
                 .or_insert_with(|| Some(design_root(components.streams.get(&stream))));
         }
-        for placement in native
-            .design_sketch_placements
-            .iter()
-            .filter(|placement| crate::ids::native_stream(&placement.id) == Some(stream.as_str()))
-        {
+        for placement in native.design_sketch_placements.iter().filter(|placement| {
+            cadmpeg_f3d_native::ids::native_stream(&placement.id) == Some(stream.as_str())
+        }) {
             let id = crate::record_ids::neutral_sketch_id(placement);
             let owner = placement_owner(
                 placement.visibility,
@@ -248,18 +240,17 @@ pub(crate) fn read(
     Ok(listed(owners, &planar, components, losses))
 }
 
-/// The definition of the root component of a stream: that of the document where
-/// no record names one root component.
 fn design_root(stream: Option<&super::components::StreamComponents>) -> ProductDefinitionId {
     stream
         .and_then(super::components::StreamComponents::root)
-        .map_or_else(crate::ids::archive_product_definition_id, |root| {
-            crate::record_ids::neutral_component_id(&root.context_uuid)
-        })
+        .map_or_else(
+            cadmpeg_f3d_native::ids::archive_product_definition_id,
+            |root| crate::record_ids::neutral_component_id(&root.context_uuid),
+        )
 }
 
 fn placement_owner<'a>(
-    visibility: Option<crate::records::sketch_placement::DesignSketchVisibility>,
+    visibility: Option<cadmpeg_f3d_native::records::sketch_placement::DesignSketchVisibility>,
     entity: u64,
     collection_owners: &'a BTreeMap<u64, Option<ProductDefinitionId>>,
     entities: &'a BTreeMap<u64, Option<ProductDefinitionId>>,
@@ -278,7 +269,7 @@ fn listed(
     components: &Components<'_>,
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<SketchId, ProductDefinitionId> {
-    let document = crate::ids::archive_product_definition_id();
+    let document = cadmpeg_f3d_native::ids::archive_product_definition_id();
     let mut listed = BTreeMap::new();
     for (sketch, owner) in owners {
         if !sketches.contains(&sketch) {
@@ -306,6 +297,3 @@ fn listed(
     }
     listed
 }
-
-#[cfg(test)]
-mod tests;

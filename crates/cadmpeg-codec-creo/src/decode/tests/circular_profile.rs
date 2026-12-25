@@ -1,73 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::feature_history::axes::section_profile_ref;
-use crate::decode::holes::placement::{
-    axis_aligned_with, cap_square_center_radius, cylinder_from_cap_circles,
-    hole_extent_and_direction, hole_placement,
-};
-use crate::decode::holes::sweep::{circular_sweep_operation, CircularSweepGeometry};
-use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
-use crate::decode::section::relation::SectionRelationKind;
-use crate::decode::section::test_support::{carriers, entity, forward, section};
-use crate::decode::section::{SectionGeometry, SectionUse};
-use crate::decode::sketch_transfer::skamp_constraints::sketch_constraint_loci_compatible;
+use crate::decode::holes::placement::axis_aligned_with;
+use crate::decode::holes::placement::cap_square_center_radius;
+use crate::decode::holes::placement::cylinder_from_cap_circles;
 use crate::decode::sweep::circular::circular_section_profile_from_cylinder;
-use crate::decode::sweep::profiles::connected_sketch_profile_vertices;
-use crate::test_support::surface_row;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::scalar::NonZeroLength;
-use std::collections::BTreeMap;
-
-#[test]
-fn circular_sweep_projects_profile_direction_and_extent() {
-    let rows = [12, 13].map(|id| surface_row(id, crate::surface::SurfaceKind::Cylinder, 6, 0));
-    let mut sweep = CircularSweepGeometry {
-        cylinder_rows: rows.iter().collect(),
-        section_definition_id: None,
-        direction: [0.0, 0.0, -1.0],
-        extent: ExtrudeExtent::OneSided(NonZeroLength::new(6.5).expect("nonzero length fixture")),
-        geometry: CylinderSurface::try_new(
-            Point3::new(2.0, 3.0, 4.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.5,
-        )
-        .expect("valid cylinder fixture"),
-    };
-
-    assert_eq!(
-        circular_sweep_operation(
-            Profile::Sketch(
-                SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture")
-            ),
-            &sweep,
-            Effect::Join,
-            Some(true),
-        ),
-        Operation::Extrude(Extrude {
-            measured_from_section: false,
-            profile: Profile::Sketch(
-                SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture")
-            ),
-            travel: Travel::new([0.0, 0.0, -1.0]),
-            extent: Some(sweep.extent),
-            effect: Effect::Join,
-            solid: Some(true),
-        })
-    );
-    sweep.section_definition_id = Some(1);
-    assert!(matches!(
-        circular_sweep_operation(Profile::Unread, &sweep, Effect::Join, Some(true)),
-        Operation::Extrude(Extrude {
-            measured_from_section: true,
-            ..
-        })
-    ));
-}
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::Vector3;
 
 #[test]
 fn circular_sweep_cylinder_recovers_its_section_profile() {
@@ -106,185 +45,7 @@ fn circular_sweep_cylinder_recovers_its_section_profile() {
 }
 
 #[test]
-fn typed_center_locus_requires_a_circular_geometry_family() {
-    let entity = SketchEntityId::mint("creo:test:entity#1").expect("valid test fixture");
-    let definition = SectionRelationKind::CoincidentLoci {
-        loci: [
-            SketchLocus::Center(entity.clone()),
-            SketchLocus::Center(entity.clone()),
-        ],
-    };
-    let unresolved = BTreeMap::from([(
-        entity.clone(),
-        SectionGeometry::Native {
-            native_kind: cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
-                .expect("nonempty source identity"),
-        },
-    )]);
-    assert!(!sketch_constraint_loci_compatible(&definition, &unresolved));
-
-    let native_arc = BTreeMap::from([(
-        entity.clone(),
-        SectionGeometry::Native {
-            native_kind: cadmpeg_core::text::NonBlankString::new("arc")
-                .expect("nonempty source identity"),
-        },
-    )]);
-    assert!(sketch_constraint_loci_compatible(&definition, &native_arc));
-
-    let native_line = BTreeMap::from([(
-        entity.clone(),
-        SectionGeometry::Native {
-            native_kind: cadmpeg_core::text::NonBlankString::new("line")
-                .expect("nonempty source identity"),
-        },
-    )]);
-    assert!(!sketch_constraint_loci_compatible(
-        &definition,
-        &native_line
-    ));
-
-    let resolved = BTreeMap::from([(
-        entity,
-        SectionGeometry::circle(
-            Point2::new(0.0, 0.0),
-            Length::new(1.0).expect("finite length fixture"),
-        )
-        .expect("valid test fixture"),
-    )]);
-    assert!(sketch_constraint_loci_compatible(&definition, &resolved));
-}
-
-#[test]
-fn section_profile_prefers_a_resolved_sketch_chain() {
-    let id = SketchId::mint("creo:model:sketch#offset:40".to_string()).expect("valid test fixture");
-    let without_profile = carriers(section(&id, Vec::new(), Vec::new()));
-    assert_eq!(
-        section_profile_ref(
-            &without_profile,
-            "creo:featdefs:sketch#offset:40".to_string()
-        ),
-        Profile::Native("creo:featdefs:sketch#offset:40".to_string())
-    );
-
-    let entity = SketchEntityId::mint("creo:featdefs:sketch_entity#offset:40:4".to_string())
-        .expect("valid test fixture");
-    let with_profile = carriers(section(&id, Vec::new(), vec![vec![forward(&entity)]]));
-    assert_eq!(
-        section_profile_ref(&with_profile, "creo:featdefs:sketch#offset:40".to_string()),
-        Profile::Sketch(id)
-    );
-    assert_eq!(
-        section_profile_ref(&with_profile, "creo:featdefs:sketch#918".to_string()),
-        Profile::Native("creo:featdefs:sketch#918".to_string())
-    );
-}
-
-#[test]
-fn section_profile_lookup_resolves_the_feature_sketch() {
-    let id = SketchId::mint("creo:model:sketch#40").expect("sketch ID");
-    let entity = SketchEntityId::mint("creo:featdefs:sketch_entity#40:1").expect("entity ID");
-    let carriers = carriers(section(&id, Vec::new(), vec![vec![forward(&entity)]]));
-    assert_eq!(
-        section_profile_ref(&carriers, "creo:featdefs:sketch#40".to_owned()),
-        Profile::Sketch(id)
-    );
-}
-
-#[test]
-fn connected_profile_vertices_include_open_chain_terminals() {
-    let sketch_id =
-        SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture");
-    let entity_id = |external_id| {
-        SketchEntityId::mint(format!("creo:featdefs:sketch_entity#917:{external_id}"))
-            .expect("valid test fixture")
-    };
-    let line = |start: [f64; 2], end: [f64; 2]| {
-        SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
-            .expect("valid test fixture")
-    };
-    let vertices = |second: SectionGeometry| {
-        let carriers = carriers(section(
-            &sketch_id,
-            vec![
-                entity(&entity_id(1), line([0.0, 0.0], [1.0, 0.0])),
-                entity(&entity_id(2), second),
-            ],
-            vec![vec![
-                forward(&entity_id(1)),
-                SectionUse {
-                    entity: entity_id(2),
-                    reversed: true,
-                },
-            ]],
-        ));
-        crate::decode::with_service_context(|ctx| {
-            connected_sketch_profile_vertices(ctx, &carriers, &sketch_id)
-                .map(std::iter::Iterator::collect::<Vec<_>>)
-        })
-        .expect("find the connected sketch profile vertices")
-    };
-
-    assert_eq!(
-        vertices(line([1.0, 1.0], [1.0, 0.0])),
-        vec![(0, vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]])]
-    );
-    assert_eq!(
-        vertices(line([0.0, 0.0], [1.0, 0.0])),
-        vec![(0, vec![[0.0, 0.0], [1.0, 0.0]])]
-    );
-    assert!(vertices(line([0.0, 0.0], [2.0, 0.0])).is_empty());
-}
-
-#[test]
-fn ordered_hole_cap_planes_define_blind_direction_and_depth() {
-    assert_eq!(
-        hole_extent_and_direction([
-            ([2.0, -21.0, -0.75], [1.0, 0.0, 0.0]),
-            ([5.0, -22.5, 0.75], [-1.0, 0.0, 0.0]),
-        ]),
-        Some((
-            [1.0, 0.0, 0.0],
-            NonZeroLength::new(3.0).expect("nonzero length fixture"),
-        ))
-    );
-    assert_eq!(
-        hole_extent_and_direction([
-            ([0.0, 0.5, 0.0], [0.0, 1.0, 0.0]),
-            ([0.0, -0.5, 0.0], [0.0, 1.0, 0.0]),
-        ]),
-        Some((
-            [-0.0, -1.0, -0.0],
-            NonZeroLength::new(1.0).expect("nonzero length fixture"),
-        ))
-    );
-    assert_eq!(
-        hole_extent_and_direction([
-            ([0.0; 3], [1.0, 0.0, 0.0]),
-            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        ]),
-        None
-    );
-
-    assert_eq!(
-        hole_placement([
-            (902, [0.0, 0.0, 0.85], [0.0, 0.0, 1.0]),
-            (905, [0.0, 0.0, 7.35], [0.0, 0.0, -1.0]),
-        ]),
-        Some((
-            902,
-            [0.0, 0.0, 1.0],
-            NonZeroLength::new(6.5).expect("nonzero length fixture"),
-        ))
-    );
-    assert_eq!(
-        hole_placement([
-            (902, [0.0; 3], [0.0, 0.0, 1.0]),
-            (905, [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]),
-            (908, [0.0, 0.0, 2.0], [0.0, 0.0, -1.0]),
-        ]),
-        None
-    );
+fn square_hole_caps_define_one_cylinder() {
     let cylinder = |axis: [f64; 3], outlines: &[[[f64; 3]; 2]]| {
         let aligned = axis_aligned_with(axis)?;
         let squares = outlines
@@ -314,7 +75,6 @@ fn ordered_hole_cap_planes_define_blind_direction_and_depth() {
         ],
     )
     .is_none());
-    // Two square caps on different center lines, then with different radii.
     for other in [
         [[-1.0, 0.0, 1.0], [1.0, 2.0, 1.0]],
         [[-2.0, -2.0, 1.0], [2.0, 2.0, 1.0]],

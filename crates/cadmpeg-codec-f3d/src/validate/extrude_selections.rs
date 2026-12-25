@@ -2,11 +2,11 @@
 //! Validation of extrude selection groups and entity selection operands.
 
 use super::{design_stream, push_constant_finding, Ctx};
-use crate::{design, history, ids, records};
+use crate::{design, history};
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
-/// Validate compact selection groups and their counted member frames.
 pub(super) fn validate_extrude_selection_groups(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -56,7 +56,6 @@ pub(super) fn validate_extrude_selection_groups(ctx: &Ctx<'_, '_>, findings: &mu
     }
 }
 
-/// Validate Extrude selection members against their resolved sketch geometry.
 pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -149,7 +148,7 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
                     && binding.state_ids.iter().all(|state_id| {
                         histories
                             .iter()
-                            .flat_map(crate::history_records::AsmHistory::states)
+                            .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::states)
                             .any(|state| state.state_id == *state_id)
                     })
             } else {
@@ -212,7 +211,6 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
     }
 }
 
-/// Validate entity-selection operand nested frames.
 pub(super) fn validate_entity_selection_operands(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -253,7 +251,6 @@ pub(super) fn validate_entity_selection_operands(ctx: &Ctx, findings: &mut Vec<F
     }
 }
 
-/// Report Extrude selection groups with missing or inconsistent members.
 pub(super) fn validate_extrude_selection_group_members(
     ctx: &Ctx<'_, '_>,
     findings: &mut Vec<Finding>,

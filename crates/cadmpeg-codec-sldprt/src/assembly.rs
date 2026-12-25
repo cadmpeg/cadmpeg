@@ -51,57 +51,32 @@ mod mirror;
 pub(crate) mod native;
 mod solved;
 
-/// Section that holds the component instance tree.
 const TREE_SECTION: &str = "swXmlContents/COMPINSTANCETREE";
-/// Prefix and suffix of a configuration mate-list section, compared without
-/// case and with `/` for the path separator.
 const MATES_PREFIX: &str = "contents/config-";
 const MATES_SUFFIX: &str = "-mateslist";
-/// Class-name prefix of a mate record inside a mate-list section.
 const MATE_CLASS_TOKEN: &[u8] = b"moMate";
-/// The feature tree index section of a block-envelope or compound-file
-/// document.
 const KEYWORDS_SECTION: &str = "swXmlContents/KeyWords";
-/// Prefix of a configuration section name, and the suffix of its feature
-/// stream.
 const CONFIG_PREFIX: &str = "Contents/Config-";
 const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
-/// `SolidWorks` stores assembly lengths in metres.
 const METRES_TO_MILLIMETRES: f64 = 1000.0;
-/// Largest admitted deviation of the matrix column that must be `(0, 0, 0, 1)`.
 const EPS_HOMOGENEOUS_COLUMN: f64 = 1e-9;
-/// Largest rounding of the axes of an `swTransform`, as
-/// [`Transform::similarity`] measures it.
 const EPS_PLACEMENT_SIMILARITY: f64 = 1e-6;
 
-/// Product definitions, occurrences, and losses projected from one assembly.
 #[derive(Debug)]
 pub(crate) struct AssemblyProjection {
     definitions: Vec<ProductDefinition>,
     links: Vec<native::AssemblyLink>,
     occurrences: Vec<Occurrence>,
     losses: Vec<LossNote>,
-    /// The component tree sections the decode gives up.
     given_up: Vec<GivenUpPart>,
-    /// The mate records, which the native namespace keeps.
     mates: Vec<mates::MateRecord>,
-    /// The joint features of the active configuration's mates, in list
-    /// order.
     joints: Vec<Feature>,
-    /// Whether a section outside the embedded documents carries a Parasolid
-    /// stream, or a capped probe left that open.
     carries_parasolid: bool,
-    /// Each virtual component definition, the site key of its section, and
-    /// its name.
     virtual_sites: Vec<(ProductDefinitionId, String, String)>,
-    /// The component instances that the root model places.
     root_instances: Vec<mirror::RootInstance>,
-    /// The component mirror features of the assembly.
     mirrors: Vec<mirror::ProjectedMirror>,
 }
 
-/// Part losses that `apply` removes from an assembly without its own
-/// Parasolid stream.
 const PART_MODEL_ABSENT: [SldprtLossCode; 3] = [
     SldprtLossCode::GeometryParasolidNotTransferred,
     SldprtLossCode::TopologyGraphNotTransferred,
@@ -109,12 +84,6 @@ const PART_MODEL_ABSENT: [SldprtLossCode; 3] = [
 ];
 
 impl AssemblyProjection {
-    /// Add the projection to a decoded document.
-    ///
-    /// # Errors
-    ///
-    /// A given-up tree section whose stub the document already holds, or a
-    /// resource refusal for the stub.
     pub(crate) fn apply(
         mut self,
         ctx: &DecodeContext<'_>,
@@ -217,8 +186,6 @@ impl AssemblyProjection {
         Ok(())
     }
 
-    /// The site keys of the virtual component sections that the assembly
-    /// places.
     pub(crate) fn virtual_site_keys(&self) -> BTreeSet<String> {
         self.virtual_sites
             .iter()
@@ -226,8 +193,6 @@ impl AssemblyProjection {
             .collect()
     }
 
-    /// Add the features of the `listed` mirrors, with one loss for those
-    /// that state no operands.
     fn state_listed_mirrors(
         &mut self,
         listed: &[mirror::ListedMirror],
@@ -284,9 +249,6 @@ impl AssemblyProjection {
     }
 }
 
-/// State the mirror features of the assembly in a design scope of its root
-/// definition. The features are independent members: the decoder states no
-/// other part of the feature tree, so it states no order and no history.
 fn state_mirrors(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -314,9 +276,6 @@ fn state_mirrors(
     Ok(())
 }
 
-/// The bodies that the scope of `root` states as unproduced: each body that no
-/// definition outside the scope owns, the bodies the root takes later among
-/// them.
 fn scope_bodies(ir: &CadIr, root: &ProductDefinitionId) -> BTreeSet<BodyId> {
     let spanned = ir.spanned_definitions(root);
     let outside = ir
@@ -334,9 +293,6 @@ fn scope_bodies(ir: &CadIr, root: &ProductDefinitionId) -> BTreeSet<BodyId> {
         .collect()
 }
 
-/// The mirror features that the first `KeyWords` section lists, by
-/// identifier. A section that does not parse lists none; the history reading
-/// reports it.
 fn listed_mirrors(
     ctx: &DecodeContext<'_>,
     keywords: Option<&[u8]>,
@@ -368,8 +324,6 @@ fn listed_mirrors(
     Ok(mirrors.into_values().collect())
 }
 
-/// The payload of each section of one name, or `None` where the copies of a
-/// name differ.
 type NamedPayloads<'a> = BTreeMap<String, Option<&'a [u8]>>;
 
 fn keep_payload<'a>(payloads: &mut NamedPayloads<'a>, name: &str, payload: &'a [u8]) {
@@ -383,8 +337,6 @@ fn keep_payload<'a>(payloads: &mut NamedPayloads<'a>, name: &str, payload: &'a [
         .or_insert(Some(payload));
 }
 
-/// The mirror streams of configuration `index`, or of the only configuration
-/// that stores features where `index` is not known.
 fn mirror_streams<'a>(payloads: &NamedPayloads<'a>, index: Option<usize>) -> mirror::Streams<'a> {
     let index = index.or_else(|| {
         let mut stored = payloads.keys().filter_map(|name| {
@@ -406,12 +358,6 @@ fn mirror_streams<'a>(payloads: &NamedPayloads<'a>, index: Option<usize>) -> mir
     }
 }
 
-/// Read the assembly structure of a scanned document.
-///
-/// Returns `None` for a part document and for a container-only decode. A
-/// document with a mate-list section or a component tree is an assembly. An
-/// assembly with no readable component tree gives a projection that holds only
-/// a blocking loss.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -607,15 +553,12 @@ pub(crate) fn read(
     Ok(Some(projection))
 }
 
-/// The index of the one configuration whose mate lists `sections` hold.
 fn sole_index(sections: &[(u32, &[u8])]) -> Option<u32> {
     let mut indices = sections.iter().map(|(index, _)| *index);
     let first = indices.next()?;
     indices.all(|index| index == first).then_some(first)
 }
 
-/// State the joint features of the mate records of configuration `active`,
-/// and charge what their mapping leaves open.
 fn project_joints(
     ctx: &DecodeContext<'_>,
     projection: &mut AssemblyProjection,
@@ -693,11 +636,6 @@ fn project_joints(
     Ok(())
 }
 
-/// Add the scope of the root definition that holds `joints`: one ordered
-/// timeline whose members are the joints, in one mates folder. The scope
-/// states no other member of the assembly's history, so it is marked
-/// `unstated`, and every body of the scope is unproduced. A scope that the
-/// component mirrors of the root state takes the timeline as one more root.
 fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), CodecError> {
     let Some(root) = decoded
         .ir
@@ -745,9 +683,6 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
     Ok(())
 }
 
-/// The walk of the mate objects of configuration `index`'s mate list
-/// `payload`, where the configuration's `Config-N` and `ResolvedFeatures`
-/// streams give the class map that the list continues.
 fn walk_mate_list(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -787,8 +722,6 @@ fn walk_mate_list(
     crate::carchive::walk_mates(ctx, &map.classes, resolved, payload, Some(version))
 }
 
-/// `N` of a `Contents/Config-N-MatesList` section name, or `None` for another
-/// name.
 fn mate_list_index(name: &str) -> Option<u32> {
     let name = unwrapped_name(name).replace('\\', "/").to_ascii_lowercase();
     name.strip_prefix(MATES_PREFIX)
@@ -796,8 +729,6 @@ fn mate_list_index(name: &str) -> Option<u32> {
         .and_then(decimal_number)
 }
 
-/// Read the mate records of the mate-list sections, in configuration order.
-/// Sections of one configuration hold one list.
 fn read_mates(
     ctx: &DecodeContext<'_>,
     mut sections: Vec<(u32, &[u8])>,
@@ -835,7 +766,6 @@ struct File<'a> {
     doc_type: Option<&'a str>,
 }
 
-/// Project the component tree text into product definitions and occurrences.
 #[cfg(test)]
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
@@ -844,7 +774,6 @@ pub(crate) fn project(
     Ok(native_project(ctx, text, &[test_tree(text)], &BTreeMap::new(), None)?.into_projection())
 }
 
-/// Project the component tree text with the display data section `display`.
 #[cfg(test)]
 pub(crate) fn project_with_display(
     ctx: &DecodeContext<'_>,
@@ -855,7 +784,6 @@ pub(crate) fn project_with_display(
     Ok(native_project(ctx, text, &trees, &BTreeMap::new(), Some(display))?.into_projection())
 }
 
-/// The section a test projection reads the component tree `text` from.
 #[cfg(test)]
 pub(crate) fn test_tree(text: &str) -> TreeSection<'_> {
     TreeSection {
@@ -864,10 +792,6 @@ pub(crate) fn test_tree(text: &str) -> TreeSection<'_> {
     }
 }
 
-/// Build the native structure of the component tree text, which the
-/// sections `trees` hold. `virtual_sections` maps the key of each virtual
-/// component section to its site key, or to `None` when sections share the
-/// key. `display` is the display data section of the document.
 fn native_project(
     ctx: &DecodeContext<'_>,
     text: &str,
@@ -1072,8 +996,6 @@ fn native_project(
     Ok(native)
 }
 
-/// A component instance the walk gives up: its occurrence, its name, the
-/// cause and why, and the occurrences below it that have no owner without it.
 struct GivenUpInstance {
     occurrence: OccurrenceId,
     name: String,
@@ -1082,19 +1004,14 @@ struct GivenUpInstance {
     below: Vec<OccurrenceId>,
 }
 
-/// Counts and names for the occurrence-level losses.
 #[derive(Default)]
 struct Tally {
-    /// Sub-assembly definitions whose document link the native records keep.
     linked: Vec<String>,
-    /// Sub-assembly definitions without a readable document path.
     unlinked: Vec<String>,
     external: usize,
     external_documents: BTreeSet<String>,
     virtual_components: Vec<String>,
-    /// Instances without an identity that names an occurrence.
     unnamed: Vec<String>,
-    /// Instances whose identity an earlier instance holds.
     repeated: Vec<String>,
     flexible: Vec<String>,
 }
@@ -1169,23 +1086,13 @@ struct Walk<'w, 'a> {
     files: &'w BTreeMap<&'a str, File<'a>>,
     models: &'w BTreeMap<&'a str, Model<'a>>,
     virtual_sections: &'w BTreeMap<String, Option<String>>,
-    /// The stem of the document being decoded, which holds the
-    /// `VirtualComp` sections.
     holder_stem: Option<String>,
     definitions: BTreeSet<&'a str>,
-    /// Models whose component instances are already projected.
     expanded: BTreeSet<&'a str>,
-    /// Occurrence identities already placed.
     occurrences: BTreeSet<OccurrenceId>,
-    /// Occurrence identities placed or given up: a later instance with one
-    /// of them repeats it.
     claimed: BTreeSet<OccurrenceId>,
-    /// The instances given up, in walk order.
     given_up: Vec<GivenUpInstance>,
-    /// Each sub-assembly model with a definition, and that definition, in
-    /// walk order.
     subassemblies: Vec<(&'a str, ProductDefinitionId)>,
-    /// Models that an instance marks as virtual components.
     virtual_models: BTreeSet<&'a str>,
     native: &'w mut NativeAssembly,
     tally: &'w mut Tally,
@@ -1197,14 +1104,11 @@ impl<'a> Walk<'_, 'a> {
         self.files.get(file)?.path
     }
 
-    /// The document stem of a model's file.
     fn model_name(&self, model: &str) -> Option<String> {
         let path = self.file_path(model)?;
         self::native::document_stem(path)
     }
 
-    /// Whether a model is an assembly model: its document is an assembly, or,
-    /// without a document type, it places instances.
     fn is_assembly_model(&self, data: &Model<'_>) -> bool {
         let doc_type = data
             .file
@@ -1232,7 +1136,6 @@ impl<'a> Walk<'_, 'a> {
         })
     }
 
-    /// Record an instance's mark of its model as a virtual component.
     fn note_virtual(&mut self, reference: roxmltree::Node<'_, '_>) {
         if reference.attribute("swIsVirtualComponent") != Some("YES") {
             return;
@@ -1245,9 +1148,6 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// Record the document link of each sub-assembly definition. A virtual
-    /// component lives in the document being decoded and has no link; a
-    /// sub-assembly without a readable document path is reported unread.
     fn report_links(&mut self) {
         for (model, definition) in std::mem::take(&mut self.subassemblies) {
             if self.virtual_models.contains(model) || self.is_virtual_document(model) {
@@ -1291,8 +1191,6 @@ impl<'a> Walk<'_, 'a> {
         })
     }
 
-    /// The product definition of a virtual component model whose document
-    /// section has site key `site`, added once.
     fn virtual_definition(
         &mut self,
         model: &'a str,
@@ -1312,9 +1210,6 @@ impl<'a> Walk<'_, 'a> {
         Ok(Some(id))
     }
 
-    /// The root definition: the model of the active configuration, added
-    /// first, or `None` for a model identity that is not a valid identity key.
-    /// The root is the document being decoded, so it records no document link.
     fn root_definition(
         &mut self,
         model: &'a str,
@@ -1332,8 +1227,6 @@ impl<'a> Walk<'_, 'a> {
         Ok(Some(id))
     }
 
-    /// The product definition of an assembly model, added once, or `None` for
-    /// a model identity that is not a valid identity key.
     fn definition(&mut self, model: &'a str) -> Result<Option<ProductDefinitionId>, CodecError> {
         let Some(definition) = NativeDefinition::tree_model(model, self.model_name(model)) else {
             return Ok(None);
@@ -1348,9 +1241,6 @@ impl<'a> Walk<'_, 'a> {
         Ok(Some(id))
     }
 
-    /// The definition of the assembly model `model` that only the occurrence
-    /// `occurrence` places, with the placements solved for it, or `None` for
-    /// a model identity that is not a valid identity key.
     fn solved_definition(
         &mut self,
         model: &str,
@@ -1378,10 +1268,6 @@ impl<'a> Walk<'_, 'a> {
         });
     }
 
-    /// Project the instances of the assembly model `child`, which an omitted
-    /// instance places, into its definition, which no instance then places.
-    /// The instances of a model without a valid identity have no owner; they
-    /// are added to the list `below` of the omitted instance.
     fn adopt(
         &mut self,
         child: Option<&'a str>,
@@ -1409,9 +1295,6 @@ impl<'a> Walk<'_, 'a> {
         Ok(())
     }
 
-    /// Collect in `below` the occurrences of the assembly model `model`,
-    /// which has no valid identity and so no definition to own them, and
-    /// project the assembly models they place as unplaced definitions.
     fn orphan(
         &mut self,
         model: &'a str,
@@ -1454,9 +1337,6 @@ impl<'a> Walk<'_, 'a> {
         Ok(())
     }
 
-    /// Charge each instance the walk gave up. An occurrence listed below a
-    /// given-up instance that the walk placed or gave up itself is not
-    /// dropped with it.
     fn report_given_up(&mut self) -> Result<(), CodecError> {
         for instance in std::mem::take(&mut self.given_up) {
             let below = instance
@@ -1478,12 +1358,6 @@ impl<'a> Walk<'_, 'a> {
         Ok(())
     }
 
-    /// Project the component instances of `model`, which its definition
-    /// `owner` places, and those of each assembly model they place, once.
-    /// `solved` holds the placements that differ from the model. `solved_in`
-    /// is the key of the occurrence whose own definition `owner` is; an
-    /// assembly instance with solved placements below it has such a
-    /// definition.
     fn children(
         &mut self,
         model: &'a str,
@@ -1644,8 +1518,6 @@ impl<'a> Walk<'_, 'a> {
     }
 }
 
-/// A `YES` or `NO` instance flag, or `None` where the attribute states
-/// neither.
 fn flag(reference: roxmltree::Node<'_, '_>, attribute: &str) -> Option<bool> {
     match reference.attribute(attribute) {
         Some("YES") => Some(true),
@@ -1654,12 +1526,10 @@ fn flag(reference: roxmltree::Node<'_, '_>, attribute: &str) -> Option<bool> {
     }
 }
 
-/// The integer value of an attribute.
 fn number(reference: roxmltree::Node<'_, '_>, attribute: &str) -> Option<u32> {
     reference.attribute(attribute)?.parse().ok()
 }
 
-/// The instance name `SolidWorks` shows: `<swName>-<swReferenceNumber>`.
 fn instance_name(reference: roxmltree::Node<'_, '_>) -> String {
     let name = reference.attribute("swName").unwrap_or_default();
     match reference.attribute("swReferenceNumber") {
@@ -1668,11 +1538,6 @@ fn instance_name(reference: roxmltree::Node<'_, '_>) -> String {
     }
 }
 
-/// Convert an `swTransform` value to a placement in millimetres.
-///
-/// The value is a row-vector 4x4 matrix: rows 0-2 hold the rotation rows of
-/// `M` with a zero fourth column, and row 3 holds the translation and `1`. The
-/// neutral transform is the column-vector form, so the rotation is transposed.
 pub(crate) fn placement(text: &str) -> Option<Transform> {
     let mut values = [0.0_f64; 16];
     let mut count = 0;

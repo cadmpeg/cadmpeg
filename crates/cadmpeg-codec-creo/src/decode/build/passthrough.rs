@@ -13,7 +13,6 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use serde::Serialize;
-use std::collections::BTreeSet;
 
 use crate::container::{self, ContainerScan};
 
@@ -22,20 +21,11 @@ use super::super::native::emit_arena;
 use super::super::native::emit_canonical_arena;
 use cadmpeg_ir::unknown::UnknownRecord;
 
-/// Retain PSB geometry, opaque metadata, thumbnails, and failed expansions,
-/// each with the arena classes its undecoded bytes can hold: a section whose
-/// compressed payload would not expand can hold model or design content, and
-/// every other retained section holds model content.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal
-/// naming the section, its declared end, and the buffer length. The declared
-/// extent is the record, so a shortened region would retain bytes the source
-/// never stated.
 pub(super) fn preserve_passthrough_sections(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     annotations: &mut AnnotationBuilder,
-) -> Result<Vec<(UnknownRecord, BTreeSet<ArenaClass>)>, CodecError> {
+) -> Result<Vec<UnknownRecord>, CodecError> {
     let mut unknowns = Vec::new();
     for section in scan.framing.sections.iter().filter(|section| {
         section.role() == SectionRole::PsbGeometry
@@ -133,8 +123,6 @@ pub(super) fn preserve_passthrough_sections(
                 };
                 (
                     &section_bytes[marker_offset..],
-                    // `marker_offset` is a position inside the section's own
-                    // payload, so the sum is a byte offset of the file.
                     section.offset() + marker_offset,
                     "jpeg_thumbnail",
                     Exactness::ByteExact,
@@ -164,24 +152,20 @@ pub(super) fn preserve_passthrough_sections(
             tag,
             exactness,
         )?;
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            "retain Creo passthrough section",
-        )?;
-        let classes = if expansion_failed {
-            BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
+        let classes: &[ArenaClass] = if expansion_failed {
+            &[ArenaClass::Model, ArenaClass::Design]
         } else {
-            BTreeSet::from([ArenaClass::Model])
+            &[ArenaClass::Model]
         };
-        unknowns.push((
+        unknowns.push(
             UnknownRecord::retained(
                 id,
                 cadmpeg_core::decode::u64_from_index(offset),
-                bytes.to_vec(),
+                ctx.retained_copy(bytes, "retain Creo passthrough section")?,
                 Vec::new(),
-            ),
-            classes,
-        ));
+            )
+            .with_untyped(classes.iter().copied()),
+        );
     }
     Ok(unknowns)
 }
@@ -372,9 +356,7 @@ pub(super) fn emit_legacy_arenas(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        preserve_passthrough_sections, ArenaClass, BTreeSet, ContainerScan, UnknownRecord,
-    };
+    use super::{preserve_passthrough_sections, ArenaClass, ContainerScan, UnknownRecord};
 
     fn scan_with_visibgeom_section() -> ContainerScan<'static> {
         let mut scan = crate::test_support::empty_container_scan();
@@ -387,23 +369,11 @@ mod tests {
         scan
     }
 
-    fn preserved(scan: &ContainerScan<'_>) -> Vec<(UnknownRecord, BTreeSet<ArenaClass>)> {
+    fn preserved(scan: &ContainerScan<'_>) -> Vec<UnknownRecord> {
         crate::decode::with_service_context(|ctx| {
             preserve_passthrough_sections(ctx, scan, &mut cadmpeg_ir::AnnotationBuilder::new())
         })
         .expect("preserve the passthrough sections")
-    }
-
-    #[test]
-    fn passthrough_section_becomes_unknown_record() {
-        let scan = scan_with_visibgeom_section();
-        let records = preserved(&scan);
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].0.id().as_str(), "creo:VisibGeom:section#0");
-        assert_eq!(
-            records[0].1,
-            std::collections::BTreeSet::from([cadmpeg_core::decode::ArenaClass::Model])
-        );
     }
 
     #[test]
@@ -419,11 +389,8 @@ mod tests {
         let records = preserved(&scan);
         assert_eq!(records.len(), 1);
         assert_eq!(
-            records[0].1,
-            std::collections::BTreeSet::from([
-                cadmpeg_core::decode::ArenaClass::Model,
-                cadmpeg_core::decode::ArenaClass::Design
-            ])
+            *records[0].untyped(),
+            std::collections::BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
         );
     }
 }

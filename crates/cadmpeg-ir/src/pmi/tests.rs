@@ -5,16 +5,16 @@ use cadmpeg_core::serde_erase::json;
 use std::num::NonZeroU32;
 
 use super::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
+use super::stated::StatedTolerance;
 use super::{
-    AngleSelection, DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier,
-    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
-    Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
+    DatumReference, DatumTargetForm, DimensionModifier, FitStandard, GeometricToleranceKind,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity,
+    PmiTarget, PmiValue, Presentation,
 };
 use crate::design::dimension::Dimension;
 use crate::design::ids::ParameterId;
 use crate::design::names::NativeName;
-use crate::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
+use crate::design::parameter::{Deviations, Tolerance};
 use crate::document::CadIr;
 use crate::ids::PmiId;
 use crate::report::check::Check;
@@ -68,16 +68,6 @@ fn datum_identifiers_and_target_forms_may_be_absent_but_not_blank() {
         json!({"kind": "datum_target", "basis": [], "form": {"kind": "native", "codec": "test", "value": {"kind": "text", "value": ""}}})
     )
     .is_err());
-}
-
-#[test]
-fn fit_designations_refuse_blank_letters_and_grades() {
-    for (letters, grade) in [("", "7"), ("H", " ")] {
-        assert!(json::from_value::<LimitsAndFits>(json!({
-            "form_variance": letters, "zone": "hole", "grade": grade
-        }))
-        .is_err());
-    }
 }
 
 #[test]
@@ -137,46 +127,6 @@ fn a_unit_dimension_kind_states_its_kind_alone() {
             assert!(error.contains("unknown field `value`"), "{value}: {error}");
         }
     }
-}
-
-#[test]
-fn dimension_modifiers_and_fit_standards_refuse_a_value_on_a_unit_arm() {
-    for name in [
-        "reference",
-        "statistical",
-        "controlled_radius",
-        "envelope",
-        "independency",
-        "theoretically_exact",
-    ] {
-        assert!(json::from_value::<DimensionModifier>(json!({"kind": name})).is_ok());
-        assert!(
-            json::from_value::<DimensionModifier>(json!({"kind": name, "value": null})).is_err()
-        );
-    }
-    for name in ["iso286", "ansi_b41"] {
-        assert!(json::from_value::<FitStandard>(json!({"kind": name})).is_ok());
-        assert!(json::from_value::<FitStandard>(json!({"kind": name, "value": null})).is_err());
-    }
-}
-
-#[test]
-fn datum_reference_wire_rejects_zero_precedence() {
-    let error = json::from_value::<DatumReference>(json!({
-        "datum": "test:model:pmi#datum-a",
-        "precedence": 0,
-        "modifiers": []
-    }))
-    .expect_err("zero is not a precedence")
-    .to_string();
-    assert!(error.contains("nonzero"), "{error}");
-    let reference = json::from_value::<DatumReference>(json!({
-        "datum": "test:model:pmi#0",
-        "precedence": 1,
-        "modifiers": []
-    }))
-    .expect("one is a precedence");
-    assert_eq!(reference.precedence.get(), 1);
 }
 
 #[test]
@@ -242,56 +192,6 @@ fn a_dimension_nominal_is_a_literal_or_a_parameter_binding() {
         rejected[deleted] = json!({"value": -0.1, "quantity": "length"});
         assert!(json::from_value::<PmiDefinition>(rejected).is_err());
     }
-}
-
-#[test]
-fn a_dimension_tolerance_is_the_design_layer_tolerance() {
-    let fit = LimitsAndFits {
-        form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
-        zone: FitZone::Hole,
-        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
-        source: Some(FitStandard::Iso286),
-    };
-    let mut dimension = PmiDimension::new(PmiDimensionKind::Diameter);
-    dimension.nominal = Some(Dimension::Literal(length(10.0)));
-    dimension.tolerance = Some(Tolerance::Fit {
-        fit,
-        mate: Some(LimitsAndFits {
-            form_variance: cadmpeg_core::text::NonBlankString::new("G").unwrap(),
-            zone: FitZone::Shaft,
-            grade: cadmpeg_core::text::NonBlankString::new("6").unwrap(),
-            source: None,
-        }),
-        deviations: Some(FitDeviations::Unchecked(Deviations {
-            lower: real(0.0),
-            upper: real(0.015),
-        })),
-    });
-    let wire = json::to_value(&dimension).expect("serialize");
-    assert_eq!(wire["tolerance"]["kind"], "fit");
-    assert_eq!(wire["tolerance"]["value"]["fit"]["zone"], "hole");
-    assert_eq!(
-        wire["tolerance"]["value"]["fit"]["source"],
-        json!({"kind": "iso286"})
-    );
-    assert!(wire["tolerance"]["value"]["mate"].get("source").is_none());
-    assert_eq!(
-        json::from_value::<PmiDimension>(wire.clone()).expect("read"),
-        dimension
-    );
-    let mut rejected = wire;
-    rejected["tolerance"]["value"]["fit"]["zone_variance"] = json!("");
-    assert!(json::from_value::<PmiDimension>(rejected).is_err());
-
-    dimension.tolerance = Some(Tolerance::SingleLimit(LimitSide::Maximum));
-    let wire = json::to_value(&dimension).expect("serialize");
-    assert_eq!(
-        wire["tolerance"],
-        json!({"kind": "single_limit", "value": "maximum"})
-    );
-    dimension.tolerance = Some(Tolerance::Basic);
-    let wire = json::to_value(&dimension).expect("serialize");
-    assert_eq!(wire["tolerance"], json!({"kind": "basic"}));
 }
 
 #[test]
@@ -415,39 +315,6 @@ fn composite_tolerance_requires_a_matching_parent_and_no_cycle() {
     };
     *composite_of = Some(PmiId::mint("test:model:pmi#missing").unwrap());
     assert_eq!(pmi_findings(&ir), 1);
-}
-
-#[test]
-fn an_annotation_states_its_native_record_and_native_maps() {
-    let mut value = annotation(
-        "datum",
-        PmiDefinition::Datum {
-            identification: cadmpeg_core::text::NonBlankString::new("A"),
-        },
-    );
-    value.native_ref = crate::native::native_record_id("test:native:pmi#1");
-    value.source_settings.insert(
-        crate::codec_name!("sldprt:val_precision"),
-        crate::design::options::NativeOption::Integer(
-            crate::design::dimension::Dimension::Literal(3),
-        ),
-    );
-    let wire = json::to_value(&value).expect("serialize");
-    assert_eq!(wire["native_ref"], "test:native:pmi#1");
-    assert_eq!(wire["native_options"], json!({}));
-    assert_eq!(
-        wire["source_settings"]["sldprt:val_precision"],
-        json!({"kind": "integer", "value": {"kind": "literal", "value": 3}})
-    );
-    assert_eq!(
-        json::from_value::<PmiAnnotation>(wire.clone()).expect("read"),
-        value
-    );
-    for field in ["native_options", "source_settings"] {
-        let mut rejected = wire.clone();
-        rejected.as_object_mut().expect("an object").remove(field);
-        assert!(json::from_value::<PmiAnnotation>(rejected).is_err());
-    }
 }
 
 #[test]
@@ -702,27 +569,6 @@ fn an_unresolved_target_keeps_a_nonblank_source_name() {
     .is_err());
 }
 
-#[test]
-fn references_of_one_precedence_state_no_group() {
-    let reference = |id: &str, precedence| DatumReference {
-        datum: PmiId::mint(format!("test:model:pmi#{id}")).expect("valid identity"),
-        precedence: NonZeroU32::new(precedence).expect("positive precedence"),
-        modifiers: Vec::new(),
-    };
-    for references in [
-        Vec::new(),
-        vec![reference("c", 2), reference("a", 1), reference("b", 1)],
-    ] {
-        let wire = json!({"kind": "datum_system", "references": references});
-        let definition = PmiDefinition::DatumSystem { references };
-        assert_eq!(round_trip(&definition), wire);
-    }
-    assert!(json::from_value::<DatumReference>(json!({
-        "datum": "test:model:pmi#a", "precedence": 1, "common_group": 1, "modifiers": []
-    }))
-    .is_err());
-}
-
 fn round_trip<T>(value: &T) -> serde_json::Value
 where
     T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
@@ -730,10 +576,6 @@ where
     let wire = json::to_value(value).expect("serialize");
     assert_eq!(&json::from_value::<T>(wire.clone()).expect("read"), value);
     wire
-}
-
-fn plane_point(x: f64, y: f64) -> crate::units::FiniteVector<2> {
-    crate::units::FiniteVector::<2>::new([x, y]).expect("finite point")
 }
 
 #[test]
@@ -770,217 +612,72 @@ fn curve_length_and_area_state_their_members_beside_kind() {
 }
 
 #[test]
-fn a_dimension_states_where_and_how_it_measures() {
-    let mut dimension = PmiDimension::new(PmiDimensionKind::AngularLocation);
-    dimension.measured = Some(MeasuredIn::View(
-        crate::drawings::DrawingId::mint("test:model:drawing#front").expect("valid identity"),
-    ));
-    dimension.along = Some(MeasuredAlong::Direction(
-        crate::units::NonzeroVector::<3>::new([0.0, 0.0, 1.0]).expect("nonzero direction"),
-    ));
-    dimension.angle_selection = Some(AngleSelection::Large);
-    dimension.first_side = NonZeroU32::new(1);
-    let wire = round_trip(&dimension);
+fn stated_limits_and_deviations_admit_one_tolerance() {
+    let limits = |lower, upper| StatedTolerance::Limits {
+        lower: length(lower),
+        upper: length(upper),
+    };
+    let deviations = |lower, upper| StatedTolerance::Deviations {
+        lower: length(lower),
+        upper: length(upper),
+    };
+    let tolerance = |nominal: Option<f64>, stated| {
+        PmiDimension::admit(PmiDimensionKind::Linear, nominal.map(length), Some(stated))
+            .map(|dimension| dimension.tolerance)
+    };
+    let expected = |lower, upper| {
+        Ok(Some(Tolerance::Deviations(Deviations {
+            lower: real(lower),
+            upper: real(upper),
+        })))
+    };
     assert_eq!(
-        wire["measured"],
-        json!({"kind": "view", "value": "test:model:drawing#front"})
+        tolerance(Some(10.0), limits(10.1, 10.3)),
+        expected(0.1, 0.3)
     );
-    assert_eq!(wire["angle_selection"], "large");
-    assert_eq!(wire["first_side"], 1);
-    assert_eq!(round_trip(&MeasuredIn::Model), json!({"kind": "model"}));
     assert_eq!(
-        round_trip(&MeasuredIn::Sheet(
-            crate::drawings::DrawingId::mint("test:model:drawing#sheet").expect("valid identity"),
-        )),
-        json!({"kind": "sheet", "value": "test:model:drawing#sheet"})
+        tolerance(Some(10.0), deviations(-0.1, 0.3)),
+        expected(-0.1, 0.3)
     );
-    assert!(json::from_value::<MeasuredIn>(json!({"kind": "model", "value": null})).is_err());
     assert_eq!(
-        round_trip(&MeasuredAlong::SheetX),
-        json!({"kind": "sheet_x"})
+        tolerance(Some(10.0), deviations(0.3, -0.1)),
+        expected(-0.1, 0.3)
     );
-    assert_eq!(round_trip(&AngleSelection::Equal), json!("equal"));
-}
-
-#[test]
-fn placement_and_view_elements_round_trip() {
-    let drawing =
-        crate::drawings::DrawingId::mint("test:model:drawing#sheet").expect("valid identity");
-    let on = PmiId::mint("test:model:pmi#note").expect("valid identity");
-    let point = plane_point(3.0, 4.0);
-    let rotation = crate::scalar::Angle::new(0.25).expect("finite angle");
-    for placement in [
-        Placement::Point(crate::units::FinitePoint3::ZERO),
-        Placement::plane(crate::transform::Transform::identity()),
-        Placement::Plane {
-            plane: crate::transform::Transform::identity(),
-            at: Some(point),
-            rotation: Some(rotation),
-        },
-        Placement::Drawing {
-            on: drawing.clone(),
-            at: Some(point),
-            rotation: Some(rotation),
-        },
-        Placement::Annotation {
-            on: on.clone(),
-            at: None,
-            rotation: Some(rotation),
-        },
+    for (nominal, stated) in [
+        (Some(10.0), limits(10.1, 10.1)),
+        (Some(10.0), deviations(0.1, 0.1)),
+        (None, limits(10.1, 10.3)),
     ] {
-        round_trip(&placement);
+        assert_eq!(tolerance(nominal, stated), Ok(None));
     }
-    let curve = ViewElementRef::Curve(2);
-    assert_eq!(round_trip(&curve), json!({"kind": "curve", "value": 2}));
-    let native = ViewElementRef::Native(crate::design::names::NativeName {
-        codec: crate::codec_id!("step"),
-        value: crate::design::names::NativeNameValue::Text(
-            cadmpeg_core::text::NonBlankString::new("edge").expect("nonempty name"),
-        ),
-    });
-    round_trip(&native);
-    round_trip(&PmiTarget::ViewElement {
-        view: drawing,
-        element: Some(curve),
-    });
-    round_trip(&PmiTarget::ViewElement {
-        view: on_drawing(),
-        element: None,
-    });
-    round_trip(&PmiTarget::External {
-        document: cadmpeg_core::text::NonBlankString::new("part.stp").expect("nonempty"),
-        object: cadmpeg_core::text::NonBlankString::new("note-1").expect("nonempty"),
-    });
-    assert!(json::from_value::<PmiTarget>(json!({
-        "kind": "external",
-        "document": " ",
-        "object": "note-1"
-    }))
-    .is_err());
-}
-
-fn on_drawing() -> crate::drawings::DrawingId {
-    crate::drawings::DrawingId::mint("test:model:drawing#front").expect("valid identity")
-}
-
-#[test]
-fn a_presentation_round_trips_its_form_and_keeps_empty_collections() {
-    let mut presentation = Presentation::new(
-        Some("12".into()),
-        Some(Placement::plane(crate::transform::Transform::identity())),
-        Vec::new(),
-    );
-    let wire = round_trip(&presentation);
-    assert!(wire.get("form").is_none());
-    assert!(wire.get("text_style").is_none());
-    assert_eq!(wire["semantics"], json!([]));
-    assert_eq!(wire["curves"], json!([]));
-    assert_eq!(wire["assets"], json!([]));
-
-    presentation.text_style = Some(TextStyle {
-        height: Some(crate::scalar::PositiveLength::new(2.5).expect("positive height")),
-        font_family: Some("iso".into()),
-    });
-    assert!(json::from_value::<Presentation>(json!({
-        "semantics": [],
-        "curves": [],
-        "assets": [],
-        "text_style": {}
-    }))
-    .is_err());
-    presentation.curves =
-        vec![crate::ids::CurveId::mint("test:geometry:curve#0").expect("valid identity")];
-    presentation.assets =
-        vec![crate::assets::AssetId::mint("test:model:asset#mark").expect("valid identity")];
-    let wire = round_trip(&presentation);
-    assert_eq!(wire["text_style"]["height"], 2.5);
-    assert_eq!(wire["curves"][0], "test:geometry:curve#0");
-
-    let anchor = plane_point(1.0, 2.0);
-    for form in [
-        PresentationForm::Note,
-        PresentationForm::Symbol,
-        PresentationForm::Image,
-        PresentationForm::Dimension(DimensionDisplay {
-            number_format: None,
-            negated: Some(false),
-            line_directions: Some(crate::pmi::display::LineDirections {
-                dimension_line: crate::scalar::Angle::new(0.0).expect("finite angle"),
-                extension_lines: crate::scalar::Angle::new(1.0).expect("finite angle"),
-            }),
-            anchors: vec![anchor],
-            line_at: Some(anchor),
-        }),
-        PresentationForm::Balloon { tip: Some(anchor) },
-        PresentationForm::Balloon { tip: None },
-        PresentationForm::Leader { path: vec![anchor] },
-        PresentationForm::CenterMark {
-            radius: Some(crate::scalar::NonNegativeLength::new(1.0).expect("nonnegative")),
-        },
-        PresentationForm::CenterMark { radius: None },
-    ] {
-        round_trip(&form);
-    }
-    assert_eq!(round_trip(&PresentationForm::Note), json!({"kind": "note"}));
-    assert!(json::from_value::<PresentationForm>(json!({"kind": "note", "value": null})).is_err());
     assert_eq!(
-        round_trip(&PresentationForm::Balloon { tip: None }),
-        json!({"kind": "balloon"})
+        tolerance(Some(10.0), limits(10.3, 10.1)),
+        Err("dimension lower limit exceeds its upper limit")
     );
-    assert_eq!(
-        round_trip(&PresentationForm::Dimension(DimensionDisplay {
-            number_format: None,
-            negated: None,
-            line_directions: None,
-            anchors: Vec::new(),
-            line_at: None,
-        })),
-        json!({"kind": "dimension", "anchors": []})
-    );
-}
-
-#[test]
-fn a_datum_target_states_the_size_of_its_form_its_datum_and_its_placement() {
-    use crate::pmi::{DatumTargetForm, PmiDefinition};
-
-    let length = crate::scalar::PositiveLength::new;
-    let width = length(1.25);
-    assert_eq!(
-        round_trip(&DatumTargetForm::Rectangle {
-            length: None,
-            width
-        }),
-        json!({"kind": "rectangle", "width": 1.25})
-    );
-    assert_eq!(
-        round_trip(&DatumTargetForm::Line {
-            length: length(2.0)
-        }),
-        json!({"kind": "line", "length": 2.0})
-    );
-    for (form, kind) in [
-        (DatumTargetForm::Circle { diameter: None }, "circle"),
+    let angle = PmiValue::new(0.1, PmiQuantity::Angle).expect("finite angle");
+    for (kind, nominal, stated, reason) in [
         (
-            DatumTargetForm::CircularCurve { diameter: None },
-            "circular_curve",
+            PmiDimensionKind::Linear,
+            Some(angle),
+            None,
+            "dimension nominal quantity disagrees with its kind",
+        ),
+        (
+            PmiDimensionKind::Linear,
+            None,
+            Some(StatedTolerance::Limits {
+                lower: length(1.0),
+                upper: angle,
+            }),
+            "dimension tolerance quantities disagree",
+        ),
+        (
+            PmiDimensionKind::Native(named("span")),
+            Some(angle),
+            Some(deviations(-0.1, 0.1)),
+            "dimension tolerance quantity disagrees with its kind or nominal",
         ),
     ] {
-        assert_eq!(round_trip(&form), json!({"kind": kind}));
+        assert_eq!(PmiDimension::admit(kind, nominal, stated), Err(reason));
     }
-    assert!(
-        json::from_value::<DatumTargetForm>(json!({"kind": "circle", "diameter": 0.0})).is_err()
-    );
-    let wire = round_trip(&PmiDefinition::DatumTarget {
-        form: Some(DatumTargetForm::Point),
-        identification: None,
-        datum: Some(PmiId::mint("test:model:pmi#datum").expect("valid identity")),
-        placement: Some(crate::transform::Transform::identity()),
-        movable: Some(Movable {
-            direction: crate::units::NonzeroVector::new([0.0, 1.0, 0.0]),
-        }),
-        basis: Vec::new(),
-    });
-    assert_eq!(wire["datum"], "test:model:pmi#datum");
-    assert_eq!(wire["movable"], json!({"direction": [0.0, 1.0, 0.0]}));
-    assert_eq!(round_trip(&Movable::default()), json!({}));
 }

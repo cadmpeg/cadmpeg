@@ -144,7 +144,6 @@ pub(super) fn edge_resolver<'a>(
     }
 }
 
-/// The first record of each id.
 fn first_by_id<'a, K: Ord, T>(
     records: &'a [T],
     id: impl Fn(&'a T) -> &'a K,
@@ -219,22 +218,6 @@ fn unwrap_modified(mut name: &TopoName) -> &TopoName {
         name = from;
     }
     name
-}
-
-fn contains_split(name: &TopoName) -> bool {
-    match name {
-        TopoName::Split { .. } => true,
-        TopoName::Modified { from, .. } | TopoName::Instance { of: from, .. } => {
-            contains_split(from)
-        }
-        TopoName::Blend { between, .. } => between.iter().any(contains_split),
-        TopoName::Meeting { faces, .. } => faces.iter().any(contains_split),
-        TopoName::Bounded { faces, ends, .. } => {
-            faces.iter().chain(ends.iter()).any(contains_split)
-        }
-        TopoName::Merged { from, .. } => from.iter().any(contains_split),
-        TopoName::Generated { .. } | TopoName::Root { .. } => false,
-    }
 }
 
 pub(super) fn resolve_face(
@@ -652,7 +635,10 @@ pub(super) fn resolve_edge_name(
     let PickTarget::Entity(name) = &pick.target else {
         return Ok(None);
     };
-    if contains_split(name) {
+    if name
+        .nested()
+        .any(|name| matches!(name, TopoName::Split { .. }))
+    {
         return Err(CodecError::NotImplemented(
             "SolidCraft edge names on split faces are not resolved".into(),
         ));
@@ -684,11 +670,6 @@ mod tests {
 
     fn frame(z: f64) -> FrameValue {
         cadmpeg_core::serde_erase::json::from_value(json!({"origin":{"x":2.0,"y":3.0,"z":4.0},"x_axis":{"x":1.0,"y":0.0,"z":0.0},"y_axis":{"x":0.0,"y":z,"z":0.0},"z_axis":{"x":0.0,"y":0.0,"z":z}})).unwrap()
-    }
-
-    #[test]
-    fn sorted_edge_name_has_no_wrapper() {
-        assert_eq!(edge_name("F2:top", "F2:side:c1"), "F2:side:c1|F2:top");
     }
 
     #[test]

@@ -1,12 +1,14 @@
 use super::parameter_scope::ParameterScopeSources;
-use crate::bytes::take_reference;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::sheet_metal_rule_record::{self, RuleValues};
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::{RULE_GUID, SETTINGS_GUID, SETTINGS_VERSIONS};
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{
+    RULE_GUID, SETTINGS_GUID, SETTINGS_VERSIONS,
+};
 
 pub(super) const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
 
@@ -49,28 +51,22 @@ pub(super) fn local(
     })
 }
 
-/// The rule index of the one decoded settings record that has this record
-/// index and this owner in the owner's stream, and whether the order of that
-/// record is assumed.
 fn decoded_settings_rule(
     sources: &ParameterScopeSources<'_>,
     owner_scope: &DesignParameterScope,
     index: u32,
 ) -> Option<(u32, bool)> {
-    let stream = crate::ids::native_stream(&owner_scope.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&owner_scope.id)?;
     let mut matching = sources.sheet_metal_settings.iter().filter(|settings| {
         settings.record_index == u64::from(index)
             && settings.owner_record_index == u64::from(owner_scope.record_index)
-            && crate::ids::native_stream(settings.id()) == Some(stream)
+            && cadmpeg_f3d_native::ids::native_stream(settings.id()) == Some(stream)
     });
     let settings = matching.next()?;
     let rule = u32::try_from(settings.rule_record_index).ok()?;
     (matching.next().is_none()).then_some((rule, settings.mask_order_assumed))
 }
 
-/// The rule link of a settings record, and whether it is assumed. A decoded
-/// settings record gives the exact index; a frame that is not decoded falls
-/// back to the frame scan.
 pub(super) fn linked_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -94,8 +90,6 @@ pub(super) fn linked_settings_rule(
     .map(|rule| (rule, true))
 }
 
-/// The one rule that a reference names between the prefix and the owner
-/// reference of a settings frame that is not decoded.
 fn scanned_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -118,7 +112,7 @@ fn scanned_settings_rule(
             continue;
         }
         let mut owner_at = None;
-        for width in [11, crate::bytes::TYPED_LOCAL_REFERENCE_LEN] {
+        for width in [11, cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN] {
             let Some(at) = end.checked_sub(width) else {
                 continue;
             };
@@ -159,7 +153,6 @@ fn scanned_settings_rule(
     result
 }
 
-/// The values of the one frame of rule record `index` that reads.
 pub(in crate::design::decode) fn rule_values(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -170,8 +163,6 @@ pub(in crate::design::decode) fn rule_values(
     if !guid.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
-    // A bend-allowance record has no paired header, so its frame ends at the
-    // next header of any record.
     let frame = |index: u32| {
         let start = *records.offsets(index).first()?;
         let end = records
@@ -190,6 +181,3 @@ pub(in crate::design::decode) fn rule_values(
     }
     result
 }
-
-#[cfg(test)]
-mod tests;

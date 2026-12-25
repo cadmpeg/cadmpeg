@@ -76,13 +76,11 @@ impl Residual {
         }
     }
 
-    /// Two lengths that the relation makes equal.
     fn lengths(first: f64, second: f64, tolerance: &impl Tolerance) -> Self {
         let size = first.abs().max(second.abs());
         Self::new((first - second).abs(), tolerance.length(size))
     }
 
-    /// Two positions that the relation makes equal.
     fn positions(first: Vector3, second: Vector3, tolerance: &impl Tolerance) -> Self {
         let size = Shape::Point(first)
             .reach()
@@ -90,7 +88,6 @@ impl Residual {
         Self::new((first - second).norm(), tolerance.length(size))
     }
 
-    /// Both demands.
     fn and(self, other: Self) -> Self {
         match (self.holds, other.holds) {
             (false, true) => self,
@@ -100,7 +97,6 @@ impl Residual {
         }
     }
 
-    /// The nearer of two readings of one demand.
     fn or(self, other: Self) -> Self {
         if self.off <= other.off {
             self
@@ -167,28 +163,21 @@ impl Straight {
         (point - self.through).dot(self.direction)
     }
 
-    /// How far `point` lies beyond the ends of a segment, along its line.
     fn beyond(self, point: Vector3) -> f64 {
         let along = self.along(point);
         self.length
             .map_or(0.0, |length| (along - length).max(-along).max(0.0))
     }
 
-    /// The tolerance of a length that the line gives at the distance `away`
-    /// from its segment, where it is `within` at the segment: an error of the
-    /// ends of a segment turns its line.
     fn swung(self, within: f64, away: f64) -> f64 {
         within * (1.0 + self.spread() * away)
     }
 
-    /// `point` on the unbounded line.
     fn on(self, point: Vector3, tolerance: &impl Tolerance) -> Residual {
         let within = tolerance.length(Shape::Point(point).reach());
         Residual::new(self.distance(point), self.swung(within, self.beyond(point)))
     }
 
-    /// The unbounded line at the distance `support` from `center`. `turn` is
-    /// the largest change of `support` over the angle that turns the line.
     fn touches(
         self,
         center: Vector3,
@@ -204,7 +193,6 @@ impl Straight {
         )
     }
 
-    /// The image of `first` about the unbounded line on `second`.
     fn mirrors(self, first: Vector3, second: Vector3, tolerance: &impl Tolerance) -> Residual {
         let middle = (first + second).scale(0.5);
         let joining = second - first;
@@ -233,10 +221,6 @@ impl Straight {
         first.min(second).max(0.0) <= first.max(second).min(length) + gap
     }
 
-    /// The least and the greatest distance to `other`, `None` where the two
-    /// are not parallel: the distance from each end of each segment to the
-    /// other line, with what the tolerance leaves of a segment's line beyond
-    /// its ends.
     fn apart(self, other: Self, tolerance: &impl Tolerance) -> Option<[f64; 2]> {
         if !self.parallel(other, tolerance).holds {
             return None;
@@ -270,7 +254,6 @@ impl Straight {
         Residual::new(cosine.portable_asin(), tolerance.angle(spread))
     }
 
-    /// A line whose coordinate `across` does not change.
     fn level(self, across: fn(Vector3) -> f64, tolerance: &impl Tolerance) -> Residual {
         let off = across(self.direction).abs().min(1.0).portable_asin();
         Residual::new(off, tolerance.angle(self.spread()))
@@ -278,7 +261,8 @@ impl Straight {
 
     /// The angle `stated` between the lines. Neither line has a stated
     /// direction, and the angle can be stated for each sector.
-    fn at_angle(self, other: Self, stated: f64, tolerance: &impl Tolerance) -> Residual {
+    #[must_use]
+    pub fn at_angle(self, other: Self, stated: f64, tolerance: &impl Tolerance) -> Residual {
         let between = self.angle(other);
         let off = [between, PI - between, PI + between, TAU - between]
             .into_iter()
@@ -485,8 +469,6 @@ impl Shape {
         }
     }
 
-    /// The class of a shape that has a size, and the two sizes: the length of
-    /// a segment or the radius of a circle twice, or the radii of an ellipse.
     fn sizes(self) -> Option<(EntityClass, [f64; 2])> {
         match self {
             Self::Line(line) => Some((EntityClass::Line, [line.length?; 2])),
@@ -496,7 +478,6 @@ impl Shape {
         }
     }
 
-    /// A point on a point, a line, or a circle.
     fn meets(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         match (self, other) {
             (Self::Point(first), Self::Point(second)) => {
@@ -532,7 +513,8 @@ impl Shape {
     }
 
     /// A line and a circle or an ellipse, or two circles, that touch.
-    fn tangent(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
+    #[must_use]
+    pub fn tangent(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         match (self, other) {
             (Self::Line(line), Self::Circle { center, radius, .. })
             | (Self::Circle { center, radius, .. }, Self::Line(line)) => {
@@ -580,7 +562,6 @@ impl Shape {
         }
     }
 
-    /// Two points with one coordinate `across`.
     fn beside(
         self,
         other: Self,
@@ -593,7 +574,6 @@ impl Shape {
         Some(Residual::lengths(across(first), across(second), tolerance))
     }
 
-    /// The point at the middle of a segment or an arc.
     fn halves(self, of: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         let middle = match of {
             Self::Line(line) => line.through + line.direction.scale(line.length? * 0.5),
@@ -606,8 +586,6 @@ impl Shape {
         Some(Residual::positions(point, middle, tolerance))
     }
 
-    /// Two points or two circles that are mirror images about a line or a
-    /// point.
     fn mirrors(self, other: Self, about: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         let across = |first: Vector3, second| match about {
             Self::Line(line) => Some(line.mirrors(first, second, tolerance)),
@@ -638,7 +616,6 @@ impl Shape {
         }
     }
 
-    /// Shapes of one class and one size.
     fn equal(
         shapes: impl IntoIterator<Item = Option<Self>>,
         tolerance: &impl Tolerance,
@@ -660,7 +637,6 @@ impl Shape {
         Some(equal(first).and(equal(second)))
     }
 
-    /// Two pairs of points that are equally far apart.
     fn equally_apart(
         first: [Self; 2],
         second: [Self; 2],
@@ -677,8 +653,6 @@ impl Shape {
         ))
     }
 
-    /// The distance `stated` of two shapes along `along`, or twice it where it
-    /// is `doubled`.
     fn at_distance<S: SketchSpace>(
         self,
         other: Self,
@@ -710,8 +684,6 @@ impl Shape {
         ))
     }
 
-    /// The radius or the diameter `stated` of a circle, or a radius of an
-    /// ellipse.
     fn round(
         self,
         measure: RadialMeasure,
@@ -729,12 +701,10 @@ impl Shape {
     }
 }
 
-/// The coordinate across the horizontal axis of a sketch.
 fn height(point: Vector3) -> f64 {
     point.y
 }
 
-/// The coordinate across the vertical axis of a sketch.
 fn width(point: Vector3) -> f64 {
     point.x
 }
@@ -882,6 +852,7 @@ impl<'a, S: SketchSpace> StatedRelation<'a, S> {
                 between,
                 along,
                 doubled,
+                ..
             } => {
                 let (a, b) = pair(*between)?;
                 a.at_distance(b, Some(along), *doubled, value?, tolerance)

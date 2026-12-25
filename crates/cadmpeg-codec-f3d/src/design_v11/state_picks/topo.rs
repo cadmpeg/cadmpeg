@@ -13,12 +13,10 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{EntityPool, LiveState, PagedBits};
-use crate::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
-/// The faces and edges from which two threads index a topology.
 const PARALLEL_INDEX_ENTITIES: usize = 1024;
 
-/// The solved model that the scopes of one document share.
 pub(super) struct BaseGeometry<'a> {
     pub(super) layer: TopoLayer<'a>,
     pub(super) reach: Reach<'a>,
@@ -28,7 +26,7 @@ impl<'a> BaseGeometry<'a> {
     pub(super) fn new(geometry: &'a Topology) -> Self {
         let parallel = cadmpeg_core::parallelism() > 1
             && geometry.faces.len() + geometry.edges.len() >= PARALLEL_INDEX_ENTITIES;
-        let (layer, reach) = crate::scoped::join(
+        let (layer, reach) = cadmpeg_f3d_native::scoped::join(
             parallel,
             || {
                 let mut layer = TopoLayer::default();
@@ -41,7 +39,6 @@ impl<'a> BaseGeometry<'a> {
     }
 }
 
-/// A carrier with its inline form, which the first question for it makes.
 struct CarrierRow<'a, G, I> {
     geometry: &'a G,
     inline: OnceLock<Option<I>>,
@@ -60,8 +57,6 @@ impl<'a, G, I: Clone> CarrierRow<'a, G, I> {
     }
 }
 
-/// The records of one or more topologies by id. The last record of an id
-/// counts.
 #[derive(Default)]
 pub(super) struct TopoLayer<'a> {
     points: FastMap<&'a str, &'a Point>,
@@ -102,7 +97,6 @@ impl<'a> TopoLayer<'a> {
             .extend(topology.faces.iter().map(|row| (row.id.as_str(), row)));
     }
 
-    /// Put the records of `later` in place of those with the same id.
     pub(super) fn merge(&mut self, later: Self) {
         self.points.extend(later.points);
         self.vertices.extend(later.vertices);
@@ -115,8 +109,6 @@ impl<'a> TopoLayer<'a> {
     }
 }
 
-/// The records of the stored states of a scope before those of the solved
-/// model: a record that a state changed hides the one of the model.
 pub(super) struct TopoIndex<'a> {
     base: &'a TopoLayer<'a>,
     pub(super) changed: TopoLayer<'a>,
@@ -178,7 +170,6 @@ impl<'a> TopoIndex<'a> {
         Some(if forward { [start, end] } else { [end, start] })
     }
 
-    /// The direction of an edge that lies on a line.
     pub(super) fn edge_direction(&self, edge: &EdgeId, forward: bool) -> Option<UnitVector3> {
         let [start, end] = self.edge_endpoints(edge, forward)?;
         let (start, end) = (start.get(), end.get());
@@ -232,14 +223,11 @@ impl<'a> TopoIndex<'a> {
             .inline(|geometry| geometry.solved().and_then(InlineSurface::from_solved))
     }
 
-    /// The surface of a face and the `sense` of the face on it.
     pub(super) fn face_surface(&self, face: &FaceId) -> Option<(InlineSurface, Sense)> {
         let face = self.face(face)?;
         Some((self.inline_surface(face)?, face.sense))
     }
 
-    /// The origin and outward unit normal of a planar face, oriented by the
-    /// face's `sense`.
     pub(super) fn face_oriented_plane(
         &self,
         face: &FaceId,
@@ -256,8 +244,6 @@ impl<'a> TopoIndex<'a> {
         Some((plane.origin().get(), outward))
     }
 
-    /// Whether a face states its loops in part, and the number of loops it
-    /// states.
     pub(super) fn face_loop_info(&self, face: &FaceId) -> Option<(bool, usize)> {
         let loops = &self.face(face)?.loops;
         Some((loops.boundary().is_none(), loops.stated().count()))
@@ -266,7 +252,6 @@ impl<'a> TopoIndex<'a> {
 
 type Members<'a, T> = FastMap<&'a str, Vec<&'a T>>;
 
-/// The entities that each body of a topology reaches.
 pub(super) struct Reach<'a> {
     bodies: FastSet<&'a str>,
     body_regions: Members<'a, str>,

@@ -70,7 +70,7 @@ fn placement_admission_preserves_existing_identity_and_omits_only_new_mixed_rows
             assert_eq!(
                 result
                     .source_fidelity()
-                    .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+                    .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
                     .and_then(|record| record.data()),
                 Some(archive.as_slice())
             );

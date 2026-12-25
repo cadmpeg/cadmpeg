@@ -7,31 +7,20 @@ use super::reference_edge::side_one_edge;
 use super::selection;
 use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
-/// The one edge of `topology` that every face named by the first side of a
-/// standard edge recipe bounds and that the recipe's candidate faces bound.
-///
-/// Each nonzero first-side value is a one-based prefix-reference ordinal;
-/// every persistent name of a counted operand supplies that ordinal's faces.
-/// Each operand must stand for exactly one face of the topology with complete
-/// loops, and at least two distinct faces must be named. The edge is proven
-/// when the intersection of their boundary edges with
-/// `candidate_boundary_edges` holds one edge. When that intersection is empty
-/// and the named faces share exactly one edge, that edge is also proven when
-/// the recipe has two sides under root `2`, the names are not disjoint, and
-/// the operation's transition deletes the edge (`transition_deleted_edges`).
-/// Otherwise it is the best reading and is returned as inferred.
 pub(super) fn side_one_reference_face_edge<'a>(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-    references: &[crate::records::dimensions::DesignRecipeReference],
+    structure: Option<
+        &cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure,
+    >,
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     candidate_boundary_edges: &[i64],
     transition_deleted_edges: &[i64],
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<SideOneEdge> {
     let structure = structure?;
-    let lanes = crate::records::dimensions::reference_lanes(references);
+    let lanes = cadmpeg_f3d_native::records::dimensions::reference_lanes(references);
     let mut faces = Vec::new();
     let mut disjoint_names = false;
     for ordinal in structure.sides.first()?.reference_ordinals()? {
@@ -83,8 +72,8 @@ pub(super) fn side_one_reference_face_edge<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
 
     #[test]
     fn deleted_singleton_support_edge_has_transition_proof() {
@@ -103,7 +92,7 @@ mod tests {
                 "selector": 1, "selector_offset": face, "token": "1", "token_integer": 0,
                 "token_offset": face + 4, "design_reference": 1,
                 "design_reference_offset": face + 8,
-                "candidate_faces": [crate::ids::brep_entity_id(face)]
+                "candidate_faces": [cadmpeg_f3d_native::ids::brep_entity_id(face)]
             }))
             .unwrap()
         });

@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
@@ -17,15 +16,12 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{feature_id, feature_indices, function_span, Kind, Listed};
+use super::{feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed};
 use crate::assembly::{site_definition, site_document, SITE_CLASSES};
 use crate::container::DocStreams;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
-/// The definition of the document that site object `site` names, or `None`
-/// where its link does not read. `known` states of each definition whether its
-/// link reads.
 fn source_document<'a>(
     ctx: &DecodeContext<'a>,
     streams: &DocStreams<'_, 'a>,
@@ -182,9 +178,6 @@ pub(super) fn project<'a>(
     Ok(())
 }
 
-/// State the result body of an unsuppressed part copy that is the only feature
-/// that can change a body, when the document has one design body and the
-/// timeline is built to its end.
 pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let root = ir
         .model
@@ -195,19 +188,7 @@ pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut V
         Some([body]) if designed.contains(body) => Some(body.clone()),
         _ => None,
     };
-    let built = ir.design.containers.iter().all(|container| {
-        !matches!(container, Container::Ordered { rollback, .. } if *rollback != Some(Rollback::End))
-    });
-    let mut changing = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .filter(|(_, feature)| !feature.is_stateless());
-    let sole_feature = match (changing.next(), changing.next()) {
-        (Some((position, _)), None) => Some(position),
-        _ => None,
-    };
+    let sole_feature = sole_changing_feature(ir);
     for (position, feature) in ir.design.features.iter_mut().enumerate() {
         let active = feature.suppressed == Some(Dimension::Literal(false));
         if let FeatureOperation::Stored {
@@ -218,7 +199,7 @@ pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut V
         {
             *bodies = sole_body
                 .clone()
-                .filter(|_| built && active && sole_feature == Some(position))
+                .filter(|_| active && sole_feature == Some(position))
                 .map(|body| vec![body]);
             if bodies.is_none() {
                 losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(

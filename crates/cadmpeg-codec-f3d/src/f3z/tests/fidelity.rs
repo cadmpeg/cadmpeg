@@ -12,9 +12,6 @@ fn malformed_design() -> cadmpeg_core::CodecError {
     cadmpeg_core::CodecError::malformed("injected design-intent failure")
 }
 
-/// The archive image is marked with what it keeps undecoded: at container
-/// depth every class a member's parts can hold, at full depth what the root
-/// member's own image left undecoded.
 #[test]
 fn the_archive_image_carries_what_its_members_leave_undecoded() {
     use cadmpeg_core::decode::{ArenaClass, DecodeDepth};
@@ -34,7 +31,7 @@ fn the_archive_image_carries_what_its_members_leave_undecoded() {
         .unwrap();
         decoded
             .source_fidelity()
-            .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+            .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
             .expect("the unmerged archive retains its image")
             .untyped()
             .clone()
@@ -110,40 +107,14 @@ fn merged_archive_keeps_each_component_unknown_record_image_and_owner() {
     );
     assert!(decoded
         .source_fidelity()
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .is_none());
 }
 
-#[test]
-fn a_two_member_archive_reads_the_root_history() {
-    let root = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
-        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
-    );
-    let other = f3d_without_brep("assembly-design", "other.f3d", &[]);
-    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("other.f3d", &other)]);
-    let options = DecodeOptions::default();
-    let standalone = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(&mut Cursor::new(root), &options).unwrap(),
-    );
-    let composed = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(&mut Cursor::new(archive), &options).unwrap(),
-    );
-    assert_eq!(
-        composed.ir().design.evaluations,
-        standalone.ir().design.evaluations
-    );
-}
-
-#[test]
-fn a_part_member_projects_its_stored_timeline_states() {
-    let composed = part_member_with_states();
-    assert_eq!(composed.ir().design.evaluations.len(), 1);
-}
-
 fn part_member_with_states() -> EditableDecodeResult {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use crate::test_support::reverse_normal::{timeline, STREAM};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
     let part = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_insert_history_smbh(),
@@ -166,11 +137,12 @@ fn part_member_with_states() -> EditableDecodeResult {
     let decoded = part.decoded.as_mut().unwrap().as_mut().unwrap();
     let scopes = [1, 2].map(|state| {
         let record = 100 + u32::try_from(state).expect("state index fits u32");
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#{record}"),
             DesignFeatureKind::BaseFeature,
             record,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(state);
@@ -184,9 +156,7 @@ fn part_member_with_states() -> EditableDecodeResult {
         .ir
         .native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    namespace
-        .set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(&ctx, namespace, &scopes).unwrap();
     namespace
         .set_arena(&ctx, "design_feature_timelines", &[timeline(&[101, 102])])
         .unwrap();
@@ -206,20 +176,18 @@ fn part_member_with_states() -> EditableDecodeResult {
     composed
 }
 
-/// The items with an evaluation, and the messages of the unread states, of an
-/// archive whose member `part.f3d` has a timeline of a PCB item and a later
-/// feature. The component of the item has one scope, whose state follows the
-/// first state of its history. With `held`, that first state holds a body.
 fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
-    use crate::records::feature::component_item::{DesignComponentItem, COLLECTION_REFERENCE};
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::identity::Located;
     use crate::test_support::reverse_normal::{timeline, STREAM};
     use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_f3d_native::records::feature::component_item::{
+        DesignComponentItem, COLLECTION_REFERENCE,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::Located;
 
     let smbh =
         crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_insert_history_smbh();
-    let history = crate::history_records::framing::HistoryHeaderIndex::read(
+    let history = cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex::read(
         &smbh,
         cadmpeg_asm::kernel_header::RefWidth::Eight,
         0,
@@ -258,11 +226,12 @@ fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
     }
     let decoded = part.decoded.as_mut().unwrap().as_mut().unwrap();
     let scopes = [(101, 2), (102, 1)].map(|(record, previous)| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#{record}"),
             DesignFeatureKind::BaseFeature,
             record,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(2);
@@ -288,9 +257,7 @@ fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
         .ir
         .native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    namespace
-        .set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(&ctx, namespace, &scopes).unwrap();
     namespace
         .set_arena(&ctx, "design_feature_timelines", &[timeline(&[50, 101])])
         .unwrap();

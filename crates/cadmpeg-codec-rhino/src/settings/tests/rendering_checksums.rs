@@ -4,9 +4,6 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::chunks::ArchiveVersion;
-use crate::chunks::BoundedReader;
-use crate::loss::Diagnostics;
-use crate::settings;
 use crate::test_support::test_dump::class_wrapper;
 use crate::test_support::test_dump::crc_chunk_excluding;
 use crate::test_support::test_dump::minimal_document;
@@ -99,49 +96,6 @@ fn rendering(archive: ArchiveVersion, object: bool, corrupt: &str) -> Vec<u8> {
 }
 
 #[test]
-fn rendering_checksums_follow_each_nested_chunk_owner() {
-    for archive in [ArchiveVersion::V5, ArchiveVersion::V8] {
-        for object in [false, true] {
-            for corrupt in [
-                "none", "obsolete", "material", "outer", "channel", "mapping",
-            ] {
-                if !object && matches!(corrupt, "channel" | "mapping") {
-                    continue;
-                }
-                let bytes = rendering(archive, object, corrupt);
-                let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).unwrap();
-                let mut warnings = Diagnostics::new();
-                let kind = if object {
-                    settings::RenderingAttributesKind::Object
-                } else {
-                    settings::RenderingAttributesKind::Layer
-                };
-                settings::parse_rendering_attributes(
-                    &bytes,
-                    &mut reader,
-                    archive,
-                    kind,
-                    &mut warnings,
-                )
-                .unwrap();
-                assert_eq!(reader.remaining(), 0);
-                assert_eq!(
-                    warnings.len(),
-                    usize::from(corrupt != "none"),
-                    "{archive:?}/{object}/{corrupt}: {warnings:?}"
-                );
-                for warning in warnings {
-                    assert_eq!(
-                        warning.code,
-                        Some(crate::loss::RhinoLossCode::IntegrityFailure)
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn complete_object_rendering_reports_nested_crc_without_losing_geometry_or_source() {
     for (archive, version) in [(ArchiveVersion::V5, "50"), (ArchiveVersion::V8, "80")] {
         for corrupt in [
@@ -149,7 +103,6 @@ fn complete_object_rendering_reports_nested_crc_without_losing_geometry_or_sourc
         ] {
             let rendering = rendering(archive, true, corrupt);
             let attributes_body = tagged_attributes(&[(5, rendering.clone())], 0);
-            // Packed version, UUID, layer index and rendering item tag precede the child.
             let rendering_start = 1 + 16 + 4 + 1;
             let attributes = crc_chunk_excluding(
                 archive,

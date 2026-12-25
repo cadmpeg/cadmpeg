@@ -292,7 +292,6 @@ fn text(node: Node<'_, '_>, height: f64, editable: &BTreeMap<&str, &str>) -> Opt
     })
 }
 
-/// The key of the editable text that `node` shows.
 fn editable_key<'a>(node: Node<'a, '_>) -> Option<&'a str> {
     node.attribute((EDITABLE_NAMESPACE, "editable"))
 }

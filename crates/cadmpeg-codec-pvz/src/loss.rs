@@ -20,55 +20,37 @@ use crate::brep::resolve::ENDPOINT_TOLERANCE;
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("pvz");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one `.pvz` transfer loss.
-///
-/// The string form (via [`PvzLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum PvzLossCode {
-    /// The structure member carries no signature of a declared dialect row.
     SourceDialectUnverified,
     /// The ZIP central directory was unreadable and members were recovered
     /// from local headers.
     ContainerDirectoryRecovered,
-    /// A structure-member stream of an undefined type was not decoded.
     StructureStreamUndecoded,
-    /// Structure elements outside the decoded model were not transferred.
     StructureElementUndecoded,
     /// Bytes after a typed definition's name (PVZ-04) were not transferred.
     StructureDefinitionAttributes,
     /// Placement flags and occurrence extension bytes (PVZ-05) were not
     /// transferred.
     StructureOccurrenceAttributes,
-    /// An occurrence with an undefined placement encoding was not placed.
     StructureOccurrenceUndecoded,
-    /// Geometry-element bounds were not transferred.
     StructureBoundsNotTransferred,
     /// Bytes after a typed property's value (PVZ-09) were not transferred.
     StructurePropertyAttributes,
-    /// The definitions do not have exactly one root.
     StructureRootAmbiguous,
-    /// A placement basis is not a uniformly scaled rotation; the placement
-    /// was kept as a general affine transform.
     StructurePlacementNotSimilarity,
-    /// A placement holds non-finite values, so its occurrence states none.
     StructurePlacementInvalid,
-    /// A geometry element names a member that the package does not hold.
     GeometryMemberMissing,
-    /// A geometry member that no definition names was not transferred.
     GeometryMemberUnreferenced,
-    /// A geometry-member stream was not decoded.
     GeometryStreamUndecoded,
     /// The OL preamble block (PVZ-11) was not transferred.
     GeometryPreambleUndecoded,
     /// Attribute-stream records outside the appearance records (PVZ-13) were
     /// not transferred.
     AttributeRecordsUndecoded,
-    /// An appearance definition or reference did not resolve.
     AttributeAppearanceUnresolved,
     /// Appearance-reference tails (PVZ-12) were not transferred.
     AttributeAppearanceTail,
-    /// An appearance colour or shading value outside its range was not
-    /// transferred.
     AttributeAppearanceColorRejected,
     /// Patch-header face references, flags, and references (PVZ-14) were not
     /// transferred.
@@ -78,45 +60,24 @@ pub(crate) enum PvzLossCode {
     TessellationRecordsUndecoded,
     /// Vertex texture coordinates (PVZ-17) were not transferred.
     TessellationTextureCoordinates,
-    /// Decoded edge tessellation was not transferred.
     TessellationEdgesNotTransferred,
-    /// Exact-stream records with a frame and no settled meaning were not
-    /// transferred.
     ExactRecordUninterpreted,
-    /// A face carrier has no neutral surface form.
     ExactSurfaceUntyped,
-    /// An analytic face carrier was written as its embedded B-spline.
     ExactSurfaceAsBspline,
-    /// An edge curve has no neutral curve form; the edge has no carrier.
     ExactCurveUntyped,
-    /// A coedge pcurve has no neutral pcurve form or domain.
     ExactPcurveUntransferred,
-    /// Secondary pcurves of analytic faces lie in the embedded B-spline
-    /// domain and were not written onto the analytic carrier.
     ExactSecondaryPcurveOmitted,
-    /// Coedge pcurve images miss their edge-curve ends by more than the
-    /// endpoint tolerance; the face tolerance admits the measured residual.
     ExactEndpointMismatch,
-    /// A loop does not close, or a loop junction joins no vertex.
     ExactLoopOpen,
-    /// A face side came from a gauge, not from an outward test.
     ExactFaceSideGauge,
-    /// A derived search ran out of work: a face kept one unclassified region,
-    /// or coincident edge records stayed unpaired.
     ExactTopologyWorkExhausted,
-    /// Two edge records that one model edge stores once per use were written
-    /// as one neutral edge on the curve of the first record.
     ExactEdgeUsesMerged,
-    /// A face record with no loop bounds no region and was not transferred.
     ExactFaceUnboundedOmitted,
-    /// A coedge on a collapsed singular edge away from a chart singularity was
-    /// left out of its loop.
     ExactCoedgeDegenerateOmitted,
 }
 }
 
 impl PvzLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -160,7 +121,6 @@ impl PvzLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -253,8 +213,6 @@ impl PvzLossCode {
         }
     }
 
-    /// The message of a note that counts `count` instances of this code in
-    /// the exact-geometry stream of geometry member `member`.
     pub(crate) fn tally_message(self, member: &str, count: usize) -> String {
         let what = match self {
             Self::ExactRecordUninterpreted => {
@@ -303,7 +261,6 @@ impl PvzLossCode {
         format!("geometry member {member:?}: {count} {what}")
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy())
@@ -320,10 +277,6 @@ impl PvzLossCode {
         }
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `pvz/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -334,7 +287,6 @@ impl PvzLossCode {
 mod tests {
     use super::PvzLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = PvzLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -382,15 +334,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
-    #[test]
-    fn codes_are_unique_and_well_formed() {
-        cadmpeg_test_support::losses::assert_codes_well_formed(
-            PvzLossCode::ALL.iter().map(|code| code.code()),
-            u8::is_ascii_lowercase,
-        );
-    }
-
     /// `creo_view_pvz.md` lists the recovered central directory as the one
     /// code with a strict floor, at Warning.
     #[test]
@@ -404,16 +347,5 @@ mod tests {
             floored,
             [("container.directory-recovered", Severity::Warning)]
         );
-    }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in PvzLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
     }
 }

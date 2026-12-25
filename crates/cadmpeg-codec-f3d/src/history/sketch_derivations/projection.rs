@@ -8,33 +8,26 @@
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::face_resolve::placement_origin;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::feature::scope_layout::sole;
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
-/// Largest distance in millimetres between a stored sketch point and the
-/// projected point that it equals.
 const EPS_PROJECTION: f64 = 1.0e-5;
-/// Largest sine or cosine of a right or zero angle between unit directions.
 const EPS_DIRECTION: f64 = 1.0e-9;
 
-/// The stored geometry of one result of a derivation, in sketch coordinates.
 #[derive(Clone, Copy)]
 pub(super) enum ResultGeometry<'a> {
     Point(Point3),
     Curve(&'a SketchCurveGeometry),
 }
 
-/// The local coordinates of a placed sketch.
 pub(super) struct SketchAxes {
     origin: Point3,
     axes: [Vector3; 3],
 }
 
 impl SketchAxes {
-    /// `foot_origin` states that the placement is in the set of
-    /// `work_planes::foot_origin_placements`.
     pub(super) fn of(placement: &DesignSketchPlacement, foot_origin: bool) -> Self {
         let matrix = placement.transform();
         let column =
@@ -56,7 +49,6 @@ impl SketchAxes {
     }
 }
 
-/// The part of a circle that an edge covers.
 struct Arc {
     center: Point3,
     axis: Vector3,
@@ -74,7 +66,6 @@ impl Arc {
         same(self.start, self.end)
     }
 
-    /// The angle about the axis from the start to a point of the circle.
     fn angle(&self, point: Point3) -> f64 {
         let start = self.start.vector_from(self.center);
         let to = point.vector_from(self.center);
@@ -84,20 +75,14 @@ impl Arc {
             .rem_euclid(std::f64::consts::TAU)
     }
 
-    /// Whether the edge covers a point of its circle.
     fn covers(&self, point: Point3) -> bool {
         let end = self.angle(self.end);
         self.closed() || (self.angle(point) < end) == (self.angle(self.interior) < end)
     }
 }
 
-/// The projection of an edge onto the sketch plane, at the depth zero.
 enum Projection {
-    /// A segment between two of the landmarks, which contains all of them: the
-    /// ends of the edge, and the points where a circle that is perpendicular to
-    /// the plane turns back.
     Segment(Vec<Point3>),
-    /// A circular edge that is parallel to the plane.
     Arc(Arc),
 }
 
@@ -227,8 +212,6 @@ impl Projection {
     }
 }
 
-/// Whether every result is the exact projection of the edge `edge` or an end
-/// of it, and the results are more than one point.
 pub(super) fn results_are_projection(
     topology: &AsmHistoricalTopology,
     edge: i64,
@@ -266,7 +249,7 @@ fn same(left: Point3, right: Point3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalEdge,
         AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint,
     };
@@ -292,8 +275,6 @@ mod tests {
         Point3::new(x, y, z)
     }
 
-    /// The edge 1 from `start` through `interior` to `end` on a carrier with
-    /// the axis `axis` at `origin`.
     fn edge(
         [start, interior, end]: [Point3; 3],
         origin: Point3,
@@ -349,7 +330,6 @@ mod tests {
 
     #[test]
     fn a_circle_perpendicular_to_the_sketch_projects_to_its_diameter() {
-        // A circle of radius 2 about (3, 0, 7) in the plane y = 0.
         let center = at(3.0, 0.0, 7.0);
         let seam = at(3.0, 0.0, 9.0);
         let closed = edge([seam, at(3.0, 0.0, 5.0), seam], center, Y);
@@ -368,7 +348,6 @@ mod tests {
         let half = line(at(3.0, 0.0, 0.0), high);
         assert!(!confirmed(&closed, &[ResultGeometry::Curve(&half)]));
 
-        // The quarter from the seam to (5, 0, 7), and the other three quarters.
         let diagonal = 2.0_f64.sqrt();
         let end = at(5.0, 0.0, 7.0);
         let near = at(3.0 + diagonal, 0.0, 7.0 + diagonal);
@@ -416,7 +395,6 @@ mod tests {
         let mut no_axis = known;
         no_axis.curve_axes = Vec::new().into();
         assert!(!confirmed(&no_axis, &results));
-        // A circle that is neither parallel nor perpendicular to the sketch.
         let half = 0.5_f64.sqrt();
         let tilted = edge(
             [

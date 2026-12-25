@@ -16,8 +16,8 @@ use std::io::Cursor;
 
 use crate::loss::StepLossCode;
 use crate::reader::topology::{
-    drop_committed_surfaces, pcurve_declared_endpoint_fit, pcurve_selection_seeds,
-    pcurve_surface_closest, PCURVE_LOCUS_SAMPLE_COUNT,
+    drop_committed_surfaces, pcurve_selection_seeds, pcurve_surface_closest,
+    PCURVE_LOCUS_SAMPLE_COUNT,
 };
 use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_source;
@@ -81,62 +81,6 @@ fn cross_root_surface_filter_tracks_successful_commits_only() {
 }
 
 #[test]
-fn trimmed_pcurve_fit_uses_declared_endpoints() {
-    let surface_id =
-        SurfaceId::mint("step:data:surface#trimmed-endpoints").expect("identity grammar");
-    let surface_geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: surface_geometry.clone(),
-        source_object: None,
-    });
-    let pcurve = PcurveGeometry::Trimmed(
-        cadmpeg_ir::geometry::pcurve::TrimmedPcurve::try_new(
-            [
-                std::f64::consts::FRAC_PI_2,
-                5.0 * std::f64::consts::FRAC_PI_2,
-            ],
-            true,
-            Box::new(PcurveGeometry::Circle(
-                cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
-                    Point2::new(0.0, 0.0),
-                    Point2::new(1.0, 0.0),
-                    Point2::new(0.0, 1.0),
-                    1.0,
-                )
-                .unwrap(),
-            )),
-        )
-        .unwrap(),
-    );
-
-    let fit = pcurve_declared_endpoint_fit(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ModelIndex::build(&ir),
-        &surface_id,
-        &pcurve,
-        [
-            std::f64::consts::FRAC_PI_2,
-            5.0 * std::f64::consts::FRAC_PI_2,
-        ],
-        Point3::new(0.0, 1.0, 0.0),
-        Point3::new(0.0, 1.0, 0.0),
-    )
-    .expect("compute the pcurve declared endpoint fit")
-    .expect("declared pcurve endpoints should be evaluable");
-
-    assert!(fit <= 2.0 * f64::EPSILON);
-}
-
-#[test]
 fn bounded_pcurve_search_can_miss_an_unsampled_exact_point() {
     let surface_id =
         SurfaceId::mint("step:data:surface#bounded-search-witness").expect("identity grammar");
@@ -155,9 +99,6 @@ fn bounded_pcurve_search_can_miss_an_unsampled_exact_point() {
         source_object: None,
     });
 
-    // The polar harmonic has a stationary chart tangent at seed 0. Its
-    // exact point at pi is outside the default seed set, so the bounded
-    // Newton loop cannot prove that the seed result is the global minimum.
     let pcurve = PcurveGeometry::PolarHarmonic(
         cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
             Point2::new(2.0, -1.0),
@@ -319,9 +260,6 @@ fn finite_pcurve_admission_marks_unsampled_global_divergence() {
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
 }
 
-/// Strict decode keeps a finitely admitted pcurve: the relation transfers the
-/// source data with its verification status, and strict decode refuses only
-/// CADIR-introduced substitution, salvage, and malformed structure.
 #[test]
 fn strict_decode_accepts_a_finitely_admitted_pcurve() {
     let mut options = DecodeOptions::default();
@@ -359,9 +297,6 @@ fn strict_decode_accepts_a_finitely_admitted_pcurve() {
     .refuses(admissions[0], false));
 }
 
-/// The document reports one admission warning for all admitted relations. The
-/// fixture has two edges whose surface curve carries one exact pcurve on the
-/// face plane, so the one warning counts two relations and names both.
 #[test]
 fn one_document_warning_counts_every_admitted_pcurve_relation() {
     let decoded = decode_source(include_bytes!("data/tp12_two_admissions.p21"));
@@ -401,11 +336,6 @@ fn one_document_warning_counts_every_admitted_pcurve_relation() {
     assert!(!message.contains("more"), "{message}");
 }
 
-/// The document counts an admitted relation only when the body that holds it
-/// reaches the document. The witness adds the edge loop as a second shell
-/// member of the two-admission fixture. The first face admits both relations,
-/// then the non-face member rejects the whole topology root, so the discarded
-/// relations report nothing.
 #[test]
 fn a_discarded_topology_root_counts_no_admitted_relation() {
     let source = include_str!("data/tp12_two_admissions.p21")
@@ -529,8 +459,6 @@ fn crossing_competing_same_surface_pcurves_remain_detached() {
     ));
 }
 
-/// Fail unless the decode of `source` keeps the trimmed pcurve #33 as the one
-/// pcurve of its family and omits it from the edge #45.
 #[track_caller]
 fn assert_shared_pcurve_mismatch(source: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let decoded = decode_source(source);

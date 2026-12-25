@@ -81,10 +81,10 @@ fn push_line_pattern_name(buf: &mut Vec<u8>, name: &str) {
 fn push_font(buf: &mut Vec<u8>, family: &str, size_m: f32) {
     buf.push(b'F');
     buf.push(0x03); // mask: names + size
-    buf.push(0x03); // val: names + size
+    buf.push(0x03);
     push_pstr(buf, family);
     buf.extend_from_slice(&size_m.to_le_bytes());
-    buf.push(6); // object-space metres
+    buf.push(6);
 }
 
 fn push_text(buf: &mut Vec<u8>, encoding: u8, anchor: [f32; 3], bytes: &[u8]) {
@@ -93,7 +93,7 @@ fn push_text(buf: &mut Vec<u8>, encoding: u8, anchor: [f32; 3], bytes: &[u8]) {
     buf.push(encoding);
     buf.push(u8::try_from(bytes.len()).expect("short text"));
     buf.extend_from_slice(bytes);
-    buf.push(0); // no region
+    buf.push(0);
 }
 
 fn push_text_with_region(
@@ -108,9 +108,9 @@ fn push_text_with_region(
     buf.push(encoding);
     buf.push(u8::try_from(bytes.len()).expect("short text"));
     buf.extend_from_slice(bytes);
-    buf.push(1); // has region
-    buf.push(0); // region options
-    buf.push(2); // two points
+    buf.push(1);
+    buf.push(0);
+    buf.push(2);
     push_pt(buf, anchor[0], anchor[1], anchor[2]);
     push_pt(buf, p1[0], p1[1], p1[2]);
 }
@@ -194,64 +194,54 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
     push_colour(&mut s, 0x02, [255, 0, 0]);
     push_line_pattern_name(&mut s, "edw-dashed");
     push_close(&mut s);
-    s.push(b'q'); // slot 0 -> sub0
-    push_close(&mut s); // layer-1
+    s.push(b'q');
+    push_close(&mut s);
     push_open(&mut s, "hole markers");
     push_open(&mut s, "axis0");
     push_close(&mut s);
-    s.push(b'q'); // slot 1 -> axis0
-    push_close(&mut s); // hole markers
-    push_close(&mut s); // 2dmodel
-    push_close(&mut s); // view0
-    push_close(&mut s); // sheet0
+    s.push(b'q');
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
 
-    // Reopen slot 0 with Line, Polyline, Polygon, PolyPolyline (raw & quantized),
-    // Circle, CircularArc, Ellipse, EllipticalArc, NurbsCurve, and Marker.
     push_reopen(&mut s, 0);
-    // Line
     s.push(b'l');
     push_pt(&mut s, 0.0, 0.0, 0.0);
     push_pt(&mut s, 0.01, 0.0, 0.0);
-    // Polyline (3 points)
     s.push(b'L');
     s.extend_from_slice(&3_u32.to_le_bytes());
     push_pt(&mut s, 0.0, 0.0, 0.0);
     push_pt(&mut s, 0.01, 0.01, 0.0);
     push_pt(&mut s, 0.02, 0.0, 0.0);
-    // Polygon (triangle -> closed 4-point polyline)
     s.push(b'G');
     s.extend_from_slice(&3_u32.to_le_bytes());
     push_pt(&mut s, 0.0, 0.0, 0.0);
     push_pt(&mut s, 0.02, 0.0, 0.0);
     push_pt(&mut s, 0.01, 0.02, 0.0);
-    // Circle (radius 0.01 m -> 10 mm)
     s.push(b'C');
     push_pt(&mut s, 0.01, 0.0, 0.0);
     push_pt(&mut s, 0.0, 0.01, 0.0);
     push_pt(&mut s, -0.01, 0.0, 0.0);
-    s.push(0); // no explicit center
-               // CircularArc
+    s.push(0);
     s.push(b'c');
     push_pt(&mut s, 0.01, 0.0, 0.0);
     push_pt(&mut s, 0.0, 0.01, 0.0);
     push_pt(&mut s, -0.01, 0.0, 0.0);
     s.push(0);
-    // Ellipse (radii 20 mm, 10 mm)
     s.push(b'E');
     push_pt(&mut s, 0.0, 0.0, 0.0);
     push_pt(&mut s, 0.02, 0.0, 0.0);
     push_pt(&mut s, 0.0, 0.01, 0.0);
-    // EllipticalArc (0..0.25 turn)
     s.push(b'e');
     push_pt(&mut s, 0.0, 0.0, 0.0);
     push_pt(&mut s, 0.02, 0.0, 0.0);
     push_pt(&mut s, 0.0, 0.01, 0.0);
     s.extend_from_slice(&0.0_f32.to_le_bytes());
     s.extend_from_slice(&0.25_f32.to_le_bytes());
-    // Quadratic NURBS curve (3 control points, degree 2, clamped knots)
     s.push(b'N');
-    s.push(0x02); // explicit knots, polynomial
-    s.push(2); // degree
+    s.push(0x02);
+    s.push(2);
     s.extend_from_slice(&3_u32.to_le_bytes());
     push_pt(&mut s, 0.0, 0.0, 0.0);
     push_pt(&mut s, 0.01, 0.02, 0.0);
@@ -259,7 +249,6 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
     for k in [0.0_f32, 0.0, 0.0, 1.0, 1.0, 1.0] {
         s.extend_from_slice(&k.to_le_bytes());
     }
-    // Uncompressed poly-polyline (flags 0x1000: z=0, two parts of length 2 and 3)
     s.push(0x10);
     s.extend_from_slice(&0x1000_u16.to_le_bytes());
     s.extend_from_slice(&5_u32.to_le_bytes());
@@ -268,25 +257,21 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
     for v in [0.0_f32, 0.0, 0.01, 0.0, 0.0, 0.01, 0.01, 0.02, 0.02, 0.01] {
         s.extend_from_slice(&v.to_le_bytes());
     }
-    // Quantized poly-polyline (flags 0x1001: z=0, quantized 8-bit, 1 line of length 2)
     s.push(0x10);
     s.extend_from_slice(&0x1001_u16.to_le_bytes());
     s.extend_from_slice(&2_u32.to_le_bytes());
     s.extend_from_slice(&2_u32.to_le_bytes());
-    s.push(1); // scheme 1
+    s.push(1);
     for b in [0.0_f32, 0.0, 0.05, 0.05] {
         s.extend_from_slice(&b.to_le_bytes());
     }
-    s.extend_from_slice(&8_u32.to_le_bytes()); // 8 bits
-    s.extend_from_slice(&4_u32.to_le_bytes()); // 1 u32 word
-                                               // 4 samples MSB-first in LE u32: (0, 0, 255, 255) -> 0x0000ffff
+    s.extend_from_slice(&8_u32.to_le_bytes());
+    s.extend_from_slice(&4_u32.to_le_bytes());
     s.extend_from_slice(&0x0000_ffff_u32.to_le_bytes());
-    // Marker (dropped with loss)
     s.push(b'X');
     push_pt(&mut s, 0.0, 0.0, 0.0);
     push_close(&mut s);
 
-    // Reopen slot 1 with hole axis line (CenterLine)
     push_reopen(&mut s, 1);
     s.push(b'l');
     push_pt(&mut s, 0.0, -0.01, 0.0);
@@ -331,7 +316,6 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
         Some(2.0)
     );
     assert_eq!(view.scale_from, Some(ScaleFrom::Own));
-    // Expected 12 curves: l, L, G, C, c, E, e, N, ppoly(2), qppoly(1), axis l
     assert_eq!(view.curves.len(), 12);
     assert!(matches!(
         view.curves[0].geometry,
@@ -378,7 +362,6 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
     );
     assert_eq!(view.curves[11].source, Some(CurveSource::CenterLine));
 
-    // Verify curve style SourceAttribute holds hex colour and weight.
     assert!(ir.model.attributes.iter().any(|a| {
         a.name == "edrawings.curve_style"
             && a.values.get(1) == Some(&Some(AttributeValue::String("#ff0000".to_owned())))
@@ -388,24 +371,23 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
 #[test]
 fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
     let mut s = Vec::new();
-    // Reverse order sheets (sheet1 then sheet0) with white palette in sheet1.
     push_open(&mut s, "sheet1");
     push_open(&mut s, "borderview0");
     push_open(&mut s, "2dmodel");
     push_open(&mut s, "layer10");
-    s.push(0x0c); // colour map
-    s.push(0); // RGB format
+    s.push(0x0c);
+    s.push(0);
     s.extend_from_slice(&1_u32.to_le_bytes());
     s.extend_from_slice(&[255, 255, 255]);
     push_open(&mut s, "text0");
-    s.push(0x08); // colour by index 0 (u8 index)
+    s.push(0x08);
     s.push(0x02);
     s.push(0);
     push_font(&mut s, "sans-test", 0.003);
     s.push(b'*');
     s.push(0xa5);
     push_close(&mut s);
-    s.push(b'q'); // slot 0 -> borderview text
+    s.push(b'q');
     push_close(&mut s);
     push_close(&mut s);
     push_close(&mut s);
@@ -446,7 +428,6 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
     push_close(&mut s);
     push_open(&mut s, "view1");
     push_open(&mut s, "3dmodel");
-    // Non-rectangular triangle clip -> approximated bbox + loss.
     s.push(b'O');
     s.push(0x05);
     s.extend_from_slice(&4_u32.to_le_bytes());
@@ -469,14 +450,13 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
     push_open(&mut s, "text1");
     push_font(&mut s, "sans-test", 0.005);
     push_close(&mut s);
-    s.push(b'q'); // slot 1 -> "DETAIL A"
+    s.push(b'q');
     push_close(&mut s);
     push_close(&mut s);
     push_close(&mut s);
     push_close(&mut s);
     push_close(&mut s);
 
-    // Reopen slot 0 with valid UTF-8 CJK text, valid UTF-16LE degree text, and invalid UTF-8.
     push_reopen(&mut s, 0);
     push_text_with_region(
         &mut s,
@@ -509,7 +489,6 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
         })
         .expect("set emitted");
     assert_eq!(set.sheets.len(), 2);
-    // sheet0 must precede sheet1, and unnamed sheets leave `number` absent.
     let first_sheet = ir
         .model
         .drawings
@@ -519,7 +498,6 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
     assert!(matches!(&first_sheet.definition, DrawingDefinition::Sheet(sh) if sh.size.is_some()));
     assert!(set.sheets[0].number.is_none());
 
-    // Check UTF-8 CJK text rotated 90 deg and UTF-16LE text survived, invalid UTF-8 dropped.
     let texts: Vec<_> = ir
         .model
         .pmi
@@ -549,7 +527,6 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
     assert!((rot.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
     assert!(texts.iter().any(|p| p.text.as_deref() == Some("45°")));
 
-    // Verify detail derivation was resolved without cycles and charged as assumed.
     assert!(ir.model.drawings.iter().any(|d| matches!(
         &d.definition,
         DrawingDefinition::View(v) if matches!(v.derivation, Some(ViewDerivation::Detail { .. }))
@@ -559,7 +536,6 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
         EdrawingsLossCode::DrawingsDerivationAssumed
     ));
 
-    // Verify non-rectangular clip loss, missing bitmap loss, and dropped malformed UTF-8 loss.
     assert!(has_loss(
         &losses,
         EdrawingsLossCode::DrawingsClipApproximated
@@ -576,7 +552,6 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
 #[test]
 fn embeds_png_image_asset_and_ignores_non_drawing_sheet() {
     let mut s = Vec::new();
-    // A sheet with only 3dmodel and no fit size is ignored.
     push_open(&mut s, "sheet0");
     push_open(&mut s, "view0");
     push_open(&mut s, "3dmodel");
@@ -584,7 +559,6 @@ fn embeds_png_image_asset_and_ignores_non_drawing_sheet() {
     push_close(&mut s);
     push_close(&mut s);
 
-    // Drawing sheet with embedded PNG image record.
     let png = [
         0x89_u8, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4,
     ];
@@ -593,11 +567,11 @@ fn embeds_png_image_asset_and_ignores_non_drawing_sheet() {
     push_open(&mut s, "2dmodel");
     s.push(b'i');
     push_pt(&mut s, 0.0, 0.0, 0.0);
-    s.extend_from_slice(&0x82_u32.to_le_bytes()); // RGB + name bit
+    s.extend_from_slice(&0x82_u32.to_le_bytes());
     push_pstr(&mut s, "logo");
     s.extend_from_slice(&1_u32.to_le_bytes());
     s.extend_from_slice(&1_u32.to_le_bytes());
-    s.push(2); // compressed stream
+    s.push(2);
     s.extend_from_slice(&u32::try_from(png.len()).unwrap().to_le_bytes());
     s.extend_from_slice(&png);
     push_close(&mut s);
@@ -807,9 +781,8 @@ fn reports_grid_in_reopened_drawing_segment() {
     push_close(&mut s);
     push_close(&mut s);
     push_reopen(&mut s, 0);
-    // 2x2 raw grid mesh (`M`)
     s.push(b'M');
-    s.push(0); // flags: raw, no attrs
+    s.push(0);
     s.extend_from_slice(&2_u32.to_le_bytes());
     s.extend_from_slice(&2_u32.to_le_bytes());
     push_pt(&mut s, 0.0, 0.0, 0.0);
@@ -825,7 +798,6 @@ fn reports_grid_in_reopened_drawing_segment() {
 
 #[test]
 fn caps_zero_axis_poly_polyline_batch_via_decode_context() {
-    // 1. Direct zero-axis batch asking for 16 million points with empty point bytes.
     let mut lengths = Vec::new();
     lengths.extend_from_slice(&16_000_000_u32.to_le_bytes());
     let batch = crate::hsf::walk::PolyPolyline {
@@ -852,7 +824,6 @@ fn caps_zero_axis_poly_polyline_batch_via_decode_context() {
         "expected ResourceLimit, got {err:?}"
     );
 
-    // 2. Quantized 2D poly-polyline stream (flags 0x1001, 2-bit, 1,000,000 points).
     let mut s = Vec::new();
     push_open(&mut s, "sheet0");
     push_open(&mut s, "view0");
@@ -865,11 +836,11 @@ fn caps_zero_axis_poly_polyline_batch_via_decode_context() {
     for _ in 0..prim_count {
         s.extend_from_slice(&2_u32.to_le_bytes());
     }
-    s.push(1); // scheme 1
+    s.push(1);
     for b in [0.0_f32, 0.0, 1.0, 1.0] {
         s.extend_from_slice(&b.to_le_bytes());
     }
-    s.extend_from_slice(&2_u32.to_le_bytes()); // 2 bits per axis
+    s.extend_from_slice(&2_u32.to_le_bytes());
     let packed_len = 500_000_usize; // (1_000_000 * 2 * 2) / 8
     s.extend_from_slice(&u32::try_from(packed_len).unwrap().to_le_bytes());
     s.resize(s.len() + packed_len, 0);
@@ -970,40 +941,33 @@ fn keeps_curves_and_text_direction_in_mirrored_view() {
     push_open(&mut s, "sheet0");
     push_open(&mut s, "view0");
     push_open(&mut s, "2dmodel");
-    // Mirror across the X axis: (x, y) -> (x, -y) with translation (0.1, 0.05) m.
     push_matrix(
         &mut s,
         [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.1, 0.05, 0.0],
     );
-    // Line
     s.push(b'l');
     push_pt(&mut s, 0.0, 0.01, 0.0);
     push_pt(&mut s, 0.02, 0.01, 0.0);
-    // Circle (radius 10 mm centered at (0, -20) mm after mirror)
     s.push(b'C');
     push_pt(&mut s, 0.01, 0.02, 0.0);
     push_pt(&mut s, 0.0, 0.03, 0.0);
     push_pt(&mut s, -0.01, 0.02, 0.0);
     s.push(0);
-    // Upper semicircle in local coords -> lower semicircle (middle at y = -10 mm) after X-mirror
     s.push(b'c');
     push_pt(&mut s, 0.01, 0.0, 0.0);
     push_pt(&mut s, 0.0, 0.01, 0.0);
     push_pt(&mut s, -0.01, 0.0, 0.0);
     s.push(0);
-    // Elliptical arc (0..0.25 turn)
     s.push(b'e');
     push_pt(&mut s, 0.0, 0.0, 0.0);
     push_pt(&mut s, 0.02, 0.0, 0.0);
     push_pt(&mut s, 0.0, 0.01, 0.0);
     s.extend_from_slice(&0.0_f32.to_le_bytes());
     s.extend_from_slice(&0.25_f32.to_le_bytes());
-    // Text with baseline pointing along (0, +1) -> mirrored to (0, -1) (-pi/2)
     push_text_with_region(&mut s, 10, [0.02, 0.03, 0.0], b"REG", [0.02, 0.05, 0.0]);
     push_close(&mut s);
     push_close(&mut s);
     push_close(&mut s);
-    // Second view mirrored across Y axis with plain text (no region or font rotation).
     push_open(&mut s, "sheet1");
     push_open(&mut s, "view0");
     push_open(&mut s, "2dmodel");
@@ -1126,9 +1090,6 @@ fn charges_drawing_entities_once_across_emit() {
     push_close(&mut s);
     s.push(b'z');
 
-    // SegmentTree charges 3 segments + 20 texts = 23 entities.
-    // Emit creates 1 DrawingSet + 1 Sheet + 1 View + 1 root ProductDefinition + 20 texts = 24.
-    // Charging once requires 23 + 24 = 47 entities; charging twice would require 69.
     let mut policy = DecodePolicy::default();
     policy.limits.max_entities = 48;
     let grammar = Grammar::new(19, 10);
@@ -1226,7 +1187,6 @@ fn a_view_with_parallel_axes_keeps_its_direction() {
         let charged = has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped);
         (axes, charged)
     };
-    // The first column is the x direction, and the third is the direction.
     let square = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
     let parallel = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.0, 0.0];
     let direction = Some([0.0, 0.0, 1.0]);

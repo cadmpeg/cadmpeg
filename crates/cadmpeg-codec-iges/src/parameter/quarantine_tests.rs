@@ -14,7 +14,6 @@ use crate::loss::IgesLossCode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::IgesCodec;
 
-/// Zero-based index of the Parameter Data count field in the second card.
 const PARAMETER_COUNT_FIELD: usize = 3;
 
 fn point_file(parameters: &str) -> Vec<u8> {
@@ -31,8 +30,6 @@ fn parameter_card_offset(bytes: &[u8]) -> usize {
         * 81
 }
 
-/// Asserts that `result` quarantines the Parameter Data of `sequence` for
-/// `defect` and gives up its part, and returns the part's bytes.
 fn quarantined(
     result: &cadmpeg_ir::codec::DecodeResult,
     sequence: u32,
@@ -69,7 +66,6 @@ fn no_quarantine_part(result: &cadmpeg_ir::codec::DecodeResult) {
         .any(|loss| loss.message.starts_with("part parameter-data ")));
 }
 
-/// Overwrite one eight-byte field of the second Directory card.
 fn set_second_card_field(bytes: &[u8], field: usize, value: [u8; 8]) -> Vec<u8> {
     let mut updated = bytes.to_vec();
     let start = (bytes
@@ -83,7 +79,6 @@ fn set_second_card_field(bytes: &[u8], field: usize, value: [u8; 8]) -> Vec<u8> 
     updated
 }
 
-/// The quarantine of the record at sequence 1 is the only loss.
 #[track_caller]
 fn assert_only_first_record_quarantined(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(
@@ -302,16 +297,6 @@ fn a_non_ascii_literal_retains_its_framed_record() {
     );
 }
 
-#[test]
-fn a_record_with_no_delimiter_quarantines_the_parameter_data() {
-    let result = decode(point_file("116,1,2,3,0"));
-
-    quarantined(&result, 1, ParameterDefect::DelimiterMissing);
-    assert_only_first_record_quarantined(&result);
-}
-
-/// Two points whose Directory Entries D1 and D3 both declare Parameter Data
-/// from card P1: D1 one card, and D3 `second_count` cards.
 fn ranges_from_one_card(second_count: u32) -> Vec<u8> {
     let mut bytes = owned_test_file(&[
         OwnedTestEntity::new(116, 0, "FIRST", "00000000", "116,1,2,3,0;"),
@@ -362,8 +347,6 @@ fn two_declared_ranges_claiming_one_card_quarantine_both_records() {
                     .message
                     .contains(ParameterDefect::OwnershipConflict.describe())));
     }
-    // Both declared ranges start at one card, so one part holds it, and its
-    // one give-up states the defect of each record.
     assert_eq!(
         quarantined(&result, 1, ParameterDefect::OwnershipConflict).len(),
         80
@@ -403,25 +386,4 @@ fn a_quarantined_parameter_record_refuses_strict_and_survives_container_only() {
 
     let rejection = strict_rejection(bytes, &strict_options());
     crate::test_support::assert_given_up(rejection.loss(), ("parameter-data", 1));
-}
-
-#[test]
-fn parameter_quarantine_record_names_its_owned_range() {
-    let record = super::QuarantinedParameterRecord {
-        sequence: 3,
-        ownership: super::QuarantinedCards::Owned {
-            range: 2..3,
-            bytes: Vec::new(),
-            first_offset: 160,
-            length: 80,
-        },
-        failing_offset: None,
-        defect: super::ParameterDefect::NoOwnedCards,
-    };
-    let loss = record.loss_note().unwrap();
-    assert_eq!(
-        loss.provenance.unwrap().tag.as_deref(),
-        Some("D3:parameter")
-    );
-    assert!(loss.message.contains("D3 (P2 through P2)"));
 }

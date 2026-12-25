@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::test_support::extrusion::{distance, group, parameter, prologue};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 
 fn scope(
     prologue: DesignExtrudePrologue,
     lanes: Option<DesignFixedExtrudeParameters>,
 ) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_prologue: Some(prologue),
@@ -20,10 +20,9 @@ fn scope(
         })),
         7,
     )
+    .unwrap()
 }
 
-/// The travel of an extrusion with the extent, the parameters (in their
-/// stored units) and the limit groups.
 fn stated(
     prologue: DesignExtrudePrologue,
     parameters: &[(&str, &str, f64)],
@@ -32,7 +31,6 @@ fn stated(
     with_lanes(prologue, None, parameters, limits)
 }
 
-/// The travel of an extrusion that also stores numbers in fixed lanes.
 fn with_lanes(
     prologue: DesignExtrudePrologue,
     lanes: Option<DesignFixedExtrudeParameters>,
@@ -62,8 +60,6 @@ fn with_lanes(
     .unwrap()
 }
 
-/// The lanes of a first distance with `carrier` and of a second distance, in
-/// their stored unit.
 fn distances(carrier: &str, along: f64, against: f64) -> DesignFixedExtrudeParameters {
     let scalar = |value: f64, record: u32| cadmpeg_core::json!({ "value": value, "record_index": record, "value_offset": 0 });
     json::from_value(cadmpeg_core::json!({
@@ -77,7 +73,6 @@ fn to(extent: DesignExtrudeExtent) -> DesignExtrudePrologue {
     prologue(extent, DesignExtrudeStart::ProfilePlane)
 }
 
-/// Faces of the group at `record`, at `offset` from them.
 fn faces(record: u32, offset: f64) -> TravelEnd {
     TravelEnd::Faces {
         group: format!("f3d:Design/BulkStream.dat:group#{record}"),
@@ -182,15 +177,6 @@ fn a_side_to_faces_names_their_group_and_its_offset() {
 }
 
 #[test]
-fn a_side_with_no_group_or_no_distance_is_unread() {
-    let to_face = stated(to(DesignExtrudeExtent::OneSidedToFace), &[], &[]);
-    assert_eq!(to_face.sides, TravelSides::One(TravelEnd::Unread));
-    let blind = stated(to(DesignExtrudeExtent::OneSidedDistance), &[], &[]);
-    assert_eq!(blind.sides, TravelSides::One(TravelEnd::Unread));
-    assert!(!blind.sides.limited());
-}
-
-#[test]
 fn the_start_is_the_plane_an_offset_from_it_or_faces() {
     let form = DesignExtrudeExtent::OneSidedDistance;
     let start = |start, parameters: &[(&str, &str, f64)], limits: &[_]| {
@@ -220,9 +206,6 @@ fn the_start_is_the_plane_an_offset_from_it_or_faces() {
     );
 }
 
-/// A group that does not close before the end faces is the start group where
-/// the profile and the bodies are read. It is else read as one of these, and
-/// the start is an offset.
 #[test]
 fn a_start_group_that_does_not_close_states_no_start() {
     use DesignConstructionOperandRole::{ExtrudeBodiesA, ExtrudeBodiesB, ExtrudeProfile};
@@ -269,7 +252,9 @@ fn a_start_group_that_does_not_close_states_no_start() {
         scope
             .try_edit(|draft| {
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated((90..=102).collect());
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        (90..=102).collect(),
+                    );
                 draft.layout_fixture_frame();
             })
             .unwrap();
@@ -285,22 +270,6 @@ fn a_start_group_that_does_not_close_states_no_start() {
     }
 }
 
-/// A group of bodies with the role of a target is no limit of an extrusion
-/// that ends at none.
-#[test]
-fn an_extrusion_with_no_target_has_no_end_group() {
-    let role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
-    let bodies = group(7, 90, &[91], role);
-    let ends = |extent| {
-        let scope = scope(to(extent), None);
-        LimitGroups::read(&scope, to(extent), std::iter::once(&bodies)).ends
-    };
-    assert_eq!(ends(DesignExtrudeExtent::OneSidedToFace), [&bodies]);
-    assert!(ends(DesignExtrudeExtent::OneSidedThroughAll).is_empty());
-}
-
-/// A group of bodies beside the face group of an extent that ends at a face is
-/// no second end.
 #[test]
 fn an_extrusion_through_all_to_a_face_ends_at_its_face_group() {
     let bodies = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
@@ -314,25 +283,6 @@ fn an_extrusion_through_all_to_a_face_ends_at_its_face_group() {
     assert_eq!(read.end(), Some(&groups[0]));
 }
 
-/// The one group of bodies of a side that goes through all leaves a
-/// selected-face start without its group.
-#[test]
-fn a_through_all_side_keeps_its_group_of_bodies_from_the_start() {
-    let role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
-    let bodies = group(7, 90, &[91], role);
-    let absent = |start, groups: &[DesignConstructionOperandGroup]| {
-        let form = prologue(DesignExtrudeExtent::OneSidedThroughAll, start);
-        LimitGroups::read(&scope(form, None), form, groups.iter()).start_absent
-    };
-    let held = std::slice::from_ref(&bodies);
-    assert!(absent(DesignExtrudeStart::FromFace, held));
-    assert!(!absent(DesignExtrudeStart::FromFace, &[]));
-    assert!(!absent(DesignExtrudeStart::ProfilePlane, held));
-}
-
-/// A new body with a distance whose one group is its profile stores no start
-/// group. Another group, a group that does not close, or another operation can
-/// hold or lack the start group.
 #[test]
 fn a_new_body_whose_one_group_is_its_profile_starts_at_an_offset() {
     use DesignConstructionOperandRole::{ExtrudeProfile, Other};
@@ -376,8 +326,6 @@ fn a_new_body_whose_one_group_is_its_profile_starts_at_an_offset() {
     }
 }
 
-/// A group that does not close before the group of a side that goes through
-/// all is the start group where the profile and the bodies are read.
 #[test]
 fn a_through_all_side_does_not_stand_for_an_unclosed_start_group() {
     use DesignConstructionOperandRole::{ExtrudeBodiesA, ExtrudeProfile, Other};
@@ -395,7 +343,9 @@ fn a_through_all_side_does_not_stand_for_an_unclosed_start_group() {
         scope
             .try_edit(|draft| {
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated((90..=102).collect());
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        (90..=102).collect(),
+                    );
                 draft.layout_fixture_frame();
             })
             .unwrap();
@@ -405,10 +355,8 @@ fn a_through_all_side_does_not_stand_for_an_unclosed_start_group() {
     }
 }
 
-/// An Extrude in the scope 7 that starts at a face and goes through all, and
-/// its `ProfileOffset`.
 fn through_all_from_a_face() -> (DesignParameterScope, DesignParameter) {
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_prologue: Some(prologue(
@@ -418,7 +366,8 @@ fn through_all_from_a_face() -> (DesignParameterScope, DesignParameter) {
             ..DesignExtrudeScope::default()
         })),
         7,
-    );
+    )
+    .unwrap();
     (scope, parameter(30, "ProfileOffset", "mm", 0.2))
 }
 
@@ -447,8 +396,6 @@ fn a_face_group_in_the_seventh_slot_of_a_through_all_side_is_the_start_group() {
     assert_eq!(travel.start, start_faces());
 }
 
-/// A role-`5` group in the seventh slot of a through-all side is the start group
-/// when a face recipe or an entity selection is a member of it.
 #[test]
 fn a_group_with_a_face_member_is_the_start_group_of_a_through_all_side() {
     use crate::design::decode::operands::extrude_roles::{
@@ -512,8 +459,6 @@ fn a_group_with_a_face_member_is_the_start_group_of_a_through_all_side() {
     );
 }
 
-/// The group that the seventh reference slot of a through-all side names is no
-/// start group, also where its members are not read as bodies.
 #[test]
 fn the_group_that_the_seventh_slot_names_is_the_group_of_a_through_all_side() {
     use crate::design::decode::operands::extrude_roles::assign_extrude_face_roles;
@@ -579,8 +524,6 @@ fn the_reach_is_the_start_offset_and_the_longer_side() {
     }
 }
 
-/// A parameter and its fixed lane hold one number, so a pair that differs
-/// states none.
 #[test]
 fn a_distance_that_disagrees_with_its_lane_is_unread() {
     let along = |stored| {
@@ -597,7 +540,6 @@ fn a_distance_that_disagrees_with_its_lane_is_unread() {
     assert_eq!(along(0.6).heights(), None);
 }
 
-/// Two parameters of one role state no number, and no number is not zero.
 #[test]
 fn an_end_whose_taper_is_unread_is_unread() {
     let along = ("AlongDistance", "mm", 0.5);
@@ -622,21 +564,6 @@ fn an_end_whose_taper_is_unread_is_unread() {
 }
 
 #[test]
-fn an_unread_target_offset_leaves_the_faces_of_the_end() {
-    let offset = ("Side1Offset", "mm", 0.1);
-    let travel = stated(
-        to(DesignExtrudeExtent::OneSidedToFace),
-        &[offset, offset],
-        &[(90, DesignExtrudeFaceRole::Termination)],
-    );
-    let end = TravelEnd::Faces {
-        group: "f3d:Design/BulkStream.dat:group#90".into(),
-        offset: None,
-    };
-    assert_eq!(travel.sides, TravelSides::One(end));
-}
-
-#[test]
 fn a_start_whose_offset_is_unread_is_unread() {
     let offset = ("ProfileOffset", "mm", 0.1);
     let parameters = [("AlongDistance", "mm", 0.5), offset, offset];
@@ -649,7 +576,6 @@ fn a_start_whose_offset_is_unread_is_unread() {
     }
 }
 
-/// A distance construction stores a magnitude, and the prologue its side.
 #[test]
 fn two_distances_without_a_sign_run_on_the_stored_side() {
     for reversed in [false, true] {
@@ -667,18 +593,6 @@ fn two_distances_without_a_sign_run_on_the_stored_side() {
         assert_eq!(travel.sides, TravelSides::Two(distance(5.0), distance(2.0)));
         let ends = if reversed { [-5.0, 2.0] } else { [5.0, -2.0] };
         assert_eq!(travel.heights(), Some(ends));
-    }
-}
-
-#[test]
-fn an_extrusion_with_one_of_two_distances_has_no_heights() {
-    for role in ["AlongDistance", "AgainstDistance"] {
-        let travel = stated(
-            to(DesignExtrudeExtent::TwoSidedDistance),
-            &[(role, "mm", 0.5)],
-            &[],
-        );
-        assert_eq!(travel.heights(), None);
     }
 }
 

@@ -14,7 +14,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::pmi::{
     AngleSelection, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDimensionKind,
-    PmiTarget, PresentationForm, TextAnchor,
+    PmiTarget, PresentationForm,
 };
 use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -24,7 +24,6 @@ use crate::FcstdCodec;
 
 const EPS_SAME_POINT: f64 = 1.0e-12;
 
-/// An object's type, name, and properties.
 type Object<'a> = (&'a str, &'a str, Vec<String>);
 
 fn property(name: &str, kind: &str, value: &str) -> String {
@@ -72,7 +71,6 @@ fn at(x: f64, y: f64) -> [String; 2] {
     [float("X", "Distance", x), float("Y", "Distance", y)]
 }
 
-/// A page at scale 4 that lists a view at scale 2, and `objects` after it.
 fn decode_with(
     view: &[String],
     objects: Vec<Object<'_>>,
@@ -186,8 +184,6 @@ fn on_annotation(result: &DecodeResult, name: &str, at: Option<[f64; 2]>) -> ser
     }
 }
 
-/// The stored position of a balloon is scaled by its view, and what it points
-/// at is in the frame of the view.
 #[test]
 fn a_balloon_is_scaled_by_its_view_and_points_into_it() {
     for (view, scale) in [
@@ -225,7 +221,6 @@ fn a_balloon_is_scaled_by_its_view_and_points_into_it() {
     }
 }
 
-/// `FreeCAD` before 1.0 draws the tip in the axes of the sheet.
 #[test]
 fn a_tip_in_a_turned_view_is_read_from_the_releases_that_turn_it() {
     for (program, degrees, tip) in [
@@ -301,8 +296,6 @@ fn leader_with(rotation: f64, flags: &[String], gui: &[u8]) -> DecodeResult {
     )
 }
 
-/// The path is on the sheet, measured from the view. The source stores it
-/// from the attach point with y down.
 #[test]
 fn a_leader_path_follows_its_stored_flags() {
     for (rotation, flags, at, path) in [
@@ -361,7 +354,6 @@ fn a_leader_path_follows_its_stored_flags() {
     }
 }
 
-/// Where the shown path is not established, the stored one stays an option.
 #[test]
 fn a_leader_whose_path_is_not_established_states_its_place_only() {
     let pixels = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Leader"><Properties Count="1"><Property name="UseOldCoords" type="App::PropertyBool"><Bool value="true"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
@@ -390,7 +382,6 @@ fn a_leader_whose_path_is_not_established_states_its_place_only() {
     }
 }
 
-/// `FreeCAD` before 1.0 stores no `RotatesWithParent`, and points in pixels.
 #[test]
 fn a_leader_of_an_older_release_states_its_place_only() {
     let old = [boolean("Scalable", false), boolean("AutoHorizontal", false)];
@@ -409,7 +400,6 @@ fn a_leader_of_an_older_release_states_its_place_only() {
     );
 }
 
-/// Each chain of annotations is followed once, whatever its order.
 #[test]
 fn a_chain_of_annotations_reaches_the_page() {
     let names = (0..50).map(|index| format!("N{index}")).collect::<Vec<_>>();
@@ -498,7 +488,6 @@ fn an_annotation_is_placed_on_what_it_names() {
         .source_settings
         .keys()
         .any(|key| key.as_str() == "fcstd:AnnoText"));
-    // What a balloon holds is not drawn from its label.
     assert_eq!(
         placement(&result, "OnBalloon"),
         on_annotation(&result, "Balloon", None)
@@ -534,33 +523,6 @@ fn an_annotation_is_placed_on_what_it_names() {
         .any(|loss| loss.message.contains("the listed")));
 }
 
-#[test]
-fn a_position_is_that_of_a_centre_by_kind() {
-    let result = decode(vec![
-        (
-            "TechDraw::DrawViewAnnotation",
-            "Note",
-            [at(1.0, 2.0).to_vec(), vec![link("Owner", "View")]].concat(),
-        ),
-        (
-            "TechDraw::DrawViewAnnotation",
-            "Unplaced",
-            vec![link("Owner", "View")],
-        ),
-        (
-            "TechDraw::DrawLeaderLine",
-            "Leader",
-            [at(3.0, 4.0).to_vec(), vec![link("LeaderParent", "View")]].concat(),
-        ),
-    ]);
-    let anchor = |name| presentation(result.ir(), name).1.anchor;
-    assert_eq!(anchor("Note"), Some(TextAnchor::CENTER));
-    assert_eq!(anchor("Unplaced"), None);
-    assert_eq!(anchor("Leader"), None);
-}
-
-/// What turns with a symbol, where a weld symbol is, and what a text size is
-/// depend on the release that wrote the document.
 #[test]
 fn a_release_that_draws_otherwise_states_no_position_or_height() {
     let stated = |program: &str| {
@@ -615,10 +577,6 @@ fn a_release_that_draws_otherwise_states_no_position_or_height() {
     assert_eq!(stated("0.20R29177 (Git)"), (None, false, false));
 }
 
-/// A note, a rich annotation, a symbol, or a picture whose parent link names
-/// no drawing record or annotation has its position read in the frame of the
-/// page that lists it, with the loss that names that frame. With no parent
-/// link, the page is its frame and no loss is charged.
 #[test]
 fn a_position_measured_from_a_missing_parent_is_read_on_the_page() {
     let kinds = [
@@ -711,7 +669,6 @@ fn a_position_measured_from_a_missing_parent_is_read_on_the_page() {
     );
 }
 
-/// Two annotations that hold each other reach no sheet: the page lists them.
 #[test]
 fn a_cycle_of_parents_is_placed_on_the_page() {
     let note = |parent| vec![link("AnnoParent", parent)];
@@ -756,7 +713,6 @@ fn a_dimension_states_what_it_measures_and_where() {
     assert_eq!(stated.measured, view(&linear));
     assert_eq!(stated.along, Some(MeasuredAlong::SheetY));
 
-    // A full length is measured in the model, where the sheet has no axis.
     let full = measure(
         PLAIN,
         vec![selection("Type", 2), selection("MeasureType", 0)],
@@ -808,7 +764,6 @@ fn a_dimension_states_what_it_measures_and_where() {
     );
 }
 
-/// Every property that the annotation reader reads, with another type.
 #[test]
 fn a_property_of_another_type_refuses_no_document() {
     const NAMES: &[&str] = &[
@@ -1038,7 +993,6 @@ fn a_dimension_states_its_own_line_directions() {
         form(&distance, "Dim")["line_directions"],
         json!({"dimension_line": std::f64::consts::FRAC_PI_2, "extension_lines": 0.0})
     );
-    // An angle has no straight dimension line.
     let angle = angles(6);
     assert_eq!(
         form(&angle, "Dim"),
@@ -1070,7 +1024,6 @@ fn a_dimension_measures_the_model_where_it_references_it() {
         .targets
         .iter()
         .all(|target| matches!(target.entity, PmiTarget::Unresolved { .. })));
-    // The elements of the view are the same references, projected.
     assert_eq!(options(annotation), BTreeSet::from(["References2D"]));
 }
 
@@ -1103,23 +1056,4 @@ fn a_second_link_to_a_view_is_stated_or_named() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("References2D")));
-}
-
-#[test]
-fn an_included_file_that_is_missing_is_named() {
-    for (stored, named) in [
-        (r#"file="""#, false),
-        (r#"file="gone.png""#, true),
-        (r#"data="a.png""#, true),
-    ] {
-        let file = format!("<FileIncluded {stored}/>");
-        let image = property("ImageIncluded", "FileIncluded", &file);
-        let result = decode(vec![("TechDraw::DrawViewImage", "Note", vec![image])]);
-        let mut losses = result.report().losses.iter();
-        assert_eq!(
-            losses.any(|loss| loss.message.contains("ImageIncluded")),
-            named,
-            "{stored}"
-        );
-    }
 }

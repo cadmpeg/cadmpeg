@@ -19,32 +19,20 @@ use cadmpeg_ir::topology::{Face, Unstated};
 
 use super::super::ops::UNREAD_BOOLEAN;
 
-/// The states of the active configuration that the settlement reads.
 pub(in crate::design_v11) struct Settled<'a> {
     pub(in crate::design_v11) scope: &'a ProductDefinitionId,
     pub(in crate::design_v11) evaluations: Vec<&'a Evaluation>,
     pub(in crate::design_v11) configuration: Option<&'a ConfigurationId>,
-    /// The position and the bodies of the current state.
     pub(in crate::design_v11) current: (&'a Position, &'a [BodyId]),
-    /// The faces of the current state.
     pub(in crate::design_v11) faces: &'a [Face],
-    /// The features that made every face of a body of the current state.
     pub(in crate::design_v11) alone: HashSet<FeatureId>,
 }
 
-/// The state after one feature.
 struct After<'a> {
     bodies: HashSet<&'a str, FastBuildHasher>,
     evaluation: Option<&'a Evaluation>,
 }
 
-/// States the Boolean of each feature of `features` that `unread` names for
-/// [`UNREAD_BOOLEAN`], that `adds` material, and whose states before and
-/// after it settle it, and drops the entry. The result is the features so
-/// settled.
-///
-/// Where these states do not settle it, a feature that made every face of a
-/// current body made that body: a join keeps faces of the bodies that it joins.
 pub(in crate::design_v11) fn settle(
     features: &mut [Feature],
     states: &Settled<'_>,
@@ -63,7 +51,6 @@ pub(in crate::design_v11) fn settle(
         }
         let own = after.get(&feature.id);
         let earlier = features[..index].iter().rev().find(|earlier| {
-            // A curve holds no body, so a state is not stored after each.
             let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
             !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
         });
@@ -94,8 +81,6 @@ pub(in crate::design_v11) fn settle(
     stated
 }
 
-/// A new body where the feature adds bodies and changes no earlier one; a
-/// join where it adds none.
 fn combination(
     before: &After<'_>,
     after: &After<'_>,
@@ -112,12 +97,6 @@ fn combination(
     (kept && unchanged(before, after, feature, faces)).then_some(Boolean::NewBody)
 }
 
-/// Whether the state `before` differs from the state `after` `feature` only
-/// by records that it does not hold. Its evaluation states the difference
-/// where its base is the state `after`. A face that the difference states again
-/// with the shell, the sense and the loops that it has in `faces`, the faces
-/// of the current state, has the same boundary there: its surface carrier is
-/// another record.
 fn unchanged(before: &After<'_>, after: &After<'_>, feature: &FeatureId, faces: &[Face]) -> bool {
     let Some(content) = before
         .evaluation
@@ -148,7 +127,6 @@ fn unchanged(before: &After<'_>, after: &After<'_>, feature: &FeatureId, faces: 
         && (records.faces.is_empty() || (current && records.faces.iter().all(restated)))
 }
 
-/// The bodies of the state after each feature.
 fn states_after<'a>(
     states: &Settled<'a>,
     limits: &ResourceLimits,
@@ -190,28 +168,15 @@ fn states_after<'a>(
     after
 }
 
-/// The features of `makers`, which gives the maker of each face that has one,
-/// that made every face of one of `current`, bodies of `geometry`.
 pub(in crate::design_v11) fn sole_makers(
     geometry: &Topology,
     current: &[BodyId],
     makers: &HashMap<&FaceId, &FeatureId>,
 ) -> HashSet<FeatureId> {
-    let regions = geometry
-        .shells
-        .iter()
-        .map(|shell| (&shell.id, &shell.region));
-    let regions = regions.collect::<HashMap<_, _>>();
-    let bodies = geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body));
-    let bodies = bodies.collect::<HashMap<_, _>>();
+    let owners = geometry.body_owners();
     let mut sole = HashMap::<&BodyId, Option<&FeatureId>>::new();
     for face in &geometry.faces {
-        let body = regions
-            .get(&face.shell)
-            .and_then(|region| bodies.get(region));
+        let body = owners.of_face(face);
         let Some(body) = body.filter(|body| current.contains(body)) else {
             continue;
         };

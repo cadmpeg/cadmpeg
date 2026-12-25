@@ -17,15 +17,14 @@ use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{nurbs::NurbsSurface, parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonZeroLength;
+use cadmpeg_ir::units::UnitVector3;
 
-/// General reconstructed sweep-extent geometry tolerance.
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;
-/// Threshold for degenerate sweep-extent configurations.
 const EPS_SWEEP_EXTENT_DEGENERATE: f64 = 1.0e-10;
-/// Agreement of independently inferred sweep travel directions.
 const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
 pub(in super::super) struct ExtrusionCarrierSpan {
@@ -249,9 +248,6 @@ pub(in super::super) fn generated_bounded_cylinder_extent(
         Plane,
         Carrier,
     }
-    // A source-less side can be a later or differently placed result. When
-    // the table retains nonvisible caps, their ordered evidence must decide
-    // the sweep; this fallback cannot substitute the side's bounds.
     if scan.features.entity_tables.iter().any(|table| {
         table.feature_id == feature_id
             && table.ordered_extrusion_caps().is_some_and(|(start, end)| {
@@ -658,7 +654,7 @@ struct RectilinearPlaneStation {
 }
 
 struct RectilinearPlaneFamily {
-    pub(in super::super) normal: [f64; 3],
+    pub(in super::super) normal: UnitVector3,
     pub(in super::super) stations: Vec<RectilinearPlaneStation>,
 }
 
@@ -794,9 +790,10 @@ fn rectilinear_family_extent(
     let direction = if first.reversed == start_reversed {
         family.normal
     } else {
-        family.normal.map(|component| -component)
+        family.normal.negated()
     };
-    (signed_length.abs() > station_tolerance).then_some((direction, signed_length.abs()))
+    (signed_length.abs() > station_tolerance)
+        .then_some(((*direction.as_raw()).into(), signed_length.abs()))
 }
 
 fn rectilinear_extent_from_section_plane(
@@ -808,13 +805,12 @@ fn rectilinear_extent_from_section_plane(
 ) -> Option<(ExtrudeExtent, [f64; 3])> {
     let (cap_direction, _) = rectilinear_family_extent(family, start_reversed, station_tolerance)?;
     let section_normal = normalize(section_normal)?;
-    (dot(section_normal, family.normal).abs() >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE).then_some(())?;
+    let family_normal: [f64; 3] = (*family.normal.as_raw()).into();
+    (dot(section_normal, family_normal).abs() >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE).then_some(())?;
     let planes = family.stations.iter().map(|station| {
         (
-            family
-                .normal
-                .map(|component| component * station.coordinate.get()),
-            family.normal,
+            family_normal.map(|component| component * station.coordinate.get()),
+            family_normal,
         )
     });
     let (extent, direction) =
@@ -910,44 +906,41 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
     let station_tolerance = EPS_SWEEP_EXTENT_GEOMETRY * coordinate_scale;
     let mut families: Vec<RectilinearPlaneFamily> = Vec::new();
     for (plane, reversed) in planes {
-        let Some(station) = FiniteReal::new(dot(plane.origin, plane.normal)) else {
+        let Some((_, normal)) = plane.directed() else {
             return Ok(None);
         };
-        if let Some(family) = families.iter_mut().find(|family| {
-            family
-                .normal
-                .iter()
-                .zip(plane.normal)
-                .all(|(left, right)| (left - right).abs() <= EPS_SWEEP_EXTENT_DEGENERATE)
-        }) {
-            if let Some(known) = family
-                .stations
-                .iter()
-                .find(|known| (station.get() - known.coordinate.get()).abs() <= station_tolerance)
-            {
+        let family = families.iter_mut().find(|family| {
+            parallel::directions(family.normal, normal, EPS_SWEEP_EXTENT_DEGENERATE).is_some()
+        });
+        let family_normal = family.as_ref().map_or(normal, |family| family.normal);
+        let Some(coordinate) =
+            FiniteReal::new(Vector3::from(plane.origin).dot(*family_normal.as_raw()))
+        else {
+            return Ok(None);
+        };
+        let station = RectilinearPlaneStation {
+            coordinate,
+            reversed,
+        };
+        if let Some(family) = family {
+            if let Some(known) = family.stations.iter().find(|known| {
+                (coordinate.get() - known.coordinate.get()).abs() <= station_tolerance
+            }) {
                 if known.reversed != reversed {
                     return Ok(None);
                 }
             } else {
-                family.stations.push(RectilinearPlaneStation {
-                    coordinate: station,
-                    reversed,
-                });
+                family.stations.push(station);
             }
         } else {
-            if !families
-                .iter()
-                .all(|family| dot(family.normal, plane.normal).abs() <= EPS_SWEEP_EXTENT_DEGENERATE)
-            {
+            if !families.iter().all(|family| {
+                family.normal.as_raw().dot(*normal.as_raw()).abs() <= EPS_SWEEP_EXTENT_DEGENERATE
+            }) {
                 return Ok(None);
             }
-            let stations = vec![RectilinearPlaneStation {
-                coordinate: station,
-                reversed,
-            }];
             families.push(RectilinearPlaneFamily {
-                normal: plane.normal,
-                stations,
+                normal,
+                stations: vec![station],
             });
         }
     }
@@ -972,7 +965,10 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
                 section_normal = section_normal.map(|component| -component);
             }
             let mut axial_families = families.iter().filter(|family| {
-                dot(section_normal, family.normal).abs() >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
+                Vector3::from(section_normal)
+                    .dot(*family.normal.as_raw())
+                    .abs()
+                    >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
             });
             let Some(family) = axial_families.next() else {
                 return Ok(None);
@@ -1042,17 +1038,13 @@ fn feature_id_for_section_transform(
     }
 }
 
-/// Where the section of a feature lies in the model.
 #[derive(Clone, Copy)]
 pub(in super::super) enum SectionPlacement<'a> {
     Placed(&'a crate::placement::FeatureSectionTransform),
     Unplaced,
-    /// Several section transforms name the feature.
     Ambiguous,
 }
 
-/// The interval between two caps along the section normal of `transform`, from a
-/// point of the `start` cap and the travel to the end cap.
 fn cap_interval(
     transform: &crate::placement::FeatureSectionTransform,
     start: [f64; 3],
@@ -1074,9 +1066,7 @@ fn cap_interval(
     ExtrusionSpan::new(lower, upper)
 }
 
-/// What the generated surfaces of a linear extrusion prove about its travel.
 pub(in super::super) enum GeneratedTravel {
-    /// The interval along the section normal, measured from the section plane.
     Interval {
         span: ExtrusionSpan,
         normal: [f64; 3],
@@ -1084,21 +1074,11 @@ pub(in super::super) enum GeneratedTravel {
     Extent {
         extent: ExtrudeExtent,
         direction: [f64; 3],
-        /// Whether the extent starts on the section plane.
         from_section: bool,
     },
-    /// The caps fix the direction, and no surface that agrees with it fixes the
-    /// extent.
     Direction([f64; 3]),
 }
 
-/// Reads the travel of a linear extrusion from its generated surfaces.
-///
-/// The first proof that gives an extent decides: arc cylinders of the placed
-/// section, the ordered caps where they give its distance from the start cap,
-/// planes normal to it, the ordered caps alone, then bounded cylinder or
-/// translated spline sides. Caps can prove a direction without an extent. An
-/// extent of a later proof must follow that direction.
 pub(in super::super) fn generated_extrusion_travel(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -1184,7 +1164,6 @@ pub(in super::super) fn generated_extrusion_travel(
     })
 }
 
-/// The extent of the bounded cylinder sides, or of the translated spline sides.
 fn generated_side_extent(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -1200,7 +1179,6 @@ fn generated_side_extent(
     generated_nurbs_translation_extent(scan, ir, source_carriers, feature_id, transform)
 }
 
-/// The interval of a linear extrusion about its placed section plane.
 pub(in super::super) fn resolved_feature_extrusion_span(
     scan: &ContainerScan,
     ir: &CadIr,

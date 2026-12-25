@@ -35,56 +35,33 @@ pub(super) struct EdgeInventory {
     pub(super) generated_sources: Option<HashMap<u32, SourceNames>>,
     pub(super) generated_sources_complete: bool,
     pub(super) historical: HashMap<(String, u32), historical::SelectedEdge>,
-    /// The edges that the state before the feature holds for a selector, by
-    /// segment token and selector source index.
     pub(super) input_state: std::cell::RefCell<HashMap<(String, u32), historical::SelectedEdge>>,
-    /// The direct edge selectors of the segment.
     pub(super) selectors: Vec<historical::StoredSelector>,
-    /// The carrier whose construction history holds the state before the edge
-    /// treatments that select matched edges.
     pub(super) state_join: Option<StateJoin>,
-    /// The generator array of the selector of each historical edge.
     pub(super) historical_generators: HashMap<(String, u32), Vec<u32>>,
-    /// Why the joins have no archive records, when they have none.
     pub(super) unavailable: Option<Unavailable>,
     pub(super) faces: HashMap<(String, u32), super::face_selection::SelectedFace>,
-    /// Joined selectors whose matched owners include a matching attribute
-    /// whose qualifier is not zero.
     pub(super) match_qualifier_assumed: usize,
-    /// Joined selectors whose generated name rests on a sweep tail outside
-    /// the verified form.
     pub(super) sweep_tail_assumed: usize,
 }
 
-/// A carrier whose construction history holds the state before an edge
-/// treatment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct StateJoin {
-    /// Segment token of the `PmDc` features.
     pub(super) token: String,
-    /// Schema of the carrier.
     pub(super) schema: u32,
 }
 
-/// Why the edge-naming and stored-edge joins have no archive records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Unavailable {
-    /// The document has no selected active kernel carrier.
     Carrier,
-    /// The carrier schema is outside the joined schemas.
     Schema,
-    /// The `PmDc` feature records are not in exactly one segment.
     Segments,
-    /// No direct edge or face selector, and no flange corner, uses the joins.
     Selectors,
-    /// The construction-history archive does not frame.
     Archive,
-    /// The construction-history archive frames, but does not end at its terminator.
     ArchiveIncomplete,
 }
 
 impl Unavailable {
-    /// The pinned kebab detail of the reason.
     pub(super) const fn detail(self) -> &'static str {
         match self {
             Self::Carrier => "carrier",
@@ -180,8 +157,6 @@ fn generated_candidate(record: &Record) -> bool {
             .any(|token| matches!(token, Token::SubIdent(name) if name == "NMx_Brep_Name_tag"))
 }
 
-/// Whether a record keeps the name of the history-section wrapper of an ASM
-/// or ACIS construction-history archive.
 pub(super) fn history_section(name: &str) -> bool {
     matches!(
         name,
@@ -189,12 +164,10 @@ pub(super) fn history_section(name: &str) -> bool {
     )
 }
 
-/// Whether an ASM carrier schema admits class-chain generated names.
 pub(super) const fn legacy_schema(schema: u32) -> bool {
     matches!(schema, 38 | 40 | 41 | 42)
 }
 
-/// The owner, the family and the feature sources of a generated-name attribute.
 pub(super) fn source_names(record: &Record, schema: u32) -> Option<(i64, &str, HashSet<u32>)> {
     let naming = NamingAttribute::of_record(record)?;
     if naming.custom {
@@ -242,8 +215,6 @@ struct Selector {
     key: u32,
 }
 
-/// Whether the direct edge selector of a `PmDc` segment major version stores
-/// the qualifier word between its topology and naming-form words.
 pub(super) const fn selector_has_qualifier(version: u8) -> bool {
     !matches!(version, 16 | 17 | 19..=21)
 }
@@ -293,7 +264,6 @@ pub(super) const fn class_chain_matched_schema(schema: u32) -> bool {
     legacy_schema(schema) || schema == 43
 }
 
-/// The records whose entity number no other record has, by that number.
 pub(super) fn records_by_index(records: &[Record]) -> HashMap<i64, &Record> {
     cadmpeg_core::decode::unique_index(
         records
@@ -305,21 +275,16 @@ pub(super) fn records_by_index(records: &[Record]) -> HashMap<i64, &Record> {
     .collect()
 }
 
-/// The matching attributes of one owner under one selector pair.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Matched {
     pub(super) attributes: usize,
-    /// One of them carries a qualifier other than the owner kind's usual one.
     pub(super) qualifier_assumed: bool,
 }
 
-/// The owners whose matching attributes state each (source, key) pair.
 #[derive(Default)]
 pub(super) struct MatchedOwners(HashMap<(u32, u32), HashMap<i64, Matched>>);
 
 impl MatchedOwners {
-    /// The owners that `admit` takes. `usual_qualifier` is the usual
-    /// qualifier of their kind.
     pub(super) fn of(
         records: &[Record],
         schema: u32,
@@ -351,11 +316,6 @@ impl MatchedOwners {
     }
 }
 
-/// A matching attribute with its qualifier. The qualifier is not read for
-/// matching: an edge join reads the matching attributes of edge owners and
-/// ignores owners of another kind, and a face join reads those of face owners
-/// whatever the value and refuses an owner of another kind. A join through a
-/// value outside the owner kind's usual value is charged as an assumption.
 pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u32, i64, i64)> {
     let fields = values(record);
     let (owner, source, key, qualifier) = if class_chain_matched_schema(schema) {
@@ -396,12 +356,6 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
     ))
 }
 
-/// The owner and the generated name of a naming attribute with one source, and
-/// whether the name rests on a sweep tail outside the verified form: a role
-/// outside 10 and 18, or trailing integers other than seven zeros. A
-/// class-chain name of a schema-38, 40, 41, or 42 carrier has the same
-/// generator, associative identifier, and role as the custom name of a
-/// schema-44 carrier.
 fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
     let naming = NamingAttribute::of_record(record)?;
     let (plain, sweep) = if naming.custom {
@@ -458,10 +412,6 @@ fn is_edge(record: &Record) -> bool {
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "edge"))
 }
 
-/// The generated-name join of one segment: the name of each selector, the
-/// number of joined selectors whose matched owners include a matching
-/// attribute whose qualifier is not zero, and the number whose name rests on
-/// a sweep tail outside the verified form.
 fn names(
     records: &[Record],
     selectors: &[Selector],
@@ -512,20 +462,14 @@ fn names(
     (joined, match_qualifier_assumed, sweep_tail_assumed)
 }
 
-/// Whether `EdgeInventory` collects corner `generated_sources` for a carrier
-/// schema in a document with a sheet-metal flange.
 const fn corner_names_joined(schema: u32, has_flange: bool) -> bool {
     has_flange && matches!(schema, 38 | 40 | 41 | 42 | 43 | 44)
 }
 
-/// Whether the selector-to-name join runs for a carrier schema. A schema-44
-/// carrier joins in every document; a schema-38, 40, 41, or 42 carrier joins in a
-/// document with a sheet-metal flange.
 const fn names_joined(schema: u32, has_flange: bool) -> bool {
     schema == 44 || (legacy_schema(schema) && has_flange)
 }
 
-/// Keeps the parse failure of one selector record.
 fn refused(
     ctx: &DecodeContext<'_>,
     issues: &mut Vec<RecordIssue>,
@@ -801,8 +745,6 @@ pub(super) fn inventory(
     })
 }
 
-/// `consumed` maps a bend or corner record that a projected contour flange
-/// represents to that contour flange, which then produces its edges.
 pub(super) fn generated_names(
     inventory: &super::FeatureInventory,
     history: &super::history::History,
@@ -968,8 +910,6 @@ pub(crate) enum ItemReason {
     Unresolved,
 }
 
-/// The items an edge collection lists. `None` when the record is not an edge
-/// collection.
 pub(super) fn collection_items(
     kind: &PmDcFeaturePropertyKind,
 ) -> Option<&[crate::pmdc::PmDcReference]> {
@@ -982,8 +922,6 @@ pub(super) fn collection_items(
     }
 }
 
-/// Whether an edge item stores an empty index-reference list. `None` when the
-/// record is absent or is not an edge item.
 fn is_empty_item(kind: Option<&PmDcFeaturePropertyKind>) -> Option<bool> {
     match kind? {
         PmDcFeaturePropertyKind::EdgeItem {
@@ -1010,17 +948,12 @@ pub(crate) fn check_items<'a>(
     Ok(())
 }
 
-/// Items of an edge collection, split by whether they store an index-reference list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ItemCounts {
-    /// Items that store a nonempty index-reference list.
     pub(crate) listed: usize,
-    /// Items that store an empty index-reference list.
     pub(crate) empty: usize,
 }
 
-/// Counts the items of an edge collection. `None` when the collection is not
-/// an edge collection, lists no item, or lists a record that is not an edge item.
 pub(crate) fn count_items<'a>(
     collection: &PmDcFeatureProperty,
     property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -1040,8 +973,6 @@ pub(crate) fn count_items<'a>(
     Some(counts)
 }
 
-/// Whether an edge collection lists items and every item stores an empty
-/// index-reference list.
 pub(crate) fn all_items_empty<'a>(
     collection: &PmDcFeatureProperty,
     property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -1133,7 +1064,6 @@ fn empty_item_losses(
             let Some(Some(expected_family)) = native.get(source_id.as_str()) else {
                 return false;
             };
-            // A corner round or corner chamfer reports its own operand loss.
             if labels
                 .get(&(
                     source.identity.segment_token.as_str(),
@@ -1199,9 +1129,6 @@ fn empty_item_losses(
     }
 }
 
-/// Reports the projected fillets that omit an edge set with only empty items,
-/// and the projected fillets that omit the empty items of an edge set that also
-/// lists items.
 fn empty_set_losses(
     inventory: &super::FeatureInventory,
     operations: &Operations,
@@ -1242,8 +1169,6 @@ fn empty_set_losses(
     let sets = projected_sources()
         .filter(|source| super::fillet::empty_sets(source, property_of(source)) > 0)
         .count();
-    // The omission is real only for a set whose typed selection is the
-    // resolved listed items; a native selection keeps every item.
     let items = projected_sources()
         .filter(|source| {
             let Some(Operation::Fillet { sets }) = operations.get(&source.id()) else {
@@ -1269,8 +1194,6 @@ fn empty_set_losses(
     losses
 }
 
-/// Keeps a generated edge operand only where every edge names an earlier
-/// feature.
 fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) {
     let EdgeRead::Generated {
         edges: members,
@@ -1289,8 +1212,6 @@ fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<Stri
     }
 }
 
-/// Keeps the generated edges that earlier features produce, and names each on
-/// the result of its producer.
 pub(super) fn bind_generated(
     nodes: &[Node],
     operations: &mut Operations,

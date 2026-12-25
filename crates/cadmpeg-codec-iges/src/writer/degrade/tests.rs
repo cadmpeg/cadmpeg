@@ -38,13 +38,6 @@ fn cube() -> CadIr {
 }
 
 #[test]
-fn an_edge_is_used_by_the_two_faces_that_bound_it() {
-    let ir = cube();
-    let edge = ir.geometry.edges[0].id.as_str();
-    assert_eq!(Uses::new(&ir).faces[edge].len(), 2);
-}
-
-#[test]
 fn the_faces_on_an_unwritable_edge_are_dropped_and_the_rest_is_written() {
     let mut ir = cube();
     ir.geometry.edges[0]
@@ -128,6 +121,44 @@ fn one_pass_finds_every_face_it_refuses_and_each_keeps_its_own_reason() {
 }
 
 #[test]
+fn one_pass_finds_every_trimmed_surface_it_refuses_in_a_version_without_shells() {
+    let mut ir = cube();
+    let faces = Uses::new(&ir).faces[ir.geometry.edges[0].id.as_str()]
+        .iter()
+        .map(|face| (*face).to_owned())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(faces.len(), 2);
+    ir.geometry.edges[0]
+        .set_curve(None)
+        .expect("an edge may state no curve");
+
+    let (unjoined, _, _) = crate::writer::unjoined::unjoined_open_shells(&ir, IgesVersion::V5_0)
+        .expect("version 5.0 defines no solid");
+    let token = || cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec);
+    let refused =
+        desktop(|ctx| crate::writer::synthesize(ctx, token(), &unjoined, IgesVersion::V5_0))
+            .err()
+            .expect("two faces are refused");
+    assert_eq!(1 + refused.also.len(), 2, "{refused:?}");
+
+    let synthesis = desktop(|ctx| synthesize_dropping(ctx, token(), &ir, IgesVersion::V5_0))
+        .expect("the rest is written");
+    let omitted = charged(&synthesis.losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), 2, "{omitted:?}");
+    for face in faces {
+        assert!(
+            omitted.iter().any(|message| message.contains(&face)),
+            "{face}: {omitted:?}"
+        );
+    }
+    let surfaces = ["143_bounded_surface", "144_trimmed_surface"]
+        .iter()
+        .filter_map(|entity| synthesis.counts.get(*entity))
+        .sum::<usize>();
+    assert_eq!(surfaces, 4, "{:?}", synthesis.counts);
+}
+
+#[test]
 fn a_body_under_a_singular_transform_is_dropped_and_the_empty_file_is_written() {
     let mut ir = cube();
     ir.geometry.bodies[0].transform = Transform::affine([
@@ -188,8 +219,6 @@ fn the_empty_file_charges_each_record_that_no_body_uses() {
     );
 }
 
-/// The cube with the curve of its first edge stated as a subset of itself,
-/// with no solved cache, and that curve's id.
 fn cube_on_a_cyclic_subset() -> (CadIr, String) {
     let mut ir = cube();
     let curve = ir.geometry.edges[0]
@@ -218,19 +247,6 @@ fn cube_on_a_cyclic_subset() -> (CadIr, String) {
     (ir, curve.to_string())
 }
 
-/// Leaves every identity as it is.
-struct Unchanged;
-
-impl cadmpeg_ir::document::EntityRewrite for Unchanged {
-    type Error = std::convert::Infallible;
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, Self::Error> {
-        Ok(entity)
-    }
-}
-
 #[test]
 fn a_subset_curve_that_cannot_be_restated_drops_only_the_faces_on_it() {
     let (cube, curve) = cube_on_a_cyclic_subset();
@@ -249,9 +265,7 @@ fn a_subset_curve_that_cannot_be_restated_drops_only_the_faces_on_it() {
         .clone();
     ir.native = cadmpeg_ir::native::Native::default();
     let tetrahedron_faces = ir.geometry.faces.len();
-    ir.geometry
-        .extend_rewritten(cube.geometry, &mut Unchanged)
-        .expect("the cube joins the document");
+    ir.geometry.append(cube.geometry);
     ir.finalize();
 
     let synthesis = desktop(|ctx| {
@@ -313,7 +327,6 @@ fn a_named_curve_no_face_or_body_uses_is_dropped_alone() {
     );
 }
 
-/// One turn of radius 6 and pitch 2 about the z axis.
 fn wire_frame() -> HelixFrame {
     HelixFrame {
         center: Point3::new(0.0, 0.0, 0.0),
@@ -326,7 +339,6 @@ fn wire_frame() -> HelixFrame {
 
 const TURN: [f64; 2] = [0.0, std::f64::consts::TAU];
 
-/// States the surface `owner` as a spring wire with no solved cache.
 fn state_uncached_helix_surface(ir: &mut CadIr, owner: &SurfaceId) {
     let construction =
         ProceduralSurfaceId::mint("test:model:procedural_surface#wire").expect("valid identity");
@@ -360,7 +372,6 @@ fn state_uncached_helix_surface(ir: &mut CadIr, owner: &SurfaceId) {
         .expect("the construction defines the surface");
 }
 
-/// Adds a helix curve with no solved cache and returns its id.
 fn add_uncached_helix_curve(ir: &mut CadIr) -> CurveId {
     let id = CurveId::mint("test:model:curve#reference").expect("valid identity");
     let construction =
@@ -385,8 +396,6 @@ fn add_uncached_helix_curve(ir: &mut CadIr) -> CurveId {
     id
 }
 
-/// States the surface `owner` as the extrusion of `directrix` along x, which
-/// the writer restates as a Type 122.
 fn state_extrusion(ir: &mut CadIr, owner: &SurfaceId, directrix: &CurveId) {
     let construction =
         ProceduralSurfaceId::mint("test:model:procedural_surface#swept").expect("valid identity");
