@@ -316,10 +316,10 @@ impl Inputs<'_> {
         }))
     }
 
-    /// The state of `history` before `scope`: that of the last scope before it
-    /// in the timeline that commits to the history. The highest state of the
-    /// scopes at one position is the state after it. The state is open where a
-    /// scope at that position can commit to several histories, and where a scope
+    /// The state of `history` before `scope`: that of the last timeline item
+    /// before it with a scope that commits to the history. The highest state of
+    /// the scopes of one item is the state after it. The state is open where a
+    /// scope of that item can commit to several histories, and where a scope
     /// that is no timeline item stores no state or no current result, or has no
     /// known position.
     fn entered_state<'h>(
@@ -329,7 +329,7 @@ impl Inputs<'_> {
         ordinals: &ScopeOrder<'_>,
     ) -> Option<&'h AsmDeltaState> {
         let stream = native_stream(&scope.id)?;
-        let position = *ordinals.positions.get(&(stream, scope.record_index))?;
+        let position = ordinals.item_position(stream, scope.record_index)?;
         let mut last: Option<(u64, Option<i64>)> = None;
         for other in self.in_stream(stream) {
             let bound = self.history_of(stream, other);
@@ -345,9 +345,7 @@ impl Inputs<'_> {
             if at >= position || last.is_some_and(|(held, _)| held > at) {
                 continue;
             }
-            let is_item = ordinals
-                .positions
-                .contains_key(&(stream, other.record_index));
+            let is_item = ordinals.is_item(stream, other.record_index);
             let state = match other.history_state_id() {
                 Some(id) if history.states().iter().any(|state| state.state_id == id) => {
                     let commits =
@@ -405,16 +403,16 @@ impl Inputs<'_> {
         })
     }
 
-    /// The position of `scope` in the timeline. A scope that changes bodies and
-    /// is no item stands at the item that links it, or else at the item that
-    /// creates its component.
+    /// The position of the timeline item to which `scope` belongs. A scope that
+    /// is no item belongs to the item that links it. One that changes bodies and
+    /// that no item links belongs to the item that creates its component.
     fn position(
         &self,
         stream: &str,
         scope: &DesignParameterScope,
         ordinals: &ScopeOrder<'_>,
     ) -> Option<u64> {
-        let listed = |record| ordinals.positions.get(&(stream, record)).copied();
+        let listed = |record| ordinals.item_position(stream, record);
         listed(scope.record_index).or_else(|| {
             if !can_change_bodies(scope) {
                 return None;
