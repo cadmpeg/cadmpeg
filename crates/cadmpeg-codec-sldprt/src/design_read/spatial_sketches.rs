@@ -6,7 +6,7 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::relations::SketchNativeOperand;
@@ -91,6 +91,51 @@ impl SpatialSketchEntity {
 pub(crate) enum SpatialSketchGeometryDefinition<P = Point3> {
     Point { position: P },
     Line { start: P, end: P },
+    Arc(SpatialArc),
+}
+
+/// An arc about `center` from `start` to `end`, counterclockwise about the unit
+/// normal `normal`; a full circle where the two ends are one point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SpatialArc {
+    pub(crate) center: FinitePoint3,
+    pub(crate) start: FinitePoint3,
+    pub(crate) end: FinitePoint3,
+    pub(crate) normal: Vector3,
+}
+
+/// The largest departure of the points of a spatial arc from one circle,
+/// relative to its radius.
+const EPS_SPATIAL_ARC: f64 = 1.0e-6;
+
+impl SpatialArc {
+    /// The arc whose stored points are its ends, its center and the point one
+    /// radius from the center along its normal; that normal turns it
+    /// clockwise where `reversed`.
+    pub(crate) fn from_points(
+        [start, end, center, pole]: [FinitePoint3; 4],
+        reversed: bool,
+    ) -> Option<Self> {
+        let from = |point: FinitePoint3| point.get().vector_from(center.get());
+        let (first, last, axis) = (from(start), from(end), from(pole));
+        let radius = first.norm();
+        let near = |value: f64| value.abs() <= EPS_SPATIAL_ARC;
+        let on = radius > EPS_SPATIAL_LINE_LENGTH
+            && [last, axis]
+                .iter()
+                .all(|arm| near(arm.norm() / radius - 1.0))
+            && [first, last]
+                .iter()
+                .all(|arm| near(arm.dot(axis) / (radius * radius)));
+        let length = axis.norm();
+        let turn = if reversed { -length } else { length };
+        on.then(|| Self {
+            center,
+            start,
+            end,
+            normal: Vector3::new(axis.x / turn, axis.y / turn, axis.z / turn),
+        })
+    }
 }
 
 /// Least distance between the ends of a spatial line, in millimetres.
@@ -103,6 +148,10 @@ pub(crate) struct SpatialSketchGeometry(SpatialSketchGeometryDefinition<FinitePo
 impl SpatialSketchGeometry {
     pub(crate) fn definition(&self) -> &SpatialSketchGeometryDefinition<FinitePoint3> {
         &self.0
+    }
+
+    pub(crate) fn arc(arc: SpatialArc) -> Self {
+        Self(SpatialSketchGeometryDefinition::Arc(arc))
     }
 
     pub(crate) fn try_line_from_parts(
@@ -135,6 +184,7 @@ impl TryFrom<SpatialSketchGeometryDefinition> for SpatialSketchGeometry {
             SpatialSketchGeometryDefinition::Line { start, end } => {
                 Self::try_line_from_parts(point(start)?, point(end)?)
             }
+            SpatialSketchGeometryDefinition::Arc(arc) => Ok(Self::arc(arc)),
         }
     }
 }

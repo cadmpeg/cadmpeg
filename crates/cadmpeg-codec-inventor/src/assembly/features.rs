@@ -27,7 +27,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::assembly::changed_solids::{participant_body, SegmentRecords, PARTICIPANT_BODY_TYPE};
 use crate::design::DesignInventory;
-use crate::pmdc::{Cursor, PmDcReference, PmDcReferenceList};
+use crate::pmdc::{PmDcReference, PmDcReferenceList};
+use crate::reader::Cursor;
 use crate::record_identity::{RecordIdentity, RecordPayload};
 use crate::rse::{RseInventory, SegmentKind};
 
